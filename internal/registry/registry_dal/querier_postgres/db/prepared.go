@@ -12,6 +12,10 @@ import (
 
 const pikoStatementClosed = "sql: statement is closed"
 
+type pikoStaticQuery struct {
+	name string
+	sql  string
+}
 type PreparedDBTX struct {
 	db    *sql.DB
 	stmts map[string]*sql.Stmt
@@ -133,14 +137,14 @@ func (bound *preparedTx) bind(ctx context.Context, query string) (transactional,
 	return fresh, cached
 }
 func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
-	staticQueries := []string{deleteartefact, deleteartefactlayer, deleteartefactlayersforrelease, getartefact, getartefactforupdate, insertartefactlayerifabsent, listallartefactids, reclaimartefactlayersforrelease, upsertartefact, decrementblobrefcount, deleteblobreferenceifzero, getblobrefcount, incrementblobrefcount, countchunksforvariant, deletechunksforartefact, findartefactbychunkstoragekey, getchunksforvariant, insertvariantchunk, addgchint, popgchints, listallartefactswithdata, listrecentartefactswithdata, listvariantstatuscounts, claimrelease, deletereleaselease, deletestalepublishinglease, getrelease, heartbeatrelease, listexpiredreleases, markreleasepublished, deletedesiredprofilesforartefact, getdesiredprofilesforartefact, insertdesiredprofile, findartefactbyvariantstoragekey, findartefactidsbytag, deletevarianttagsforartefact, deletevariantsforartefact, getalltagsforartefact, gettagsforvariant, getvariantsforartefact, insertvariant, insertvarianttag}
+	staticQueries := []pikoStaticQuery{{name: "DeleteArtefact", sql: deleteArtefact}, {name: "DeleteArtefactLayer", sql: deleteArtefactLayer}, {name: "DeleteArtefactLayersForRelease", sql: deleteArtefactLayersForRelease}, {name: "GetArtefact", sql: getArtefact}, {name: "GetArtefactForUpdate", sql: getArtefactForUpdate}, {name: "InsertArtefactLayerIfAbsent", sql: insertArtefactLayerIfAbsent}, {name: "ListAllArtefactIDs", sql: listAllArtefactIDs}, {name: "ReclaimArtefactLayersForRelease", sql: reclaimArtefactLayersForRelease}, {name: "UpsertArtefact", sql: upsertArtefact}, {name: "DecrementBlobRefCount", sql: decrementBlobRefCount}, {name: "DeleteBlobReferenceIfZero", sql: deleteBlobReferenceIfZero}, {name: "GetBlobRefCount", sql: getBlobRefCount}, {name: "IncrementBlobRefCount", sql: incrementBlobRefCount}, {name: "CountChunksForVariant", sql: countChunksForVariant}, {name: "DeleteChunksForArtefact", sql: deleteChunksForArtefact}, {name: "FindArtefactByChunkStorageKey", sql: findArtefactByChunkStorageKey}, {name: "GetChunksForVariant", sql: getChunksForVariant}, {name: "InsertVariantChunk", sql: insertVariantChunk}, {name: "AddGCHint", sql: addGCHint}, {name: "PopGCHints", sql: popGCHints}, {name: "ListAllArtefactsWithData", sql: listAllArtefactsWithData}, {name: "ListRecentArtefactsWithData", sql: listRecentArtefactsWithData}, {name: "ListVariantStatusCounts", sql: listVariantStatusCounts}, {name: "ClaimRelease", sql: claimRelease}, {name: "DeleteReleaseLease", sql: deleteReleaseLease}, {name: "DeleteStalePublishingLease", sql: deleteStalePublishingLease}, {name: "GetRelease", sql: getRelease}, {name: "HeartbeatRelease", sql: heartbeatRelease}, {name: "ListExpiredReleases", sql: listExpiredReleases}, {name: "MarkReleasePublished", sql: markReleasePublished}, {name: "DeleteDesiredProfilesForArtefact", sql: deleteDesiredProfilesForArtefact}, {name: "GetDesiredProfilesForArtefact", sql: getDesiredProfilesForArtefact}, {name: "InsertDesiredProfile", sql: insertDesiredProfile}, {name: "FindArtefactByVariantStorageKey", sql: findArtefactByVariantStorageKey}, {name: "FindArtefactIDsByTag", sql: findArtefactIDsByTag}, {name: "DeleteVariantTagsForArtefact", sql: deleteVariantTagsForArtefact}, {name: "DeleteVariantsForArtefact", sql: deleteVariantsForArtefact}, {name: "GetAllTagsForArtefact", sql: getAllTagsForArtefact}, {name: "GetTagsForVariant", sql: getTagsForVariant}, {name: "GetVariantsForArtefact", sql: getVariantsForArtefact}, {name: "InsertVariant", sql: insertVariant}, {name: "InsertVariantTag", sql: insertVariantTag}}
 	stmts := make(map[string]*sql.Stmt, len(staticQueries))
 	for _, query := range staticQueries {
-		statement, err := db.PrepareContext(ctx, query)
+		statement, err := db.PrepareContext(ctx, query.sql)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("preparing statement: %w", err), pikoCloseStatements(stmts))
+			return nil, errors.Join(fmt.Errorf("preparing the statement of query %s: %w", query.name, err), pikoCloseStatements(stmts))
 		}
-		stmts[query] = statement
+		stmts[query.sql] = statement
 	}
 	return &PreparedDBTX{db: db, stmts: stmts, mu: sync.RWMutex{}}, nil
 }

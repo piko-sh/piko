@@ -21,13 +21,16 @@ package annotator_domain
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/cssinliner"
 )
 
 func TestIsExternalURL(t *testing.T) {
@@ -211,45 +214,33 @@ func TestHasStructuralOrPresenceDirectives(t *testing.T) {
 			expected: false,
 		},
 		{
-			name: "node with DirFor",
-			node: &ast_domain.TemplateNode{
-				DirFor: &ast_domain.Directive{RawExpression: "item in items"},
-			},
+			name:     "node with DirFor",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{RawExpression: "item in items"}),
 			expected: true,
 		},
 		{
-			name: "node with DirIf",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{RawExpression: "showItem"},
-			},
+			name:     "node with DirIf",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "showItem"}),
 			expected: true,
 		},
 		{
-			name: "node with DirElseIf",
-			node: &ast_domain.TemplateNode{
-				DirElseIf: &ast_domain.Directive{RawExpression: "altCondition"},
-			},
+			name:     "node with DirElseIf",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{RawExpression: "altCondition"}),
 			expected: true,
 		},
 		{
-			name: "node with DirElse",
-			node: &ast_domain.TemplateNode{
-				DirElse: &ast_domain.Directive{},
-			},
+			name:     "node with DirElse",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{}),
 			expected: true,
 		},
 		{
-			name: "node with DirText has no structural directives",
-			node: &ast_domain.TemplateNode{
-				DirText: &ast_domain.Directive{RawExpression: "message"},
-			},
+			name:     "node with DirText has no structural directives",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{RawExpression: "message"}),
 			expected: false,
 		},
 		{
-			name: "node with DirShow has no structural directives",
-			node: &ast_domain.TemplateNode{
-				DirShow: &ast_domain.Directive{RawExpression: "isVisible"},
-			},
+			name:     "node with DirShow has no structural directives",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{RawExpression: "isVisible"}),
 			expected: false,
 		},
 	}
@@ -275,37 +266,33 @@ func TestHasDynamicTextContent(t *testing.T) {
 	}{
 		{
 			name: "text node with rich text has dynamic content",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value"}},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value"}},
+			}),
 			expected: true,
 		},
 		{
 			name: "text node without rich text has no dynamic content",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{},
-			},
+			}).SetRichText([]ast_domain.TextPart{}),
 			expected: false,
 		},
 		{
 			name: "element node with rich text has no dynamic text content",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value"}},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value"}},
+			}),
 			expected: false,
 		},
 		{
 			name: "text node with nil rich text has no dynamic content",
 			node: &ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: nil,
 			},
 			expected: false,
 		},
@@ -336,52 +323,38 @@ func TestHasRenderingDirectives(t *testing.T) {
 			expected: false,
 		},
 		{
-			name: "node with DirText",
-			node: &ast_domain.TemplateNode{
-				DirText: &ast_domain.Directive{RawExpression: "message"},
-			},
+			name:     "node with DirText",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{RawExpression: "message"}),
 			expected: true,
 		},
 		{
-			name: "node with DirHTML",
-			node: &ast_domain.TemplateNode{
-				DirHTML: &ast_domain.Directive{RawExpression: "htmlContent"},
-			},
+			name:     "node with DirHTML",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{RawExpression: "htmlContent"}),
 			expected: true,
 		},
 		{
-			name: "node with DirClass",
-			node: &ast_domain.TemplateNode{
-				DirClass: &ast_domain.Directive{RawExpression: "{'active': isActive}"},
-			},
+			name:     "node with DirClass",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{RawExpression: "{'active': isActive}"}),
 			expected: true,
 		},
 		{
-			name: "node with DirStyle",
-			node: &ast_domain.TemplateNode{
-				DirStyle: &ast_domain.Directive{RawExpression: "styleObj"},
-			},
+			name:     "node with DirStyle",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{RawExpression: "styleObj"}),
 			expected: true,
 		},
 		{
-			name: "node with DirShow",
-			node: &ast_domain.TemplateNode{
-				DirShow: &ast_domain.Directive{RawExpression: "isVisible"},
-			},
+			name:     "node with DirShow",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{RawExpression: "isVisible"}),
 			expected: true,
 		},
 		{
-			name: "node with DirFor has no rendering directives",
-			node: &ast_domain.TemplateNode{
-				DirFor: &ast_domain.Directive{RawExpression: "item in items"},
-			},
+			name:     "node with DirFor has no rendering directives",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{RawExpression: "item in items"}),
 			expected: false,
 		},
 		{
-			name: "node with DirIf has no rendering directives",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{RawExpression: "condition"},
-			},
+			name:     "node with DirIf has no rendering directives",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "condition"}),
 			expected: false,
 		},
 	}
@@ -486,55 +459,62 @@ func TestHasDynamicBindings(t *testing.T) {
 		},
 		{
 			name: "node with dynamic attributes",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "class", Expression: &ast_domain.Identifier{Name: "className"}},
-				},
-			},
+			node: (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "class", Expression: &ast_domain.Identifier{Name: "className"}},
+			}),
 			expected: true,
 		},
 		{
 			name: "node with non-static OnEvents",
-			node: &ast_domain.TemplateNode{
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{RawExpression: "handleClick(item)", IsStaticEvent: false},
-					},
+			node: (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{RawExpression: "handleClick(item)", IsStaticEvent: false},
 				},
-			},
+			}),
 			expected: true,
 		},
 		{
 			name: "node with static OnEvents",
-			node: &ast_domain.TemplateNode{
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{RawExpression: "handleClick", IsStaticEvent: true},
-					},
+			node: (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{RawExpression: "handleClick", IsStaticEvent: true},
 				},
-			},
+			}),
 			expected: false,
 		},
 		{
+			name: "node with a p-bind binding",
+			node: (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+				"href": {Arg: "href", RawExpression: "state.Link"},
+			}),
+			expected: true,
+		},
+		{
+			name:     "node with p-model",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{RawExpression: "state.Name"}),
+			expected: true,
+		},
+		{
+			name:     "node with p-scaffold",
+			node:     (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveScaffold, &ast_domain.Directive{RawExpression: "state.Scaffold"}),
+			expected: true,
+		},
+		{
 			name: "node with non-static CustomEvents",
-			node: &ast_domain.TemplateNode{
-				CustomEvents: map[string][]ast_domain.Directive{
-					"itemSelected": {
-						{RawExpression: "onSelect(item)", IsStaticEvent: false},
-					},
+			node: (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+				"itemSelected": {
+					{RawExpression: "onSelect(item)", IsStaticEvent: false},
 				},
-			},
+			}),
 			expected: true,
 		},
 		{
 			name: "node with static CustomEvents",
-			node: &ast_domain.TemplateNode{
-				CustomEvents: map[string][]ast_domain.Directive{
-					"itemSelected": {
-						{RawExpression: "onSelect", IsStaticEvent: true},
-					},
+			node: (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+				"itemSelected": {
+					{RawExpression: "onSelect", IsStaticEvent: true},
 				},
-			},
+			}),
 			expected: false,
 		},
 	}
@@ -635,6 +615,14 @@ func TestIsRuntimeProcessedElement(t *testing.T) {
 			expected: true,
 		},
 		{
+			name: "piko:content element is runtime processed",
+			node: &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "piko:content",
+			},
+			expected: true,
+		},
+		{
 			name: "regular div element is not runtime processed",
 			node: &ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
@@ -712,27 +700,41 @@ func TestHasDynamicFeatures(t *testing.T) {
 		},
 		{
 			name: "text node with dynamic content",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value"}}},
-			},
+			}).SetRichText([]ast_domain.TextPart{{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value"}}}),
 			expected: true,
 		},
 		{
 			name: "element with rendering directive",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "span",
-				DirText:  &ast_domain.Directive{RawExpression: "message"},
-			},
+			}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{RawExpression: "message"}),
 			expected: true,
 		},
 		{
 			name: "element with dynamic bindings",
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "button",
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{{Name: "disabled"}}),
+			expected: true,
+		},
+		{
+			name: "action form needing a CSRF annotation",
 			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "button",
-				DynamicAttributes: []ast_domain.DynamicAttribute{{Name: "disabled"}},
+				NodeType:      ast_domain.NodeElement,
+				TagName:       "form",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{NeedsCSRF: true},
+			},
+			expected: true,
+		},
+		{
+			name: "piko:content element",
+			node: &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "piko:content",
 			},
 			expected: true,
 		},
@@ -766,31 +768,28 @@ func TestAnalyseNodeForStaticity(t *testing.T) {
 		},
 		{
 			name: "element with dynamic attribute is not structurally static",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{{Name: "class"}},
-			},
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{{Name: "class"}}),
 			expectedStructurallyStatic: false,
 			expectedSemanticallyStatic: false,
 		},
 		{
 			name: "element with p-for is structurally static but not semantically static",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DirFor:   &ast_domain.Directive{RawExpression: "item in items"},
-			},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{RawExpression: "item in items"}),
 			expectedStructurallyStatic: true,
 			expectedSemanticallyStatic: false,
 		},
 		{
 			name: "element with p-if is structurally static but not semantically static",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DirIf:    &ast_domain.Directive{RawExpression: "condition"},
-			},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "condition"}),
 			expectedStructurallyStatic: true,
 			expectedSemanticallyStatic: false,
 		},
@@ -996,6 +995,14 @@ func (m *mockComponentRegistry) GetEntryPoints() []string {
 	return nil
 }
 
+func (m *mockComponentRegistry) All() []component_dto.ComponentDefinition {
+	definitions := make([]component_dto.ComponentDefinition, 0, len(m.registered))
+	for tagName := range m.registered {
+		definitions = append(definitions, component_dto.ComponentDefinition{TagName: tagName})
+	}
+	return definitions
+}
+
 func TestCollectCustomTags_WithRegistry(t *testing.T) {
 	t.Parallel()
 
@@ -1036,6 +1043,14 @@ func (m *transformTestFSReader) ReadFile(_ context.Context, filePath string) ([]
 		return nil, errors.New("file not found: " + filePath)
 	}
 	return data, nil
+}
+
+func (m *transformTestFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := m.files[filePath]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, content), nil
 }
 
 type transformTestResolver struct {
@@ -1249,12 +1264,11 @@ func TestPerformStaticAnalysis(t *testing.T) {
 	t.Run("dynamic child prevents parent prerenderability", func(t *testing.T) {
 		t.Parallel()
 
-		dynamicChild := &ast_domain.TemplateNode{
+		dynamicChild := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeText,
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "x"}},
-			},
-		}
+		}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "x"}},
+		})
 		root := &ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
@@ -1307,30 +1321,24 @@ func TestHasDynamicSrc(t *testing.T) {
 		},
 		{
 			name: "dynamic attribute with name src",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "src", Expression: &ast_domain.Identifier{Name: "imgSrc"}},
-				},
-			},
+			node: (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "src", Expression: &ast_domain.Identifier{Name: "imgSrc"}},
+			}),
 			expected: true,
 		},
 		{
 			name: "dynamic attribute with different name",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "alt", Expression: &ast_domain.Identifier{Name: "altText"}},
-				},
-			},
+			node: (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "alt", Expression: &ast_domain.Identifier{Name: "altText"}},
+			}),
 			expected: false,
 		},
 		{
 			name: "multiple dynamic attributes including src",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "class", Expression: &ast_domain.Identifier{Name: "cls"}},
-					{Name: "src", Expression: &ast_domain.Identifier{Name: "imgSrc"}},
-				},
-			},
+			node: (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "class", Expression: &ast_domain.Identifier{Name: "cls"}},
+				{Name: "src", Expression: &ast_domain.Identifier{Name: "imgSrc"}},
+			}),
 			expected: true,
 		},
 	}
@@ -1360,7 +1368,7 @@ func TestBuildDependency(t *testing.T) {
 		node := &ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "piko:img",
-			Location: ast_domain.Location{Line: 10, Column: 5, Offset: 100},
+			Location: ast_domain.Location{Line: 10, Column: 5},
 			Attributes: []ast_domain.HTMLAttribute{
 				{Name: "src", Value: "/images/hero.jpg"},
 				{Name: "width", Value: "300"},
@@ -1373,7 +1381,7 @@ func TestBuildDependency(t *testing.T) {
 		assert.Equal(t, "/images/hero.jpg", dependency.SourcePath)
 		assert.Equal(t, "img", dependency.AssetType)
 		assert.Equal(t, "pages/index.pk", dependency.OriginComponentPath)
-		assert.Equal(t, 10, dependency.Location.Line)
+		assert.Equal(t, int32(10), dependency.Location.Line)
 		_, hasSrc := dependency.TransformationParams["src"]
 		assert.False(t, hasSrc, "src should not be in TransformationParams")
 		assert.Equal(t, "300", dependency.TransformationParams["width"])
@@ -1515,7 +1523,7 @@ func TestBuildPosterDependency(t *testing.T) {
 		assert.Equal(t, "/images/poster.jpg", dependency.SourcePath)
 		assert.Equal(t, "img", dependency.AssetType)
 		assert.Equal(t, "pages/video.pk", dependency.OriginComponentPath)
-		assert.Equal(t, 5, dependency.Location.Line)
+		assert.Equal(t, int32(5), dependency.Location.Line)
 		assert.Equal(t, "320 640", dependency.TransformationParams["widths"])
 		assert.Equal(t, "webp", dependency.TransformationParams["formats"])
 	})
@@ -1734,7 +1742,7 @@ func TestAddDiagnostic(t *testing.T) {
 		assert.Equal(t, ast_domain.Warning, diagnostic.Severity)
 		assert.Equal(t, "test warning message", diagnostic.Message)
 		assert.Equal(t, "piko:img", diagnostic.Expression)
-		assert.Equal(t, 12, diagnostic.Location.Line)
+		assert.Equal(t, int32(12), diagnostic.Location.Line)
 		assert.Equal(t, "pages/home.pk", diagnostic.SourcePath)
 	})
 
@@ -2059,13 +2067,12 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 		pathsConfig := AnnotatorPathsConfig{}
 		templateAST := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "piko:img",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{Name: "src", Expression: &ast_domain.Identifier{Name: "imgPath"}},
-					},
-				},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{Name: "src", Expression: &ast_domain.Identifier{Name: "imgPath"}},
+				}),
 			},
 		}
 
@@ -2190,13 +2197,12 @@ func TestProcessAssetNode(t *testing.T) {
 		ac := &assetCollectionContext{
 			assetsConfig: &config.AssetsConfig{},
 		}
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "piko:img",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "src", Expression: &ast_domain.Identifier{Name: "dynamicPath"}},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "src", Expression: &ast_domain.Identifier{Name: "dynamicPath"}},
+		})
 
 		result := ac.processAssetNode(context.Background(), node)
 
@@ -2250,17 +2256,16 @@ func TestProcessAssetNode(t *testing.T) {
 		ac := &assetCollectionContext{
 			assetsConfig: &config.AssetsConfig{},
 		}
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "piko:img",
 			Attributes: []ast_domain.HTMLAttribute{
 				{Name: "sitemap"},
 				{Name: "alt", Value: "Hero"},
 			},
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "src", Expression: &ast_domain.Identifier{Name: "imgPath"}},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "src", Expression: &ast_domain.Identifier{Name: "imgPath"}},
+		})
 
 		result := ac.processAssetNode(context.Background(), node)
 

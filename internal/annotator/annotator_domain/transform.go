@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Applies AST transformations to template nodes including attribute processing, directive
-// handling, and node restructuring. Transforms special attributes, processes asset
-// references, and prepares the AST for final code generation.
-
 import (
 	"cmp"
 	"context"
@@ -90,6 +86,7 @@ var (
 		"piko:picture": true,
 		"piko:video":   true,
 		"piko:element": true,
+		"piko:content": true,
 	}
 )
 
@@ -110,6 +107,9 @@ type assetCollectionContext struct {
 
 	// assetsDir is the path to the assets folder.
 	assetsDir string
+
+	// pathsConfig provides the asset serve path for srcset URLs.
+	pathsConfig AnnotatorPathsConfig
 
 	// originComponentPath is the file path of the component that owns this asset.
 	originComponentPath string
@@ -133,6 +133,7 @@ func (ac *assetCollectionContext) processAssetNode(ctx context.Context, node *as
 	if _, isStaticAsset := staticAssetTags[node.TagName]; !isStaticAsset {
 		return true
 	}
+	clearNodeSrcset(node)
 
 	if _, optedIntoSitemap := node.GetAttribute(attributeSitemap); optedIntoSitemap {
 		defer stripMarkerAttribute(node, attributeSitemap)
@@ -167,7 +168,7 @@ func (ac *assetCollectionContext) processAssetNode(ctx context.Context, node *as
 		), annotator_dto.CodeSitemapMarkerIgnored)
 	}
 	ac.validateAndEnrichResponsiveImage(ctx, node, dependency, staticSrc)
-	ac.dependencies = append(ac.dependencies, dependency)
+	ac.recordCollectedAsset(node, dependency)
 
 	if node.TagName == "piko:video" {
 		ac.processPosterAttribute(ctx, node)
@@ -188,7 +189,7 @@ func (ac *assetCollectionContext) expandProfileIfPresent(ctx context.Context, no
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Expanding profile on asset tag",
+	l.Trace(ctx, "Expanding profile on asset tag",
 		logger_domain.String(logKeyTag, node.TagName),
 		logger_domain.String(logKeyProfile, profileName),
 	)
@@ -266,7 +267,7 @@ func (*assetCollectionContext) mergeProfileAttributes(
 	})
 	node.Attributes = newAttrs
 
-	l.Trace("Profile expanded successfully",
+	l.Trace(ctx, "Profile expanded successfully",
 		logger_domain.String(logKeyTag, node.TagName),
 		logger_domain.String(logKeyProfile, profileName),
 		logger_domain.Int("final_attr_count", len(newAttrs)),
@@ -279,8 +280,8 @@ func (*assetCollectionContext) mergeProfileAttributes(
 //
 // Returns bool which is true if the node has a dynamic src attribute.
 func (*assetCollectionContext) hasDynamicSrc(node *ast_domain.TemplateNode) bool {
-	for i := range node.DynamicAttributes {
-		if node.DynamicAttributes[i].Name == attributeSrc {
+	for i := range node.DynamicAttributes() {
+		if node.DynamicAttributes()[i].Name == attributeSrc {
 			return true
 		}
 	}
@@ -304,8 +305,10 @@ func (ac *assetCollectionContext) originPathForNode(node *ast_domain.TemplateNod
 	return ac.originComponentPath
 }
 
-// validateAssetExists checks if the asset file exists on the filesystem. It uses the
-// resolver to convert the module-absolute path (or @ alias) to a filesystem path.
+// validateAssetExists resolves an asset path and checks whether the file exists.
+//
+// It reports a missing file separately from other lookup failures so callers can cache a
+// missing dependency.
 //
 // Takes node (*ast_domain.TemplateNode) which identifies the template location for
 // diagnostic reporting.
@@ -335,14 +338,27 @@ func (ac *assetCollectionContext) validateAssetExists(ctx context.Context, node 
 		return "", false
 	}
 
-	if _, err := ac.fsReader.ReadFile(ctx, assetFullPath); err != nil {
+	info, err := ac.fsReader.StatFile(ctx, assetFullPath)
+	switch state := assetStatStateOf(info, err); {
+	case state == annotator_dto.AssetPresent:
+		return expandedPath, true
+	case state == annotator_dto.AssetMissing:
 		ac.addDiagnostic(node, fmt.Sprintf(
 			"Static asset not found at path: %s (resolved to: %s)",
 			staticSrc, assetFullPath,
 		), annotator_dto.CodeAssetResolutionError)
-		return "", false
+	case err == nil:
+		ac.addDiagnostic(node, fmt.Sprintf(
+			"Static asset is not a regular file at path: %s (resolved to: %s)",
+			staticSrc, assetFullPath,
+		), annotator_dto.CodeAssetResolutionError)
+	default:
+		ac.addDiagnostic(node, fmt.Sprintf(
+			"Static asset cannot be read at path: %s (resolved to: %s): %v",
+			staticSrc, assetFullPath, err,
+		), annotator_dto.CodeAssetResolutionError)
 	}
-	return expandedPath, true
+	return "", false
 }
 
 // updateNodeSrcAttribute sets the src attribute value in an AST node. This replaces @
@@ -388,7 +404,7 @@ func (ac *assetCollectionContext) processPosterAttribute(ctx context.Context, no
 	ac.dependencies = append(ac.dependencies, dependency)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Collected poster dependency for piko:video",
+	l.Trace(ctx, "Collected poster dependency for piko:video",
 		logger_domain.String(logKeySrc, expandedPath),
 	)
 }
@@ -568,7 +584,7 @@ func (ac *assetCollectionContext) validateAndEnrichResponsiveImage(
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Marked image as responsive",
+	l.Trace(ctx, "Marked image as responsive",
 		logger_domain.String(logKeyTag, node.TagName),
 		logger_domain.String(logKeySrc, staticSrc),
 		logger_domain.Bool("has_densities", hasDensities),
@@ -622,7 +638,7 @@ func (ac *assetCollectionContext) applyDefaultDensitiesIfNeeded(
 	dependency.TransformationParams[transformKeyResponsive] = "true"
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Applied default densities to responsive image",
+	l.Trace(ctx, "Applied default densities to responsive image",
 		logger_domain.String(logKeyTag, node.TagName),
 		logger_domain.String(logKeySrc, staticSrc),
 		logger_domain.String(logKeyDensities, dependency.TransformationParams[transformKeyDensities]),
@@ -678,31 +694,25 @@ func performFinalTransformations(
 	defer span.End()
 
 	if templateAst == nil {
-		l.Trace("Template AST is nil, nothing to transform")
+		l.Trace(ctx, "Template AST is nil, nothing to transform")
 		return nil, nil, false, nil
 	}
 
-	l.Internal("Starting Static Analysis pass...")
+	l.Internal(ctx, "Starting Static Analysis pass...")
 	performStaticAnalysis(ctx, templateAst)
-	l.Internal("Finished Static Analysis pass.")
+	l.Internal(ctx, "Finished Static Analysis pass.")
 
-	l.Internal("Starting Custom Tag Collection pass...")
+	l.Internal(ctx, "Starting Custom Tag Collection pass...")
 	customTags := collectCustomTags(templateAst, componentRegistry)
-	l.Internal("Finished Custom Tag Collection pass.", logger_domain.Int("tags_found", len(customTags)))
+	l.Internal(ctx, "Finished Custom Tag Collection pass.", logger_domain.Int("tags_found", len(customTags)))
 
-	l.Internal("Starting Static Asset Dependency Collection pass...")
+	l.Internal(ctx, "Starting Static Asset Dependency Collection pass...")
 	dependencies, diagnostics := collectStaticAssetDependencies(ctx, templateAst, resolver, pathsConfig, assetsConfig, fsReader)
-	l.Internal("Finished Static Asset Dependency Collection pass.", logger_domain.Int("dependencies_found", len(dependencies)))
-
-	l.Internal("Starting Responsive Asset Expansion pass...")
-	expandedDependencies := expandResponsiveAssets(dependencies, assetsConfig)
-	l.Internal("Finished Responsive Asset Expansion pass.",
-		logger_domain.Int("original_count", len(dependencies)),
-		logger_domain.Int("expanded_count", len(expandedDependencies)))
+	l.Internal(ctx, "Finished Static Asset Dependency Collection pass.", logger_domain.Int("dependencies_found", len(dependencies)))
 
 	usesCaptcha := detectCaptchaUsage(templateAst)
 
-	return expandedDependencies, customTags, usesCaptcha, diagnostics
+	return dependencies, customTags, usesCaptcha, diagnostics
 }
 
 // detectCaptchaUsage walks the AST to check if any element has the piko:captcha tag name.
@@ -834,10 +844,10 @@ func analyseNodeForPrerenderability(node *ast_domain.TemplateNode) {
 //
 // Returns bool which is true if the node has a for, if, else-if, or else directive.
 func hasStructuralOrPresenceDirectives(node *ast_domain.TemplateNode) bool {
-	return node.DirFor != nil ||
-		node.DirIf != nil ||
-		node.DirElseIf != nil ||
-		node.DirElse != nil
+	return node.GetDirective(ast_domain.DirectiveFor) != nil ||
+		node.GetDirective(ast_domain.DirectiveIf) != nil ||
+		node.GetDirective(ast_domain.DirectiveElseIf) != nil ||
+		node.GetDirective(ast_domain.DirectiveElse) != nil
 }
 
 // hasDynamicFeatures checks whether a node has any feature that prevents it from being
@@ -846,13 +856,24 @@ func hasStructuralOrPresenceDirectives(node *ast_domain.TemplateNode) bool {
 // Takes node (*ast_domain.TemplateNode) which is the template node to check.
 //
 // Returns bool which is true if the node has dynamic keys, runtime-processed elements,
-// dynamic text content, rendering directives, or dynamic bindings.
+// dynamic text content, rendering directives, dynamic bindings, or runtime annotations.
 func hasDynamicFeatures(node *ast_domain.TemplateNode) bool {
 	return hasDynamicKey(node) ||
 		isRuntimeProcessedElement(node) ||
 		hasDynamicTextContent(node) ||
 		hasRenderingDirectives(node) ||
-		hasDynamicBindings(node)
+		hasDynamicBindings(node) ||
+		needsRuntimeAnnotations(node)
+}
+
+// needsRuntimeAnnotations reports whether the node carries facts that only the dynamic
+// node path writes into the rendered tree, such as the CSRF marker for an action form.
+//
+// Takes node (*ast_domain.TemplateNode) which is the template node to check.
+//
+// Returns bool which is true if the node needs runtime annotations.
+func needsRuntimeAnnotations(node *ast_domain.TemplateNode) bool {
+	return node.GoAnnotations != nil && node.GoAnnotations.NeedsCSRF
 }
 
 // hasDynamicKey reports whether the template node has a dynamic key.
@@ -892,7 +913,7 @@ func nodeHasPartialInvocation(node *ast_domain.TemplateNode) bool {
 //
 // Returns bool which is true if the node is a text node with rich text.
 func hasDynamicTextContent(node *ast_domain.TemplateNode) bool {
-	return node.NodeType == ast_domain.NodeText && len(node.RichText) > 0
+	return node.NodeType == ast_domain.NodeText && len(node.RichText()) > 0
 }
 
 // hasRenderingDirectives reports whether the node has any rendering directives.
@@ -902,11 +923,11 @@ func hasDynamicTextContent(node *ast_domain.TemplateNode) bool {
 // Returns bool which is true if the node has a text, HTML, class, style, or show
 // directive.
 func hasRenderingDirectives(node *ast_domain.TemplateNode) bool {
-	return node.DirText != nil ||
-		node.DirHTML != nil ||
-		node.DirClass != nil ||
-		node.DirStyle != nil ||
-		node.DirShow != nil
+	return node.GetDirective(ast_domain.DirectiveText) != nil ||
+		node.GetDirective(ast_domain.DirectiveHTML) != nil ||
+		node.GetDirective(ast_domain.DirectiveClass) != nil ||
+		node.GetDirective(ast_domain.DirectiveStyle) != nil ||
+		node.GetDirective(ast_domain.DirectiveShow) != nil
 }
 
 // hasDynamicBindings checks whether a template node has any dynamic bindings.
@@ -918,16 +939,19 @@ func hasRenderingDirectives(node *ast_domain.TemplateNode) bool {
 //
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 //
-// Returns bool which is true if the node has dynamic attributes or non-static event
-// handlers.
+// Returns bool which is true if the node has dynamic attributes, p-bind bindings, p-model
+// or p-scaffold directives, or non-static event handlers.
 func hasDynamicBindings(node *ast_domain.TemplateNode) bool {
-	if len(node.DynamicAttributes) > 0 {
+	if len(node.DynamicAttributes()) > 0 || len(node.Binds()) > 0 {
 		return true
 	}
-	if hasNonStaticEvents(node.OnEvents) {
+	if node.GetDirective(ast_domain.DirectiveModel) != nil || node.GetDirective(ast_domain.DirectiveScaffold) != nil {
 		return true
 	}
-	if hasNonStaticEvents(node.CustomEvents) {
+	if hasNonStaticEvents(node.OnEvents()) {
+		return true
+	}
+	if hasNonStaticEvents(node.CustomEvents()) {
 		return true
 	}
 	return false
@@ -961,7 +985,8 @@ func isStaticKey(key ast_domain.Expression) bool {
 
 // collectStaticAssetDependencies walks the template AST to find all piko:* tags with a
 // static src attribute, checks that each asset file exists, and returns all valid
-// dependencies found.
+// dependencies found, with responsive images expanded into their variants. Each image
+// node receives the srcset of its own variants.
 //
 // Takes templateAST (*ast_domain.TemplateAST) which is the parsed template to scan for
 // static asset references.
@@ -998,6 +1023,7 @@ func collectStaticAssetDependencies(
 		fsReader:            fsReader,
 		baseDir:             resolver.GetBaseDir(),
 		assetsDir:           pathsConfig.AssetsSourceDir,
+		pathsConfig:         pathsConfig,
 		originComponentPath: originComponentPath,
 		dependencies:        nil,
 		diagnostics:         nil,

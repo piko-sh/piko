@@ -13,6 +13,8 @@
           "defined_in_file_path": "03_cross_package_struct_field/src/main.go",
           "type_string": "main.Request",
           "underlying_type_string": "struct{UserData models.User}",
+          "canonical_type_string": "testcase_03_cross_package_struct_field.Request",
+          "canonical_underlying_type_string": "struct{UserData testcase_03_cross_package_struct_field/models.User}",
           "fields": [
             {
               "definition_file_path": "03_cross_package_struct_field/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "Request",
               "name": "UserData",
               "type_string": "models.User",
+              "canonical_type_string": "testcase_03_cross_package_struct_field/models.User",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -53,6 +56,8 @@
           "defined_in_file_path": "03_cross_package_struct_field/src/models/user.go",
           "type_string": "models.User",
           "underlying_type_string": "struct{ID int}",
+          "canonical_type_string": "testcase_03_cross_package_struct_field/models.User",
+          "canonical_underlying_type_string": "struct{ID int}",
           "fields": [
             {
               "definition_file_path": "03_cross_package_struct_field/src/models/user.go",
@@ -62,6 +67,7 @@
               "declaring_type_name": "User",
               "name": "ID",
               "type_string": "int",
+              "canonical_type_string": "int",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,

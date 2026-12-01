@@ -4,25 +4,25 @@ description: Compose partials, layouts, slots, metadata, and server actions into
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "learning-path"
     order: 40
 ---
 
 # Shipping a real site
 
-In this tutorial we build a deployable blog. It includes a shared layout, markdown-driven post pages with a table of contents, a post index, and a newsletter signup that uses the layout's footer slot. By the end you have a single-binary build ready to copy to a server.
+In this tutorial we build a deployable blog. It has a shared layout, post pages written in Markdown with a table of contents, a post index, and a newsletter sign-up form that uses the layout's footer slot. By the end you have a single-binary build that is ready to copy to a server.
 
 <p align="center">
   <img src="../diagrams/tutorial-04-preview.svg"
-       alt="Preview of the finished blog site: a browser at example.com/blog/hello-world showing a site header, a two-column layout with a table of contents on the left and post body on the right, a newsletter signup box at the bottom, and a footer note confirming the single-binary build is ready to deploy."
+       alt="Preview of the finished blog site: a browser at example.com/blog/hello-world showing a site header, a two-column layout with a table of contents on the left and post body on the right, a newsletter sign-up box at the bottom, and a footer note confirming the single-binary build is ready to deploy."
        width="500"/>
 </p>
 
-You should have completed [Your first page](01-your-first-page.md), [Adding interactivity](02-adding-interactivity.md), and [Server actions and forms](03-server-actions-and-forms.md).
+Before starting, complete [Your first page](01-your-first-page.md), [Adding interactivity](02-adding-interactivity.md) and [Server actions and forms](03-server-actions-and-forms.md), because this tutorial builds on the same project.
 
 ## Step 1: Refresh the layout partial
 
-Replace `partials/layout.pk` with:
+Replace `partials/layout.pk` with a layout that links to the blog index.
 
 ```piko
 <template>
@@ -51,7 +51,7 @@ package main
 import "piko.sh/piko"
 
 type Props struct {
-    CompanyName     string `prop:"company_name"`
+    CompanyName     string `prop:"company_name" default:"MyBlog"`
     CurrentPage     string `prop:"current_page"`
     PageTitle       string `prop:"page_title"`
     PageDescription string `prop:"page_description"`
@@ -83,13 +83,13 @@ func Render(r *piko.RequestData, props Props) (Response, piko.Metadata, error) {
 </style>
 ```
 
-Reload any existing page. The Props shape matches tutorial 01 so every earlier page keeps working with the new header.
+Reload any existing page to see the new header. The props match the ones from tutorial 01, so every earlier page keeps working, and pages that do not pass `company_name` show "MyBlog" as the brand because of the `default` tag.
 
-For slots and nested layouts see [how to partials/layout](../how-to/partials/layout.md). For the directive grammar see [directives reference](../reference/directives.md).
+For slots and nested layouts, see [how to use a layout partial](../how-to/partials/layout.md). For the directive grammar, see the [directives reference](../reference/directives.md).
 
-## Step 2: Create a markdown collection for posts
+## Step 2: Create a Markdown collection for posts
 
-Blog posts live under `content/blog/`. Create `content/blog/hello-world.md`:
+Blog posts live as Markdown files under `content/blog/`, and together they form a collection called `blog`. Create `content/blog/hello-world.md`:
 
 ```markdown
 ---
@@ -102,22 +102,22 @@ description: A short first post to prove the blog works.
 
 # Hello, world
 
-This is the first post on the blog. It is written in **markdown** and rendered by Piko.
+This is the first post on the blog. It is written in **Markdown** and rendered by Piko.
 
 ## Why a blog?
 
-A blog is a good first real-world Piko project. It exercises routing, collections, layouts, metadata, and content rendering without requiring external services.
+A blog is a good first real-world Piko project. It exercises routing, collections, layouts, metadata and content rendering without requiring external services.
 
 ## What comes next
 
 The next post will cover how Piko renders this very content.
 ```
 
-Add one or two more posts with the same shape.
+Add one or two more posts with the same front matter fields, so that the index in Step 4 has something to sort.
 
 ## Step 3: Create the post page
 
-Create `pages/blog/{slug}.pk`:
+One page file renders every post, because the `p-collection` attribute tells Piko to create a route for each item in the collection. Create `pages/blog/{slug}.pk`:
 
 ```piko
 <template p-collection="blog" p-provider="markdown">
@@ -139,9 +139,9 @@ Create `pages/blog/{slug}.pk`:
                 </ol>
             </aside>
 
-            <main class="post-body">
+            <div class="post-body">
                 <piko:content />
-            </main>
+            </div>
         </article>
     </piko:partial>
 </template>
@@ -199,13 +199,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </style>
 ```
 
-Run `go run ./cmd/generator/main.go all` and visit `http://localhost:8080/blog/hello-world`. The post title, byline, a table of contents listing the H2/H3 headings, and the rendered markdown body all appear. Each post gets its own URL derived from its `slug` frontmatter.
+Run `go run ./cmd/generator/main.go all` and visit `http://localhost:8080/blog/hello-world`. The post title, the byline, a table of contents listing the H2 and H3 headings, and the rendered Markdown body all appear. Each post gets its own URL, taken from the `slug` field in its front matter.
 
-For `GetData`, `GetSectionsTree`, `<piko:content />`, and how the markdown collection routes at build time see [collections API reference](../reference/collections-api.md) and [about collections](../explanation/about-collections.md). For the `Metadata` fields see [metadata fields reference](../reference/metadata-fields.md).
+For `GetData`, `GetSectionsTree`, `<piko:content />` and how the Markdown collection creates routes at build time, see the [collections API reference](../reference/collections-api.md) and [about collections](../explanation/about-collections.md). For the `Metadata` fields, see the [metadata fields reference](../reference/metadata-fields.md).
 
 ## Step 4: Build the post index
 
-`pages/blog/index.pk` lists every post. The listing page uses `piko.GetAllCollectionItems`:
+Readers need a page that lists every post, so we create `pages/blog/index.pk`. The listing page reads all the posts with `piko.GetAllCollectionItems`:
 
 ```piko
 <template>
@@ -285,13 +285,13 @@ func stringOr(item map[string]any, key string) string {
 </style>
 ```
 
-Visit `http://localhost:8080/blog/`. The index shows each post by date descending.
+Visit `http://localhost:8080/blog/`, and the index shows every post with the newest first.
 
-For querying, filtering, and pagination see [how to querying and filtering collections](../how-to/collections/querying-and-filtering.md).
+For querying, filtering and pagination, see [how to query and filter collections](../how-to/collections/querying-and-filtering.md).
 
-## Step 5: Add a newsletter signup
+## Step 5: Add a newsletter sign-up form
 
-Create `actions/newsletter/subscribe.go`:
+Create `actions/newsletter/subscribe.go` to handle newsletter sign-ups.
 
 ```go
 package newsletter
@@ -325,13 +325,15 @@ func (a *SubscribeAction) Call(input SubscribeInput) (SubscribeResponse, error) 
 }
 ```
 
-Run `go run ./cmd/generator/main.go all` to regenerate the dispatch code.
+Run `go run ./cmd/generator/main.go all` so that the generator picks up the new action.
 
-Drop the form into the layout's footer slot. Update any page (or create a reusable partial for the signup form):
+Next, add the form to the layout's footer slot on the post page. In `pages/blog/{slug}.pk`, put the form inside `<piko:partial is="layout">`, after the closing `</article>` tag. The `p-slot="footer"` attribute sends it to the layout's footer instead of the main content:
 
 ```piko
 <piko:partial is="layout">
-    <!-- page content -->
+    <article>
+        <!-- the post content from Step 3 -->
+    </article>
 
     <form p-slot="footer" id="newsletter-form" p-on:submit.prevent="subscribe($event, $form)" class="signup">
         <label>
@@ -343,6 +345,8 @@ Drop the form into the layout's footer slot. Update any page (or create a reusab
 </piko:partial>
 ```
 
+Then add the following script block at the end of the same file:
+
 ```html
 <script lang="ts">
 async function subscribe(event: SubmitEvent, form: FormDataHandle): Promise<void> {
@@ -351,59 +355,56 @@ async function subscribe(event: SubmitEvent, form: FormDataHandle): Promise<void
 </script>
 ```
 
-The toasts module was already enabled in [tutorial 03](03-server-actions-and-forms.md#step-3-add-field-level-validation), so `cmd/main/main.go` requires no change.
+You enabled the toasts module in `internal/piko.go` in [tutorial 03](03-server-actions-and-forms.md#step-3-add-field-level-validation-and-a-success-toast), so no bootstrap change is needed.
 
-After `go run ./cmd/generator/main.go all`, reload `/blog/hello-world`. The footer slot now carries a signup form that POSTs through an action. Submit a valid address and a success toast appears. Submit an invalid one and the field error renders under the input.
+After `go run ./cmd/generator/main.go all`, reload `/blog/hello-world`. The footer now carries a sign-up form that submits through the action. Submit a valid address and a success toast appears. Submit an invalid one and the field error renders under the input.
 
-For the full list of action lifecycle and form helpers see [server actions reference](../reference/server-actions.md).
+For the full list of action lifecycle and form helpers, see the [server actions reference](../reference/server-actions.md).
 
 ## Step 6: Add a sitemap
 
-Add sitemap and robots.txt generation. Extend `cmd/main/main.go` with `WithSEO` alongside the options the earlier tutorials added:
+Search engines find a site's pages through a sitemap, so we turn on sitemap and `robots.txt` generation. Add `WithSEO` to the `baseOptions()` slice in `internal/piko.go`, next to the options that are already there:
 
 ```go
-ssr := piko.New(
-    piko.WithCSSReset(piko.WithCSSResetComplete()),
-    piko.WithDevWidget(),
-    piko.WithDevHotreload(),
-    piko.WithMonitoring(),
-    piko.WithFrontendModule(piko.ModuleToasts),
-    piko.WithSEO(piko.SEOConfig{
-        Sitemap: piko.SitemapConfig{
-            Hostname: "https://myblog.example.com",
-        },
-    }),
-)
+piko.WithSEO(piko.SEOConfig{
+    Sitemap: piko.SitemapConfig{
+        Hostname: "https://myblog.example.com",
+    },
+}),
 ```
 
-The hostname lives at `Sitemap.Hostname`, not at the top of `SEOConfig`. The same struct also exposes `Robots` for `robots.txt` rules, plus `Enabled` if you want to gate generation behind a flag.
+The hostname goes on `Sitemap.Hostname`. `SEOConfig` also has a `Robots` field for `robots.txt` rules, and leaving `WithSEO` out turns generation off.
 
-Restart the server and visit `/sitemap.xml`. Every collection route appears in the index.
+Once Air has rebuilt the server, visit `/sitemap.xml`, and every collection route appears in the index.
 
-For the full SEO surface see [bootstrap options reference](../reference/bootstrap-options.md).
+For the full set of SEO settings, see the [bootstrap options reference](../reference/bootstrap-options.md).
 
 ## Step 7: Build the production binary
+
+The last step builds one binary that holds the whole site. Run:
 
 ```bash
 piko build -o myblog
 ```
 
-`piko build` runs the generator, then compiles the binary with the `piko_embed` build tag so the manifest, pages, and assets are embedded. The manual equivalent is `go run ./cmd/generator/main.go all` followed by `CGO_ENABLED=0 go build -tags piko_embed -o myblog ./cmd/main`; without the tag the binary reads `dist/` and `.piko/` from disk instead.
+`piko build` runs the generator and then compiles the binary with the `piko_embed` build tag, so the manifest, pages and assets are embedded in it. The manual equivalent is `go run ./cmd/generator/main.go all` followed by `go build -tags piko_embed -o myblog ./cmd/main`. Without the tag, the binary reads `dist/` and `.piko/` from disk instead.
 
-The binary is self-contained. Copy it to the server and run:
+The binary is self-contained, so you can copy it to the server and run:
 
 ```bash
 ./myblog prod
 ```
 
-Put a reverse proxy (Caddy, nginx, Cloudflare) in front for TLS termination.
+Put a reverse proxy such as Caddy, nginx or Cloudflare in front of it to handle TLS.
 
-For production builds, monitoring, analytics, and CSS tree-shaking see [how to production build](../how-to/deployment/production-build.md), [how to analytics](../how-to/analytics.md), and [bootstrap options reference](../reference/bootstrap-options.md).
+For production builds, monitoring, analytics and CSS tree-shaking, see [how to build for production](../how-to/deployment/production-build.md), [how to add analytics](../how-to/analytics.md) and the [bootstrap options reference](../reference/bootstrap-options.md).
 
 ## Where to next
 
-- Next tutorial: [Data-backed pages with the querier](05-data-backed-pages.md) adds a real database; [Going multilingual](07-going-multilingual.md) translates the blog.
-- Reference: [Bootstrap options reference](../reference/bootstrap-options.md), [collections API reference](../reference/collections-api.md), [metadata fields reference](../reference/metadata-fields.md).
-- Explanation: [About PK files](../explanation/about-pk-files.md), [About collections](../explanation/about-collections.md), [About SSR](../explanation/about-ssr.md).
-- How-to: [Production build](../how-to/deployment/production-build.md), [TLS](../how-to/deployment/tls.md), [Configuration philosophy](../explanation/about-configuration.md), [partials/layout](../how-to/partials/layout.md).
+When you are ready, continue with one of these:
+
+- Next tutorials: [Data-backed pages with the querier](05-data-backed-pages.md) adds a real database, and [Going multilingual](07-going-multilingual.md) translates the blog.
+- Reference: [Bootstrap options reference](../reference/bootstrap-options.md), [collections API reference](../reference/collections-api.md) and [metadata fields reference](../reference/metadata-fields.md).
+- Explanation: [About PK files](../explanation/about-pk-files.md), [About collections](../explanation/about-collections.md) and [About SSR](../explanation/about-ssr.md).
+- How-to: [Production build](../how-to/deployment/production-build.md), [TLS](../how-to/deployment/tls.md), [configuration philosophy](../explanation/about-configuration.md) and [layout partials](../how-to/partials/layout.md).
 - Runnable source: [`examples/scenarios/005_blog_with_layout/`](../../examples/scenarios/005_blog_with_layout/) and [`examples/scenarios/015_markdown_blog/`](../../examples/scenarios/015_markdown_blog/).

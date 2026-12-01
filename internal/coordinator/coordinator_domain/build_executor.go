@@ -34,6 +34,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/workbudget"
 )
 
 const (
@@ -67,9 +68,9 @@ func (s *coordinatorService) outputDiagnosticsIfPresent(
 
 	isError := buildErr != nil
 	if isError {
-		l.Error("Build failed with the following errors:", logger_domain.Int("diagnostic_count", len(buildResult.AllDiagnostics)))
+		l.Error(ctx, "Build failed with the following errors:", logger_domain.Int("diagnostic_count", len(buildResult.AllDiagnostics)))
 	} else {
-		l.Warn("Build succeeded with warnings:", logger_domain.Int("diagnostic_count", len(buildResult.AllDiagnostics)))
+		l.Warn(ctx, "Build succeeded with warnings:", logger_domain.Int("diagnostic_count", len(buildResult.AllDiagnostics)))
 	}
 
 	if s.diagnosticOutput != nil {
@@ -106,7 +107,7 @@ func (s *coordinatorService) handleSemanticError(
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if len(semanticErr.Diagnostics) > 0 {
-		l.Error("Build failed with the following errors:", logger_domain.Int("diagnostic_count", len(semanticErr.Diagnostics)))
+		l.Error(ctx, "Build failed with the following errors:", logger_domain.Int("diagnostic_count", len(semanticErr.Diagnostics)))
 		if s.diagnosticOutput != nil {
 			s.diagnosticOutput.OutputDiagnostics(semanticErr.Diagnostics, allSourceContents, true)
 		}
@@ -115,10 +116,10 @@ func (s *coordinatorService) handleSemanticError(
 
 	if buildResult != nil {
 		buildResult.AllSourceContents = allSourceContents
-		l.Warn("Returning partial build result despite errors", logger_domain.Int("component_count", len(buildResult.ComponentResults)))
+		l.Warn(ctx, "Returning partial build result despite errors", logger_domain.Int("component_count", len(buildResult.ComponentResults)))
 	}
 	statusResult := buildResult
-	if request.IsTargeted() {
+	if request.IsTargeted() || !keepsResult(request) {
 		statusResult = s.GetStatus().Result
 	}
 	s.updateStatus(ctx, stateFailed, statusResult, semanticErr, request.CausationID)
@@ -128,14 +129,15 @@ func (s *coordinatorService) handleSemanticError(
 // tier1CacheResult holds the result of a tier 1 (introspection) cache lookup. Fields are
 // ordered for optimal memory alignment.
 type tier1CacheResult struct {
-	// scriptHashes maps script paths to their content hashes.
-	scriptHashes map[string]string
-
 	// entry holds the cached introspection data to reuse in the fast path.
 	entry *IntrospectionCacheEntry
 
 	// introspectionHash is the cache key for introspection results.
 	introspectionHash string
+
+	// contentBase is the source index version the build's sources reflect, recorded on the
+	// entries the build stores, or zero when unknown.
+	contentBase uint64
 
 	// useFastPath indicates whether to skip the introspection step and reuse cached data.
 	useFastPath bool
@@ -146,6 +148,7 @@ type tier1CacheResult struct {
 // Takes span (trace.Span) which records cache lookup metrics and status.
 // Takes request (*coordinator_dto.BuildRequest) which contains entry points and actions
 // to hash.
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
 //
 // Returns tier1CacheResult with useFastPath=true if a valid cache entry exists, or
 // useFastPath=false when the cache misses, hash calculation fails, or script hashes have
@@ -154,50 +157,46 @@ func (s *coordinatorService) checkTier1Cache(
 	ctx context.Context,
 	span trace.Span,
 	request *coordinator_dto.BuildRequest,
+	snapshot *sourceSnapshot,
 ) tier1CacheResult {
 	ctx, l := logger_domain.From(ctx, log)
-	introspectionHash, scriptHashes, hashErr := s.calculateIntrospectionHash(ctx, request)
+	introspectionHash, hashErr := s.calculateIntrospectionHash(ctx, request, snapshot)
 	if hashErr != nil {
-		l.Warn("Failed to calculate introspection hash, falling back to full build.", logger_domain.Error(hashErr))
+		l.Warn(ctx, "Failed to calculate introspection hash, falling back to full build.", logger_domain.Error(hashErr))
 		return tier1CacheResult{}
 	}
 
 	introspectionEntry, introspErr := s.introspectionCache.Get(ctx, introspectionHash)
 	if introspErr != nil {
 		if !errors.Is(introspErr, ErrCacheMiss) {
-			l.ReportError(span, introspErr, "Tier 1 cache adapter returned an unexpected error")
+			l.ReportError(ctx, span, introspErr, "Tier 1 cache adapter returned an unexpected error")
 			cacheErrorCount.Add(ctx, 1)
 		} else {
-			l.Trace("Tier 1 cache MISS.")
+			l.Trace(ctx, "Tier 1 cache MISS.")
 			span.SetAttributes(attribute.String(attrCacheTier1Status, "MISS"))
 			introspectionCacheMissCount.Add(ctx, 1)
 		}
 		return tier1CacheResult{
-			scriptHashes:      scriptHashes,
 			entry:             nil,
 			introspectionHash: introspectionHash,
+			contentBase:       0,
 			useFastPath:       false,
 		}
 	}
 
-	if !introspectionEntry.MatchesScriptHashes(scriptHashes) {
-		l.Warn("Tier 1 cache entry found but script hashes don't match. Invalidating entry.")
-		return staleTier1Result(ctx, span, scriptHashes, introspectionHash)
-	}
-
 	if missing, ok := s.findUncoveredEntryPoint(ctx, introspectionEntry, request.IntrospectionEntryPoints(), request); !ok {
-		l.Internal("Tier 1 cache entry does not cover every requested entry point. Treating it as stale.",
+		l.Internal(ctx, "Tier 1 cache entry does not cover every requested entry point. Treating it as stale.",
 			logger_domain.String("missing_entry_point", missing))
-		return staleTier1Result(ctx, span, scriptHashes, introspectionHash)
+		return staleTier1Result(ctx, span, introspectionHash)
 	}
 
-	l.Trace("Tier 1 cache HIT (introspection cache). Using FAST PATH (skip Phase 1).")
+	l.Trace(ctx, "Tier 1 cache HIT (introspection cache). Using FAST PATH (skip Phase 1).")
 	span.SetAttributes(attribute.String(attrCacheTier1Status, "HIT"))
 	introspectionCacheHitCount.Add(ctx, 1)
 	return tier1CacheResult{
-		scriptHashes:      scriptHashes,
 		entry:             introspectionEntry,
 		introspectionHash: introspectionHash,
+		contentBase:       0,
 		useFastPath:       true,
 	}
 }
@@ -254,53 +253,54 @@ func (s *coordinatorService) findUncoveredEntryPoint(
 // Targeted builds cache introspection for all project entry points while restricting
 // annotation to the requested subset.
 //
-// Takes span (trace.Span) which receives tracing events for the build.
+// The build's span is taken from ctx.
+//
 // Takes request (*coordinator_dto.BuildRequest) which specifies the build parameters.
 // Takes allSourceContents (map[string][]byte) which provides the source files to build.
 // Takes inputHash (string) which identifies the build inputs for caching.
 // Takes tier1Result (tier1CacheResult) which contains the tier 1 cache lookup result.
 // Takes buildEpoch (uint64) which identifies the invalidation epoch used to reject stale
 // cache writes.
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the build annotations.
 // Returns error when the annotation pipeline fails catastrophically.
 func (s *coordinatorService) executeSlowPathBuild(
 	ctx context.Context,
-	span trace.Span,
 	request *coordinator_dto.BuildRequest,
 	allSourceContents map[string][]byte,
 	inputHash string,
 	tier1Result tier1CacheResult,
 	buildEpoch uint64,
+	snapshot *sourceSnapshot,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
+	span := trace.SpanFromContext(ctx)
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Both cache tiers MISS. Starting SLOW PATH (full build with Phase 1 + Phase 2).")
+	l.Internal(ctx, "Both cache tiers MISS. Starting SLOW PATH (full build with Phase 1 + Phase 2).")
 	s.updateStatus(ctx, stateBuilding, s.GetStatus().Result, nil, request.CausationID)
 
 	startTime := time.Now()
-	annotatorOpts := snapshotReaderOptions(ctx)
-	if request.FaultTolerant {
-		annotatorOpts = append(annotatorOpts, annotator_domain.WithFaultTolerance())
-	}
-	if request.Resolver != nil {
-		annotatorOpts = append(annotatorOpts, annotator_domain.WithResolver(request.Resolver))
-	}
-	if request.IsTargeted() {
-		annotatorOpts = append(annotatorOpts, annotator_domain.WithChangedEntryPoints(request.EntryPoints))
-	}
+	entryReuse := s.newSlowPathEntryReuse(ctx, request, snapshot, allSourceContents, tier1Result.introspectionHash)
+	annotatorOpts := slowPathAnnotatorOptions(snapshot, request, entryReuse.entryCollector(), entryReuse.entryKeyStamp())
+	annotatorOpts = append(annotatorOpts, entryReuse.annotationOptions()...)
 	phase1Result, buildErr := s.annotator.RunPhase1IntrospectionAndAnnotate(
-		ctx, request.IntrospectionEntryPoints(), tier1Result.scriptHashes, annotatorOpts...)
+		ctx, request.IntrospectionEntryPoints(), annotatorOpts...)
+	if buildErr == nil && (phase1Result == nil || phase1Result.Annotations == nil) {
+		phase1Result, buildErr = nil, errNilAnnotationResult
+	}
 	duration := time.Since(startTime)
 	buildDuration.Record(ctx, float64(duration.Milliseconds()))
 	buildCount.Add(ctx, 1)
 	slowPathBuildCount.Add(ctx, 1)
 
 	if phase1Result != nil {
+		phase1Result.Annotations, buildErr = entryReuse.compose(ctx, phase1Result.Annotations, buildErr)
+		entryReuse.recordEntryKeys(ctx, phase1Result)
 		s.outputDiagnosticsIfPresent(ctx, phase1Result.Annotations, buildErr, allSourceContents)
 	}
 
 	if buildErr != nil {
-		l.ReportError(span, buildErr, "Annotation pipeline failed")
+		l.ReportError(ctx, span, buildErr, "Annotation pipeline failed")
 
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](buildErr); ok && phase1Result != nil {
 			return s.handleSemanticError(ctx, semanticErr, phase1Result.Annotations, allSourceContents, phase1Result.Logs, request)
@@ -310,17 +310,20 @@ func (s *coordinatorService) executeSlowPathBuild(
 		return nil, buildErr
 	}
 
-	if phase1Result == nil {
-		return nil, errors.New("unexpected nil annotation result")
-	}
-
 	phase1Result.Annotations.AllSourceContents = allSourceContents
 
-	if s.invalidationEpoch.Load() == buildEpoch {
+	if s.buildIsCurrent(ctx, buildEpoch) {
 		s.cacheIntrospectionResults(ctx, tier1Result, phase1Result.ComponentGraph, phase1Result.VirtualModule, phase1Result.TypeResolver)
 	}
 
-	s.writeTier2Cache(ctx, span, inputHash, buildEpoch, phase1Result.Annotations)
+	if keepsResult(request) {
+		s.writeTier2Cache(ctx, span, inputHash, buildEpoch, phase1Result.Annotations)
+	}
+	if entryReuse != nil {
+		s.storeEntryResults(ctx, entryReuse.keysFor(ctx, phase1Result), entryReuse.collector,
+			phase1Result.Annotations, allSourceContents, buildEpoch, snapshot)
+		s.fitEntryResults(request, phase1Result.Annotations)
+	}
 	s.markReadyFor(ctx, phase1Result.Annotations, request)
 	return phase1Result.Annotations, nil
 }
@@ -342,16 +345,16 @@ func (s *coordinatorService) writeTier2Cache(
 	annotations *annotator_dto.ProjectAnnotationResult,
 ) {
 	_, l := logger_domain.From(ctx, log)
-	if s.invalidationEpoch.Load() != buildEpoch {
-		l.Internal("Skipping Tier 2 cache write - cache was invalidated during build.")
+	if !s.buildIsCurrent(ctx, buildEpoch) {
+		l.Internal(ctx, "Skipping Tier 2 cache write - cache was invalidated during build.")
 		return
 	}
 	if cacheErr := s.cache.Set(ctx, inputHash, annotations); cacheErr != nil {
-		l.ReportError(span, cacheErr, "Failed to write build result to Tier 2 cache")
+		l.ReportError(ctx, span, cacheErr, "Failed to write build result to Tier 2 cache")
 		cacheErrorCount.Add(ctx, 1)
 		return
 	}
-	l.Internal("Successfully cached new build result to Tier 2.")
+	l.Internal(ctx, "Successfully cached new build result to Tier 2.")
 }
 
 // cacheIntrospectionResults stores introspection results in the Tier 1 cache to
@@ -373,26 +376,20 @@ func (s *coordinatorService) cacheIntrospectionResults(
 	typeResolver *annotator_domain.TypeResolver,
 ) {
 	ctx, l := logger_domain.From(ctx, log)
-	if tier1Result.introspectionHash == "" || tier1Result.scriptHashes == nil {
+	if tier1Result.introspectionHash == "" {
 		return
 	}
 	if componentGraph == nil || virtualModule == nil || typeResolver == nil {
 		return
 	}
 
-	introspectionEntry := &IntrospectionCacheEntry{
-		VirtualModule:  virtualModule,
-		TypeResolver:   typeResolver,
-		ComponentGraph: componentGraph,
-		ScriptHashes:   tier1Result.scriptHashes,
-		Timestamp:      time.Now(),
-		Version:        1,
-	}
+	introspectionEntry := newIntrospectionCacheEntry(virtualModule, typeResolver, componentGraph)
+	introspectionEntry.ContentBase = tier1Result.contentBase
 	if cacheErr := s.introspectionCache.Set(ctx, tier1Result.introspectionHash, introspectionEntry); cacheErr != nil {
-		l.Warn("Failed to write introspection results to Tier 1 cache", logger_domain.Error(cacheErr))
+		l.Warn(ctx, "Failed to write introspection results to Tier 1 cache", logger_domain.Error(cacheErr))
 		cacheErrorCount.Add(ctx, 1)
 	} else {
-		l.Internal("Successfully cached introspection results to Tier 1 for future fast-path builds.")
+		l.Internal(ctx, "Successfully cached introspection results to Tier 1 for future fast-path builds.")
 	}
 }
 
@@ -416,6 +413,9 @@ type buildWaiter struct {
 
 	// generation is the generation of the build whose result the waiter received.
 	generation coordinator_dto.BuildGeneration
+
+	// callers counts requests sharing the waiter under waitersMu.
+	callers int
 }
 
 // sourceContentsLoader reads build inputs on demand after an annotation cache miss.
@@ -433,6 +433,7 @@ type sourceContentsLoader func(ctx context.Context) (map[string][]byte, error)
 // and source files to process.
 // Takes loadContents (sourceContentsLoader) which reads the input files' contents on a
 // Tier-2 miss.
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the annotation data,
 // possibly partial on semantic errors (fault-tolerant pattern).
@@ -442,14 +443,17 @@ func (s *coordinatorService) executeBuild(
 	inputHash string,
 	request *coordinator_dto.BuildRequest,
 	loadContents sourceContentsLoader,
+	snapshot *sourceSnapshot,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, _ := l.Span(ctx, "CoordinatorService.executeBuild")
 	defer span.End()
 
+	defer reportBuildStats(snapshot, request)
 	buildEpoch := s.invalidationEpoch.Load()
 	ctx = withBuildEpoch(ctx, buildEpoch)
-	return s.serveOrBuild(ctx, span, inputHash, request, loadContents, buildEpoch)
+	ctx = workbudget.WithPriority(ctx, requestPriority(request))
+	return s.serveOrBuild(ctx, span, inputHash, request, loadContents, buildEpoch, snapshot)
 }
 
 // serveOrBuild returns the Tier-2 cached result for an input hash, or builds it through
@@ -460,6 +464,7 @@ func (s *coordinatorService) executeBuild(
 // Takes request (*coordinator_dto.BuildRequest) which is the build request.
 // Takes loadContents (sourceContentsLoader) which reads the input files on a miss.
 // Takes buildEpoch (uint64) which is the invalidation epoch the build started in.
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the cached or newly built
 // annotation.
@@ -471,80 +476,63 @@ func (s *coordinatorService) serveOrBuild(
 	request *coordinator_dto.BuildRequest,
 	loadContents sourceContentsLoader,
 	buildEpoch uint64,
+	snapshot *sourceSnapshot,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	cachedResult, err := s.cache.Get(ctx, inputHash)
 	if err == nil {
-		l.Trace("Tier 2 cache HIT (annotation cache). Returning complete result.")
+		l.Trace(ctx, "Tier 2 cache HIT (annotation cache). Returning complete result.")
 		span.SetAttributes(attribute.String("cache.tier2.status", "HIT"))
 		cacheHitCount.Add(ctx, 1)
+		statsOf(snapshot).tier2Hits.Add(1)
 		s.markReadyFor(ctx, cachedResult, request)
 		return cachedResult, nil
 	}
 	if !errors.Is(err, ErrCacheMiss) {
-		l.ReportError(span, err, "Tier 2 cache adapter returned an unexpected error")
+		l.ReportError(ctx, span, err, "Tier 2 cache adapter returned an unexpected error")
 		cacheErrorCount.Add(ctx, 1)
 	}
 
-	l.Trace("Tier 2 cache MISS. Checking Tier 1 (introspection cache)...")
+	l.Trace(ctx, "Tier 2 cache MISS. Checking Tier 1 (introspection cache)...")
 	span.SetAttributes(attribute.String("cache.tier2.status", "MISS"))
 	cacheMissCount.Add(ctx, 1)
+	statsOf(snapshot).tier2Misses.Add(1)
 
 	allSourceContents, err := loadContents(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("reading build sources: %w", err)
 	}
 
-	tier1Result := s.checkTier1Cache(ctx, span, request)
+	tier1Result := s.checkTier1Cache(ctx, span, request, snapshot)
+	tier1Result.contentBase = snapshot.contentBase(s.sourceIndex)
+	recordTier1Outcome(snapshot, tier1Result.useFastPath)
 	if tier1Result.useFastPath {
-		result, err := s.executePartialBuild(ctx, tier1Result.entry, tier1Result.introspectionHash, request, allSourceContents, inputHash, buildEpoch)
+		result, err := s.executePartialBuild(ctx, tier1Result, request, allSourceContents, inputHash, buildEpoch, snapshot)
 		if !errors.Is(err, annotator_domain.ErrIntrospectionStale) {
 			return result, err
 		}
 		s.recordFastPathFallback(ctx)
 	}
 
-	return s.executeSlowPathBuild(ctx, span, request, allSourceContents, inputHash, tier1Result, buildEpoch)
+	return s.executeSlowPathBuild(ctx, request, allSourceContents, inputHash, tier1Result, buildEpoch, snapshot)
 }
 
-// executePartialBuild implements the fast path for template-only changes. It skips the
-// expensive type introspection step and jumps directly to the annotation step using
-// cached introspection data.
+// annotateWithCachedIntrospection annotates components using cached introspection and
+// reports an error if the annotator returns neither a result nor an error.
 //
-// Takes introspectionEntry (*IntrospectionCacheEntry) which provides the cached type
-// introspection data from a previous full build.
-// Takes introspectionHash (string) which is the Tier 1 key the entry was found under; the
-// refreshed snapshot is stored there. Empty disables the store.
-// Takes request (*coordinator_dto.BuildRequest) which specifies the build configuration
-// and actions to perform.
-// Takes allSourceContents (map[string][]byte) which contains the source file contents
-// keyed by path.
-// Takes fullHash (string) which identifies the cache key for storing results.
-// Takes buildEpoch (uint64) which identifies the invalidation epoch used to reject stale
-// cache writes.
+// Takes introspectionEntry (*IntrospectionCacheEntry) which holds the cached
+// introspection.
+// Takes annotatorOpts ([]annotator_domain.AnnotationOption) which configure the run.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which contains the annotated project
-// output.
-// Returns error when the annotation pipeline fails or artefact generation fails.
-func (s *coordinatorService) executePartialBuild(
+// Returns *annotator_dto.ProjectAnnotationResult which is the annotation result.
+// Returns *annotator_domain.IntrospectionSnapshot which is the refreshed introspection.
+// Returns *annotator_domain.CompilationLogStore which holds the run's logs.
+// Returns error when annotation fails or produced no result.
+func (s *coordinatorService) annotateWithCachedIntrospection(
 	ctx context.Context,
 	introspectionEntry *IntrospectionCacheEntry,
-	introspectionHash string,
-	request *coordinator_dto.BuildRequest,
-	allSourceContents map[string][]byte,
-	fullHash string,
-	buildEpoch uint64,
-) (*annotator_dto.ProjectAnnotationResult, error) {
-	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "CoordinatorService.executePartialBuild")
-	defer span.End()
-
-	l.Internal("Starting FAST PATH build (reusing cached introspection, only running Phase 2).")
-	s.updateStatus(ctx, stateBuilding, s.GetStatus().Result, nil, request.CausationID)
-
-	startTime := time.Now()
-	annotatorOpts := s.buildPartialAnnotatorOptions(ctx, request, introspectionEntry)
-
+	annotatorOpts []annotator_domain.AnnotationOption,
+) (*annotator_dto.ProjectAnnotationResult, *annotator_domain.IntrospectionSnapshot, *annotator_domain.CompilationLogStore, error) {
 	buildResult, snapshot, compilationLogs, buildErr := s.annotator.AnnotateProjectWithCachedIntrospection(
 		ctx,
 		introspectionEntry.ComponentGraph,
@@ -552,21 +540,71 @@ func (s *coordinatorService) executePartialBuild(
 		introspectionEntry.TypeResolver,
 		annotatorOpts...,
 	)
+	if buildErr == nil && buildResult == nil {
+		buildErr = errNilAnnotationResult
+	}
+	return buildResult, snapshot, compilationLogs, buildErr
+}
+
+// executePartialBuild implements the fast path for template-only changes. It skips the
+// expensive type introspection step and jumps directly to the annotation step using
+// cached introspection data.
+//
+// Takes tier1Result (tier1CacheResult) which holds the cached type introspection data
+// from a previous full build and the Tier 1 key it was found under. The refreshed
+// snapshot is stored there, and an empty key disables the store.
+// Takes request (*coordinator_dto.BuildRequest) which specifies the build configuration
+// and actions to perform.
+// Takes allSourceContents (map[string][]byte) which contains the source file contents
+// keyed by path.
+// Takes fullHash (string) which identifies the cache key for storing results.
+// Takes buildEpoch (uint64) which identifies the invalidation epoch used to reject stale
+// cache writes.
+// Takes sources (*sourceSnapshot) which is the build's source snapshot.
+//
+// Returns *annotator_dto.ProjectAnnotationResult which contains the annotated project
+// output.
+// Returns error when the annotation pipeline fails or artefact generation fails.
+func (s *coordinatorService) executePartialBuild(
+	ctx context.Context,
+	tier1Result tier1CacheResult,
+	request *coordinator_dto.BuildRequest,
+	allSourceContents map[string][]byte,
+	fullHash string,
+	buildEpoch uint64,
+	sources *sourceSnapshot,
+) (*annotator_dto.ProjectAnnotationResult, error) {
+	introspectionEntry, introspectionHash := tier1Result.entry, tier1Result.introspectionHash
+	ctx, l := logger_domain.From(ctx, log)
+	ctx, span, l := l.Span(ctx, "CoordinatorService.executePartialBuild")
+	defer span.End()
+
+	l.Internal(ctx, "Starting FAST PATH build (reusing cached introspection, only running Phase 2).")
+	s.updateStatus(ctx, stateBuilding, s.GetStatus().Result, nil, request.CausationID)
+
+	startTime := time.Now()
+	plan := s.planEntryReuse(ctx, request, introspectionEntry, introspectionHash, allSourceContents, sources)
+	annotatorOpts := s.fastPathAnnotatorOptions(ctx, sources, request, tier1Result, plan)
+
+	buildResult, snapshot, compilationLogs, buildErr := s.annotateWithCachedIntrospection(ctx, introspectionEntry, annotatorOpts)
 	duration := time.Since(startTime)
 	partialBuildDuration.Record(ctx, float64(duration.Milliseconds()))
 	fastPathBuildCount.Add(ctx, 1)
 
-	l.Internal("FAST PATH build completed.", logger_domain.Int64("duration_ms", duration.Milliseconds()))
+	l.Internal(ctx, "FAST PATH build completed.", logger_domain.Int64("duration_ms", duration.Milliseconds()))
 
 	if errors.Is(buildErr, annotator_domain.ErrIntrospectionStale) {
-		l.Internal("FAST PATH declined: the edit changed an input of type introspection.")
+		l.Internal(ctx, "FAST PATH declined: the edit changed an input of type introspection.")
 		return nil, buildErr
 	}
+
+	buildResult, buildErr = composeEntryResults(ctx, plan, request, buildResult, buildErr)
+	plan.recordEntryKeys(buildResult)
 
 	s.outputDiagnosticsIfPresent(ctx, buildResult, buildErr, allSourceContents)
 
 	if buildErr != nil {
-		l.ReportError(span, buildErr, "Fast path annotation pipeline failed")
+		l.ReportError(ctx, span, buildErr, "Fast path annotation pipeline failed")
 
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](buildErr); ok {
 			return s.handleSemanticError(ctx, semanticErr, buildResult, allSourceContents, compilationLogs, request)
@@ -576,23 +614,132 @@ func (s *coordinatorService) executePartialBuild(
 		return nil, buildErr
 	}
 
-	s.storeRefreshedIntrospection(ctx, introspectionHash, introspectionEntry, snapshot, buildEpoch)
+	s.storeRefreshedIntrospection(ctx, introspectionHash, introspectionEntry, snapshot, tier1Result.contentBase, buildEpoch)
 
 	buildResult.AllSourceContents = allSourceContents
 
-	if s.invalidationEpoch.Load() == buildEpoch {
-		if cacheErr := s.cache.Set(ctx, fullHash, buildResult); cacheErr != nil {
-			l.ReportError(span, cacheErr, "Failed to write fast path build result to Tier 2 cache")
-			cacheErrorCount.Add(ctx, 1)
-		} else {
-			l.Internal("Successfully cached fast path build result to Tier 2.")
-		}
-	} else {
-		l.Internal("Skipping Tier 2 cache write - cache was invalidated during build.")
+	if keepsResult(request) {
+		s.writeTier2Cache(ctx, span, fullHash, buildEpoch, buildResult)
 	}
 
+	if plan != nil {
+		s.storeEntryResults(ctx, entryKeySet{keys: plan.keys, durable: plan.durable, usedOnce: request.Lifetime.UsedOnce(), treeDemand: request.TreeDemand},
+			plan.collector, buildResult, allSourceContents, buildEpoch, sources)
+		s.fitEntryResults(request, buildResult)
+	}
 	s.markReadyFor(ctx, buildResult, request)
 	return buildResult, nil
+}
+
+// fastPathAnnotatorOptions combines partial-build and entry-reuse options with the files
+// known to match cached content.
+//
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
+// Takes request (*coordinator_dto.BuildRequest) which supplies the build configuration.
+// Takes tier1Result (tier1CacheResult) which holds the cached entry and the version the
+// build's sources reflect.
+// Takes plan (*entryReusePlan) which is the entry reuse plan, or nil.
+//
+// Returns []annotator_domain.AnnotationOption which contains the assembled options.
+func (s *coordinatorService) fastPathAnnotatorOptions(
+	ctx context.Context,
+	snapshot *sourceSnapshot,
+	request *coordinator_dto.BuildRequest,
+	tier1Result tier1CacheResult,
+	plan *entryReusePlan,
+) []annotator_domain.AnnotationOption {
+	annotatorOpts := s.buildPartialAnnotatorOptions(ctx, snapshot, request, tier1Result.entry, plan == nil, plan.entryKeyStamp())
+	annotatorOpts = append(annotatorOpts, plan.annotationOptions()...)
+	if unchanged := unchangedSinceCached(ctx, request, tier1Result.entry, snapshot, tier1Result.contentBase); unchanged != nil {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithUnchangedSinceCached(unchanged))
+	}
+	return annotatorOpts
+}
+
+// slowPathAnnotatorOptions assembles the annotator options of a slow-path build.
+//
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
+// Takes request (*coordinator_dto.BuildRequest) which supplies the build configuration.
+// Takes entryCollector (*entryResultCollector) which gathers per-entry results to seed
+// the entry-result cache, or nil.
+// Takes stamp (*entryKeyStamp) which stamps the request's events with their entry keys,
+// or nil.
+//
+// Returns []annotator_domain.AnnotationOption which contains the assembled options.
+func slowPathAnnotatorOptions(
+	snapshot *sourceSnapshot,
+	request *coordinator_dto.BuildRequest,
+	entryCollector *entryResultCollector,
+	stamp *entryKeyStamp,
+) []annotator_domain.AnnotationOption {
+	annotatorOpts := snapshotReaderOptions(snapshot)
+	if request.FaultTolerant {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithFaultTolerance())
+	}
+	if request.RequestKind().IsEditor() {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithEditorScopes())
+	}
+	if request.Resolver != nil {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithResolver(request.Resolver))
+	}
+	if request.IsTargeted() {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithChangedEntryPoints(request.EntryPoints))
+	}
+	annotatorOpts = append(annotatorOpts, requestSinkOptions(request, stamp)...)
+	annotatorOpts = append(annotatorOpts, treeRetentionOptions(request)...)
+	annotatorOpts = append(annotatorOpts, templateReleaseOption(request))
+	if entryCollector != nil {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithAnnotatedComponentSink(entryCollector.sink()))
+	}
+	return annotatorOpts
+}
+
+// requestSinkOptions returns the option that delivers per-component events to the
+// request's sink, or none when the request has no sink.
+//
+// Takes request (*coordinator_dto.BuildRequest) which may carry a sink.
+// Takes stamp (*entryKeyStamp) which stamps each event with its entry key, or nil.
+//
+// Returns []annotator_domain.AnnotationOption which holds at most one option.
+func requestSinkOptions(request *coordinator_dto.BuildRequest, stamp *entryKeyStamp) []annotator_domain.AnnotationOption {
+	if request == nil || request.ComponentSink.Deliver == nil {
+		return nil
+	}
+	return []annotator_domain.AnnotationOption{annotator_domain.WithAnnotatedComponentSink(stamp.stampedSink(request.ComponentSink))}
+}
+
+// treeRetentionOptions selects which annotated trees the build keeps.
+//
+// Full editor analyses use the request's retention policy. A single-use build with a sink
+// can release every consumed tree. Cached results keep all trees.
+//
+// Takes request (*coordinator_dto.BuildRequest) which may carry a retention.
+//
+// Returns []annotator_domain.AnnotationOption which holds at most one option.
+func treeRetentionOptions(request *coordinator_dto.BuildRequest) []annotator_domain.AnnotationOption {
+	if request == nil {
+		return nil
+	}
+	if request.Lifetime.UsedOnce() && request.ComponentSink.Deliver != nil {
+		return []annotator_domain.AnnotationOption{annotator_domain.WithTreeRetention(annotator_dto.ReleaseEveryTree())}
+	}
+	if request.TreeRetention.KeepsEveryTree() || !request.RequestKind().IsEditor() || keepsResult(request) {
+		return nil
+	}
+	return []annotator_domain.AnnotationOption{annotator_domain.WithTreeRetention(request.TreeRetention)}
+}
+
+// templateReleaseOption releases parsed templates after annotation unless a component
+// imports them or the request's retention policy keeps them.
+//
+// Takes request (*coordinator_dto.BuildRequest) which may carry a parse retention.
+//
+// Returns annotator_domain.AnnotationOption which applies the release.
+func templateReleaseOption(request *coordinator_dto.BuildRequest) annotator_domain.AnnotationOption {
+	if request == nil {
+		return annotator_domain.WithTemplateRelease(annotator_dto.ParseRetention{})
+	}
+	return annotator_domain.WithTemplateRelease(request.ParseRetention)
 }
 
 // recordFastPathFallback counts a fast path build that fell back to the slow path.
@@ -612,16 +759,22 @@ func (s *coordinatorService) FastPathFallbacks() uint64 {
 // storeRefreshedIntrospection replaces a cached snapshot with a refreshed fork without
 // modifying state held by earlier readers.
 //
+// An unchanged snapshot is stored again only to record a new known content base, so the
+// next change set can start from it.
+//
 // Takes introspectionHash (string) which is the Tier 1 key to store under.
 // Takes cached (*IntrospectionCacheEntry) which is the entry the build started from.
 // Takes snapshot (*annotator_domain.IntrospectionSnapshot) which is the state the build
 // ran against.
+// Takes contentBase (uint64) which is the source index version the build's sources
+// reflect, or zero when unknown.
 // Takes buildEpoch (uint64) which must still be current for the write to happen.
 func (s *coordinatorService) storeRefreshedIntrospection(
 	ctx context.Context,
 	introspectionHash string,
 	cached *IntrospectionCacheEntry,
 	snapshot *annotator_domain.IntrospectionSnapshot,
+	contentBase uint64,
 	buildEpoch uint64,
 ) {
 	if introspectionHash == "" || cached == nil || snapshot == nil {
@@ -630,13 +783,14 @@ func (s *coordinatorService) storeRefreshedIntrospection(
 	if snapshot.ComponentGraph == nil || snapshot.VirtualModule == nil || snapshot.TypeResolver == nil {
 		return
 	}
-	if snapshot.ComponentGraph == cached.ComponentGraph && snapshot.VirtualModule == cached.VirtualModule {
+	unchanged := snapshot.ComponentGraph == cached.ComponentGraph && snapshot.VirtualModule == cached.VirtualModule
+	if unchanged && (contentBase == 0 || contentBase == cached.ContentBase) {
 		return
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	if s.invalidationEpoch.Load() != buildEpoch {
-		l.Internal("Skipping Tier 1 refresh - cache was invalidated during build.")
+	if !s.buildIsCurrent(ctx, buildEpoch) {
+		l.Internal(ctx, "Skipping Tier 1 refresh - cache was invalidated during build.")
 		return
 	}
 
@@ -644,44 +798,58 @@ func (s *coordinatorService) storeRefreshedIntrospection(
 		VirtualModule:  snapshot.VirtualModule,
 		TypeResolver:   snapshot.TypeResolver,
 		ComponentGraph: snapshot.ComponentGraph,
-		ScriptHashes:   cached.ScriptHashes,
 		Timestamp:      time.Now(),
 		Version:        cached.Version,
+		ContentBase:    contentBase,
 	}
 	if err := s.introspectionCache.Set(ctx, introspectionHash, refreshed); err != nil {
-		l.Warn("Failed to store the refreshed introspection snapshot in Tier 1", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to store the refreshed introspection snapshot in Tier 1", logger_domain.Error(err))
 		cacheErrorCount.Add(ctx, 1)
 		return
 	}
-	l.Internal("Stored the refreshed introspection snapshot in Tier 1.")
+	l.Internal(ctx, "Stored the refreshed introspection snapshot in Tier 1.")
 }
 
 // buildPartialAnnotatorOptions assembles annotator options for a partial (fast-path)
 // build, including fault tolerance, resolver overrides, and targeted component scoping.
 //
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
 // Takes request (*coordinator_dto.BuildRequest) which supplies the build configuration.
 // Takes introspectionEntry (*IntrospectionCacheEntry) which provides the cached component
 // graph used to scope the partial build.
+// Takes scopeToEntryPoints (bool) which scopes the build to the request's entry points,
+// or false when per-entry reuse selects the components instead.
+// Takes stamp (*entryKeyStamp) which stamps the request's events with their entry keys,
+// or nil.
 //
 // Returns []annotator_domain.AnnotationOption which contains the assembled options.
 func (s *coordinatorService) buildPartialAnnotatorOptions(
 	ctx context.Context,
+	snapshot *sourceSnapshot,
 	request *coordinator_dto.BuildRequest,
 	introspectionEntry *IntrospectionCacheEntry,
+	scopeToEntryPoints bool,
+	stamp *entryKeyStamp,
 ) []annotator_domain.AnnotationOption {
 	_, l := logger_domain.From(ctx, log)
-	opts := snapshotReaderOptions(ctx)
+	opts := snapshotReaderOptions(snapshot)
 	if request.FaultTolerant {
 		opts = append(opts, annotator_domain.WithFaultTolerance())
+	}
+	if request.RequestKind().IsEditor() {
+		opts = append(opts, annotator_domain.WithEditorScopes())
 	}
 	if request.Resolver != nil {
 		opts = append(opts, annotator_domain.WithResolver(request.Resolver))
 	}
+	opts = append(opts, requestSinkOptions(request, stamp)...)
+	opts = append(opts, treeRetentionOptions(request)...)
+	opts = append(opts, templateReleaseOption(request))
 
-	if len(request.EntryPoints) > 0 && len(request.EntryPoints) < len(introspectionEntry.ComponentGraph.Components) {
+	if scopeToEntryPoints && len(request.EntryPoints) > 0 && len(request.EntryPoints) < len(introspectionEntry.ComponentGraph.Components) {
 		changedHashedNames := s.resolveEntryPointsToHashedNames(ctx, request.EntryPoints, introspectionEntry.ComponentGraph)
 		if len(changedHashedNames) > 0 {
-			l.Internal("Scoping fast-path build to targeted components",
+			l.Internal(ctx, "Scoping fast-path build to targeted components",
 				logger_domain.Int("targeted", len(changedHashedNames)),
 				logger_domain.Int("total", len(introspectionEntry.ComponentGraph.Components)))
 			opts = append(opts, annotator_domain.WithChangedComponents(changedHashedNames))
@@ -729,7 +897,6 @@ func (s *coordinatorService) resolveEntryPointsToHashedNames(
 // build down the slow path.
 //
 // Takes span (trace.Span) which records the STALE cache status.
-// Takes scriptHashes (map[string]string) which maps script paths to their content hashes.
 // Takes introspectionHash (string) which is the cache key for introspection results.
 //
 // Returns tier1CacheResult which keeps the hashes for the slow path but disables the fast
@@ -737,15 +904,14 @@ func (s *coordinatorService) resolveEntryPointsToHashedNames(
 func staleTier1Result(
 	ctx context.Context,
 	span trace.Span,
-	scriptHashes map[string]string,
 	introspectionHash string,
 ) tier1CacheResult {
 	span.SetAttributes(attribute.String(attrCacheTier1Status, "STALE"))
 	introspectionCacheMissCount.Add(ctx, 1)
 	return tier1CacheResult{
-		scriptHashes:      scriptHashes,
 		entry:             nil,
 		introspectionHash: introspectionHash,
+		contentBase:       0,
 		useFastPath:       false,
 	}
 }

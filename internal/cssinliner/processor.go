@@ -205,7 +205,7 @@ func (p *Processor) Process(
 	printed := css_printer.Print(*tree, symMap, printOpts)
 	result := string(printed.CSS)
 
-	l.Trace("CSS processed and bundled successfully",
+	l.Trace(ctx, "CSS processed and bundled successfully",
 		logger_domain.Int("inputSize", len(trimmed)),
 		logger_domain.Int("outputSize", len(result)),
 	)
@@ -257,7 +257,7 @@ func (p *Processor) InlineToAST(
 
 	tree.Rules = CleanCSSTree(tree.Rules)
 
-	l.Trace("CSS inlined to AST successfully",
+	l.Trace(ctx, "CSS inlined to AST successfully",
 		logger_domain.Int("inputSize", len(trimmed)),
 		logger_domain.Int("ruleCount", len(tree.Rules)),
 	)

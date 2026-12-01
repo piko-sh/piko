@@ -27,6 +27,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/safedisk"
 )
 
 func TestEnvResolverGetPrefix(t *testing.T) {
@@ -397,4 +398,75 @@ func TestResolutionResultReset(t *testing.T) {
 	assert.Nil(t, result.job)
 	assert.Empty(t, result.resolvedValue)
 	assert.Nil(t, result.err)
+}
+
+type fixedValueResolver struct {
+	prefix string
+	value  string
+}
+
+func (r *fixedValueResolver) GetPrefix() string { return r.prefix }
+
+func (r *fixedValueResolver) Resolve(context.Context, string) (string, error) {
+	return r.value, nil
+}
+
+func TestResolvePlaceholders_PointerStringFields(t *testing.T) {
+	type target struct {
+		Domain *string
+		Name   string
+		Nil    *string
+		Plain  *string
+	}
+
+	raw := "fixed:anything"
+	plain := "no-placeholder"
+	cfg := target{Domain: &raw, Name: "fixed:other", Plain: &plain}
+
+	loadCtx, err := Load(context.Background(), &cfg, LoaderOptions{
+		Resolvers: []Resolver{&fixedValueResolver{prefix: "fixed:", value: "resolved"}},
+		PassOrder: []Pass{PassResolvers},
+	})
+	require.NoError(t, err)
+
+	require.NotNil(t, cfg.Domain)
+	assert.Equal(t, "resolved", *cfg.Domain)
+	assert.Equal(t, "fixed:anything", raw, "the original pointee must not be overwritten")
+	assert.Equal(t, "resolved", cfg.Name)
+	assert.Nil(t, cfg.Nil)
+	assert.Equal(t, "no-placeholder", *cfg.Plain)
+	assert.Equal(t, "resolver:fixed", loadCtx.FieldSources["Domain"])
+}
+
+func TestFileResolverResolve_RejectsFileOverLimit(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "large.txt")
+	require.NoError(t, os.WriteFile(path, []byte("0123456789"), 0o600))
+
+	_, err := NewFileResolver(nil, WithFileResolverMaxBytes(9)).Resolve(context.Background(), path)
+	require.ErrorIs(t, err, ErrResolvedFileTooLarge)
+
+	got, err := NewFileResolver(nil, WithFileResolverMaxBytes(10)).Resolve(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789", got)
+
+	got, err = NewFileResolver(nil, WithFileResolverMaxBytes(0)).Resolve(context.Background(), path)
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789", got)
+}
+
+func TestFileResolverResolve_SandboxRejectsFileOverLimit(t *testing.T) {
+	directory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "large.txt"), []byte("0123456789"), 0o600))
+
+	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, sandbox.Close()) })
+
+	_, err = NewFileResolver(sandbox, WithFileResolverMaxBytes(4)).Resolve(context.Background(), "large.txt")
+	require.ErrorIs(t, err, ErrResolvedFileTooLarge)
+
+	got, err := NewFileResolver(sandbox).Resolve(context.Background(), "large.txt")
+	require.NoError(t, err)
+	assert.Equal(t, "0123456789", got)
 }

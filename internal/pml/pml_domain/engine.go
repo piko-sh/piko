@@ -80,11 +80,11 @@ func (e *engine) Transform(
 		config = pml_dto.DefaultConfig()
 	}
 
-	l.Internal("Starting PML transformation", logger_domain.String("breakpoint", config.Breakpoint))
+	l.Internal(ctx, "Starting PML transformation", logger_domain.String("breakpoint", config.Breakpoint))
 
-	l.Internal("PML Pass 1: Running autowrapping.")
+	l.Internal(ctx, "PML Pass 1: Running autowrapping.")
 	e.autowrapTree(ctx, ast)
-	l.Internal("PML autowrapping pass complete.")
+	l.Internal(ctx, "PML autowrapping pass complete.")
 
 	rootCtx := e.setupTransformationContext(config)
 	if ast.SourcePath != nil {
@@ -95,7 +95,7 @@ func (e *engine) Transform(
 	transformedAST := e.buildTransformedAST(ast, transformedRootNodes)
 	finalCSS := e.generateFinalCSS(config.Breakpoint)
 
-	l.Internal("PML transformation completed", logger_domain.Int("diagnosticCount", len(allDiagnostics)))
+	l.Internal(ctx, "PML transformation completed", logger_domain.Int("diagnosticCount", len(allDiagnostics)))
 
 	return transformedAST, finalCSS, allDiagnostics
 }
@@ -129,11 +129,11 @@ func (e *engine) TransformForEmail(
 		config = pml_dto.DefaultConfig()
 	}
 
-	l.Internal("Starting PML email transformation", logger_domain.String("breakpoint", config.Breakpoint))
+	l.Internal(ctx, "Starting PML email transformation", logger_domain.String("breakpoint", config.Breakpoint))
 
-	l.Internal("PML Pass 1: Running autowrapping.")
+	l.Internal(ctx, "PML Pass 1: Running autowrapping.")
 	e.autowrapTree(ctx, ast)
-	l.Internal("PML autowrapping pass complete.")
+	l.Internal(ctx, "PML autowrapping pass complete.")
 
 	rootCtx := e.setupEmailTransformationContext(config)
 	if ast.SourcePath != nil {
@@ -145,7 +145,7 @@ func (e *engine) TransformForEmail(
 	finalCSS := e.generateFinalCSS(config.Breakpoint)
 	assetRequests := e.extractAssetRequests(rootCtx)
 
-	l.Internal("PML email transformation completed",
+	l.Internal(ctx, "PML email transformation completed",
 		logger_domain.Int("diagnosticCount", len(allDiagnostics)),
 		logger_domain.Int("assetRequestCount", len(assetRequests)),
 	)
@@ -232,7 +232,7 @@ func (e *engine) doTransformRootNodes(
 	var allDiagnostics []*Error
 	transformedRootNodes := make([]*ast_domain.TemplateNode, 0, len(rootNodes))
 
-	l.Internal(logMessage)
+	l.Internal(ctx, logMessage)
 	for _, rootNode := range rootNodes {
 		transformedNode, diagnostics := e.transformNode(rootNode, rootCtx, nil, nil)
 		if transformedNode != nil {
@@ -357,7 +357,7 @@ func (e *engine) checkAndLogEndingTag(ctx context.Context, node *ast_domain.Temp
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Skipping autowrap for ending-tag component",
+	l.Trace(ctx, "Skipping autowrap for ending-tag component",
 		logger_domain.String("tagName", node.TagName),
 		logger_domain.Int("childCount", len(node.Children)))
 
@@ -382,7 +382,7 @@ func (*engine) logFirstChildDetails(ctx context.Context, node *ast_domain.Templa
 		textPreview = textPreview[:maxLogPreviewLength]
 	}
 
-	l.Trace("First child details",
+	l.Trace(ctx, "First child details",
 		logger_domain.String("nodeType", firstChild.NodeType.String()),
 		logger_domain.String("tagName", firstChild.TagName),
 		logger_domain.String("textContent", textPreview))

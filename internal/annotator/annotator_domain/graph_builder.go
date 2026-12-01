@@ -18,29 +18,26 @@
 
 package annotator_domain
 
-// Discovers and builds the component dependency graph by recursively parsing templates
-// and resolving partial references. Detects circular dependencies, handles .pikoignore
-// patterns, and produces a complete graph of all components in the project.
-
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"go/parser"
 	"go/token"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"github.com/cespare/xxhash/v2"
 
-	"golang.org/x/sync/errgroup"
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/pathutil"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/sfcparser"
+	"piko.sh/piko/internal/workbudget"
 )
 
 const (
@@ -60,6 +57,13 @@ type GraphBuilder struct {
 
 	// cache stores parsed components to avoid reading the same file twice.
 	cache ComponentCachePort
+
+	// budget supplies the parse workers' slots, or nil to keep a GOMAXPROCS limit.
+	budget *workbudget.Budget
+
+	// parses runs and counts the parses behind cache misses and remembers failed ones, or
+	// nil to parse without counting.
+	parses *componentParses
 
 	// pathsConfig holds path settings used to build dependency graphs.
 	pathsConfig AnnotatorPathsConfig
@@ -85,6 +89,8 @@ func NewGraphBuilder(resolver resolver_domain.ResolverPort, fsReader FSReaderPor
 		fsReader:      fsReader,
 		cache:         cache,
 		pathsConfig:   pathsConfig,
+		budget:        nil,
+		parses:        nil,
 		faultTolerant: faultTolerant,
 	}
 }
@@ -110,19 +116,19 @@ func (gb *GraphBuilder) Build(ctx context.Context, entryPointPaths []string) (*a
 		return nil, nil, errors.New("GraphBuilder.Build requires at least one entry point path")
 	}
 
-	l.Internal("[GraphBuilder] Phase 1: Discovering all component paths...")
+	l.Internal(ctx, "[GraphBuilder] Phase 1: Discovering all component paths...")
 	allPaths, discoveryDiags, err := gb.DiscoverAllPaths(ctx, entryPointPaths)
 	if err != nil {
 		return nil, discoveryDiags, err
 	}
-	l.Internal("[GraphBuilder] Discovery complete.", logger_domain.Int("unique_components", len(allPaths)))
+	l.Internal(ctx, "[GraphBuilder] Discovery complete.", logger_domain.Int("unique_components", len(allPaths)))
 
-	l.Internal("[GraphBuilder] Phase 2: Parsing all components in parallel...")
+	l.Internal(ctx, "[GraphBuilder] Phase 2: Parsing all components in parallel...")
 	componentGraph, parseDiags, err := gb.parseAllPaths(ctx, allPaths)
 	if err != nil {
 		return nil, append(discoveryDiags, parseDiags...), err
 	}
-	l.Internal("[GraphBuilder] Parallel parsing complete.")
+	l.Internal(ctx, "[GraphBuilder] Parallel parsing complete.")
 
 	allDiagnostics := make([]*ast_domain.Diagnostic, 0, len(discoveryDiags)+len(parseDiags))
 	allDiagnostics = append(allDiagnostics, discoveryDiags...)
@@ -131,10 +137,10 @@ func (gb *GraphBuilder) Build(ctx context.Context, entryPointPaths []string) (*a
 		return componentGraph, allDiagnostics, nil
 	}
 
-	l.Internal("[GraphBuilder] Phase 3: Checking for circular dependencies...")
+	l.Internal(ctx, "[GraphBuilder] Phase 3: Checking for circular dependencies...")
 	cycleDiags := gb.detectCycles(ctx, componentGraph)
 	allDiagnostics = append(allDiagnostics, cycleDiags...)
-	l.Internal("[GraphBuilder] Finished graph build process.")
+	l.Internal(ctx, "[GraphBuilder] Finished graph build process.")
 
 	return componentGraph, allDiagnostics, nil
 }
@@ -180,7 +186,7 @@ func (gb *GraphBuilder) resolveAndQueueEntryPoints(ctx context.Context, entryPoi
 			resolvedPath, err = gb.resolver.ResolvePKPath(ctx, path, "")
 			if err != nil {
 				message := fmt.Sprintf("Cannot resolve entry point: %v", err)
-				location := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+				location := ast_domain.Location{Line: 1, Column: 1}
 				diagnostic := ast_domain.NewDiagnosticWithCode(ast_domain.Error, message, path, annotator_dto.CodeGraphBuildError, location, "command-line argument")
 				diagnostics = append(diagnostics, diagnostic)
 				continue
@@ -219,7 +225,7 @@ func (gb *GraphBuilder) traverseDependencyGraph(ctx context.Context, queue []str
 		if err != nil {
 			return nil, fmt.Errorf("failed to read file during discovery %s: %w", currentPath, err)
 		}
-		_, pikoImports, _ := getPikoImports(data)
+		pikoImports, _ := getPikoImports(data)
 
 		for _, imp := range pikoImports {
 			resolved, err := gb.resolver.ResolvePKPath(ctx, imp.Path, currentPath)
@@ -269,45 +275,33 @@ func (gb *GraphBuilder) parseAllPaths(ctx context.Context, allPaths []string) (*
 	return gb.aggregateParseResults(ctx, resultsChan)
 }
 
-// runParsingWorkers parses files in parallel using a worker pool.
+// runParsingWorkers parses files in parallel, one budgeted task per file.
 //
 // Takes allPaths ([]string) which contains the file paths to parse.
 //
 // Returns <-chan *parseResult which yields parse results for each file.
-// Returns error when a worker fails.
+// Returns error when the context ends before every file is parsed.
 func (gb *GraphBuilder) runParsingWorkers(ctx context.Context, allPaths []string) (<-chan *parseResult, error) {
-	g, gCtx := errgroup.WithContext(ctx)
-	jobs := make(chan string, len(allPaths))
-	for _, path := range allPaths {
-		jobs <- path
-	}
-	close(jobs)
-
-	numWorkers := min(runtime.NumCPU(), len(allPaths))
-
+	group, groupCtx := gb.budget.NewGroup(ctx)
 	resultsChan := make(chan *parseResult, len(allPaths))
 
-	for range numWorkers {
-		g.Go(func() error {
-			for path := range jobs {
-				select {
-				case <-gCtx.Done():
-					return gCtx.Err()
-				default:
-					parsedComponent, source, err := gb.readAndParse(gCtx, path)
-					resultsChan <- &parseResult{
-						path:            path,
-						parsedComponent: parsedComponent,
-						source:          source,
-						err:             err,
-					}
-				}
+	for _, path := range allPaths {
+		group.Go(groupCtx, func(taskCtx context.Context) error {
+			if taskCtx.Err() != nil {
+				return context.Cause(taskCtx)
+			}
+			parsedComponent, source, err := gb.readAndParse(taskCtx, path)
+			resultsChan <- &parseResult{
+				path:            path,
+				parsedComponent: parsedComponent,
+				source:          source,
+				err:             err,
 			}
 			return nil
 		})
 	}
 
-	if err := g.Wait(); err != nil {
+	if err := group.Wait(); err != nil {
 		return nil, fmt.Errorf("waiting for parsing workers: %w", err)
 	}
 	close(resultsChan)
@@ -427,6 +421,7 @@ func (gb *GraphBuilder) registerBrokenComponent(ctx context.Context, graph *anno
 		Script:                 nil,
 		LocalTranslations:      nil,
 		Template:               nil,
+		ReleasedTemplate:       nil,
 		VisibilityOverride:     nil,
 		ClientScript:           "",
 		ClientScriptLocation:   ast_domain.Location{},
@@ -478,39 +473,92 @@ func (gb *GraphBuilder) readAndParse(ctx context.Context, path string) (*annotat
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading file %q: %w", path, err)
 	}
+	parsedComponent, err := gb.componentFor(ctx, path, fileData)
+	return parsedComponent, fileData, err
+}
 
+// componentFor returns a shared, read-only component, parsing on a cache miss.
+//
+// The component's location, module metadata and PML diagnostics are set before
+// publication. Copy the component before changing it.
+//
+// Takes path (string) which is the component file path.
+// Takes fileData ([]byte) which is the file content.
+//
+// Returns *annotator_dto.ParsedComponent which is the shared, read-only component. In
+// fault-tolerant mode a partial component may be returned along with an error.
+// Returns error when parsing fails.
+func (gb *GraphBuilder) componentFor(ctx context.Context, path string, fileData []byte) (*annotator_dto.ParsedComponent, error) {
 	cacheKey := generateCacheKey(gb.resolver.GetBaseDir(), gb.resolver.GetModuleName(), path, fileData)
 
 	loader := func(ctx context.Context) (*annotator_dto.ParsedComponent, error) {
-		component, _, parseErr := ParsePK(ctx, fileData, path)
-
+		component, parseErr := gb.parseShared(ctx, cacheKey, path, fileData)
 		if parseErr != nil {
 			if gb.faultTolerant && component != nil {
-				gb.setComponentLocation(ctx, component, path)
 				return component, parseErr
 			}
 			return nil, parseErr
 		}
-
-		gb.setComponentLocation(ctx, component, path)
-
-		pmlUsageDiags := validatePMLUsage(component)
-		if len(pmlUsageDiags) > 0 && component.Template != nil {
-			component.Template.Diagnostics = append(component.Template.Diagnostics, pmlUsageDiags...)
-		}
-
 		return component, nil
 	}
 
 	parsedComponent, err := gb.cache.GetOrSet(ctx, cacheKey, loader)
 	if err != nil {
 		if gb.faultTolerant && parsedComponent != nil {
-			return parsedComponent, fileData, err
+			return parsedComponent, err
 		}
-		return nil, fileData, err
+		return nil, err
 	}
 
-	return parsedComponent, fileData, nil
+	return parsedComponent, nil
+}
+
+// componentWithTemplate returns the cached component if its template is present, or
+// reparses the content without sharing the new component.
+//
+// Takes path (string) which is the component file path.
+// Takes fileData ([]byte) which is the file content.
+//
+// Returns *annotator_dto.ParsedComponent which has its template unless the content has
+// none. In fault-tolerant mode a partial component may be returned along with an error.
+// Returns error when parsing fails.
+func (gb *GraphBuilder) componentWithTemplate(ctx context.Context, path string, fileData []byte) (*annotator_dto.ParsedComponent, error) {
+	component, err := gb.componentFor(ctx, path, fileData)
+	if err != nil || component == nil || component.ReleasedTemplate == nil {
+		return component, err
+	}
+	return gb.parseShared(ctx, generateCacheKey(gb.resolver.GetBaseDir(), gb.resolver.GetModuleName(), path, fileData), path, fileData)
+}
+
+// parseShared parses a component and sets its location before sharing it. A successful
+// parse also includes PML usage diagnostics.
+//
+// Takes cacheKey (string) which is the content's component cache key.
+// Takes path (string) which is the component file path.
+// Takes fileData ([]byte) which is the file content.
+//
+// Returns *annotator_dto.ParsedComponent which is the component, possibly partial
+// alongside an error.
+// Returns error when parsing fails.
+func (gb *GraphBuilder) parseShared(ctx context.Context, cacheKey, path string, fileData []byte) (*annotator_dto.ParsedComponent, error) {
+	finish := func(component *annotator_dto.ParsedComponent, parseErr error) {
+		gb.setComponentLocation(ctx, component, path)
+		if parseErr != nil {
+			return
+		}
+		pmlUsageDiags := validatePMLUsage(component)
+		if len(pmlUsageDiags) > 0 && component.Template != nil {
+			component.Template.Diagnostics = append(component.Template.Diagnostics, pmlUsageDiags...)
+		}
+	}
+	if gb.parses != nil {
+		return gb.parses.parse(ctx, cacheKey, fileData, path, finish)
+	}
+	component, _, parseErr := ParsePK(ctx, fileData, path)
+	if component != nil {
+		finish(component, parseErr)
+	}
+	return component, parseErr
 }
 
 // determineComponentType finds the type of a component based on its file path.
@@ -545,7 +593,7 @@ func (gb *GraphBuilder) determineComponentType(ctx context.Context, absolutePath
 	}
 
 	if gb.pathsConfig.PagesSourceDir == "" || gb.pathsConfig.PartialsSourceDir == "" {
-		l.Warn("Component type determination attempted with incomplete configuration",
+		l.Warn(ctx, "Component type determination attempted with incomplete configuration",
 			logger_domain.String("path", absolutePath),
 			logger_domain.String("pages_dir", gb.pathsConfig.PagesSourceDir),
 			logger_domain.String("partials_dir", gb.pathsConfig.PartialsSourceDir),
@@ -667,34 +715,34 @@ func generateCacheKey(baseDir, moduleName, path string, content []byte) string {
 	_, _ = hasher.WriteString(path)
 	_, _ = hasher.WriteString("\x00")
 	_, _ = hasher.Write(content)
-	return fmt.Sprintf("%x", hasher.Sum(nil))
+	return hex.EncodeToString(hasher.Sum(nil))
 }
 
-// getPikoImports parses a file to extract .pk imports.
+// getPikoImports reads .pk imports from the script without copying the template.
 //
 // Takes data ([]byte) which contains the raw file content to parse.
 //
-// Returns Sources which contains the separated source parts.
 // Returns []annotator_dto.PikoImport which lists the found Piko imports.
 // Returns error when the file cannot be parsed or has syntax errors.
-func getPikoImports(data []byte) (Sources, []annotator_dto.PikoImport, error) {
-	_, srcs, err := parseAndSeparateSFC(data)
+func getPikoImports(data []byte) ([]annotator_dto.PikoImport, error) {
+	sfcResult, err := sfcparser.ParseScriptsAndStyles(data)
 	if err != nil {
-		return srcs, nil, err
+		return nil, fmt.Errorf("parsing SFC blocks: %w", err)
 	}
-	if isEffectivelyEmpty(srcs.ScriptSource) {
-		return srcs, nil, nil
+	goScript, ok := sfcResult.GoScript()
+	if !ok || isEffectivelyEmpty(goScript.Content) {
+		return nil, nil
 	}
 
 	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "", srcs.ScriptSource, parser.ImportsOnly)
+	file, err := parser.ParseFile(fset, "", goScript.Content, parser.ImportsOnly)
 	if err != nil {
-		return srcs, nil, &scriptBlockParseError{reason: err.Error()}
+		return nil, &scriptBlockParseError{reason: err.Error()}
 	}
 
 	pikoImports, _, _ := separateImports(file.Decls, fset)
 
-	return srcs, pikoImports, nil
+	return pikoImports, nil
 }
 
 // buildAliasFromPath creates a stable, unique alias from a file path.

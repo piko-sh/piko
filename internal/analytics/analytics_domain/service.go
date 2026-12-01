@@ -20,6 +20,7 @@ package analytics_domain
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"sync"
 	"sync/atomic"
@@ -57,37 +58,24 @@ type serviceConfig struct {
 
 // WithChannelBufferSize sets the capacity of each collector's event channel.
 //
-// Events are dropped when the channel is full. Defaults to 4096.
+// The service drops events when the channel is full.
 //
-// Takes size (int) which is the channel buffer capacity.
+// Takes size (int) which must be positive. The default is 4096 events.
 //
 // Returns ServiceOption which configures the buffer size.
 func WithChannelBufferSize(size int) ServiceOption {
 	return func(cfg *serviceConfig) {
-		if size <= 0 {
-			log.Warn("WithChannelBufferSize ignored non-positive value",
-				logger_domain.Int("size", size))
-			return
-		}
 		cfg.channelBufferSize = size
 	}
 }
 
-// WithWorkerCount sets the number of goroutines draining each collector's event channel.
+// WithWorkerCount sets the number of workers that drain each collector's event channel.
 //
-// Increase this when a collector's Collect method performs I/O and a single worker cannot
-// keep up with the event rate. Defaults to 1.
-//
-// Takes count (int) which is the number of worker goroutines per collector.
+// Takes count (int) which must be positive. The default is one worker per collector.
 //
 // Returns ServiceOption which configures the worker count.
 func WithWorkerCount(count int) ServiceOption {
 	return func(cfg *serviceConfig) {
-		if count <= 0 {
-			log.Warn("WithWorkerCount ignored non-positive value",
-				logger_domain.Int("count", count))
-			return
-		}
 		cfg.workerCount = count
 	}
 }
@@ -130,13 +118,21 @@ type Service struct {
 // Takes opts (...ServiceOption) which configure the service.
 //
 // Returns *Service which is the configured analytics service.
-func NewService(collectors []Collector, opts ...ServiceOption) *Service {
+// Returns error which wraps ErrNonPositiveChannelBufferSize or ErrNonPositiveWorkerCount
+// when an option sets a value that is not positive.
+func NewService(collectors []Collector, opts ...ServiceOption) (*Service, error) {
 	cfg := serviceConfig{
 		channelBufferSize: defaultChannelBufferSize,
 		workerCount:       defaultWorkerCount,
 	}
 	for _, opt := range opts {
 		opt(&cfg)
+	}
+	if cfg.channelBufferSize <= 0 {
+		return nil, fmt.Errorf("%w: %d", ErrNonPositiveChannelBufferSize, cfg.channelBufferSize)
+	}
+	if cfg.workerCount <= 0 {
+		return nil, fmt.Errorf("%w: %d", ErrNonPositiveWorkerCount, cfg.workerCount)
 	}
 
 	workers := make([]collectorWorker, len(collectors))
@@ -153,7 +149,7 @@ func NewService(collectors []Collector, opts ...ServiceOption) *Service {
 		workerCount: cfg.workerCount,
 		closeOnce:   sync.Once{},
 		stopped:     atomic.Bool{},
-	}
+	}, nil
 }
 
 // Start launches background goroutines for each collector to drain their event channels.
@@ -166,7 +162,7 @@ func (s *Service) Start(ctx context.Context) {
 	for i := range s.workers {
 		w := &s.workers[i]
 		w.collector.Start(ctx)
-		l.Internal("Analytics collector workers started",
+		l.Internal(ctx, "Analytics collector workers started",
 			logger_domain.String(logKeyCollector, w.collector.Name()),
 			logger_domain.Int("worker_count", s.workerCount))
 		startWorkerDrains(detachedCtx, w, s.workerCount)
@@ -243,7 +239,7 @@ func (s *Service) closeWorkers(ctx context.Context) {
 		case <-done:
 			drained[i] = true
 		case <-ctx.Done():
-			l.Warn("Analytics collector worker shutdown timed out",
+			l.Warn(ctx, "Analytics collector worker shutdown timed out",
 				logger_domain.String(logKeyCollector, w.collector.Name()))
 		}
 	}
@@ -255,7 +251,7 @@ func (s *Service) closeWorkers(ctx context.Context) {
 			if err := goroutine.SafeCall(ctx, "analytics."+collectorName+".Flush", func() error {
 				return w.collector.Flush(ctx)
 			}); err != nil {
-				l.Warn("Analytics collector flush failed",
+				l.Warn(ctx, "Analytics collector flush failed",
 					logger_domain.String(logKeyCollector, collectorName),
 					logger_domain.Error(err))
 			}
@@ -263,13 +259,13 @@ func (s *Service) closeWorkers(ctx context.Context) {
 		if err := goroutine.SafeCall(ctx, "analytics."+collectorName+".Close", func() error {
 			return w.collector.Close(ctx)
 		}); err != nil {
-			l.Warn("Analytics collector close failed",
+			l.Warn(ctx, "Analytics collector close failed",
 				logger_domain.String(logKeyCollector, collectorName),
 				logger_domain.Error(err))
 		}
 	}
 
-	l.Internal("Analytics service stopped")
+	l.Internal(ctx, "Analytics service stopped")
 }
 
 // acquireEventCopy returns a shallow copy of the source event from the pool. The

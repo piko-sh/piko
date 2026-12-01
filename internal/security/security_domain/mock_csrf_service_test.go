@@ -43,7 +43,7 @@ func TestMockCSRFTokenService_GenerateCSRFPair(t *testing.T) {
 		mock := &MockCSRFTokenService{}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		buffer := &bytes.Buffer{}
 
 		pair, err := mock.GenerateCSRFPair(w, r, buffer)
@@ -78,7 +78,7 @@ func TestMockCSRFTokenService_GenerateCSRFPair(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodPost, "/form", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/form", nil)
 		buffer := bytes.NewBufferString("seed")
 
 		pair, err := mock.GenerateCSRFPair(w, r, buffer)
@@ -104,7 +104,7 @@ func TestMockCSRFTokenService_GenerateCSRFPair(t *testing.T) {
 		}
 
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		buffer := &bytes.Buffer{}
 
 		pair, err := mock.GenerateCSRFPair(w, r, buffer)
@@ -124,7 +124,7 @@ func TestMockCSRFTokenService_ValidateCSRFPair(t *testing.T) {
 
 		mock := &MockCSRFTokenService{}
 
-		r := httptest.NewRequest(http.MethodPost, "/submit", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/submit", nil)
 
 		valid, err := mock.ValidateCSRFPair(r, "ephemeral-token", []byte("action-token"))
 
@@ -152,7 +152,7 @@ func TestMockCSRFTokenService_ValidateCSRFPair(t *testing.T) {
 			CheckFunc: nil,
 		}
 
-		r := httptest.NewRequest(http.MethodPost, "/api/action", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/action", nil)
 		ephemeral := "eph-token-42"
 		action := []byte("act-token-99")
 
@@ -178,7 +178,7 @@ func TestMockCSRFTokenService_ValidateCSRFPair(t *testing.T) {
 			CheckFunc: nil,
 		}
 
-		r := httptest.NewRequest(http.MethodPost, "/submit", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/submit", nil)
 
 		valid, err := mock.ValidateCSRFPair(r, "token", []byte("action"))
 
@@ -278,7 +278,7 @@ func TestMockCSRFTokenService_ZeroValueIsUsable(t *testing.T) {
 	var mock MockCSRFTokenService
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	buffer := &bytes.Buffer{}
 
 	pair, err := mock.GenerateCSRFPair(w, r, buffer)
@@ -314,12 +314,12 @@ func TestMockCSRFTokenService_ConcurrentAccess(t *testing.T) {
 	for range goroutines {
 		wg.Go(func() {
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			buffer := &bytes.Buffer{}
 			_, _ = mock.GenerateCSRFPair(w, r, buffer)
 		})
 		wg.Go(func() {
-			r := httptest.NewRequest(http.MethodPost, "/submit", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/submit", nil)
 			_, _ = mock.ValidateCSRFPair(r, "token", []byte("action"))
 		})
 		wg.Go(func() {

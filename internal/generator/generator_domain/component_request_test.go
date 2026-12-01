@@ -26,20 +26,22 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 )
 
 func TestComponentRequestParity(t *testing.T) {
 	t.Parallel()
 
-	production := generator_dto.EmissionPolicy{
-		EnableStaticHoisting:      config.CompilerEnableStaticHoisting,
-		EnablePrerendering:        true,
-		StripHTMLComments:         true,
-		EnableDwarfLineDirectives: true,
-		FormatGeneratedCode:       true,
-		VerifyGeneratedCode:       true,
+	settings := generator_dto.EmissionSettings{
+		StaticHoisting:      config.CompilerEnableStaticHoisting,
+		Prerendering:        true,
+		StripHTMLComments:   true,
+		DwarfLineDirectives: true,
+		FormatGeneratedCode: true,
+		VerifyGeneratedCode: true,
 	}
+	production := generator_dto.ProductionPolicy(settings)
 	components := []*annotator_dto.VirtualComponent{
 		builderTestComponent("page"),
 		{HashedName: "email", IsEmail: true, VirtualGoFilePath: "/test/dist/email.go", Source: &annotator_dto.ParsedComponent{SourcePath: "/test/emails/welcome.pk"}},
@@ -58,7 +60,8 @@ func TestComponentRequestParity(t *testing.T) {
 	}
 
 	interpretedEmitters := &countingEmitterFactory{}
-	interpreted := NewComponentArtefactBuilder(interpretedEmitters, nil, compiled.baseDir, compiled.resolver.GetModuleName(), "")
+	interpreted, err := NewComponentArtefactBuilder(interpretedEmitters, stubStaticRenderer{}, &mockPKJSEmitter{}, nil, compiled.baseDir, compiled.resolver.GetModuleName())
+	require.NoError(t, err)
 	result := &annotator_dto.ProjectAnnotationResult{
 		VirtualModule:    &annotator_dto.VirtualModule{ComponentsByHash: map[string]*annotator_dto.VirtualComponent{}},
 		ComponentResults: map[string]*annotator_dto.AnnotationResult{},
@@ -67,14 +70,32 @@ func TestComponentRequestParity(t *testing.T) {
 		result.VirtualModule.ComponentsByHash[vc.HashedName] = vc
 		result.ComponentResults[vc.HashedName] = &annotator_dto.AnnotationResult{}
 	}
-	_, _, err := interpreted.Build(t.Context(), result, production)
+	_, _, err = interpreted.Build(t.Context(), result, generator_dto.InterpretedPolicy(settings))
 	require.NoError(t, err)
 
 	require.Len(t, interpretedEmitters.requests, len(components))
-	assert.ElementsMatch(t, compiledEmitters.requests, interpretedEmitters.requests)
+	assert.ElementsMatch(t, requestsWithoutOrigin(t, compiledEmitters.requests, generator_dto.OriginProduction),
+		requestsWithoutOrigin(t, interpretedEmitters.requests, generator_dto.OriginInterpreted),
+		"the origins' requests differ only in the policy's origin")
 	for _, request := range interpretedEmitters.requests {
-		if request.IsEmail || request.IsPdf {
-			assert.False(t, request.EnablePrerendering, "emails and PDFs are never prerendered")
-		}
+		selected, selectErr := optimisation.Select(request.Policy, optimisation.ComponentKindOf(request))
+		require.NoError(t, selectErr)
+		assert.Equal(t, !request.IsEmail && !request.IsPdf, selected.Has(optimisation.PrerenderStaticSubtrees),
+			"emails and PDFs are never prerendered: %s", request.SourcePath)
 	}
+}
+
+func requestsWithoutOrigin(
+	t *testing.T,
+	requests []generator_dto.GenerateRequest,
+	origin generator_dto.EmissionOrigin,
+) []generator_dto.GenerateRequest {
+	t.Helper()
+	stripped := make([]generator_dto.GenerateRequest, 0, len(requests))
+	for _, request := range requests {
+		assert.Equal(t, origin, request.Policy.Origin, request.SourcePath)
+		request.Policy.Origin = generator_dto.OriginUnset
+		stripped = append(stripped, request)
+	}
+	return stripped
 }

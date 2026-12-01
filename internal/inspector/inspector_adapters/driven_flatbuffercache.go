@@ -27,6 +27,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	flatbuffers "github.com/google/flatbuffers/go"
 	"piko.sh/piko/internal/fbs"
@@ -36,6 +37,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_schema/inspector_schema_gen"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/mem"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/safeconv"
 	"piko.sh/safedisk"
 )
@@ -52,8 +54,18 @@ const (
 	// data.
 	initialBuilderSize = 256 * 1024
 
+	// maxPooledBuilderSize limits the buffer capacity retained when a builder returns to the
+	// pool.
+	maxPooledBuilderSize = 4 << 20
+
+	// maxEstimatedBuilderSize limits the initial allocation for an estimated payload.
+	maxEstimatedBuilderSize = 256 << 20
+
 	// flatbufferVectorAlignment is the byte alignment for FlatBuffer vectors.
 	flatbufferVectorAlignment = 4
+
+	// flatBufferCacheSuffix is the file extension of FlatBuffer cache entries.
+	flatBufferCacheSuffix = ".bin"
 )
 
 var (
@@ -61,6 +73,9 @@ var (
 	// example because a cache file was truncated or a byte was flipped on disk. Callers
 	// treat it as a cache miss and rebuild.
 	errCorruptTypeData = errors.New("corrupt type data")
+
+	// payloadBytesPerPackage records the last encoded payload's average size per package.
+	payloadBytesPerPackage atomic.Int64
 
 	// builderPool reuses FlatBuffer Builder instances to reduce allocation pressure during
 	// type data serialisation.
@@ -71,78 +86,177 @@ var (
 	}
 )
 
-// FlatBufferCache provides high-performance binary caching of TypeData using FlatBuffers.
-// It implements TypeDataProvider with parallel unpacking for large datasets and zero-copy
-// string reading.
+// FlatBufferCache persists type data in FlatBuffers and prunes entries according to its
+// retention policy. Decoded strings share the cache file's backing bytes.
 type FlatBufferCache struct {
 	// sandbox provides sandboxed file system operations for cache access.
 	sandbox safedisk.Sandbox
+
+	// retention prunes entries on first use and after each entry save, and rate-limits
+	// pruning after segment saves.
+	retention *typeCacheRetention
+
+	// clock supplies the save times recorded in file headers.
+	clock clock.Clock
+
+	// startupPrune runs the first prune on the cache's first use.
+	startupPrune sync.Once
+
+	// lastSavedAt records the last timestamp issued by this cache in Unix nanoseconds.
+	lastSavedAt atomic.Int64
+
+	// maxFileBytes limits the size of cache files read into memory.
+	maxFileBytes int64
 }
+
+// FlatBufferCacheOption configures a FlatBufferCache.
+type FlatBufferCacheOption func(*FlatBufferCache)
 
 var (
 	_ inspector_domain.TypeDataProvider = (*FlatBufferCache)(nil)
 )
 
-// NewFlatBufferCache creates a new FlatBufferCache with the given sandbox. The sandbox
-// root is the cache directory.
+// NewFlatBufferCache creates a cache rooted in the supplied sandbox with the default
+// retention policy unless overridden.
 //
 // Takes sandbox (safedisk.Sandbox) which provides sandboxed filesystem access to the
 // cache directory.
+// Takes opts (...FlatBufferCacheOption) which adjust the cache.
 //
 // Returns *FlatBufferCache which is ready for use.
-func NewFlatBufferCache(sandbox safedisk.Sandbox) *FlatBufferCache {
-	return &FlatBufferCache{sandbox: sandbox}
+func NewFlatBufferCache(sandbox safedisk.Sandbox, opts ...FlatBufferCacheOption) *FlatBufferCache {
+	realClock := clock.RealClock()
+	cache := &FlatBufferCache{
+		sandbox:      sandbox,
+		retention:    newTypeCacheRetention(sandbox, flatBufferCacheSuffix, readTypeCacheHeaderModuleRoot, DefaultTypeCacheRetentionPolicy(), realClock),
+		clock:        realClock,
+		startupPrune: sync.Once{},
+		lastSavedAt:  atomic.Int64{},
+		maxFileBytes: defaultTypeCacheMaxFileBytes,
+	}
+	for _, opt := range opts {
+		opt(cache)
+	}
+	return cache
 }
 
-// GetTypeData retrieves cached TypeData for the given cache key.
+// WithFlatBufferCacheRetention replaces the retention policy of a FlatBufferCache.
 //
-// A cache file that has a different schema version, is truncated or is otherwise corrupt
-// is deleted so the next build rewrites it, and is reported as an error so the caller
-// rebuilds the type data.
+// Takes policy (TypeCacheRetentionPolicy) which bounds the cache directory.
 //
-// Takes cacheKey (string) which identifies the cached type data to retrieve.
+// Returns FlatBufferCacheOption which applies the policy.
+func WithFlatBufferCacheRetention(policy TypeCacheRetentionPolicy) FlatBufferCacheOption {
+	return func(cache *FlatBufferCache) {
+		cache.retention.policy = policy
+	}
+}
+
+// WithFlatBufferCacheMaxFileBytes sets the largest file the cache can read.
 //
-// Returns *inspector_dto.TypeData which contains the deserialised type data.
+// Reads of larger files return a cache miss.
+//
+// Takes maxFileBytes (int64) which sets the byte limit when positive.
+//
+// Returns FlatBufferCacheOption which applies the bound.
+func WithFlatBufferCacheMaxFileBytes(maxFileBytes int64) FlatBufferCacheOption {
+	return func(cache *FlatBufferCache) {
+		if maxFileBytes > 0 {
+			cache.maxFileBytes = maxFileBytes
+		}
+	}
+}
+
+// WithFlatBufferCacheClock sets the clock for save timestamps and pruning.
+//
+// Takes saveClock (clock.Clock) which supplies the current time. A nil clock leaves the
+// setting unchanged.
+//
+// Returns FlatBufferCacheOption which applies the clock.
+func WithFlatBufferCacheClock(saveClock clock.Clock) FlatBufferCacheOption {
+	return func(cache *FlatBufferCache) {
+		if saveClock != nil {
+			cache.clock = saveClock
+			cache.retention.clock = saveClock
+		}
+	}
+}
+
+// GetTypeData reads a cached type build and updates its last-use time.
+//
+// An unreadable format or corrupt payload causes an error and the cache attempts to
+// delete the entry.
+//
+// Takes cacheKey (string) which identifies the cached entry to retrieve.
+//
+// Returns *inspector_dto.TypeCacheEntry which holds the decoded type data and its header.
 // Returns error when the cache is missing, corrupt, or has a schema version mismatch.
-func (fc *FlatBufferCache) GetTypeData(ctx context.Context, cacheKey string) (*inspector_dto.TypeData, error) {
+func (fc *FlatBufferCache) GetTypeData(ctx context.Context, cacheKey string) (*inspector_dto.TypeCacheEntry, error) {
 	if fc.sandbox == nil || cacheKey == "" {
 		return nil, errors.New("flatbuffer cache provider requires a sandbox and key")
 	}
+	fc.pruneOnFirstUse(ctx)
 
-	fileName := fmt.Sprintf("typedata-%s.bin", cacheKey)
-	data, err := fc.sandbox.ReadFile(fileName)
+	fileName := flatBufferCacheFileName(cacheKey)
+	data, _, err := fc.sandbox.ReadFileLimit(fileName, fc.maxFileBytes)
 	if err != nil {
 		return nil, fmt.Errorf("cache miss or read error for key %s: %w", cacheKey, err)
 	}
 
-	payload, err := inspector_schema.Unpack(data)
+	entry, _, err := decodeTypeCacheFile(ctx, data)
+	if err != nil {
+		return nil, fc.discardEntry(fileName, fmt.Errorf("unusable cache file for key %s: %w", cacheKey, err))
+	}
+	fc.retention.touch(fileName)
+	return entry, nil
+}
+
+// decodeTypeCacheFile splits a cache file into its header and payload and decodes both.
+//
+// Takes data ([]byte) which is the whole file.
+//
+// Returns *inspector_dto.TypeCacheEntry which holds the decoded entry, not yet admitted.
+// Returns int64 which is the save time the header records, in Unix nanoseconds.
+// Returns error when the header is missing, the schema version differs or the payload is
+// corrupt.
+func decodeTypeCacheFile(ctx context.Context, data []byte) (*inspector_dto.TypeCacheEntry, int64, error) {
+	header, versioned, err := splitTypeCacheHeader(data)
+	if err != nil {
+		return nil, 0, fmt.Errorf("unusable cache header: %w", err)
+	}
+
+	payload, err := inspector_schema.Unpack(versioned)
 	if err != nil {
 		if errors.Is(err, fbs.ErrSchemaVersionMismatch) {
-			err = fmt.Errorf("cache schema version mismatch for key %s, invalidated: %w", cacheKey, err)
-		} else {
-			err = fmt.Errorf("failed to unpack versioned cache for key %s: %w", cacheKey, err)
+			return nil, 0, fmt.Errorf("cache schema version mismatch, invalidated: %w", err)
 		}
-		return nil, fc.discardEntry(fileName, err)
+		return nil, 0, fmt.Errorf("failed to unpack versioned cache: %w", err)
 	}
 
 	typeData, err := decodeTypeDataPayload(ctx, payload)
 	if err != nil {
-		return nil, fc.discardEntry(fileName, fmt.Errorf("failed to decode cache file for key %s: %w", cacheKey, err))
+		return nil, 0, fmt.Errorf("failed to decode cache file: %w", err)
 	}
-	return typeData, nil
+	return &inspector_dto.TypeCacheEntry{
+		TypeData:                   typeData,
+		StoreKey:                   header.storeKey,
+		ExternalPackages:           header.externalPackages,
+		ModulePackageKeys:          header.modulePackageKeys,
+		ModuleRoot:                 header.moduleRoot,
+		ReplaceDirectories:         header.replaceDirectories,
+		EncoderVersion:             header.encoderVersion,
+		ReplaceDirectoriesRecorded: header.replaceDirectoriesRecorded,
+	}, header.savedAtUnixNano, nil
 }
 
-// SaveTypeData serialises and stores TypeData to the cache with the given key.
+// SaveTypeData atomically replaces the entry for a cache key and then prunes the
+// directory. Concurrent readers see only complete entries.
 //
 // Takes cacheKey (string) which identifies the cache entry.
-// Takes data (*inspector_dto.TypeData) which contains the type data to store.
+// Takes entry (inspector_dto.TypeCacheEntry) which holds the type data and its header.
 //
 // Returns error when the cache is not initialised, the key is empty, the directory cannot
-// be created, or the file write fails.
-//
-// The write is atomic using a temporary file and rename. The output includes a 32-byte
-// schema hash prefix for automatic cache invalidation.
-func (fc *FlatBufferCache) SaveTypeData(_ context.Context, cacheKey string, data *inspector_dto.TypeData) error {
+// be created, or the file write fails. A failed prune is logged, not returned.
+func (fc *FlatBufferCache) SaveTypeData(ctx context.Context, cacheKey string, entry inspector_dto.TypeCacheEntry) error {
 	if fc.sandbox == nil || cacheKey == "" {
 		return errors.New("flatbuffer cache saver requires a sandbox and key")
 	}
@@ -150,27 +264,69 @@ func (fc *FlatBufferCache) SaveTypeData(_ context.Context, cacheKey string, data
 	if err := fc.sandbox.MkdirAll(".", defaultDirPerm); err != nil {
 		return fmt.Errorf("failed to create cache directory: %w", err)
 	}
+	fc.pruneOnFirstUse(ctx)
 
-	builder, ok := builderPool.Get().(*flatbuffers.Builder)
-	if !ok {
-		builder = flatbuffers.NewBuilder(initialBuilderSize)
-	}
-	builder.Reset()
-	rootOffset := packTypeData(builder, data)
-	builder.Finish(rootOffset)
-
-	payload := builder.FinishedBytes()
-	versionedData := make([]byte, fbs.PackedSize(len(payload)))
-	inspector_schema.PackInto(versionedData, payload)
-
-	builderPool.Put(builder)
-
-	fileName := fmt.Sprintf("typedata-%s.bin", cacheKey)
-	if err := fc.sandbox.WriteFileAtomic(fileName, versionedData, defaultFilePerm); err != nil {
+	if err := fc.sandbox.WriteFileAtomic(flatBufferCacheFileName(cacheKey), encodeTypeCacheFile(entry, fc.nextSavedAt()), defaultFilePerm); err != nil {
 		return fmt.Errorf("failed to write cache file atomically: %w", err)
 	}
 
+	fc.pruneAndLog(ctx)
 	return nil
+}
+
+// sizedBuilder allocates or reuses a builder sized from the package count and the
+// previous payload's average bytes per package, with one eighth extra room.
+//
+// Takes packages (int) which is the number of packages the payload packs.
+//
+// Returns *flatbuffers.Builder which is reset and ready for use.
+func sizedBuilder(packages int) *flatbuffers.Builder {
+	estimate := int64(max(packages, 1)) * payloadBytesPerPackage.Load()
+	want := max(initialBuilderSize, int(min(estimate+estimate/8, maxEstimatedBuilderSize)))
+	builder, ok := builderPool.Get().(*flatbuffers.Builder)
+	if !ok || cap(builder.Bytes) < want {
+		return flatbuffers.NewBuilder(want)
+	}
+	builder.Reset()
+	return builder
+}
+
+// encodeTypeCacheFile prepends the cache header to the schema-versioned FlatBuffers
+// payload.
+//
+// Takes entry (inspector_dto.TypeCacheEntry) which is the entry to pack.
+// Takes savedAtUnixNano (int64) which is the save time to record.
+//
+// Returns []byte which is the whole file.
+func encodeTypeCacheFile(entry inspector_dto.TypeCacheEntry, savedAtUnixNano int64) []byte {
+	packages := 0
+	if entry.TypeData != nil {
+		packages = len(entry.TypeData.Packages)
+	}
+	builder := sizedBuilder(packages)
+	builder.Finish(packTypeData(builder, entry.TypeData))
+
+	payload := builder.FinishedBytes()
+	payloadBytesPerPackage.Store(int64(len(payload) / max(packages, 1)))
+	packedSize := fbs.PackedSize(len(payload))
+	fileData := appendTypeCacheHeader(typeCacheHeader{
+		moduleRoot:                 entry.ModuleRoot,
+		storeKey:                   entry.StoreKey,
+		externalPackages:           entry.ExternalPackages,
+		modulePackageKeys:          entry.ModulePackageKeys,
+		replaceDirectories:         entry.ReplaceDirectories,
+		encoderVersion:             entry.EncoderVersion,
+		savedAtUnixNano:            savedAtUnixNano,
+		checksum:                   0,
+		replaceDirectoriesRecorded: entry.ReplaceDirectoriesRecorded,
+	}, packedSize)
+	headerSize := len(fileData)
+	fileData = fileData[:headerSize+packedSize]
+	inspector_schema.PackInto(fileData[headerSize:], payload)
+	sealTypeCacheFile(fileData, headerSize)
+
+	releaseBuilder(builder)
+	return fileData
 }
 
 // InvalidateCache removes the cached TypeData for the given key.
@@ -184,7 +340,7 @@ func (fc *FlatBufferCache) InvalidateCache(_ context.Context, cacheKey string) e
 		return errors.New("flatbuffer cache invalidator requires a sandbox and key")
 	}
 
-	fileName := fmt.Sprintf("typedata-%s.bin", cacheKey)
+	fileName := flatBufferCacheFileName(cacheKey)
 	err := fc.sandbox.Remove(fileName)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("failed to remove cache file %s: %w", fileName, err)
@@ -204,6 +360,47 @@ func (fc *FlatBufferCache) ClearCache(_ context.Context) error {
 		return fmt.Errorf("failed to clear cache directory: %w", err)
 	}
 	return nil
+}
+
+// pruneOnFirstUse prunes the directory once, on the cache's first read or write in this
+// process.
+func (fc *FlatBufferCache) pruneOnFirstUse(ctx context.Context) {
+	fc.startupPrune.Do(func() { fc.pruneAndLog(ctx) })
+}
+
+// pruneAndLog prunes the directory and logs pruning errors without failing the build.
+func (fc *FlatBufferCache) pruneAndLog(ctx context.Context) {
+	logPrune(ctx, fc.retention.prune)
+}
+
+// pruneIfDueAndLog prunes the directory unless it was pruned within the policy's minimum
+// interval, logging a failure instead of returning it.
+func (fc *FlatBufferCache) pruneIfDueAndLog(ctx context.Context) {
+	logPrune(ctx, fc.retention.pruneIfDue)
+}
+
+// logPrune runs one prune and logs its outcome.
+//
+// Takes prune (func() (int, error)) which prunes the directory.
+func logPrune(ctx context.Context, prune func() (int, error)) {
+	removed, err := prune()
+	_, l := logger_domain.From(ctx, log)
+	if err != nil {
+		l.Warn(ctx, "Pruning the type cache failed", logger_domain.Error(err))
+		return
+	}
+	if removed > 0 {
+		l.Internal(ctx, "[INSPECTOR] Pruned type cache entries beyond the retention budget.", logger_domain.Int("removed", removed))
+	}
+}
+
+// flatBufferCacheFileName returns the file name of the entry for a cache key.
+//
+// Takes cacheKey (string) which identifies the entry.
+//
+// Returns string which is the file name inside the cache directory.
+func flatBufferCacheFileName(cacheKey string) string {
+	return typeCacheFilePrefix + cacheKey + flatBufferCacheSuffix
 }
 
 // discardEntry removes a cache file that cannot be used, joining any removal failure
@@ -236,7 +433,7 @@ func EncodeTypeDataToFBS(data *inspector_dto.TypeData) []byte {
 	builder.Finish(rootOffset)
 	result := make([]byte, len(builder.FinishedBytes()))
 	copy(result, builder.FinishedBytes())
-	builderPool.Put(builder)
+	releaseBuilder(builder)
 	return result
 }
 
@@ -436,6 +633,7 @@ func packVariable(b *flatbuffers.Builder, v *inspector_dto.Variable) flatbuffers
 	underlyingTypeStringOffset := b.CreateString(v.UnderlyingTypeString)
 	definedInFilePathOffset := b.CreateString(v.DefinedInFilePath)
 	compositePartsOffset := packSlice(b, v.CompositeParts, packCompositePart)
+	canonicalTypeStringOffset := packCanonicalString(b, v.CanonicalTypeString, v.TypeString)
 
 	inspector_schema_gen.VariableStart(b)
 	inspector_schema_gen.VariableAddName(b, nameOffset)
@@ -447,6 +645,7 @@ func packVariable(b *flatbuffers.Builder, v *inspector_dto.Variable) flatbuffers
 	inspector_schema_gen.VariableAddDefinitionColumn(b, safeconv.IntToInt32(v.DefinitionColumn))
 	inspector_schema_gen.VariableAddCompositeType(b, inspector_schema_gen.CompositeType(safeconv.IntToUint8(int(v.CompositeType))))
 	inspector_schema_gen.VariableAddIsConst(b, v.IsConst)
+	inspector_schema_gen.VariableAddCanonicalTypeString(b, canonicalTypeStringOffset)
 	return inspector_schema_gen.VariableEnd(b)
 }
 
@@ -465,6 +664,8 @@ func packType(b *flatbuffers.Builder, t *inspector_dto.Type) flatbuffers.UOffset
 	fieldsOffset := packSlice(b, t.Fields, packField)
 	methodsOffset := packSlice(b, t.Methods, packMethod)
 	typeParamsOffset := packStringSlice(b, t.TypeParams)
+	canonicalTypeStringOffset := packCanonicalString(b, t.CanonicalTypeString, t.TypeString)
+	canonicalUnderlyingOffset := packCanonicalString(b, t.CanonicalUnderlyingTypeString, t.UnderlyingTypeString)
 
 	inspector_schema_gen.TypeStart(b)
 	inspector_schema_gen.TypeAddName(b, nameOffset)
@@ -479,6 +680,8 @@ func packType(b *flatbuffers.Builder, t *inspector_dto.Type) flatbuffers.UOffset
 	inspector_schema_gen.TypeAddIsAlias(b, t.IsAlias)
 	inspector_schema_gen.TypeAddDefinitionLine(b, safeconv.IntToInt32(t.DefinitionLine))
 	inspector_schema_gen.TypeAddDefinitionColumn(b, safeconv.IntToInt32(t.DefinitionColumn))
+	inspector_schema_gen.TypeAddCanonicalTypeString(b, canonicalTypeStringOffset)
+	inspector_schema_gen.TypeAddCanonicalUnderlyingTypeString(b, canonicalUnderlyingOffset)
 	return inspector_schema_gen.TypeEnd(b)
 }
 
@@ -498,6 +701,7 @@ func packField(b *flatbuffers.Builder, f *inspector_dto.Field) flatbuffers.UOffs
 	declaringTypeNameOffset := b.CreateString(f.DeclaringTypeName)
 	compositePartsOffset := packSlice(b, f.CompositeParts, packCompositePart)
 	definitionFilePathOffset := b.CreateString(f.DefinitionFilePath)
+	canonicalTypeStringOffset := packCanonicalString(b, f.CanonicalTypeString, f.TypeString)
 
 	inspector_schema_gen.FieldStart(b)
 	inspector_schema_gen.FieldAddName(b, nameOffset)
@@ -518,6 +722,7 @@ func packField(b *flatbuffers.Builder, f *inspector_dto.Field) flatbuffers.UOffs
 	inspector_schema_gen.FieldAddDefinitionFilePath(b, definitionFilePathOffset)
 	inspector_schema_gen.FieldAddDefinitionLine(b, safeconv.IntToInt32(f.DefinitionLine))
 	inspector_schema_gen.FieldAddDefinitionColumn(b, safeconv.IntToInt32(f.DefinitionColumn))
+	inspector_schema_gen.FieldAddCanonicalTypeString(b, canonicalTypeStringOffset)
 	return inspector_schema_gen.FieldEnd(b)
 }
 
@@ -587,12 +792,18 @@ func packFunctionSignature(b *flatbuffers.Builder, sig *inspector_dto.FunctionSi
 	paramNamesOffset := packStringSlice(b, sig.ParamNames)
 	typeParamNamesOffset := packStringSlice(b, sig.TypeParamNames)
 	typeParamConstraintsOffset := packStringSlice(b, sig.TypeParamConstraints)
+	canonicalParamsOffset := packCanonicalStringSlice(b, sig.CanonicalParams, sig.Params)
+	canonicalResultsOffset := packCanonicalStringSlice(b, sig.CanonicalResults, sig.Results)
 	inspector_schema_gen.FunctionSignatureStart(b)
 	inspector_schema_gen.FunctionSignatureAddParams(b, paramsOffset)
 	inspector_schema_gen.FunctionSignatureAddResults(b, resultsOffset)
 	inspector_schema_gen.FunctionSignatureAddParamNames(b, paramNamesOffset)
 	inspector_schema_gen.FunctionSignatureAddTypeParamNames(b, typeParamNamesOffset)
 	inspector_schema_gen.FunctionSignatureAddTypeParamConstraints(b, typeParamConstraintsOffset)
+	inspector_schema_gen.FunctionSignatureAddCanonicalParams(b, canonicalParamsOffset)
+	inspector_schema_gen.FunctionSignatureAddCanonicalResults(b, canonicalResultsOffset)
+	inspector_schema_gen.FunctionSignatureAddCanonicalMissing(b,
+		canonicalSignatureMissing(sig.CanonicalParams, sig.Params) || canonicalSignatureMissing(sig.CanonicalResults, sig.Results))
 	return inspector_schema_gen.FunctionSignatureEnd(b)
 }
 
@@ -609,6 +820,7 @@ func packCompositePart(b *flatbuffers.Builder, cp *inspector_dto.CompositePart) 
 	underlyingTypeStringOffset := b.CreateString(cp.UnderlyingTypeString)
 	pkgPathOffset := b.CreateString(cp.PackagePath)
 	compositePartsOffset := packSlice(b, cp.CompositeParts, packCompositePart)
+	canonicalTypeStringOffset := packCanonicalString(b, cp.CanonicalTypeString, cp.TypeString)
 
 	inspector_schema_gen.CompositePartStart(b)
 	inspector_schema_gen.CompositePartAddType(b, typeOffset)
@@ -624,6 +836,7 @@ func packCompositePart(b *flatbuffers.Builder, cp *inspector_dto.CompositePart) 
 	inspector_schema_gen.CompositePartAddIsGenericPlaceholder(b, cp.IsGenericPlaceholder)
 	inspector_schema_gen.CompositePartAddIsAlias(b, cp.IsAlias)
 	inspector_schema_gen.CompositePartAddIsUnderlyingPrimitive(b, cp.IsUnderlyingPrimitive)
+	inspector_schema_gen.CompositePartAddCanonicalTypeString(b, canonicalTypeStringOffset)
 	return inspector_schema_gen.CompositePartEnd(b)
 }
 
@@ -647,7 +860,7 @@ func decodeTypeDataPayload(ctx context.Context, payload []byte) (typeData *inspe
 		if recovered := recover(); recovered != nil {
 			typeData = nil
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Recovered from panic while decoding corrupt type data",
+			l.Warn(ctx, "Recovered from panic while decoding corrupt type data",
 				logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 				logger_domain.String("stack", string(debug.Stack())),
 			)
@@ -814,4 +1027,30 @@ func unpackMap[T any, K comparable, V any](budget *elementBudget, length int, ge
 		}
 	}
 	return m
+}
+
+// nextSavedAt issues strictly increasing timestamps across concurrent saves on this
+// cache. When the clock has not advanced, the timestamp increases by one nanosecond.
+//
+// Returns int64 which is the save time in Unix nanoseconds.
+func (fc *FlatBufferCache) nextSavedAt() int64 {
+	now := fc.clock.Now().UnixNano()
+	for {
+		last := fc.lastSavedAt.Load()
+		next := max(now, last+1)
+		if fc.lastSavedAt.CompareAndSwap(last, next) {
+			return next
+		}
+	}
+}
+
+// releaseBuilder returns a builder to the pool unless its buffer outgrew
+// maxPooledBuilderSize.
+//
+// Takes builder (*flatbuffers.Builder) which the caller no longer uses.
+func releaseBuilder(builder *flatbuffers.Builder) {
+	if cap(builder.Bytes) > maxPooledBuilderSize {
+		return
+	}
+	builderPool.Put(builder)
 }

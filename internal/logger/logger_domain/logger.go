@@ -30,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"go.opentelemetry.io/otel"
@@ -104,137 +105,6 @@ var (
 	callerCache sync.Map
 )
 
-// Logger is the primary logging interface for the Piko framework.
-//
-// It provides structured logging with multiple severity levels, context propagation, and
-// deep integration with OpenTelemetry for distributed tracing. Implements logger.Logger
-// and logger_domain.Logger.
-type Logger interface {
-	// Enabled reports whether the logger handles records at the given level. Callers can use
-	// this to skip expensive argument evaluation when the message would be discarded.
-	//
-	// Takes level (slog.Level) which is the level to check.
-	//
-	// Returns bool which is true when the level is enabled.
-	Enabled(level slog.Level) bool
-
-	// Trace logs a message at trace level with optional attributes.
-	//
-	// Takes message (string) which is the message to log.
-	// Takes arguments (...Attr) which provides optional structured attributes.
-	Trace(message string, arguments ...Attr)
-
-	// Internal logs a message at internal level for debugging.
-	//
-	// Takes message (string) which is the log message to record.
-	// Takes arguments (...Attr) which provides optional structured attributes.
-	Internal(message string, arguments ...Attr)
-
-	// Debug logs a message at debug level with the given attributes.
-	//
-	// Takes message (string) which is the log message to record.
-	// Takes arguments (...Attr) which provides optional key-value attributes.
-	Debug(message string, arguments ...Attr)
-
-	// Info logs a message at the info level with optional attributes.
-	//
-	// Takes message (string) which is the message to log.
-	// Takes arguments (...Attr) which are optional key-value pairs to include.
-	Info(message string, arguments ...Attr)
-
-	// Notice logs a message at notice level with optional attributes.
-	//
-	// Takes message (string) which is the message to log.
-	// Takes arguments (...Attr) which are optional key-value pairs for extra context.
-	Notice(message string, arguments ...Attr)
-
-	// Warn logs a message at the warning level.
-	//
-	// Takes message (string) which is the warning message to log.
-	// Takes arguments (...Attr) which provides optional structured attributes.
-	Warn(message string, arguments ...Attr)
-
-	// Error logs a message at the error level with optional attributes.
-	//
-	// Takes message (string) which is the message to log.
-	// Takes arguments (...Attr) which are optional structured attributes.
-	Error(message string, arguments ...Attr)
-
-	// Panic logs a message at panic level with the given attributes.
-	//
-	// Takes message (string) which is the message to log.
-	// Takes arguments (...Attr) which are optional attributes to include.
-	Panic(message string, arguments ...Attr)
-
-	// With returns a new Logger that includes the given attributes.
-	//
-	// Takes arguments (...Attr) which are the attributes to add to the logger.
-	//
-	// Returns Logger which is a new logger with the attributes included.
-	With(arguments ...Attr) Logger
-
-	// WithContext returns a new Logger with the given context attached.
-	//
-	// Returns Logger which is a new logger that uses the given context.
-	WithContext(ctx context.Context) Logger
-
-	// GetContext returns the context for this operation.
-	//
-	// Returns context.Context which provides cancellation and deadline control.
-	GetContext() context.Context
-
-	// Span creates a new tracing span with the given name and attributes.
-	//
-	// Takes spanName (string) which identifies the span.
-	// Takes attrs (...slog.Attr) which provides additional span attributes.
-	//
-	// Returns context.Context which carries the new span.
-	// Returns trace.Span which is the created span for manual control.
-	// Returns Logger which is a child logger bound to the span context.
-	Span(ctx context.Context, spanName string, attrs ...slog.Attr) (context.Context, trace.Span, Logger)
-
-	// WithSpanContext binds a logger to the span in ctx without copying span attributes into
-	// every log record.
-	//
-	// Returns Logger which is bound to the span context for log correlation.
-	WithSpanContext(ctx context.Context) Logger
-
-	// ReportError records an error on the given span with a message and attributes.
-	//
-	// Takes span (trace.Span) which is the span to record the error on.
-	// Takes err (error) which is the error to report.
-	// Takes message (string) which describes the error context.
-	// Takes attrs (...Attr) which provides optional attributes for the error.
-	ReportError(span trace.Span, err error, message string, attrs ...Attr)
-
-	// RunInSpan executes the given function within a new trace span.
-	//
-	// Takes spanName (string) which identifies the span.
-	// Takes operation (func(context.Context, Logger) error) which is the function to run.
-	// Takes attrs (...Attr) which provides optional span attributes.
-	//
-	// Returns error which propagates any failure raised by the operation.
-	RunInSpan(ctx context.Context, spanName string, operation func(context.Context, Logger) error, attrs ...Attr) error
-
-	// AddSpanLifecycleHook registers a hook for span lifecycle events.
-	//
-	// The hook is called during span creation and error reporting. Hooks are passed on to
-	// derived loggers created via With() or WithContext().
-	//
-	// Takes hook (SpanLifecycleHook) which handles span lifecycle callbacks.
-	AddSpanLifecycleHook(hook SpanLifecycleHook)
-
-	// WithoutAutoCaller returns a logger that disables automatic caller capture, which by
-	// default records the caller's package and method on every log call.
-	//
-	// Loggers created via GetLogger() automatically capture KeyContext (package) and
-	// KeyMethod on every call. Use for performance-critical paths where caller capture
-	// overhead is unacceptable.
-	//
-	// Returns Logger which does not capture caller information.
-	WithoutAutoCaller() Logger
-}
-
 // Attr represents a key-value pair for structured logging. It is a type alias for
 // slog.Attr.
 type Attr = slog.Attr
@@ -290,26 +160,29 @@ type callerCacheEntry struct {
 	methodAttr Attr
 }
 
-// slogLogger implements the Logger interface using Go's standard slog package. It
-// provides structured logging with OpenTelemetry tracing support.
-type slogLogger struct {
-	// tracer is the OpenTelemetry tracer used to create spans for distributed tracing.
-	tracer trace.Tracer
-
-	// ctx stores the context for hook calls and logging checks.
-	ctx context.Context
-
-	// stackTraceProvider captures call stack data when logging errors.
-	stackTraceProvider stackTraceProvider
+// Logger writes structured records through slog handlers and correlates them with
+// OpenTelemetry spans.
+//
+// Derived loggers share their parent's tracer and stack trace provider. Handlers and
+// hooks receive the context of each call.
+type Logger struct {
+	// shared holds the state every logger derived from one root shares.
+	shared *loggerShared
 
 	// logger holds the structured logger used for log output.
 	logger *slog.Logger
+
+	// spanLogger caches logger with spanAttrs applied, built at the first handled record.
+	spanLogger atomic.Pointer[slog.Logger]
 
 	// hooks stores callbacks that run during span lifecycle events.
 	hooks []SpanLifecycleHook
 
 	// attrs holds attributes from With() calls, added to spans for extra context.
 	attrs []slog.Attr
+
+	// spanAttrs holds span attributes to apply when a record is first handled.
+	spanAttrs []slog.Attr
 
 	// hooksMutex guards the hooks slice for safe concurrent access.
 	hooksMutex sync.RWMutex
@@ -323,13 +196,43 @@ type slogLogger struct {
 	autoCaller bool
 }
 
+// loggerShared holds the tracer and stack trace provider shared by related loggers.
+type loggerShared struct {
+	// tracer is the OpenTelemetry tracer used to create spans for distributed tracing.
+	tracer trace.Tracer
+
+	// stackTraceProvider captures call stack data when logging errors.
+	stackTraceProvider stackTraceProvider
+}
+
+// New creates a Logger instance that does not depend on any global factory.
+//
+// Takes baseLogger (*slog.Logger) which provides the underlying logging output.
+// Takes name (string) which identifies the tracer for OpenTelemetry.
+//
+// Returns *Logger which is the configured logger ready for use.
+func New(baseLogger *slog.Logger, name string) *Logger {
+	return NewLogger(baseLogger, otel.Tracer(name))
+}
+
+// NewLogger creates a structured logger with the supplied tracer and automatic caller
+// capture enabled.
+//
+// Takes logger (*slog.Logger) which handles the underlying log output.
+// Takes tracer (trace.Tracer) which provides OpenTelemetry tracing support.
+//
+// Returns *Logger which is the configured logger ready for use.
+func NewLogger(logger *slog.Logger, tracer trace.Tracer) *Logger {
+	return newLoggerWithStackTraceProvider(logger, tracer, newRuntimeStackTraceProvider())
+}
+
 // AddSpanLifecycleHook registers a hook to receive span lifecycle events. The hook is
 // called for this logger and any derived loggers.
 //
 // Takes hook (SpanLifecycleHook) which handles span lifecycle events.
 //
 // Safe for concurrent use.
-func (l *slogLogger) AddSpanLifecycleHook(hook SpanLifecycleHook) {
+func (l *Logger) AddSpanLifecycleHook(hook SpanLifecycleHook) {
 	l.hooksMutex.Lock()
 	defer l.hooksMutex.Unlock()
 	l.hooks = append(l.hooks, hook)
@@ -340,8 +243,8 @@ func (l *slogLogger) AddSpanLifecycleHook(hook SpanLifecycleHook) {
 // Takes level (slog.Level) which is the level to check.
 //
 // Returns bool which is true when the level is enabled.
-func (l *slogLogger) Enabled(level slog.Level) bool {
-	return l.getLogger().Handler().Enabled(l.ctx, level)
+func (l *Logger) Enabled(ctx context.Context, level slog.Level) bool {
+	return l.getLogger().Handler().Enabled(ctx, level)
 }
 
 // Trace logs a message at TRACE level, the most granular diagnostic information.
@@ -352,8 +255,8 @@ func (l *slogLogger) Enabled(level slog.Level) bool {
 //
 // Takes message (string) which specifies the log message.
 // Takes arguments (...Attr) which provides optional structured attributes.
-func (l *slogLogger) Trace(message string, arguments ...Attr) {
-	l.log(LevelTrace, message, arguments...)
+func (l *Logger) Trace(ctx context.Context, message string, arguments ...Attr) {
+	l.log(ctx, LevelTrace, message, arguments...)
 }
 
 // Internal logs a message at INTERNAL level for framework surface operations.
@@ -364,8 +267,8 @@ func (l *slogLogger) Trace(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the log message to record.
 // Takes arguments (...Attr) which provides optional structured attributes.
-func (l *slogLogger) Internal(message string, arguments ...Attr) {
-	l.log(LevelInternal, message, arguments...)
+func (l *Logger) Internal(ctx context.Context, message string, arguments ...Attr) {
+	l.log(ctx, LevelInternal, message, arguments...)
 }
 
 // Debug logs a message at DEBUG level for user application debugging.
@@ -375,8 +278,8 @@ func (l *slogLogger) Internal(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the message to log.
 // Takes arguments (...Attr) which provides structured key-value pairs.
-func (l *slogLogger) Debug(message string, arguments ...Attr) {
-	l.log(slog.LevelDebug, message, arguments...)
+func (l *Logger) Debug(ctx context.Context, message string, arguments ...Attr) {
+	l.log(ctx, slog.LevelDebug, message, arguments...)
 }
 
 // Info logs a message at INFO level for normal operations affecting the application. Used
@@ -385,8 +288,8 @@ func (l *slogLogger) Debug(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the message to log.
 // Takes arguments (...Attr) which provides structured attributes for the log entry.
-func (l *slogLogger) Info(message string, arguments ...Attr) {
-	l.log(slog.LevelInfo, message, arguments...)
+func (l *Logger) Info(ctx context.Context, message string, arguments ...Attr) {
+	l.log(ctx, slog.LevelInfo, message, arguments...)
 }
 
 // Notice logs a message at NOTICE level for important lifecycle events. Used for service
@@ -394,8 +297,8 @@ func (l *slogLogger) Info(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the log message text.
 // Takes arguments (...Attr) which provides optional structured attributes.
-func (l *slogLogger) Notice(message string, arguments ...Attr) {
-	l.log(LevelNotice, message, arguments...)
+func (l *Logger) Notice(ctx context.Context, message string, arguments ...Attr) {
+	l.log(ctx, LevelNotice, message, arguments...)
 }
 
 // Warn logs a message at WARN level for recoverable or unexpected events. Used for
@@ -403,8 +306,8 @@ func (l *slogLogger) Notice(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the log message to record.
 // Takes arguments (...Attr) which provides optional structured attributes.
-func (l *slogLogger) Warn(message string, arguments ...Attr) {
-	l.log(slog.LevelWarn, message, arguments...)
+func (l *Logger) Warn(ctx context.Context, message string, arguments ...Attr) {
+	l.log(ctx, slog.LevelWarn, message, arguments...)
 }
 
 // Error logs a message at ERROR level with a full stack trace for maximum context. Used
@@ -412,8 +315,8 @@ func (l *slogLogger) Warn(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the log message to record.
 // Takes arguments (...Attr) which provides optional structured attributes.
-func (l *slogLogger) Error(message string, arguments ...Attr) {
-	l.logWithStack(slog.LevelError, message, arguments...)
+func (l *Logger) Error(ctx context.Context, message string, arguments ...Attr) {
+	l.logWithStack(ctx, slog.LevelError, message, arguments...)
 }
 
 // Panic logs a message at ERROR level with a stack trace, then panics. Use sparingly for
@@ -421,8 +324,8 @@ func (l *slogLogger) Error(message string, arguments ...Attr) {
 //
 // Takes message (string) which is the message to log and panic with.
 // Takes arguments (...Attr) which are optional structured attributes to include.
-func (l *slogLogger) Panic(message string, arguments ...Attr) {
-	l.logWithStack(slog.LevelError, message, arguments...)
+func (l *Logger) Panic(ctx context.Context, message string, arguments ...Attr) {
+	l.logWithStack(ctx, slog.LevelError, message, arguments...)
 	panic(message)
 }
 
@@ -435,14 +338,14 @@ func (l *slogLogger) Panic(message string, arguments ...Attr) {
 // Takes err (error) which is the error to log and record.
 // Takes message (string) which describes the error context.
 // Takes attrs (...Attr) which provides additional logging attributes.
-func (l *slogLogger) ReportError(span trace.Span, err error, message string, attrs ...Attr) {
+func (l *Logger) ReportError(ctx context.Context, span trace.Span, err error, message string, attrs ...Attr) {
 	if err == nil {
 		return
 	}
 	allAttrs := make([]Attr, 0, len(attrs)+1)
 	allAttrs = append(allAttrs, attrs...)
 	allAttrs = append(allAttrs, Error(err))
-	l.logWithStack(slog.LevelError, message, allAttrs...)
+	l.logWithStack(ctx, slog.LevelError, message, allAttrs...)
 
 	if span != nil && span.IsRecording() {
 		span.RecordError(err, trace.WithStackTrace(true))
@@ -451,7 +354,7 @@ func (l *slogLogger) ReportError(span trace.Span, err error, message string, att
 
 	hooks := l.getHooks()
 	for _, hook := range hooks {
-		hook.OnReportError(l.ctx, err, message, attrs)
+		hook.OnReportError(ctx, err, message, attrs)
 	}
 }
 
@@ -480,18 +383,17 @@ func (s *spanWithFinishers) End(options ...trace.SpanEndOption) {
 	})
 }
 
-// Span starts a new OpenTelemetry span and returns the enriched context, span, and a
-// logger bound to it.
+// Span starts an OpenTelemetry span and stores its logger in the returned context.
 //
 // Takes spanName (string) which identifies the span in traces.
 // Takes attrs (...Attr) which provides optional attributes to attach to the span.
 //
 // Returns context.Context which contains the new span context.
-// Returns trace.Span which is the started span; the caller must call End when the
-// operation completes.
-// Returns Logger which is bound to the span context for correlated logging.
-func (l *slogLogger) Span(ctx context.Context, spanName string, attrs ...Attr) (context.Context, trace.Span, Logger) {
-	spanCtx, otelSpan := l.tracer.Start(ctx, spanName)
+// Returns trace.Span which the caller must end when the operation completes.
+// Returns *Logger which carries the span attributes. Use the returned context to
+// correlate records with the span.
+func (l *Logger) Span(ctx context.Context, spanName string, attrs ...Attr) (context.Context, trace.Span, *Logger) {
+	spanCtx, otelSpan := l.shared.tracer.Start(ctx, spanName)
 
 	hooksCopy := l.getHooks()
 
@@ -501,7 +403,9 @@ func (l *slogLogger) Span(ctx context.Context, spanName string, attrs ...Attr) (
 	}
 
 	allSpanAttrs := l.mergeSpanAttrs(attrs)
-	l.setSpanOtelAttrs(otelSpan, allSpanAttrs)
+	if otelSpan.IsRecording() {
+		l.setSpanOtelAttrs(otelSpan, allSpanAttrs)
+	}
 
 	spanCtx, finishers := l.callHooksOnSpanStart(spanCtx, spanName, attrs, hooksCopy)
 
@@ -511,27 +415,24 @@ func (l *slogLogger) Span(ctx context.Context, spanName string, attrs ...Attr) (
 		endOnce:   sync.Once{},
 	}
 
-	finalLogger := l.createSpanLogger(spanCtx, attrs, allSpanAttrs, hooksCopy)
+	finalLogger := l.createSpanLogger(attrs, allSpanAttrs, hooksCopy)
 	spanCtx = WithLogger(spanCtx, finalLogger)
 	return spanCtx, wrappedSpan, finalLogger
 }
 
-// With returns a new Logger with the given attributes added to every log entry. If no
-// attributes are given, the original logger is returned.
-//
-// The attributes are also stored and will be set on any spans created via Span or
-// RunInSpan.
+// With adds attributes to log records and to spans created by the derived logger.
 //
 // Takes attrs (...Attr) which are the attributes to add to each log entry.
 //
-// Returns Logger which is a new logger with the attributes applied.
+// Returns *Logger which carries the attributes, or is the original logger when attrs is
+// empty.
 //
-// Safe for concurrent use. The internal hooks are copied under a read lock.
-func (l *slogLogger) With(attrs ...Attr) Logger {
+// Concurrency: Safe for concurrent use.
+func (l *Logger) With(attrs ...Attr) *Logger {
 	if len(attrs) == 0 {
 		return l
 	}
-	newHandler := l.getLogger().Handler().WithAttrs(attrs)
+	newHandler := withDeferredAttrs(l.getLogger().Handler(), slices.Concat(l.spanAttrs, attrs))
 
 	var hooksCopy []SpanLifecycleHook
 	if len(l.hooks) > 0 {
@@ -545,64 +446,26 @@ func (l *slogLogger) With(attrs ...Attr) Logger {
 	copy(combinedAttrs, l.attrs)
 	combinedAttrs = append(combinedAttrs, attrs...)
 
-	return &slogLogger{
-		logger:             slog.New(newHandler),
-		tracer:             l.tracer,
-		ctx:                l.ctx,
-		hooks:              hooksCopy,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: l.stackTraceProvider,
-		useDynamicDefault:  false,
-		attrs:              combinedAttrs,
-		autoCaller:         l.autoCaller,
+	return &Logger{
+		logger:            slog.New(newHandler),
+		shared:            l.shared,
+		hooks:             hooksCopy,
+		hooksMutex:        sync.RWMutex{},
+		useDynamicDefault: false,
+		attrs:             combinedAttrs,
+		spanAttrs:         nil,
+		spanLogger:        atomic.Pointer[slog.Logger]{},
+		autoCaller:        l.autoCaller,
 	}
 }
 
-// WithSpanContext returns a logger bound to the given span context without calling
-// WithAttrs on the underlying handler. Acts as a low-allocation alternative to Span() for
-// hot paths where the OTEL span is created directly and only the logger is needed for
-// correlation.
+// WithoutAutoCaller disables automatic capture of the caller's package and method on the
+// returned logger.
 //
-// Saves ~400MB of allocations over 500K requests compared to Span() by avoiding the
-// WithAttrs() call on the handler chain. The trade-off is that span attributes set via
-// span.SetAttributes() won't appear on log lines, but logs will still be correlated with
-// the span via trace context.
+// Returns *Logger which does not capture caller information.
 //
-// Returns Logger which is bound to the span context for log correlation.
-func (l *slogLogger) WithSpanContext(ctx context.Context) Logger {
-	if l.ctx == ctx {
-		return l
-	}
-	return l.cloneWithContext(ctx)
-}
-
-// WithContext returns a new Logger with the given context for trace linking. If the
-// context is the same as the current one, the original logger is returned.
-//
-// Returns Logger which is either a new logger with the updated context or the original
-// logger if the context has not changed.
-func (l *slogLogger) WithContext(ctx context.Context) Logger {
-	if l.ctx == ctx {
-		return l
-	}
-	return l.cloneWithContext(ctx)
-}
-
-// GetContext returns the context associated with this logger instance.
-//
-// Returns context.Context which is the context bound to this logger.
-func (l *slogLogger) GetContext() context.Context {
-	return l.ctx
-}
-
-// WithoutAutoCaller returns a logger that disables automatic caller capture. By default,
-// loggers from GetLogger capture the caller's package and method on every call; use this
-// for performance-critical paths.
-//
-// Returns Logger which does not capture caller information.
-//
-// Safe for concurrent use.
-func (l *slogLogger) WithoutAutoCaller() Logger {
+// Concurrency: The source and derived loggers may be used concurrently.
+func (l *Logger) WithoutAutoCaller() *Logger {
 	if !l.autoCaller {
 		return l
 	}
@@ -615,36 +478,34 @@ func (l *slogLogger) WithoutAutoCaller() Logger {
 		l.hooksMutex.RUnlock()
 	}
 
-	return &slogLogger{
-		logger:             l.logger,
-		tracer:             l.tracer,
-		ctx:                l.ctx,
-		hooks:              hooksCopy,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: l.stackTraceProvider,
-		useDynamicDefault:  l.useDynamicDefault,
-		attrs:              l.attrs,
-		autoCaller:         false,
+	return &Logger{
+		logger:            l.logger,
+		shared:            l.shared,
+		hooks:             hooksCopy,
+		hooksMutex:        sync.RWMutex{},
+		useDynamicDefault: l.useDynamicDefault,
+		attrs:             l.attrs,
+		spanAttrs:         l.spanAttrs,
+		spanLogger:        atomic.Pointer[slog.Logger]{},
+		autoCaller:        false,
 	}
 }
 
-// RunInSpan executes the provided function within a new span, handling lifecycle and
-// errors.
-//
-// Any error from the operation is reported to the span and the span status is set to
-// Error. On success, the span status is set to Ok.
+// RunInSpan runs an operation with the span's context and logger. It records the
+// operation's error on the span and sets the status to Error or Ok.
 //
 // Takes spanName (string) which identifies the span for tracing.
-// Takes operation (func(...)) which is the function to execute within the span.
+// Takes operation (func(context.Context) error) which is the function to execute within
+// the span.
 // Takes attrs (...Attr) which are optional attributes to attach to the span.
 //
 // Returns error which propagates any failure raised by the operation.
-func (l *slogLogger) RunInSpan(ctx context.Context, spanName string, operation func(context.Context, Logger) error, attrs ...Attr) error {
+func (l *Logger) RunInSpan(ctx context.Context, spanName string, operation func(context.Context) error, attrs ...Attr) error {
 	spanCtx, span, spanLog := l.Span(ctx, spanName, attrs...)
 	defer span.End()
-	err := operation(spanCtx, spanLog)
+	err := operation(spanCtx)
 	if err != nil {
-		spanLog.Trace("span finished with error", Error(err))
+		spanLog.Trace(spanCtx, "span finished with error", Error(err))
 		if span != nil && span.IsRecording() {
 			span.RecordError(err, trace.WithStackTrace(true))
 			span.SetStatus(codes.Error, "span finished with error")
@@ -661,7 +522,7 @@ func (l *slogLogger) RunInSpan(ctx context.Context, spanName string, operation f
 // Takes attrs ([]Attr) which contains the span-level attributes to merge.
 //
 // Returns []slog.Attr which contains the combined logger and span attributes.
-func (l *slogLogger) mergeSpanAttrs(attrs []Attr) []slog.Attr {
+func (l *Logger) mergeSpanAttrs(attrs []Attr) []slog.Attr {
 	switch {
 	case len(attrs) == 0:
 		return l.attrs
@@ -679,7 +540,7 @@ func (l *slogLogger) mergeSpanAttrs(attrs []Attr) []slog.Attr {
 //
 // Takes otelSpan (trace.Span) which is the span to set attributes on.
 // Takes allSpanAttrs ([]slog.Attr) which contains the attributes to convert and apply.
-func (*slogLogger) setSpanOtelAttrs(otelSpan trace.Span, allSpanAttrs []slog.Attr) {
+func (*Logger) setSpanOtelAttrs(otelSpan trace.Span, allSpanAttrs []slog.Attr) {
 	if len(allSpanAttrs) == 0 {
 		return
 	}
@@ -705,7 +566,7 @@ func (*slogLogger) setSpanOtelAttrs(otelSpan trace.Span, allSpanAttrs []slog.Att
 //
 // Returns context.Context which is the potentially modified span context.
 // Returns []func() which contains finisher callbacks to run when the span ends.
-func (*slogLogger) callHooksOnSpanStart(
+func (*Logger) callHooksOnSpanStart(
 	spanCtx context.Context, spanName string, attrs []Attr, hooks []SpanLifecycleHook,
 ) (context.Context, []func()) {
 	var finishers []func()
@@ -722,63 +583,24 @@ func (*slogLogger) callHooksOnSpanStart(
 	return spanCtx, finishers
 }
 
-// createSpanLogger creates a new logger bound to the span context. Reuses the existing
-// slog.Logger when no attrs are provided.
+// createSpanLogger defers applying span attributes until the logger handles a record.
 //
 // Takes attrs ([]Attr) which specifies attributes to add to the handler.
 // Takes allSpanAttrs ([]Attr) which contains all attributes for the span.
 // Takes hooksCopy ([]SpanLifecycleHook) which provides lifecycle hooks.
 //
-// Returns *slogLogger which is the new logger configured for the span.
-func (l *slogLogger) createSpanLogger(
-	spanCtx context.Context, attrs, allSpanAttrs []Attr, hooksCopy []SpanLifecycleHook,
-) *slogLogger {
-	var newLogger *slog.Logger
-	if len(attrs) > 0 {
-		newHandler := l.getLogger().Handler().WithAttrs(attrs)
-		newLogger = slog.New(newHandler)
-	} else {
-		newLogger = l.getLogger()
-	}
-
-	return &slogLogger{
-		logger:             newLogger,
-		tracer:             l.tracer,
-		ctx:                spanCtx,
-		hooks:              hooksCopy,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: l.stackTraceProvider,
-		useDynamicDefault:  false,
-		attrs:              allSpanAttrs,
-		autoCaller:         false,
-	}
-}
-
-// cloneWithContext creates a copy of the logger with a new context.
-//
-// Returns *slogLogger which is a shallow copy with the given context and a deep copy of
-// the hooks slice.
-//
-// Safe for concurrent use. Acquires a read lock on hooks during the copy.
-func (l *slogLogger) cloneWithContext(ctx context.Context) *slogLogger {
-	var hooksCopy []SpanLifecycleHook
-	if len(l.hooks) > 0 {
-		l.hooksMutex.RLock()
-		hooksCopy = make([]SpanLifecycleHook, len(l.hooks))
-		copy(hooksCopy, l.hooks)
-		l.hooksMutex.RUnlock()
-	}
-
-	return &slogLogger{
-		logger:             l.logger,
-		tracer:             l.tracer,
-		ctx:                ctx,
-		hooks:              hooksCopy,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: l.stackTraceProvider,
-		useDynamicDefault:  l.useDynamicDefault,
-		attrs:              l.attrs,
-		autoCaller:         l.autoCaller,
+// Returns *Logger which is the new logger configured for the span.
+func (l *Logger) createSpanLogger(attrs, allSpanAttrs []Attr, hooksCopy []SpanLifecycleHook) *Logger {
+	return &Logger{
+		logger:            l.getLogger(),
+		shared:            l.shared,
+		hooks:             hooksCopy,
+		hooksMutex:        sync.RWMutex{},
+		useDynamicDefault: false,
+		attrs:             allSpanAttrs,
+		spanAttrs:         appendSpanAttrs(l.spanAttrs, attrs),
+		spanLogger:        atomic.Pointer[slog.Logger]{},
+		autoCaller:        false,
 	}
 }
 
@@ -790,11 +612,47 @@ func (l *slogLogger) cloneWithContext(ctx context.Context) *slogLogger {
 //
 // Returns *slog.Logger which is either the instance logger or the current default logger
 // based on the useDynamicDefault setting.
-func (l *slogLogger) getLogger() *slog.Logger {
+func (l *Logger) getLogger() *slog.Logger {
 	if l.useDynamicDefault {
 		return slog.Default()
 	}
 	return l.logger
+}
+
+// emitLogger finds or creates the slog logger with the span attributes applied.
+// Concurrent first calls may build separate loggers, but all use the first one stored.
+//
+// Returns *slog.Logger which handles the logger's records.
+func (l *Logger) emitLogger() *slog.Logger {
+	if len(l.spanAttrs) == 0 {
+		return l.getLogger()
+	}
+	if built := l.spanLogger.Load(); built != nil {
+		return built
+	}
+	l.spanLogger.CompareAndSwap(nil, slog.New(withDeferredAttrs(l.getLogger().Handler(), l.spanAttrs)))
+	return l.spanLogger.Load()
+}
+
+// appendSpanAttrs appends a span's resolved attributes after those of its parent.
+//
+// Takes parent ([]slog.Attr) which holds the parent spans' attributes.
+// Takes attrs ([]slog.Attr) which holds the span's own attributes.
+//
+// Returns []slog.Attr which may share the parent or input slice when only one contributes
+// attributes.
+func appendSpanAttrs(parent, attrs []slog.Attr) []slog.Attr {
+	if len(attrs) == 0 {
+		return parent
+	}
+	own := attrs
+	if attrsNeedResolving(attrs) {
+		own = resolveAttrs(attrs)
+	}
+	if len(parent) == 0 {
+		return own
+	}
+	return slices.Concat(parent, own)
 }
 
 // getHooks returns a copy of the current hooks for safe iteration.
@@ -803,7 +661,7 @@ func (l *slogLogger) getLogger() *slog.Logger {
 // registered.
 //
 // Safe for concurrent use. Uses a read lock when accessing instance hooks.
-func (l *slogLogger) getHooks() []SpanLifecycleHook {
+func (l *Logger) getHooks() []SpanLifecycleHook {
 	if len(l.hooks) == 0 {
 		return nil
 	}
@@ -815,37 +673,30 @@ func (l *slogLogger) getHooks() []SpanLifecycleHook {
 	return result
 }
 
-// addContextCauseIfPresent enriches a log record with the descriptive cancellation cause
-// from the logger's context when available.
-//
-// Only called at WARN level and above to avoid overhead on hot paths. The cause is only
-// added when it differs from the generic sentinel (context.Canceled /
-// context.DeadlineExceeded), meaning someone set a descriptive cause via WithTimeoutCause
-// or WithCancelCause.
+// addContextCauseIfPresent adds a descriptive cancellation cause to a log record. It
+// omits the standard cancellation and deadline errors.
 //
 // Takes r (*slog.Record) which is the record to enrich with the context cause.
-func (l *slogLogger) addContextCauseIfPresent(r *slog.Record) {
-	if l.ctx == nil {
-		return
-	}
-	cause := context.Cause(l.ctx)
+func addContextCauseIfPresent(ctx context.Context, r *slog.Record) {
+	cause := context.Cause(ctx)
 	if cause == nil {
 		return
 	}
-	if !errors.Is(cause, l.ctx.Err()) {
+	if !errors.Is(cause, ctx.Err()) {
 		r.AddAttrs(slog.String("context.cause", cause.Error()))
 	}
 }
 
-// log writes a log entry for non-error severity levels. It uses runtime.Callers directly
-// instead of the full CaptureStackTrace to avoid the cost of frame iteration and string
-// formatting.
+// log writes a record below error severity, treating a nil context as context.Background.
 //
 // Takes level (slog.Level) which sets the severity of the log message.
 // Takes message (string) which provides the log message text.
 // Takes arguments (...Attr) which supplies optional structured attributes.
-func (l *slogLogger) log(level slog.Level, message string, arguments ...Attr) {
-	if !l.getLogger().Enabled(l.ctx, level) {
+func (l *Logger) log(ctx context.Context, level slog.Level, message string, arguments ...Attr) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !l.getLogger().Enabled(ctx, level) {
 		return
 	}
 
@@ -860,18 +711,22 @@ func (l *slogLogger) log(level slog.Level, message string, arguments ...Attr) {
 
 	r.AddAttrs(arguments...)
 	if level >= slog.LevelWarn {
-		l.addContextCauseIfPresent(&r)
+		addContextCauseIfPresent(ctx, &r)
 	}
-	_ = l.getLogger().Handler().Handle(l.ctx, r)
+	_ = l.emitLogger().Handler().Handle(ctx, r)
 }
 
-// logWithStack logs a message at the given level and captures a stack trace.
+// logWithStack logs a message at the given level and captures a stack trace. A nil
+// context is treated as context.Background, as slog does.
 //
 // Takes level (slog.Level) which sets the log severity.
 // Takes message (string) which provides the log message.
 // Takes arguments (...Attr) which supplies optional structured attributes.
-func (l *slogLogger) logWithStack(level slog.Level, message string, arguments ...Attr) {
-	if !l.getLogger().Enabled(l.ctx, level) {
+func (l *Logger) logWithStack(ctx context.Context, level slog.Level, message string, arguments ...Attr) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !l.getLogger().Enabled(ctx, level) {
 		return
 	}
 
@@ -880,7 +735,7 @@ func (l *slogLogger) logWithStack(level slog.Level, message string, arguments ..
 		ctxAttr, methodAttr = callerAttrsAtSkip(2)
 	}
 
-	pc, stackTrace := l.stackTraceProvider.CaptureStackTrace(callerSkipFrames+1, maxStackTraceFrames)
+	pc, stackTrace := l.shared.stackTraceProvider.CaptureStackTrace(callerSkipFrames+1, maxStackTraceFrames)
 	defer stackTrace.Release()
 
 	if pc == 0 {
@@ -892,9 +747,9 @@ func (l *slogLogger) logWithStack(level slog.Level, message string, arguments ..
 		}
 		r.AddAttrs(arguments...)
 		if level >= slog.LevelWarn {
-			l.addContextCauseIfPresent(&r)
+			addContextCauseIfPresent(ctx, &r)
 		}
-		_ = l.getLogger().Handler().Handle(l.ctx, r)
+		_ = l.emitLogger().Handler().Handle(ctx, r)
 		return
 	}
 	r := slog.NewRecord(time.Now(), level, message, pc)
@@ -906,9 +761,9 @@ func (l *slogLogger) logWithStack(level slog.Level, message string, arguments ..
 		r.AddAttrs(slog.Any("stack_trace", stackTrace))
 	}
 	if level >= slog.LevelWarn {
-		l.addContextCauseIfPresent(&r)
+		addContextCauseIfPresent(ctx, &r)
 	}
-	_ = l.getLogger().Handler().Handle(l.ctx, r)
+	_ = l.emitLogger().Handler().Handle(ctx, r)
 }
 
 // LevelName returns the display name for a log level.
@@ -1067,47 +922,6 @@ func ResetCallerCache() {
 	})
 }
 
-// New creates a Logger instance that does not depend on any global factory.
-//
-// Takes baseLogger (*slog.Logger) which provides the underlying logging output.
-// Takes name (string) which identifies the tracer for OpenTelemetry.
-//
-// Returns Logger which is the configured logger ready for use.
-func New(baseLogger *slog.Logger, name string) Logger {
-	return NewLogger(
-		baseLogger,
-		otel.Tracer(name),
-		context.Background(),
-	)
-}
-
-// NewLogger creates a new Logger instance with the provided slog.Logger and OpenTelemetry
-// tracer. Auto-caller is enabled by default; use WithoutAutoCaller to disable.
-//
-// Takes logger (*slog.Logger) which handles the underlying log output.
-// Takes tracer (trace.Tracer) which provides OpenTelemetry tracing support.
-// Takes ctx (...context.Context) which sets the logger context; if omitted,
-// context.Background is used.
-//
-// Returns Logger which is the configured logger ready for use.
-func NewLogger(logger *slog.Logger, tracer trace.Tracer, ctx ...context.Context) Logger {
-	logCtx := context.Background()
-	if len(ctx) > 0 && ctx[0] != nil {
-		logCtx = ctx[0]
-	}
-	return &slogLogger{
-		logger:             logger,
-		tracer:             tracer,
-		ctx:                logCtx,
-		hooks:              nil,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: newRuntimeStackTraceProvider(),
-		useDynamicDefault:  false,
-		autoCaller:         true,
-		attrs:              nil,
-	}
-}
-
 // callerAttrsAtSkip returns slog.Attr values for the caller at the given stack depth.
 // Uses the loc library for fast, allocation-free caller capture, with caching for the
 // attribute building step.
@@ -1190,30 +1004,25 @@ func extractPackageAndMethod(name string) (pkg, method string) {
 	return shortName, shortName
 }
 
-// newLoggerWithStackTraceProvider creates a Logger with a custom stack trace provider.
-// This is primarily for testing, allowing injection of mock stack trace providers.
+// newLoggerWithStackTraceProvider creates a logger with the supplied stack trace
+// provider.
 //
 // Takes logger (*slog.Logger) which provides the underlying structured logger.
 // Takes tracer (trace.Tracer) which provides distributed tracing support.
 // Takes provider (stackTraceProvider) which supplies stack trace information.
-// Takes ctx (...context.Context) which optionally sets the logger context.
 //
-// Returns Logger which is the configured logger ready for use.
-func newLoggerWithStackTraceProvider(logger *slog.Logger, tracer trace.Tracer, provider stackTraceProvider, ctx ...context.Context) Logger {
-	logCtx := context.Background()
-	if len(ctx) > 0 && ctx[0] != nil {
-		logCtx = ctx[0]
-	}
-	return &slogLogger{
-		logger:             logger,
-		tracer:             tracer,
-		ctx:                logCtx,
-		hooks:              nil,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: provider,
-		autoCaller:         true,
-		useDynamicDefault:  false,
-		attrs:              nil,
+// Returns *Logger which is the configured logger ready for use.
+func newLoggerWithStackTraceProvider(logger *slog.Logger, tracer trace.Tracer, provider stackTraceProvider) *Logger {
+	return &Logger{
+		logger:            logger,
+		shared:            &loggerShared{tracer: tracer, stackTraceProvider: provider},
+		hooks:             nil,
+		hooksMutex:        sync.RWMutex{},
+		autoCaller:        true,
+		useDynamicDefault: false,
+		attrs:             nil,
+		spanAttrs:         nil,
+		spanLogger:        atomic.Pointer[slog.Logger]{},
 	}
 }
 

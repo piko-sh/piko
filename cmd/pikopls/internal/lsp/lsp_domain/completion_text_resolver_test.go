@@ -24,9 +24,13 @@ import (
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestResolveIdentifierFromFallbackContext(t *testing.T) {
@@ -45,7 +49,7 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 		wantNil    bool
 	}{
 		{
-			name:       "nil AnalysisMap returns nil",
+			name:       "a document without scopes returns nil",
 			identifier: "foo",
 			setupDoc: func() *document {
 				return newTestDocumentBuilder().Build()
@@ -53,11 +57,11 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 			wantNil: true,
 		},
 		{
-			name:       "empty AnalysisMap returns nil",
+			name:       "a scope without symbols returns nil",
 			identifier: "foo",
 			setupDoc: func() *document {
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+					WithScope(&annotator_dto.EditorScope{}).
 					Build()
 			},
 			wantNil: true,
@@ -68,9 +72,8 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 			setupDoc: func() *document {
 				node := newTestNode("div", 1, 1)
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: {Symbols: nil},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: nil}).
 					Build()
 			},
 			wantNil: true,
@@ -81,9 +84,8 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 			setupDoc: func() *document {
 				node := newTestNode("div", 1, 1)
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: nil,
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(nil).
 					Build()
 			},
 			wantNil: true,
@@ -99,9 +101,8 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 					TypeInfo: intTypeInfo,
 				})
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: {Symbols: st},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: st}).
 					Build()
 			},
 			wantNil: true,
@@ -117,9 +118,8 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 					TypeInfo: nil,
 				})
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: {Symbols: st},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: st}).
 					Build()
 			},
 			wantNil: true,
@@ -135,9 +135,8 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 					TypeInfo: intTypeInfo,
 				})
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: {Symbols: st},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: st}).
 					Build()
 			},
 			wantNil:  false,
@@ -147,9 +146,6 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 			name:       "symbol found in second context when first has no match",
 			identifier: "name",
 			setupDoc: func() *document {
-				node1 := newTestNode("div", 1, 1)
-				node2 := newTestNode("span", 2, 1)
-
 				st1 := annotator_domain.NewSymbolTable(nil)
 				st1.Define(annotator_domain.Symbol{
 					Name:     "other",
@@ -163,9 +159,10 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 				})
 
 				return newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node1: {Symbols: st1},
-						node2: {Symbols: st2},
+					WithAnnotationResult(&annotator_dto.AnnotationResult{
+						AnnotatedAST:  newTestAnnotatedAST(newTestNode("div", 1, 1), markTestPartialRoot(newTestNode("span", 2, 1), "/p/card.pk")),
+						VirtualModule: withTestComponents(&annotator_dto.VirtualModule{}),
+						EditorScopes:  testPageAndPartialFrames(st1, st2),
 					}).
 					Build()
 			},
@@ -177,7 +174,7 @@ func TestResolveIdentifierFromFallbackContext(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			document := tc.setupDoc()
-			result := document.resolveIdentifierFromFallbackContext(context.Background(), tc.identifier)
+			result := document.resolveIdentifierFromFallbackContext(t.Context(), tc.identifier)
 
 			if tc.wantNil {
 				if result != nil {
@@ -214,26 +211,25 @@ func TestResolveIdentifierFromNode(t *testing.T) {
 		wantNil    bool
 	}{
 		{
-			name:       "node not in AnalysisMap returns nil",
+			name:       "a node outside the tree returns nil",
 			identifier: "foo",
 			setupDoc: func() (*document, *ast_domain.TemplateNode) {
-				targetNode := newTestNode("div", 1, 1)
 				document := newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(newTestNode("span", 2, 1))}).
+					WithScope(&annotator_dto.EditorScope{}).
 					Build()
-				return document, targetNode
+				return document, newTestNode("div", 1, 1)
 			},
 			wantNil: true,
 		},
 		{
-			name:       "nil analysis context returns nil",
+			name:       "no recorded scope returns nil",
 			identifier: "foo",
 			setupDoc: func() (*document, *ast_domain.TemplateNode) {
 				targetNode := newTestNode("div", 1, 1)
 				document := newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						targetNode: nil,
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(targetNode)}).
+					WithScope(nil).
 					Build()
 				return document, targetNode
 			},
@@ -245,9 +241,8 @@ func TestResolveIdentifierFromNode(t *testing.T) {
 			setupDoc: func() (*document, *ast_domain.TemplateNode) {
 				targetNode := newTestNode("div", 1, 1)
 				document := newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						targetNode: {Symbols: nil},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(targetNode)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: nil}).
 					Build()
 				return document, targetNode
 			},
@@ -264,9 +259,8 @@ func TestResolveIdentifierFromNode(t *testing.T) {
 					TypeInfo: intTypeInfo,
 				})
 				document := newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						targetNode: {Symbols: st},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(targetNode)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: st}).
 					Build()
 				return document, targetNode
 			},
@@ -283,9 +277,8 @@ func TestResolveIdentifierFromNode(t *testing.T) {
 					TypeInfo: nil,
 				})
 				document := newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						targetNode: {Symbols: st},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(targetNode)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: st}).
 					Build()
 				return document, targetNode
 			},
@@ -302,9 +295,8 @@ func TestResolveIdentifierFromNode(t *testing.T) {
 					TypeInfo: intTypeInfo,
 				})
 				document := newTestDocumentBuilder().
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						targetNode: {Symbols: st},
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(targetNode)}).
+					WithScope(&annotator_dto.EditorScope{Symbols: st}).
 					Build()
 				return document, targetNode
 			},
@@ -316,7 +308,7 @@ func TestResolveIdentifierFromNode(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			document, targetNode := tc.setupDoc()
-			result := document.resolveIdentifierFromNode(context.Background(), tc.identifier, targetNode)
+			result := document.resolveIdentifierFromNode(t.Context(), tc.identifier, targetNode)
 
 			if tc.wantNil {
 				if result != nil {
@@ -382,11 +374,11 @@ func TestResolveFieldOnType(t *testing.T) {
 			wantNil:   true,
 		},
 		{
-			name: "empty AnalysisMap yields no packagePath and returns nil",
+			name: "a scope without a package returns nil",
 			setupDoc: func() *document {
 				return newTestDocumentBuilder().
 					WithTypeInspector(&mockTypeInspector{}).
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+					WithScope(&annotator_dto.EditorScope{}).
 					Build()
 			},
 			baseType: &ast_domain.ResolvedTypeInfo{
@@ -401,9 +393,8 @@ func TestResolveFieldOnType(t *testing.T) {
 				node := newTestNode("div", 1, 1)
 				return newTestDocumentBuilder().
 					WithTypeInspector(&mockTypeInspector{}).
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: nil,
-					}).
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(nil).
 					Build()
 			},
 			baseType: &ast_domain.ResolvedTypeInfo{
@@ -422,11 +413,10 @@ func TestResolveFieldOnType(t *testing.T) {
 							return nil
 						},
 					}).
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: {
-							CurrentGoFullPackagePath: "example.com/pkg",
-							CurrentGoSourcePath:      "/src/file.go",
-						},
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(&annotator_dto.EditorScope{
+						CurrentGoFullPackagePath: "example.com/pkg",
+						CurrentGoSourcePath:      "/src/file.go",
 					}).
 					Build()
 			},
@@ -450,11 +440,10 @@ func TestResolveFieldOnType(t *testing.T) {
 							}
 						},
 					}).
-					WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-						node: {
-							CurrentGoFullPackagePath: "example.com/pkg",
-							CurrentGoSourcePath:      "/src/file.go",
-						},
+					WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(node)}).
+					WithScope(&annotator_dto.EditorScope{
+						CurrentGoFullPackagePath: "example.com/pkg",
+						CurrentGoSourcePath:      "/src/file.go",
 					}).
 					Build()
 			},
@@ -469,7 +458,7 @@ func TestResolveFieldOnType(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			document := tc.setupDoc()
-			result := document.resolveFieldOnType(context.Background(), tc.baseType, tc.fieldName)
+			result := document.resolveFieldOnType(t.Context(), tc.baseType, tc.fieldName)
 
 			if tc.wantNil {
 				if result != nil {
@@ -494,7 +483,7 @@ func TestResolveFieldOnType(t *testing.T) {
 
 func TestResolveExpressionFromText_EmptyString(t *testing.T) {
 	document := newTestDocumentBuilder().Build()
-	result := document.resolveExpressionFromText(context.Background(), "", protocol.Position{})
+	result := document.resolveExpressionFromText(t.Context(), "", protocol.Position{})
 	if result != nil {
 		t.Errorf("expected nil for empty expression, got %v", result)
 	}
@@ -514,10 +503,85 @@ func TestResolveFirstSegment_SpecialIdentifiers(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := document.resolveFirstSegment(context.Background(), tc.identifier, protocol.Position{})
+			result := document.resolveFirstSegment(t.Context(), tc.identifier, protocol.Position{})
 			if result != nil {
 				t.Errorf("expected nil for %q on empty document, got %v", tc.identifier, result)
 			}
 		})
 	}
+}
+
+func TestResolveIdentifierFromFallbackContextIsDeterministicAndPrefersTheDocumentsComponent(t *testing.T) {
+	ownPath := "/project/pages/index.pk"
+	partialPath := "/project/partials/card.pk"
+	ownTable := annotator_domain.NewSymbolTable(nil)
+	ownTable.Define(annotator_domain.Symbol{Name: "item", TypeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: ast.NewIdent("int")}})
+	partialTable := annotator_domain.NewSymbolTable(nil)
+	partialTable.Define(annotator_domain.Symbol{Name: "item", TypeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: ast.NewIdent("string")}})
+
+	partialNode := markTestPartialRoot(newTestNode("div", 1, 1), partialPath)
+	for index := range 8 {
+		partialNode.Children = append(partialNode.Children, markTestOrigin(newTestNode("p", 2+index, 1), testPartialHash, partialPath))
+	}
+	ownNode := markTestOrigin(newTestNode("span", 9, 1), testPageHash, ownPath)
+
+	doc := newTestDocumentBuilder().
+		WithURI(protocol.DocumentURI("file://" + ownPath)).
+		WithAnnotationResult(&annotator_dto.AnnotationResult{
+			AnnotatedAST:  newTestAnnotatedAST(partialNode, ownNode),
+			VirtualModule: withTestComponents(&annotator_dto.VirtualModule{}),
+			EditorScopes:  testPageAndPartialFrames(ownTable, partialTable),
+		}).
+		Build()
+
+	for range 20 {
+		resolved := doc.resolveIdentifierFromFallbackContext(t.Context(), "item")
+		if resolved == nil {
+			t.Fatal("expected the identifier to resolve")
+		}
+		if got := resolved.TypeExpression.(*ast.Ident).Name; got != "int" {
+			t.Fatalf("fallback must use the document's own component scope, got %s", got)
+		}
+	}
+}
+
+func TestResolveExpressionFromText_AllocationBudget(t *testing.T) {
+	content := `<template><div p-text="state.User.Name"></div></template>
+<script type="application/go">
+package main
+
+type User struct {
+	Name string
+}
+
+type PageData struct {
+	User User
+}
+
+func Render() PageData {
+	return PageData{}
+}
+</script>`
+	fieldTypes := map[string]*inspector_dto.FieldInfo{
+		"User": {Type: &ast.SelectorExpr{X: ast.NewIdent("models"), Sel: ast.NewIdent("User")}, CanonicalPackagePath: "example.com/app"},
+		"Name": {Type: ast.NewIdent("string"), CanonicalPackagePath: ""},
+	}
+	document := newTestDocumentBuilder().
+		WithURI("file:///test/component.pk").
+		WithContent(content).
+		WithAnnotationResult(&annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST(newTestNodeMultiLine("div", 1, 1, 3, 40))}).
+		WithScope(&annotator_dto.EditorScope{CurrentGoFullPackagePath: "example.com/app", CurrentGoSourcePath: "/app/page.go"}).
+		WithTypeInspector(&mockTypeInspector{
+			FindFieldInfoFunc: func(_ context.Context, _ ast.Expr, fieldName, _, _ string) *inspector_dto.FieldInfo {
+				return fieldTypes[fieldName]
+			},
+		}).
+		Build()
+	ctx, _ := logger_domain.From(t.Context(), log)
+	position := protocol.Position{Line: 0, Character: 5}
+	require.NotNil(t, document.resolveExpressionFromText(ctx, "state.User.Name", position))
+
+	allocbudget.Assert(t, allocbudget.Budget{Allocs: 6.5, Bytes: 560}, func() {
+		_ = document.resolveExpressionFromText(ctx, "state.User.Name", position)
+	})
 }

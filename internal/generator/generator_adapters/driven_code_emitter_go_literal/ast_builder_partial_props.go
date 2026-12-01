@@ -21,6 +21,8 @@ package driven_code_emitter_go_literal
 import (
 	goast "go/ast"
 	"go/token"
+
+	"piko.sh/piko/internal/typefacts"
 )
 
 // buildPropToStringExpr generates a Go AST expression that converts a prop field value to
@@ -33,34 +35,27 @@ import (
 // Returns goast.Expr which converts the field value to a string using the appropriate
 // strconv function, or the field directly for string types.
 func buildPropToStringExpr(fieldAccess goast.Expr, baseType string) goast.Expr {
-	switch baseType {
-	case "int":
-		return callStrconv(strconvItoa, fieldAccess)
-	case "int8", "int16", "int32":
-		return callStrconv(strconvFormatInt,
-			&goast.CallExpr{Fun: cachedIdent(Int64TypeName), Args: []goast.Expr{fieldAccess}},
-			intLit(numericBaseDecimal))
-	case "int64":
-		return callStrconv(strconvFormatInt, fieldAccess, intLit(numericBaseDecimal))
-	case "uint", "uint8", "uint16", "uint32":
-		return callStrconv(strconvFormatUint,
-			&goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{fieldAccess}},
-			intLit(numericBaseDecimal))
-	case "uint64":
-		return callStrconv(strconvFormatUint, fieldAccess, intLit(numericBaseDecimal))
-	case "float32":
+	switch typefacts.StringerKindOf(baseType) {
+	case typefacts.StringerSignedInteger:
+		if baseType == IntTypeName {
+			return callStrconv(strconvItoa, fieldAccess)
+		}
+		return callStrconv(strconvFormatInt, widenedTo(fieldAccess, baseType, Int64TypeName), intLit(numericBaseDecimal))
+	case typefacts.StringerUnsignedInteger:
+		return callStrconv(strconvFormatUint, widenedTo(fieldAccess, baseType, Uint64TypeName), intLit(numericBaseDecimal))
+	case typefacts.StringerFloat32:
 		return callStrconv(strconvFormatFloat,
-			&goast.CallExpr{Fun: cachedIdent("float64"), Args: []goast.Expr{fieldAccess}},
+			&goast.CallExpr{Fun: cachedIdent(Float64TypeName), Args: []goast.Expr{fieldAccess}},
 			&goast.BasicLit{Kind: token.CHAR, Value: "'f'"},
 			intLit(-1),
 			intLit(bitSize32))
-	case "float64":
+	case typefacts.StringerFloat64:
 		return callStrconv(strconvFormatFloat,
 			fieldAccess,
 			&goast.BasicLit{Kind: token.CHAR, Value: "'f'"},
 			intLit(-1),
 			intLit(bitSize64))
-	case "bool":
+	case typefacts.StringerBool:
 		return callStrconv(strconvFormatBool, fieldAccess)
 	default:
 		return fieldAccess

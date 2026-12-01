@@ -365,7 +365,7 @@ func RegisterHybridSnapshot(
 	_ = hybridCache.Set(ctx, key, val)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered hybrid snapshot",
+	l.Internal(ctx, "Registered hybrid snapshot",
 		logger_domain.String(logKeyHybridProvider, providerName),
 		logger_domain.String(logKeyHybridCollection, collectionName),
 		logger_domain.String("etag", etag),
@@ -385,7 +385,7 @@ func GetHybridBlob(ctx context.Context, providerName, collectionName string) (bl
 	val, ok, _ := hybridCache.GetIfPresent(ctx, key)
 	if !ok {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Hybrid collection not registered",
+		l.Warn(ctx, "Hybrid collection not registered",
 			logger_domain.String(logKeyHybridProvider, providerName),
 			logger_domain.String(logKeyHybridCollection, collectionName))
 		return nil, false
@@ -446,8 +446,8 @@ func ListHybridCollections() []string {
 // surfaced; callers that need to react to the failure should use TryResetHybridRegistry.
 func ResetHybridRegistry() {
 	if err := TryResetHybridRegistry(); err != nil {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Error("Failed to reset hybrid cache", logger_domain.Error(err))
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Error(ctx, "Failed to reset hybrid cache", logger_domain.Error(err))
 	}
 }
 
@@ -620,7 +620,7 @@ func validateAndFetchIfChanged(
 	ctx, l := logger_domain.From(ctx, log)
 	newETag, changed, err := provider.ValidateETag(ctx, val.CollectionName, val.CurrentETag)
 	if err != nil {
-		l.Warn("ETag validation failed",
+		l.Warn(ctx, "ETag validation failed",
 			logger_domain.String(logKeyHybridProvider, val.ProviderName),
 			logger_domain.String(logKeyHybridCollection, val.CollectionName),
 			logger_domain.Error(err))
@@ -632,7 +632,7 @@ func validateAndFetchIfChanged(
 	result.ETagChanged = changed
 
 	if !changed {
-		l.Trace("Content unchanged, ETag still valid",
+		l.Trace(ctx, "Content unchanged, ETag still valid",
 			logger_domain.String(logKeyHybridProvider, val.ProviderName),
 			logger_domain.String(logKeyHybridCollection, val.CollectionName),
 			logger_domain.String("etag", newETag))
@@ -658,7 +658,7 @@ func fetchFreshContent(
 	result *collection_dto.HybridRevalidationResult,
 ) *collection_dto.HybridRevalidationResult {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Content changed, fetching fresh data",
+	l.Internal(ctx, "Content changed, fetching fresh data",
 		logger_domain.String(logKeyHybridProvider, val.ProviderName),
 		logger_domain.String(logKeyHybridCollection, val.CollectionName),
 		logger_domain.String("old_etag", val.CurrentETag),
@@ -666,7 +666,7 @@ func fetchFreshContent(
 
 	items, err := provider.FetchStaticContent(ctx, val.CollectionName)
 	if err != nil {
-		l.Warn("Failed to fetch fresh content",
+		l.Warn(ctx, "Failed to fetch fresh content",
 			logger_domain.String(logKeyHybridProvider, val.ProviderName),
 			logger_domain.String(logKeyHybridCollection, val.CollectionName),
 			logger_domain.Error(err))
@@ -700,7 +700,7 @@ func applyRevalidationResult(
 
 	if result.Error != nil {
 		if oldValue.Config.StaleIfError {
-			l.Internal("Serving stale content due to revalidation error",
+			l.Internal(ctx, "Serving stale content due to revalidation error",
 				logger_domain.String(logKeyHybridProvider, oldValue.ProviderName),
 				logger_domain.String(logKeyHybridCollection, oldValue.CollectionName),
 				logger_domain.Error(result.Error))
@@ -715,7 +715,7 @@ func applyRevalidationResult(
 
 	blob, err := encodeItemsToBlob(result.NewItems, encoder)
 	if err != nil {
-		l.Warn("Failed to encode updated content",
+		l.Warn(ctx, "Failed to encode updated content",
 			logger_domain.String(logKeyHybridProvider, oldValue.ProviderName),
 			logger_domain.String(logKeyHybridCollection, oldValue.CollectionName),
 			logger_domain.Error(err))
@@ -725,7 +725,7 @@ func applyRevalidationResult(
 	newValue.CurrentBlob = blob
 	newValue.CurrentETag = result.NewETag
 
-	l.Internal("Updated hybrid cache with fresh content",
+	l.Internal(ctx, "Updated hybrid cache with fresh content",
 		logger_domain.String(logKeyHybridProvider, oldValue.ProviderName),
 		logger_domain.String(logKeyHybridCollection, oldValue.CollectionName),
 		logger_domain.String("new_etag", result.NewETag),

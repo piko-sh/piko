@@ -225,8 +225,8 @@ func (c *Collector) OnEnd(s sdktrace.ReadOnlySpan) {
 		c.panics.Add(1)
 		spanFilterPanicCount.Add(context.Background(), 1)
 		c.panicReportOnce.Do(func() {
-			_, l := logger_domain.From(context.Background(), log)
-			l.Error("span_collector_grpcfb recovered from panic in OnEnd; "+
+			ctx, l := logger_domain.From(context.Background(), log)
+			l.Error(ctx, "span_collector_grpcfb recovered from panic in OnEnd; "+
 				"read Panics for the running total",
 				logger_domain.String("panic", fmt.Sprint(recovered)))
 		})

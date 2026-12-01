@@ -39,7 +39,7 @@ func testScenarioMultiFileStorm(t *testing.T) {
 	client, cleanup := harness.startSession()
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	type fileInfo struct {

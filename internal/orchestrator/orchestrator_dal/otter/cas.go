@@ -56,7 +56,7 @@ type dispatchCursor struct {
 // ErrPrematureDelivery with a copy of the stored task when it is not yet due.
 func (d *DAL) ClaimTask(ctx context.Context, request orchestrator_domain.ClaimRequest) (*orchestrator_domain.Task, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return nil, err
@@ -76,7 +76,7 @@ func (d *DAL) ClaimTask(ctx context.Context, request orchestrator_domain.ClaimRe
 // the claimed attempt.
 func (d *DAL) SettleTask(ctx context.Context, settlement orchestrator_domain.Settlement) (orchestrator_domain.SettleOutcome, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return orchestrator_domain.SettleOutcome{}, err
@@ -96,7 +96,7 @@ func (d *DAL) SettleTask(ctx context.Context, settlement orchestrator_domain.Set
 // ErrTaskNotFound when it does not exist.
 func (d *DAL) TransitionTask(ctx context.Context, transition orchestrator_domain.Transition) (orchestrator_domain.TransitionOutcome, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return orchestrator_domain.TransitionOutcome{}, err
@@ -115,7 +115,7 @@ func (d *DAL) TransitionTask(ctx context.Context, transition orchestrator_domain
 // Returns error when the cache cannot be written.
 func (d *DAL) RequestRerun(ctx context.Context, key string, rerun orchestrator_domain.RerunRequest) (bool, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return false, err
@@ -288,7 +288,7 @@ func (d *DAL) ListExpiredNodes(_ context.Context, now time.Time, limit int) ([]s
 // Returns error when the cache cannot be written.
 func (d *DAL) PurgeTerminal(ctx context.Context, before time.Time, limit int) (int, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return 0, err

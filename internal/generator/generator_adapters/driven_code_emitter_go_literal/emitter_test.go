@@ -33,8 +33,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestNewEmitter(t *testing.T) {
@@ -60,7 +61,7 @@ func TestEmitCode_SimpleComponent(t *testing.T) {
 		IsPage:                 true,
 	}
 
-	code, diagnostics, err := emitter.EmitCode(ctx, result, request)
+	code, diagnostics, err := emitThroughStage(ctx, t, emitter, result, request)
 
 	if err != nil {
 		t.Fatalf("EmitCode failed: %v", err)
@@ -102,7 +103,7 @@ func TestEmitCode_MissingComponent(t *testing.T) {
 		IsPage:                 true,
 	}
 
-	_, _, err := emitter.EmitCode(ctx, result, request)
+	_, _, err := emitThroughStage(ctx, t, emitter, result, request)
 
 	if err == nil {
 		t.Fatal("EmitCode should fail with missing component")
@@ -127,7 +128,7 @@ func TestEmitCode_WithAnnotatedAST(t *testing.T) {
 		IsPage:                 true,
 	}
 
-	code, diagnostics, err := emitter.EmitCode(ctx, result, request)
+	code, diagnostics, err := emitThroughStage(ctx, t, emitter, result, request)
 
 	if err != nil {
 		t.Fatalf("EmitCode failed: %v", err)
@@ -580,7 +581,7 @@ func createMinimalAnnotationResult(hashedName string) *annotator_dto.AnnotationR
 			RootNodes:  []*ast_domain.TemplateNode{},
 		},
 		UniqueInvocations: []*annotator_dto.PartialInvocation{},
-		AssetRefs:         []templater_dto.AssetRef{},
+		AssetRefs:         []pagecontract_dto.AssetRef{},
 		CustomTags:        []string{},
 	}
 }
@@ -859,7 +860,7 @@ func TestDirectiveMappingStmt(t *testing.T) {
 
 	t.Run("dwarf enabled emits valid //line directive with column", func(t *testing.T) {
 		t.Parallel()
-		em := &emitter{config: EmitterConfig{BaseDir: "/base", EnableDwarfLineDirectives: true}}
+		em := &emitter{config: EmitterConfig{BaseDir: "/base", Policy: generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}}}}
 		node := &ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{OriginalSourcePath: &srcPath},
 		}
@@ -880,7 +881,7 @@ func TestDirectiveMappingStmt(t *testing.T) {
 
 	t.Run("dwarf enabled emits valid //line directive without column", func(t *testing.T) {
 		t.Parallel()
-		em := &emitter{config: EmitterConfig{BaseDir: "/base", EnableDwarfLineDirectives: true}}
+		em := &emitter{config: EmitterConfig{BaseDir: "/base", Policy: generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}}}}
 		node := &ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{OriginalSourcePath: &srcPath},
 		}
@@ -1303,6 +1304,108 @@ func TestSourceMappingCommentGroup(t *testing.T) {
 				require.NotNil(t, got)
 				assert.NotEmpty(t, got.List, "CommentGroup should contain at least one comment")
 			}
+		})
+	}
+}
+
+func TestClientScriptFactsOf(t *testing.T) {
+	t.Parallel()
+
+	facts := annotator_dto.ClientScriptFacts{SourcePathHasClientScript: map[string]bool{"a.pk": true}, HasClientScript: true}
+
+	assert.Equal(t, facts, clientScriptFactsOf(&annotator_dto.AnnotationResult{ClientScriptFacts: facts}))
+	assert.Equal(t, annotator_dto.ClientScriptFacts{}, clientScriptFactsOf(nil))
+}
+
+func TestClientScriptLookup_PlanCapacityMatchesEmission(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		node          *ast_domain.TemplateNode
+		facts         annotator_dto.ClientScriptFacts
+		name          string
+		wantAttribute bool
+	}{
+		{
+			name:          "entry point with a script and no recorded path",
+			node:          &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "button"},
+			facts:         annotator_dto.ClientScriptFacts{SourcePathHasClientScript: map[string]bool{}, HasClientScript: true},
+			wantAttribute: true,
+		},
+		{
+			name:          "entry point with a script and no facts map",
+			node:          &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "button"},
+			facts:         annotator_dto.ClientScriptFacts{HasClientScript: true},
+			wantAttribute: true,
+		},
+		{
+			name:  "partial path without a script",
+			node:  &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "button", GoAnnotations: sourcePathAnnotation("card.pk")},
+			facts: annotator_dto.ClientScriptFacts{SourcePathHasClientScript: map[string]bool{"card.pk": false}, HasClientScript: true},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			em := requireEmitter(t)
+			em.ctx = NewEmitterContext()
+			em.AnnotationResult = &annotator_dto.AnnotationResult{ClientScriptFacts: tc.facts}
+			em.resetState()
+			ae := requireAttributeEmitter(t, requireNodeEmitter(t, em))
+			tc.node.SetOnEvents(map[string][]ast_domain.Directive{"click": {{Type: ast_domain.DirectiveOn, Expression: &ast_domain.Identifier{Name: "handle"}}}})
+
+			node := materialisedFor(t, em, tc.node)
+			plan := em.planner().PlanMaterialised(node, "")
+			statements, diagnostics := ae.emitSlots(cachedIdent("node"), node, plan.Slots)
+
+			require.Empty(t, diagnostics)
+			eventSlots := 0
+			for _, slot := range plan.Slots {
+				if slot.Source == optimisation.AttributeSourceEvent {
+					eventSlots++
+				}
+			}
+			assert.Equal(t, tc.wantAttribute, eventSlots == 1)
+			assert.Equal(t, eventSlots, plan.WriterCount)
+			assert.Equal(t, tc.wantAttribute, len(statements) > 0)
+		})
+	}
+}
+
+func TestPartialsWithQueryProps(t *testing.T) {
+	t.Parallel()
+
+	invoking := func(names ...string) *ast_domain.TemplateAST {
+		roots := make([]*ast_domain.TemplateNode, 0, len(names))
+		for _, name := range names {
+			roots = append(roots, &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div", GoAnnotations: partialInvocation(name)})
+		}
+		return &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeFragment, Children: roots}}}
+	}
+	components := map[string]*annotator_dto.VirtualComponent{
+		"with_props":    queryPropsComponent(t),
+		"without_props": {HashedName: "without_props", IsPublic: true},
+		"private":       {HashedName: "private"},
+	}
+
+	testCases := []struct {
+		template *ast_domain.TemplateAST
+		want     map[string]bool
+		name     string
+	}{
+		{name: "no template invokes nothing", template: nil, want: nil},
+		{name: "a public partial with query-bound props", template: invoking("with_props", "with_props"), want: map[string]bool{"with_props": true}},
+		{name: "a public partial without query-bound props", template: invoking("without_props"), want: map[string]bool{"without_props": false}},
+		{name: "private and unknown partials are left out", template: invoking("private", "unknown"), want: nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, partialsWithQueryProps(tc.template, components))
 		})
 	}
 }

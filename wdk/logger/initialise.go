@@ -128,7 +128,8 @@ func Initialise(
 //
 // Returns error when OpenTelemetry setup fails.
 func setupOtelIntegration(ctx context.Context, logConfig logger_dto.Config, otelConfig driver_handlers.OtelSetupConfig, otelOpts *driver_handlers.OtelSetupOptions, state *initialisationState) error {
-	enabledIntegrations := getEnabledIntegrationTypes(logConfig)
+	enabledIntegrations := getEnabledIntegrationTypes(logConfig,
+		logger_domain.CodeEnabledIntegrations(), logger_domain.IsIntegrationAvailable)
 	otelShutdown, err := driver_handlers.SetupOtel(ctx, otelConfig, enabledIntegrations, otelOpts)
 	if err != nil {
 		return fmt.Errorf("failed to setup OpenTelemetry: %w", err)
@@ -261,21 +262,34 @@ func buildCompositeShutdown(state *initialisationState) func(context.Context) er
 	}
 }
 
-// getEnabledIntegrationTypes returns a list of integration type names that are both
-// enabled in the config and have their adapter package imported.
+// getEnabledIntegrationTypes returns a list of integration type names that are enabled,
+// either in the config or from code (such as logger_integration_sentry.Enable), and have
+// their adapter package imported.
+//
+// Config-enabled types come first in config order, followed by the code-enabled types in
+// sorted order, so the result is the same on every run.
 //
 // Takes config (logger_dto.Config) which specifies the logger configuration containing
 // integration settings.
+// Takes codeEnabled ([]string) which lists the types enabled from code, in any order.
+// Takes isAvailable (func(string) bool) which reports whether a type's adapter package is
+// imported.
 //
-// Returns []string which contains the names of available enabled integrations.
-func getEnabledIntegrationTypes(config logger_dto.Config) []string {
+// Returns []string which contains the names of available enabled integrations, without
+// duplicates.
+func getEnabledIntegrationTypes(config logger_dto.Config, codeEnabled []string, isAvailable func(string) bool) []string {
 	var result []string
 	for _, integration := range config.Integrations {
 		if !integration.Enabled {
 			continue
 		}
-		if logger_domain.IsIntegrationAvailable(integration.Type) {
+		if isAvailable(integration.Type) && !slices.Contains(result, integration.Type) {
 			result = append(result, integration.Type)
+		}
+	}
+	for _, typeName := range slices.Sorted(slices.Values(codeEnabled)) {
+		if isAvailable(typeName) && !slices.Contains(result, typeName) {
+			result = append(result, typeName)
 		}
 	}
 	return result

@@ -337,7 +337,7 @@ var (
 			Code: ast_domain.CodeInternalParserError, Name: "InternalParserError", Family: FamilyTemplateExpressions,
 			Title:      "Internal parser error",
 			Severities: []Severity{SeverityError},
-			Summary:    "The expression parser reached a state it should not. This should not normally happen.",
+			Summary:    "The expression parser reached an internal state that no expression should produce.",
 			Detail:     "A defensive check in the parser fired. The expression may be unusual, but the parser should have reported a clearer error.",
 			Example:    nil,
 			Fix:        "Open an issue on GitHub with the expression that caused it.",

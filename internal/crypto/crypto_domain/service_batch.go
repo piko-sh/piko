@@ -89,7 +89,7 @@ func (s *cryptoService) encryptBatchEnvelope(ctx context.Context, plaintexts []s
 	}
 
 	duration := time.Since(startTime).Milliseconds()
-	l.Trace("Batch encryption completed",
+	l.Trace(ctx, "Batch encryption completed",
 		logger_domain.Int(attributeKeyCount, len(plaintexts)),
 		logger_domain.Int64(attributeKeyDurationMS, duration),
 		logger_domain.String(attributeKeyProvider, string(provider.Type())),
@@ -181,7 +181,7 @@ func (s *cryptoService) runBatchDirect(ctx context.Context, inputs []string, con
 		return outputs, fmt.Errorf("direct batch %s had %d failures: %w", config.opName, errorCount, firstErr)
 	}
 
-	l.Trace("Direct batch "+config.opName+" completed",
+	l.Trace(ctx, "Direct batch "+config.opName+" completed",
 		logger_domain.Int(attributeKeyCount, len(inputs)),
 		logger_domain.Int64(attributeKeyDurationMS, duration),
 		logger_domain.String(attributeKeyProvider, string(config.providerType)),
@@ -228,7 +228,7 @@ func (s *cryptoService) setupBatchEncryption(ctx context.Context) (EncryptionPro
 
 	result, err := s.breaker.Execute(func() (any, error) {
 		return provider.GenerateDataKey(ctx, &crypto_dto.GenerateDataKeyRequest{
-			KeyID:   s.activeKeyID,
+			KeyID:   s.currentActiveKeyID(),
 			KeySpec: "AES_256",
 		})
 	})
@@ -335,7 +335,7 @@ func (s *cryptoService) decryptBatchEnvelope(ctx context.Context, ciphertexts []
 	}
 
 	duration := time.Since(startTime).Milliseconds()
-	l.Trace("Batch decryption completed",
+	l.Trace(ctx, "Batch decryption completed",
 		logger_domain.Int(attributeKeyCount, len(ciphertexts)),
 		logger_domain.Int64(attributeKeyDurationMS, duration),
 	)

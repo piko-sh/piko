@@ -454,13 +454,12 @@ func WithCSRFSecret(key []byte) Option {
 	return bootstrap.WithCSRFSecret(key)
 }
 
-// WithConfigResolvers allows for injecting custom configuration resolvers. This is the
-// primary mechanism for integrating with secret managers like AWS Secrets Manager, GCP
-// Secret Manager, or HashiCorp Vault.
+// WithConfigResolvers registers resolvers for secrets and placeholders in server options.
+// The env:, file: and base64: resolvers are built in.
 //
-// Takes resolvers (...ConfigResolver) which provide custom resolution logic.
+// Takes resolvers (...ConfigResolver) which resolve values for their registered prefixes.
 //
-// Returns Option which configures the application with the given resolvers.
+// Returns Option which registers the resolvers.
 func WithConfigResolvers(resolvers ...ConfigResolver) Option {
 	return bootstrap.WithConfigResolvers(resolvers...)
 }
@@ -584,6 +583,15 @@ func WithCacheService(service cache_domain.Service) Option {
 	}
 }
 
+// WithWebsiteConfigMaxBytes limits the size of config.json during generation and startup.
+//
+// Takes maxBytes (int64) which sets the limit in bytes. Zero or less uses 1 MiB.
+//
+// Returns Option which rejects files larger than the limit.
+func WithWebsiteConfigMaxBytes(maxBytes int64) Option {
+	return bootstrap.WithWebsiteConfigMaxBytes(maxBytes)
+}
+
 // WithHybridCacheMaxBytes overrides the framework default weight cap on the
 // hybrid-collections cache.
 //
@@ -658,6 +666,28 @@ func WithSourceDiscoveryMaxEntries(limit int) Option {
 // Returns Option which configures the limit on the container.
 func WithTypeUniverseMaxReplaceTargetEntries(limit int) Option {
 	return bootstrap.WithTypeUniverseMaxReplaceTargetEntries(limit)
+}
+
+// WithTypeExportCacheDirectory sets where the package loader caches dependency type
+// information across builds and processes.
+//
+// Takes directory (string) which names the cache directory. An empty string keeps the
+// configured directory or the default piko/exportdata under the user cache directory.
+//
+// Returns Option which sets the export cache directory.
+func WithTypeExportCacheDirectory(directory string) Option {
+	return bootstrap.WithTypeExportCacheDirectory(directory)
+}
+
+// WithEntryResultCacheBytes limits the estimated memory used to cache annotation results
+// between builds.
+//
+// Takes limit (int64) which sets the budget in bytes. A nonpositive limit keeps the
+// default of 1 GiB, or 256 MiB in the language server.
+//
+// Returns Option which configures the annotation cache budget.
+func WithEntryResultCacheBytes(limit int64) Option {
+	return bootstrap.WithEntryResultCacheBytes(limit)
 }
 
 // WithCSSTreeShaking enables CSS tree-shaking during scaffold generation.
@@ -960,34 +990,13 @@ func WithEmailDeadLetterQueue(dlq email_domain.DeadLetterPort) Option {
 	}
 }
 
-// WithEventsProvider sets a custom events provider, overriding the default GoChannel
-// provider.
+// WithEventsProvider replaces the default GoChannel events provider.
 //
-// Use this to configure NATS JetStream, PostgreSQL, SQLite, or a custom provider.
+// Start the provider before passing it to the server.
 //
-// Example with NATS JetStream: import "piko.sh/piko/wdk/events/events_provider_nats"
-// provider, _ := events_provider_nats.NewNATSProvider(ctx,
+// Takes provider (events_domain.Provider) which delivers events.
 //
-//	events_provider_nats.Config{URL: "nats://localhost:4222"},
-//
-// ) provider.Start(ctx) app := piko.New(
-//
-//	piko.WithEventsProvider(provider),
-//
-// ) Example with custom GoChannel configuration: import
-// "piko.sh/piko/wdk/events/events_provider_gochannel" channelConfig :=
-// events_provider_gochannel.DefaultConfig() channelConfig.OutputChannelBuffer = 2048
-// provider, _ := events_provider_gochannel.NewGoChannelProvider(channelConfig)
-// provider.Start(ctx) app := piko.New(
-//
-//	piko.WithEventsProvider(provider),
-//
-// ) The provider must be started (via Start()) before passing it to WithEventsProvider.
-// If you pass an unstarted provider, the container will not start it automatically.
-//
-// Takes provider (events_domain.Provider) which is the events provider to use.
-//
-// Returns Option which configures the container's events provider.
+// Returns Option which installs the events provider.
 func WithEventsProvider(provider events_domain.Provider) Option {
 	return func(c *bootstrap.Container) {
 		c.SetEventsProvider(provider)
@@ -1341,29 +1350,14 @@ func WithImage(imageConfig *image_domain.ImageConfig) Option {
 	}
 }
 
-// WithVideoService sets a custom video service implementation.
+// WithVideoService replaces the video transcoding service.
 //
-// This gives full control over video transcoding, including the ability to:
-//   - Use different transcoder adapters (e.g., astiav for FFmpeg-based transcoding)
-//   - Configure custom encoding profiles and quality settings
-//   - Set custom security limits and allowed codecs
+// Use WithVideoProvider to register a transcoder with the default service or
+// WithVideoServiceConfig to adjust its limits.
 //
-// Most users should use WithVideoTranscoder instead to register individual transcoders.
+// Takes service (video_domain.Service) which handles video transcoding.
 //
-// Example with astiav transcoder: import "piko.sh/piko/wdk/media/video_provider_astiav"
-// astiavTranscoder, _ := video_provider_astiav.NewProvider(config)
-//
-//	transcoders := map[string]video_domain.TranscoderPort{
-//	    "astiav": astiavTranscoder,
-//	}
-//
-// videoService, _ := video_domain.NewService(transcoders, "astiav", config) app :=
-// piko.New(piko.WithVideoService(videoService))
-//
-// Takes service (video_domain.Service) which provides the video transcoding
-// implementation.
-//
-// Returns Option which configures the container with the video service.
+// Returns Option which installs the video service.
 func WithVideoService(service video_domain.Service) Option {
 	return func(c *bootstrap.Container) {
 		c.SetVideoService(service)
@@ -1394,6 +1388,21 @@ func WithVideoProvider(name string, provider video_domain.TranscoderPort) Option
 	}
 }
 
+// WithVideoServiceConfig sets the default video service's limits on resolution, bitrate,
+// frame rate, input size and transcoding time.
+//
+// Unset fields keep their defaults. Without this option, Piko uses the default provider's
+// limits when available, then falls back to media.DefaultVideoServiceConfig.
+//
+// Takes serviceConfig (video_domain.ServiceConfig) which specifies the limits.
+//
+// Returns Option which configures the video service limits.
+func WithVideoServiceConfig(serviceConfig video_domain.ServiceConfig) Option {
+	return func(c *bootstrap.Container) {
+		c.SetVideoServiceConfig(serviceConfig)
+	}
+}
+
 // WithDefaultVideoProvider sets which registered provider should be used as the default.
 // A provider with this name must be registered via WithVideoProvider.
 //
@@ -1406,27 +1415,17 @@ func WithDefaultVideoProvider(name string) Option {
 	}
 }
 
-// WithNotificationProvider registers a named notification provider instance with the
-// default notification service. If multiple providers are registered, use
-// WithDefaultNotificationProvider to specify which one is the default.
+// WithNotificationProvider registers a named provider with the default notification
+// service.
 //
-// Takes name (string) which identifies this provider for later reference.
-// Takes provider (notification_domain.NotificationProviderPort) which handles
-// notification delivery.
+// The first registered provider handles notifications by default.
+// WithDefaultNotificationProvider selects another provider.
 //
-// Returns Option which configures the container with the notification provider.
+// Takes name (string) which identifies the provider.
+// Takes provider (notification_domain.NotificationProviderPort) which delivers
+// notifications.
 //
-// Example: import (
-//
-//	"piko.sh/piko"
-//	"piko.sh/piko/wdk/notification/notification_provider_webhook"
-//
-// ) webhookProvider := notification_provider_webhook.NewProvider(config) app := piko.New(
-//
-//	piko.WithNotificationProvider("webhook", webhookProvider),
-//	piko.WithDefaultNotificationProvider("webhook"),
-//
-// )
+// Returns Option which registers the notification provider.
 func WithNotificationProvider(name string, provider notification_domain.NotificationProviderPort) Option {
 	return func(c *bootstrap.Container) {
 		c.AddNotificationProvider(name, provider)
@@ -2301,6 +2300,21 @@ func WithPMLTransformer(transformer pml_domain.Transformer) Option {
 	}
 }
 
+// WithPMLBreakpoint sets the width at which PML email layouts switch to their responsive
+// layout.
+//
+// The default is 480px. An empty string keeps the default. An invalid length causes
+// startup to fail.
+//
+// Takes breakpoint (string) which gives an unsigned CSS length in px, em, rem or pt.
+//
+// Returns Option which sets the email breakpoint.
+func WithPMLBreakpoint(breakpoint string) Option {
+	return func(c *bootstrap.Container) {
+		c.SetPMLBreakpoint(breakpoint)
+	}
+}
+
 // DefaultRegistryMetadataCacheConfig returns the default configuration for the Registry
 // metadata cache.
 //
@@ -2608,24 +2622,13 @@ func WithCrossOriginResourcePolicy(policy string) Option {
 	}
 }
 
-// WithTrustedProxies configures the CIDR ranges of reverse proxies trusted to set
-// X-Forwarded-For headers. When a request arrives from one of these ranges, the real
-// client IP is extracted from forwarding headers rather than using the connection IP
-// directly.
+// WithTrustedProxies selects the reverse proxies trusted to report the client IP in
+// X-Forwarded-For. WithForceHTTPS also uses these ranges to decide whether to trust the
+// forwarded scheme.
 //
-// Common values include RFC 1918 private ranges: "10.0.0.0/8", "172.16.0.0/12",
-// "192.168.0.0/16". For Cloudflare deployments, add their published IP ranges from
-// https://www.cloudflare.com/ips/.
+// Takes cidrs (...string) which list the trusted IP ranges in CIDR notation.
 //
-// Takes cidrs (...string) which are the CIDR ranges to trust.
-//
-// Returns Option which configures the trusted proxy list on the server.
-//
-// Example: server := piko.New(
-//
-//	piko.WithTrustedProxies("10.0.0.0/8", "172.16.0.0/12"),
-//
-// )
+// Returns Option which sets the trusted proxy ranges.
 func WithTrustedProxies(cidrs ...string) Option {
 	return bootstrap.WithTrustedProxies(cidrs...)
 }
@@ -2749,37 +2752,31 @@ func WithStorageService(service storage_domain.Service) Option {
 	}
 }
 
-// WithStorageProvider registers a named storage provider instance with the default
-// storage service. If multiple providers are registered, use WithDefaultStorageProvider
-// to specify which one is the default.
+// WithStorageProvider registers a named storage provider with the default storage
+// service.
 //
-// Takes name (string) which identifies the storage provider.
-// Takes provider (StorageProviderPort) which is the storage provider instance.
+// Use WithDefaultStorageProvider to select the application default. See
+// WithSystemStorageProvider for the order Piko uses to select storage for registry blobs.
 //
-// Returns Option which configures the container with the storage provider.
+// Takes name (string) which identifies the provider.
+// Takes provider (storage_domain.StorageProviderPort) which stores application data.
+//
+// Returns Option which registers the storage provider.
 func WithStorageProvider(name string, provider storage_domain.StorageProviderPort) Option {
 	return func(c *bootstrap.Container) {
 		c.AddStorageProvider(name, provider)
 	}
 }
 
-// WithSystemStorageProvider registers a storage provider for Piko internal operations
-// such as registry blob storage.
+// WithSystemStorageProvider selects where Piko stores its registry blobs.
 //
-// If not set, Piko internals will use the "default" provider. Set it to separate
-// application storage from Piko's internal storage needs.
+// Without a system provider, Piko uses the provider selected by
+// WithDefaultStorageProvider, then one named "default", then embedded or local disk
+// storage. Other named providers remain available to the application.
 //
-// Example: Use GCS for app storage but keep Piko internals on local disk: piko.New(
+// Takes provider (storage_domain.StorageProviderPort) which stores framework data.
 //
-//	piko.WithStorageProvider("default", gcsProvider),  // App uses GCS
-//	piko.WithSystemStorageProvider(diskProvider),      // Piko uses disk
-//
-// )
-//
-// Takes provider (StorageProviderPort) which provides the storage backend for Piko
-// internal operations.
-//
-// Returns Option which configures the container with the system storage provider.
+// Returns Option which registers the system storage provider.
 func WithSystemStorageProvider(provider storage_domain.StorageProviderPort) Option {
 	return func(c *bootstrap.Container) {
 		c.AddStorageProvider(storage_dto.StorageProviderSystem, provider)
@@ -3136,14 +3133,14 @@ func WithoutEmbeddedRuntime() Option {
 
 // WithModuleName sets the Go module name explicitly.
 //
-// The name is used as a fallback for "@/" alias resolution (e.g. favicon Src paths) when
-// no go.mod is readable at runtime, the case for single-binary and distroless
-// deployments. When a go.mod is present (normal dev/prod), the resolver-derived name
-// takes precedence and this is ignored.
+// The name is used for runtime "@/" alias resolution (e.g. favicon Src paths) and takes
+// precedence over every other source. Without it, a binary built with the piko_embed tag
+// uses the module it was generated from, and any other run uses the module of the go.mod
+// found above the working directory.
 //
 // Takes name (string) which is the Go module path (e.g. "github.com/me/app").
 //
-// Returns Option which sets the fallback module name.
+// Returns Option which sets the module name.
 func WithModuleName(name string) Option {
 	return bootstrap.WithModuleName(name)
 }
@@ -3194,11 +3191,18 @@ func WithPublicDomain(domain string) Option {
 	return bootstrap.WithPublicDomain(domain)
 }
 
-// WithForceHTTPS enables redirection from HTTP to HTTPS.
+// WithForceHTTPS redirects HTTP requests to the same URL over HTTPS.
 //
-// Takes enabled (bool) which is the value to apply.
+// GET and HEAD receive a 301 redirect. Other methods receive a 308. Enabling HTTPS also
+// sends HSTS, restricts CORS to HTTPS origins and marks the CSRF cookie Secure.
 //
-// Returns Option which the bootstrap consumes when applied.
+// Piko recognises HTTPS over TLS or through X-Forwarded-Proto, Forwarded or
+// X-Forwarded-Ssl. It accepts these headers from any peer unless WithTrustedProxies
+// restricts the trusted ranges. Enabling server TLS also enables this policy.
+//
+// Takes enabled (bool) which enables the HTTPS policy when true.
+//
+// Returns Option which configures HTTPS enforcement.
 func WithForceHTTPS(enabled bool) Option {
 	return bootstrap.WithForceHTTPS(enabled)
 }
@@ -3230,6 +3234,19 @@ func WithMaxConcurrentRequests(n int) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithActionMaxBodyBytes(n int64) Option {
 	return bootstrap.WithActionMaxBodyBytes(n)
+}
+
+// WithMaxActionQueryArguments limits the number of query arguments for GET and HEAD
+// actions.
+//
+// Each name=value pair counts separately, excluding the ephemeral CSRF token. Exceeding
+// the limit returns HTTP 400 with code TOO_MANY_QUERY_ARGUMENTS. The default is 1000.
+//
+// Takes n (int) which sets the maximum number of pairs and must be positive.
+//
+// Returns Option which sets the action query limit.
+func WithMaxActionQueryArguments(n int) Option {
+	return bootstrap.WithMaxActionQueryArguments(n)
 }
 
 // WithMaxMultipartFormBytes sets the maximum in-memory size for multipart form data.
@@ -3348,12 +3365,15 @@ func WithReporting(r ReportingConfig) Option {
 	return bootstrap.WithReporting(r)
 }
 
-// WithCaptcha sets the per-deployment captcha settings (site key, secret, score
-// threshold).
+// WithCaptcha configures the built-in HMAC challenge secret and the default score
+// threshold for score-based providers.
 //
-// Takes opts (CaptchaOptions) which is the value to apply.
+// Pass cloud provider credentials in the provider's Config and register the provider with
+// WithCaptchaProvider.
 //
-// Returns Option which the bootstrap consumes when applied.
+// Takes opts (CaptchaOptions) which supplies the deployment's captcha settings.
+//
+// Returns Option which configures captcha verification.
 func WithCaptcha(opts CaptchaOptions) Option {
 	return bootstrap.WithCaptcha(opts)
 }
@@ -3386,15 +3406,26 @@ func WithDeprecatedKeyIDs(ids ...string) Option {
 	return bootstrap.WithDeprecatedKeyIDs(ids...)
 }
 
-// WithLogLevel sets the application log level. Accepts standard slog level strings:
-// "debug", "info", "warn", "error".
+// WithActiveKeyID selects the key a registered crypto provider uses for new encryptions.
+// By default, the provider uses the key from its own configuration.
 //
-// PIKO_LOG_LEVEL environment variable, when set, overrides this option for the bootstrap
-// logger before any options apply.
+// Takes keyID (string) which identifies the provider key, such as a KMS key ID, ARN or
+// alias.
 //
-// Takes level (string) which is the value to apply.
+// Returns Option which sets the active encryption key.
+func WithActiveKeyID(keyID string) Option {
+	return bootstrap.WithActiveKeyID(keyID)
+}
+
+// WithLogLevel sets the application log level.
 //
-// Returns Option which the bootstrap consumes when applied.
+// PIKO_LOG_LEVEL supplies the default and controls logging before server options take
+// effect.
+//
+// Takes level (string) which names the log level, such as "debug", "info", "warn" or
+// "error".
+//
+// Returns Option which sets the application log level.
 func WithLogLevel(level string) Option {
 	return bootstrap.WithLogLevel(level)
 }
@@ -3528,12 +3559,15 @@ func WithOTLPHeaders(headers map[string]string) Option {
 	return bootstrap.WithOTLPHeaders(headers)
 }
 
-// WithOTLPInsecureTLS controls whether TLS certificate verification is disabled for the
-// OTLP connection.
+// WithOTLPInsecureTLS controls certificate verification for the OTLP connection.
 //
-// Takes insecure (bool) which is the value to apply.
+// TLS remains enabled. For a plaintext collector, pass an http:// endpoint to
+// WithOTLPEndpoint.
 //
-// Returns Option which the bootstrap consumes when applied.
+// Takes insecure (bool) which disables certificate verification when true. The default is
+// false.
+//
+// Returns Option which configures OTLP certificate verification.
 func WithOTLPInsecureTLS(insecure bool) Option {
 	return bootstrap.WithOTLPInsecureTLS(insecure)
 }
@@ -3950,6 +3984,23 @@ func WithSpamFeedbackStore(store spamdetect_domain.FeedbackStore) Option {
 	return func(c *bootstrap.Container) {
 		c.SetSpamDetectFeedbackStore(store)
 	}
+}
+
+// SpamDetectionOptions configures the built-in spam detectors, score threshold and
+// blocklist patterns.
+type SpamDetectionOptions = bootstrap.SpamDetectionOptions
+
+// WithSpamDetection configures spam checks for actions that implement SpamProtected.
+//
+// Enabled turns on the built-in detectors. Detectors registered with WithSpamDetector
+// replace them and use the same score threshold.
+//
+// Takes opts (SpamDetectionOptions) which supplies the detector settings and score
+// threshold.
+//
+// Returns Option which configures spam detection.
+func WithSpamDetection(opts SpamDetectionOptions) Option {
+	return bootstrap.WithSpamDetection(opts)
 }
 
 // WithCSSImportMaxDepth sets how deep a chain of CSS @import rules may nest before the

@@ -226,19 +226,19 @@ func (s *Secret[T]) Acquire(ctx context.Context) (*SecretHandle[T], error) {
 	}
 	handle.cleanup = runtime.AddCleanup(handle, secretHandleCleanup[T], cleanupData)
 
-	secretLog.Trace("Secret acquired",
+	secretLog.Trace(ctx, "Secret acquired",
 		logger_domain.String(logKeyFieldPath, s.fieldPath),
 		logger_domain.Int64("ref_count", s.refCount.Load()))
 
 	return handle, nil
 }
 
-// resolve fetches the secret value using the registered resolver.
+// resolve fetches the secret value using the registered resolver, falling back to the
+// built-in env:, file: and base64: resolvers.
 //
 // Returns error when no resolver is registered, resolution fails, or storage fails.
 //
-// Safe for concurrent use. Acquires the mutex and uses double-checked locking to ensure
-// the secret is resolved only once.
+// Concurrency: Concurrent callers share a successful resolution.
 func (s *Secret[T]) resolve(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -247,15 +247,13 @@ func (s *Secret[T]) resolve(ctx context.Context) error {
 		return nil
 	}
 
-	registry := GetGlobalResolverRegistry()
-
 	var resolvedValue string
 	var err error
 
 	if s.resolverPrefix == "" {
 		resolvedValue = s.resolverKey
 	} else {
-		resolver := registry.Get(s.resolverPrefix)
+		resolver := lookupSecretResolver(s.resolverPrefix)
 		if resolver == nil {
 			return fmt.Errorf("%w: %s", ErrNoResolver, s.resolverPrefix)
 		}
@@ -272,7 +270,7 @@ func (s *Secret[T]) resolve(ctx context.Context) error {
 
 	s.resolved.Store(true)
 
-	secretLog.Trace("Secret resolved",
+	secretLog.Trace(ctx, "Secret resolved",
 		logger_domain.String(logKeyFieldPath, s.fieldPath),
 		logger_domain.String("resolver", s.resolverPrefix))
 
@@ -319,12 +317,13 @@ func (s *Secret[T]) storeValue(resolvedValue string) error {
 // When active handles exist, the refresh is skipped and a warning is logged.
 //
 // Safe for concurrent use.
-func (s *Secret[T]) Refresh() {
+func (s *Secret[T]) Refresh(ctx context.Context) {
+	ctx, l := logger_domain.From(ctx, secretLog)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.refCount.Load() > 0 {
-		secretLog.Warn("Cannot refresh secret with active handles",
+		l.Warn(ctx, "Cannot refresh secret with active handles",
 			logger_domain.String(logKeyFieldPath, s.fieldPath),
 			logger_domain.Int64("ref_count", s.refCount.Load()))
 		return
@@ -337,7 +336,7 @@ func (s *Secret[T]) Refresh() {
 		s.secureBytes = nil
 	}
 
-	secretLog.Trace("Secret cache cleared",
+	l.Trace(ctx, "Secret cache cleared",
 		logger_domain.String(logKeyFieldPath, s.fieldPath))
 }
 
@@ -429,7 +428,7 @@ func (s *Secret[T]) getValue() (T, error) {
 // release decreases the reference count by one.
 func (s *Secret[T]) release() {
 	newCount := s.refCount.Add(-1)
-	secretLog.Trace("Secret released",
+	secretLog.Trace(context.Background(), "Secret released",
 		logger_domain.String(logKeyFieldPath, s.fieldPath),
 		logger_domain.Int64("ref_count", newCount))
 }
@@ -531,7 +530,7 @@ func (h *SecretHandle[T]) Close() error {
 // Takes argument (*secretHandleCleanupData[T]) which contains the data needed to clean up
 // the secret handle.
 func secretHandleCleanup[T any](argument *secretHandleCleanupData[T]) {
-	secretLog.Warn("SecretHandle finaliser called - Release() was not called explicitly",
+	secretLog.Warn(context.Background(), "SecretHandle finaliser called - Release() was not called explicitly",
 		logger_domain.String("field_path", argument.fieldPath))
 
 	argument.secret.release()

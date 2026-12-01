@@ -1021,7 +1021,7 @@ func TestGetNativeBinaryOp(t *testing.T) {
 			wantOk:          true,
 		},
 		{
-			name:            "same type name in different packages defers to the runtime helper",
+			name:            "named numerics from different packages compare natively after promotion",
 			op:              ast_domain.OpEq,
 			leftType:        "ResultStatus",
 			rightType:       "ResultStatus",
@@ -1029,8 +1029,8 @@ func TestGetNativeBinaryOp(t *testing.T) {
 			rightPkg:        "example.com/app/other",
 			leftUnderlying:  "int",
 			rightUnderlying: "int",
-			wantToken:       token.ILLEGAL,
-			wantOk:          false,
+			wantToken:       token.EQL,
+			wantOk:          true,
 		},
 		{
 			name:            "defined type with non-comparable underlying defers to the runtime helper",
@@ -1045,14 +1045,14 @@ func TestGetNativeBinaryOp(t *testing.T) {
 			wantOk:          false,
 		},
 		{
-			name:           "defined type vs primitive literal defers to the runtime helper",
+			name:           "named numeric vs primitive literal compares natively after promotion",
 			op:             ast_domain.OpEq,
 			leftType:       "ResultStatus",
 			rightType:      "int",
 			leftPkg:        "example.com/app/models",
 			leftUnderlying: "int",
-			wantToken:      token.ILLEGAL,
-			wantOk:         false,
+			wantToken:      token.EQL,
+			wantOk:         true,
 		},
 		{
 			name:      "coalesce has no native equivalent",
@@ -1171,4 +1171,23 @@ func TestEmitCoercionCallExpr_ValidSingleArg(t *testing.T) {
 	if identifier, ok := result.(*goast.Ident); ok {
 		assert.NotEqual(t, "nil", identifier.Name, "Valid coercion should not return nil ident")
 	}
+}
+
+func TestTypeArgumentExpression(t *testing.T) {
+	t.Parallel()
+
+	annotated := &ast_domain.Identifier{
+		Name: "int",
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("int")},
+		},
+	}
+	typeExpression, diagnostic := typeArgumentExpression(annotated)
+	require.Nil(t, diagnostic)
+	assert.Equal(t, "int", typeExpression.(*goast.Ident).Name)
+
+	typeExpression, diagnostic = typeArgumentExpression(&ast_domain.Identifier{Name: "int"})
+	assert.Nil(t, typeExpression)
+	require.NotNil(t, diagnostic)
+	assert.Contains(t, diagnostic.Message, "Type argument 'int' has no resolved type")
 }

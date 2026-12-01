@@ -19,6 +19,7 @@
 package browser
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -249,7 +250,7 @@ func (h *Harness) doSetup() error {
 //
 // Returns error when the piko generate command fails.
 func (*Harness) buildProject(projectDir string) error {
-	command := exec.Command("go", "run", "./cmd/generator/main.go", "all")
+	command := exec.CommandContext(context.Background(), "go", "run", "./cmd/generator/main.go", "all")
 	command.Dir = projectDir
 	command.Stdout = os.Stdout
 	command.Stderr = os.Stderr
@@ -274,12 +275,7 @@ func (h *Harness) startServer(projectDir string) error {
 	if len(h.opts.serverCommand) > 0 {
 		commandArgs = h.opts.serverCommand
 	} else {
-		binaryPath := filepath.Join(projectDir, "server")
-		if _, err := os.Stat(binaryPath); os.IsNotExist(err) {
-			commandArgs = []string{"go", "run", "./cmd/server"}
-		} else {
-			commandArgs = []string{binaryPath}
-		}
+		commandArgs = defaultServerCommand(projectDir)
 	}
 
 	commandArgs = append(commandArgs, h.opts.serverArgs...)
@@ -289,7 +285,7 @@ func (h *Harness) startServer(projectDir string) error {
 		return fmt.Errorf("command %q not found: %w", commandArgs[0], err)
 	}
 
-	h.serverCommand = exec.Command(execPath, commandArgs[1:]...) //nolint:gosec // test harness, developer-controlled path
+	h.serverCommand = exec.CommandContext(context.Background(), execPath, commandArgs[1:]...) //nolint:gosec // test harness, developer-controlled path
 	h.serverCommand.Dir = projectDir
 
 	configureServerProcessGroup(h.serverCommand)
@@ -319,7 +315,7 @@ func (h *Harness) startServer(projectDir string) error {
 func (h *Harness) stopServer() {
 	if h.serverCommand != nil && h.serverCommand.Process != nil {
 		_ = killServerProcessTree(h.serverCommand)
-		_, _ = h.serverCommand.Process.Wait()
+		_ = h.serverCommand.Wait()
 	}
 }
 
@@ -397,4 +393,36 @@ func New(t testing.TB) *Page {
 	}
 
 	return page
+}
+
+// defaultServerCommand picks the server command used when WithServerCommand is not set.
+//
+// A prebuilt "server" binary in the project root wins. Otherwise the scaffolded
+// ./cmd/main package is run with "go run", or ./cmd/server when the project has only that
+// package.
+//
+// Takes projectDir (string) which specifies the project root folder.
+//
+// Returns []string which is the command and its arguments.
+func defaultServerCommand(projectDir string) []string {
+	binaryPath := filepath.Join(projectDir, "server")
+	if info, err := os.Stat(binaryPath); err == nil && !info.IsDir() {
+		return []string{binaryPath}
+	}
+
+	if !dirExists(filepath.Join(projectDir, "cmd", "main")) && dirExists(filepath.Join(projectDir, "cmd", "server")) {
+		return []string{"go", "run", "./cmd/server"}
+	}
+
+	return []string{"go", "run", "./cmd/main"}
+}
+
+// dirExists reports whether path exists and is a directory.
+//
+// Takes path (string) which is the path to check.
+//
+// Returns bool which is true when path is a directory.
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

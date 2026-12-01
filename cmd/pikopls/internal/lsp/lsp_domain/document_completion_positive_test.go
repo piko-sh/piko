@@ -52,7 +52,7 @@ func TestGetScopeCompletions_WithSymbols(t *testing.T) {
 		},
 	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: symbols,
 	}
 
@@ -61,9 +61,7 @@ func TestGetScopeCompletions_WithSymbols(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
 	result, err := document.getScopeCompletions(protocol.Position{Line: 2, Character: 5})
@@ -98,9 +96,7 @@ func TestGetScopeCompletions_NilAnalysisCtx(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: nil,
-		}).
+		WithScope(nil).
 		Build()
 
 	result, err := document.getScopeCompletions(protocol.Position{Line: 2, Character: 5})
@@ -130,7 +126,7 @@ func TestGetScopeCompletionsWithPrefix_FiltersByPrefix(t *testing.T) {
 		TypeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("bool")},
 	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: symbols,
 	}
 
@@ -139,9 +135,7 @@ func TestGetScopeCompletionsWithPrefix_FiltersByPrefix(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
 	testCases := []struct {
@@ -187,7 +181,7 @@ func TestGetCompletionContext_WithValidNode(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 5, 10)
 	tree := newTestAnnotatedAST(node)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  annotator_domain.NewSymbolTable(nil),
 		CurrentGoFullPackagePath: "example.com/myapp",
 		CurrentGoSourcePath:      "/myapp/page.go",
@@ -198,9 +192,7 @@ func TestGetCompletionContext_WithValidNode(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
 	result := document.getCompletionContext(protocol.Position{Line: 2, Character: 5})
@@ -209,24 +201,6 @@ func TestGetCompletionContext_WithValidNode(t *testing.T) {
 	}
 	if result.CurrentGoFullPackagePath != "example.com/myapp" {
 		t.Errorf("expected package path 'example.com/myapp', got %q", result.CurrentGoFullPackagePath)
-	}
-}
-
-func TestGetCompletionContext_NodeFoundButNotInMap(t *testing.T) {
-	node := newTestNodeMultiLine("div", 1, 1, 5, 10)
-	tree := newTestAnnotatedAST(node)
-
-	document := newTestDocumentBuilder().
-		WithURI("file:///test/component.pk").
-		WithAnnotationResult(&annotator_dto.AnnotationResult{
-			AnnotatedAST: tree,
-		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
-		Build()
-
-	result := document.getCompletionContext(protocol.Position{Line: 2, Character: 5})
-	if result != nil {
-		t.Error("expected nil when node is not in AnalysisMap")
 	}
 }
 
@@ -258,12 +232,12 @@ func TestResolveToNamedType_SuccessfulResolution(t *testing.T) {
 		},
 	}
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/myapp",
 		CurrentGoSourcePath:      "/myapp/page.go",
 	}
 
-	result := document.resolveToNamedType(baseAnnotation, analysisCtx)
+	result := document.resolveToNamedType(t.Context(), baseAnnotation, analysisCtx)
 	if result == nil {
 		t.Fatal("expected non-nil named type")
 	}
@@ -282,14 +256,12 @@ func TestResolveBaseAnnotation_FromTextFallback(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: {},
-		}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
 	position := protocol.Position{Line: 2, Character: 5}
-	result := document.resolveBaseAnnotation(context.Background(), position, "state")
+	result := document.resolveBaseAnnotation(t.Context(), position, "state")
 
 	if result != nil {
 		t.Error("expected nil when no expression is found")
@@ -567,16 +539,16 @@ func TestGetMemberCompletions_FullPath(t *testing.T) {
 		},
 	}
 
-	node.DirText = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
 		RawExpression: "state.",
 		Expression: &ast_domain.MemberExpression{
 			Base:     stateIdent,
 			Property: &ast_domain.Identifier{},
 		},
 		Location: ast_domain.Location{Line: 2, Column: 1},
-	}
+	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  annotator_domain.NewSymbolTable(nil),
 		CurrentGoFullPackagePath: "example.com/myapp",
 		CurrentGoSourcePath:      "/myapp/page.go",
@@ -591,14 +563,12 @@ func TestGetMemberCompletions_FullPath(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(customTI).
 		Build()
 
 	result, err := document.getMemberCompletions(
-		context.Background(),
+		t.Context(),
 		protocol.Position{Line: 2, Character: 7},
 		"state",
 		"",
@@ -620,7 +590,7 @@ func TestGetCompletions_DefaultBranch(t *testing.T) {
 		TypeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("string")},
 	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: symbols,
 	}
 
@@ -632,12 +602,10 @@ func TestGetCompletions_DefaultBranch(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
-	result, err := document.GetCompletions(context.Background(), protocol.Position{Line: 2, Character: 5})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{Line: 2, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -679,7 +647,7 @@ func TestGetCompletions_DirectiveBranch(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 5, 40)
 	tree := newTestAnnotatedAST(node)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: annotator_domain.NewSymbolTable(nil),
 	}
 
@@ -691,12 +659,10 @@ func TestGetCompletions_DirectiveBranch(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
-	result, err := document.GetCompletions(context.Background(), protocol.Position{Line: 1, Character: 7})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{Line: 1, Character: 7})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -719,7 +685,7 @@ func TestGetCompletions_DirectiveValueBranch(t *testing.T) {
 		TypeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("bool")},
 	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: symbols,
 	}
 
@@ -731,12 +697,10 @@ func TestGetCompletions_DirectiveValueBranch(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
-	result, err := document.GetCompletions(context.Background(), protocol.Position{Line: 1, Character: 12})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{Line: 1, Character: 12})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -749,7 +713,7 @@ func TestGetCompletions_EventHandlerBranch(t *testing.T) {
 	node := newTestNodeMultiLine("button", 1, 1, 5, 40)
 	tree := newTestAnnotatedAST(node)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: annotator_domain.NewSymbolTable(nil),
 	}
 
@@ -761,12 +725,10 @@ func TestGetCompletions_EventHandlerBranch(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
-	result, err := document.GetCompletions(context.Background(), protocol.Position{Line: 1, Character: 22})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{Line: 1, Character: 22})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -781,7 +743,7 @@ func TestGetCompletions_PikoNamespaceBranch(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 5, 50)
 	tree := newTestAnnotatedAST(node)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: annotator_domain.NewSymbolTable(nil),
 	}
 
@@ -793,12 +755,10 @@ func TestGetCompletions_PikoNamespaceBranch(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
-	result, err := document.GetCompletions(context.Background(), protocol.Position{Line: 1, Character: 18})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{Line: 1, Character: 18})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -815,7 +775,7 @@ func TestGetCompletions_MemberAccessBranch(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 5, 50)
 	tree := newTestAnnotatedAST(node)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: annotator_domain.NewSymbolTable(nil),
 	}
 
@@ -827,13 +787,11 @@ func TestGetCompletions_MemberAccessBranch(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
-	result, err := document.GetCompletions(context.Background(), protocol.Position{Line: 1, Character: 21})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{Line: 1, Character: 21})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1137,17 +1095,17 @@ func TestGetRefCompletions_WithPRefAttributes(t *testing.T) {
 	node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
 		OriginalSourcePath: &docPath,
 	}
-	node.DirRef = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
 		RawExpression: "emailInput",
-	}
+	})
 
 	node2 := newTestNodeMultiLine("div", 4, 1, 6, 10)
 	node2.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
 		OriginalSourcePath: &docPath,
 	}
-	node2.DirRef = &ast_domain.Directive{
+	node2.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
 		RawExpression: "contentArea",
-	}
+	})
 
 	tree := newTestAnnotatedAST(node, node2)
 
@@ -1245,7 +1203,7 @@ func Render() PageData {
 		WithContent(content).
 		Build()
 
-	result := document.resolveExpressionFromText(context.Background(), "state", protocol.Position{Line: 0, Character: 5})
+	result := document.resolveExpressionFromText(t.Context(), "state", protocol.Position{Line: 0, Character: 5})
 	if result == nil {
 		t.Fatal("expected non-nil resolved type for 'state'")
 	}
@@ -1257,7 +1215,7 @@ func TestResolveExpressionFromText_EmptyExpression(t *testing.T) {
 		WithContent("<template><div></div></template>").
 		Build()
 
-	result := document.resolveExpressionFromText(context.Background(), "", protocol.Position{})
+	result := document.resolveExpressionFromText(t.Context(), "", protocol.Position{})
 	if result != nil {
 		t.Error("expected nil for empty expression")
 	}
@@ -1343,7 +1301,7 @@ func Render() PageData {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 40)
 	tree := newTestAnnotatedAST(node)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/app/page.go",
 	}
@@ -1372,13 +1330,11 @@ func Render() PageData {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(customTI).
 		Build()
 
-	result := document.resolveExpressionFromText(context.Background(), "state.User", protocol.Position{Line: 0, Character: 5})
+	result := document.resolveExpressionFromText(t.Context(), "state.User", protocol.Position{Line: 0, Character: 5})
 	if result == nil {
 		t.Fatal("expected non-nil resolved type for 'state.User'")
 	}
@@ -1462,7 +1418,7 @@ func TestGetHoverInfo_FullPositivePath(t *testing.T) {
 		},
 	}
 
-	node.DirText = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
 		RawExpression: "count",
 		Expression:    stateIdent,
 		Location:      ast_domain.Location{Line: 2, Column: 3},
@@ -1470,7 +1426,7 @@ func TestGetHoverInfo_FullPositivePath(t *testing.T) {
 			Start: ast_domain.Location{Line: 2, Column: 1},
 			End:   ast_domain.Location{Line: 2, Column: 20},
 		},
-	}
+	})
 
 	tree := newTestAnnotatedAST(node)
 
@@ -1481,7 +1437,7 @@ func TestGetHoverInfo_FullPositivePath(t *testing.T) {
 		}).
 		Build()
 
-	result, err := document.GetHoverInfo(context.Background(), protocol.Position{Line: 1, Character: 4})
+	result, err := document.GetHoverInfo(t.Context(), protocol.Position{Line: 1, Character: 4})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1503,7 +1459,7 @@ func TestResolveIdentifierFromScope_FallbackContext(t *testing.T) {
 		TypeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("string")},
 	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols: symbols,
 	}
 
@@ -1512,12 +1468,10 @@ func TestResolveIdentifierFromScope_FallbackContext(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		Build()
 
-	result := document.resolveIdentifierFromScope(context.Background(), "title", protocol.Position{})
+	result := document.resolveIdentifierFromScope(t.Context(), "title", protocol.Position{})
 	if result == nil {
 		t.Fatal("expected non-nil result from fallback context")
 	}
@@ -1526,7 +1480,7 @@ func TestResolveIdentifierFromScope_FallbackContext(t *testing.T) {
 func TestResolveFieldOnType_PositivePath(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 5, 10)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/app/page.go",
 	}
@@ -1548,9 +1502,7 @@ func TestResolveFieldOnType_PositivePath(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(customTI).
 		Build()
 
@@ -1559,7 +1511,7 @@ func TestResolveFieldOnType_PositivePath(t *testing.T) {
 		CanonicalPackagePath: "example.com/app",
 	}
 
-	result := document.resolveFieldOnType(context.Background(), baseType, "Name")
+	result := document.resolveFieldOnType(t.Context(), baseType, "Name")
 	if result == nil {
 		t.Fatal("expected non-nil field type")
 	}
@@ -1568,7 +1520,7 @@ func TestResolveFieldOnType_PositivePath(t *testing.T) {
 func TestResolveFieldOnType_FieldNotFound(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 5, 10)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/app/page.go",
 	}
@@ -1584,9 +1536,7 @@ func TestResolveFieldOnType_FieldNotFound(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(customTI).
 		Build()
 
@@ -1595,7 +1545,7 @@ func TestResolveFieldOnType_FieldNotFound(t *testing.T) {
 		CanonicalPackagePath: "example.com/app",
 	}
 
-	result := document.resolveFieldOnType(context.Background(), baseType, "NonExistent")
+	result := document.resolveFieldOnType(t.Context(), baseType, "NonExistent")
 	if result != nil {
 		t.Error("expected nil for non-existent field")
 	}
@@ -1654,6 +1604,10 @@ func (m *resolveNamedTypeMock) ResolveExprToNamedType(_ goast.Expr, _, _ string)
 	return m.resolveExprResult, ""
 }
 
-func (m *resolveNamedTypeMock) ResolveToUnderlyingAST(typeExpr goast.Expr, _ string) goast.Expr {
+func (m *resolveNamedTypeMock) LookupNamed(_, _ string) *inspector_dto.Type {
+	return m.resolveExprResult
+}
+
+func (m *resolveNamedTypeMock) ResolveToUnderlyingAST(_ context.Context, typeExpr goast.Expr, _ string) goast.Expr {
 	return typeExpr
 }

@@ -100,7 +100,7 @@ func (s *service) warnIfOverCommitted(ctx context.Context) {
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Cache weight budget is over-committed; the declared maxima exceed the declared envelope",
+	l.Warn(ctx, "Cache weight budget is over-committed; the declared maxima exceed the declared envelope",
 		logger_domain.Uint64("declaredMaximum", aggregate.DeclaredMaximum),
 		logger_domain.Uint64("budget", aggregate.Budget),
 		logger_domain.Int("weightedCaches", aggregate.WeightedCaches),

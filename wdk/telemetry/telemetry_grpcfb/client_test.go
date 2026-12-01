@@ -19,13 +19,19 @@
 package telemetry_grpcfb
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/google/flatbuffers/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/test/bufconn"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func oversizedBatch() *Batch {
@@ -73,4 +79,45 @@ func TestEnqueueDropsWhenQueueFull(t *testing.T) {
 	client.enqueue(context.Background(), &Batch{Analytics: []AnalyticsEvent{{Kind: "c"}}})
 	assert.Equal(t, int64(2), client.Dropped(), "two batches should overflow the depth-1 queue")
 	assert.True(t, client.dropWarned.Load(), "queue-full drop must warn once")
+}
+
+func TestReportTruncatedStrings_WarnsOnceThroughTheSendersContextLogger(t *testing.T) {
+	testCases := []struct {
+		truncate     func()
+		name         string
+		wantMessages []string
+	}{
+		{name: "nothing truncated logs nothing", truncate: func() {}, wantMessages: nil},
+		{
+			name:         "a truncated frame string is reported",
+			truncate:     func() { str(flatbuffers.NewBuilder(0), strings.Repeat("a", maxStringLen+1)) },
+			wantMessages: []string{"telemetry string truncated to maxStringLen"},
+		},
+		{
+			name:         "a clipped identity field is reported",
+			truncate:     func() { clip(strings.Repeat("h", maxHostnameLen+1), maxHostnameLen) },
+			wantMessages: []string{"telemetry identity field shortened to fit its cap"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			strTruncCount.Store(0)
+			identityTruncCount.Store(0)
+			strTruncWarnOnce = sync.Once{}
+			warnIdentityTruncatedOnce = sync.Once{}
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+
+			tc.truncate()
+			assert.Empty(t, buffer.String(), "encoding logs nothing")
+			reportTruncatedStrings(ctx)
+			reportTruncatedStrings(ctx)
+
+			assert.Equal(t, len(tc.wantMessages), strings.Count(buffer.String(), "\n"))
+			for _, message := range tc.wantMessages {
+				assert.Contains(t, buffer.String(), message)
+			}
+		})
+	}
 }

@@ -116,13 +116,13 @@ func TestRequestRebuildForWaiter_DoesNotQueueTheBuildAlreadyRunning(t *testing.T
 	request := coordinator_dto.NewFullBuild(preparedTestEntries(), "c").BuildRequest()
 	prepared := &preparedSources{inputHash: "hash-1"}
 
-	service.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "hash-1", epoch: service.invalidationEpoch.Load()})
+	service.lanes.primary.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "hash-1", epoch: service.invalidationEpoch.Load()})
 	service.requestRebuildForWaiter(t.Context(), request, prepared)
-	assert.Empty(t, service.pendingOrder, "the running build will notify the waiter")
+	assert.Empty(t, service.lanes.primary.pendingOrder, "the running build will notify the waiter")
 
-	service.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "older-hash", epoch: service.invalidationEpoch.Load()})
+	service.lanes.primary.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "older-hash", epoch: service.invalidationEpoch.Load()})
 	service.requestRebuildForWaiter(t.Context(), request, prepared)
-	assert.Len(t, service.pendingOrder, 1, "a running build over older sources does not satisfy the waiter")
+	assert.Len(t, service.lanes.primary.pendingOrder, 1, "a running build over older sources does not satisfy the waiter")
 }
 
 func TestRequestRebuildForWaiter_HoldsTheRequestUntilTheRunningBuildIsHashed(t *testing.T) {
@@ -132,17 +132,17 @@ func TestRequestRebuildForWaiter_HoldsTheRequestUntilTheRunningBuildIsHashed(t *
 	request := coordinator_dto.NewFullBuild(preparedTestEntries(), "c").BuildRequest()
 	running := &inFlightBuild{signature: buildRequestSignature(request), inputHash: "", epoch: service.invalidationEpoch.Load()}
 
-	service.inFlight.Store(running)
+	service.lanes.primary.inFlight.Store(running)
 	service.requestRebuildForWaiter(t.Context(), request, &preparedSources{inputHash: "newer-hash"})
-	assert.Empty(t, service.pendingOrder, "the request waits for the running build's hash")
-	assert.True(t, service.releaseHeldRequests("older-hash"), "the running build turned out to cover older sources")
-	assert.Len(t, service.pendingOrder, 1, "so the waiter's own build is queued")
+	assert.Empty(t, service.lanes.primary.pendingOrder, "the request waits for the running build's hash")
+	assert.True(t, service.lanes.primary.releaseHeldRequests("older-hash"), "the running build turned out to cover older sources")
+	assert.Len(t, service.lanes.primary.pendingOrder, 1, "so the waiter's own build is queued")
 
 	other := newTargetedTestService(&mockAnnotator{})
-	other.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "", epoch: other.invalidationEpoch.Load()})
+	other.lanes.primary.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "", epoch: other.invalidationEpoch.Load()})
 	other.requestRebuildForWaiter(t.Context(), request, &preparedSources{inputHash: "same-hash"})
-	assert.False(t, other.releaseHeldRequests("same-hash"), "the running build covers the waiter's sources")
-	assert.Empty(t, other.pendingOrder)
+	assert.False(t, other.lanes.primary.releaseHeldRequests("same-hash"), "the running build covers the waiter's sources")
+	assert.Empty(t, other.lanes.primary.pendingOrder)
 }
 
 func TestRequestRebuildForWaiter_QueuesAfterInvalidate(t *testing.T) {
@@ -150,10 +150,10 @@ func TestRequestRebuildForWaiter_QueuesAfterInvalidate(t *testing.T) {
 
 	service := newTargetedTestService(&mockAnnotator{})
 	request := coordinator_dto.NewFullBuild(preparedTestEntries(), "c").BuildRequest()
-	service.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "hash-1", epoch: service.invalidationEpoch.Load()})
+	service.lanes.primary.inFlight.Store(&inFlightBuild{signature: buildRequestSignature(request), inputHash: "hash-1", epoch: service.invalidationEpoch.Load()})
 
 	service.invalidationEpoch.Add(1)
 	service.requestRebuildForWaiter(t.Context(), request, &preparedSources{inputHash: "hash-1"})
 
-	assert.Len(t, service.pendingOrder, 1, "a build overtaken by Invalidate cannot satisfy a waiter that arrived after it")
+	assert.Len(t, service.lanes.primary.pendingOrder, 1, "a build overtaken by Invalidate cannot satisfy a waiter that arrived after it")
 }

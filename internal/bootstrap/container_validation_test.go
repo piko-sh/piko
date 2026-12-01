@@ -64,8 +64,8 @@ func TestValidateProviderConfiguration_EmailProvidersWithoutDefault(t *testing.T
 	t.Parallel()
 
 	testCases := []struct {
-		providers []string
 		name      string
+		providers []string
 		wantError bool
 	}{
 		{name: "single provider needs no default", providers: []string{"outbox"}, wantError: false},
@@ -289,6 +289,41 @@ func TestValidateProviderConfiguration_MediaAndLLMDefaultsWithoutProviders(t *te
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), testCase.wantText)
 			assert.Contains(t, err.Error(), "specified but no")
+		})
+	}
+}
+
+func TestValidateProviderConfiguration_PMLBreakpoint(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name       string
+		breakpoint string
+		wantErr    bool
+	}{
+		{name: "unset keeps the default", breakpoint: "", wantErr: false},
+		{name: "a pixel length is accepted", breakpoint: "600px", wantErr: false},
+		{name: "a decimal em length is accepted", breakpoint: "37.5em", wantErr: false},
+		{name: "a missing unit is rejected", breakpoint: "600", wantErr: true},
+		{name: "a negative length is rejected", breakpoint: "-600px", wantErr: true},
+		{name: "css injection is rejected", breakpoint: "600px){body{display:none}", wantErr: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			c := NewContainer()
+			c.SetPMLBreakpoint(testCase.breakpoint)
+
+			err := c.ValidateProviderConfiguration()
+
+			if testCase.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), "PML breakpoint")
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

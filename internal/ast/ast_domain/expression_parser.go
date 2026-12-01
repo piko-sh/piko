@@ -18,14 +18,13 @@
 
 package ast_domain
 
-// Implements the expression parser that converts token sequences from the lexer into
-// expression AST nodes. Uses recursive descent parsing with operator precedence, pooled
-// parser instances, and configurable feature flags for different parsing contexts.
-
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"unicode"
@@ -181,9 +180,9 @@ type cachedExpression struct {
 func NewExpressionParser(ctx context.Context, expression string, sourcePath string) *ExpressionParser {
 	p, ok := parserPool.Get().(*ExpressionParser)
 	if !ok {
-		var l logger_domain.Logger
+		var l *logger_domain.Logger
 		ctx, l = logger_domain.From(ctx, log)
-		l.Error("parserPool returned unexpected type, allocating new instance")
+		l.Error(ctx, "parserPool returned unexpected type, allocating new instance")
 		p = &ExpressionParser{}
 	}
 	p.sourcePath = sourcePath
@@ -302,6 +301,22 @@ func (p *ExpressionParser) parseAndValidate(ctx context.Context) (Expression, []
 		return nil, endDiags
 	}
 	return expression, nil
+}
+
+// offsetAt finds the byte offset for a token position or computes it from the input when
+// no token starts there.
+//
+// Takes location (Location) which is a relative position in the input.
+//
+// Returns int which is the byte offset.
+func (p *ExpressionParser) offsetAt(location Location) int {
+	index, found := slices.BinarySearchFunc(p.tokens, location, func(token lexerToken, target Location) int {
+		return cmp.Or(cmp.Compare(token.Location.Line, target.Line), cmp.Compare(token.Location.Column, target.Column))
+	})
+	if found {
+		return p.tokens[index].start
+	}
+	return offsetOfPosition(p.input, location)
 }
 
 // tokenValue returns the string value of the current token. This is a zero-copy operation
@@ -483,7 +498,7 @@ func (p *ExpressionParser) parseInfix(ctx context.Context, left Expression) (Exp
 		Right:            right,
 		RelativeLocation: left.GetRelativeLocation(),
 		GoAnnotations:    nil,
-		SourceLength:     right.GetRelativeLocation().Offset + right.GetSourceLength() - left.GetRelativeLocation().Offset,
+		SourceLength:     p.offsetAt(right.GetRelativeLocation()) + right.GetSourceLength() - p.offsetAt(left.GetRelativeLocation()),
 	}, nil
 }
 
@@ -531,7 +546,7 @@ func (p *ExpressionParser) parseUnary(ctx context.Context) (Expression, []*Diagn
 		Right:            right,
 		RelativeLocation: opToken.Location,
 		GoAnnotations:    nil,
-		SourceLength:     right.GetRelativeLocation().Offset + right.GetSourceLength() - opToken.Location.Offset,
+		SourceLength:     p.offsetAt(right.GetRelativeLocation()) + right.GetSourceLength() - opToken.start,
 	}, nil
 }
 
@@ -572,7 +587,7 @@ func (p *ExpressionParser) parseMemberAccess(base Expression) (Expression, []*Di
 		Optional:         isOptional,
 		Computed:         false,
 		RelativeLocation: base.GetRelativeLocation(),
-		SourceLength:     propTok.Location.Offset + len(propVal) - base.GetRelativeLocation().Offset,
+		SourceLength:     propTok.start + len(propVal) - p.offsetAt(base.GetRelativeLocation()),
 	}, nil
 }
 
@@ -627,7 +642,7 @@ func (p *ExpressionParser) parseIndexExpression(ctx context.Context, base Expres
 		GoAnnotations:    nil,
 		Optional:         isOptional,
 		RelativeLocation: base.GetRelativeLocation(),
-		SourceLength:     closingBracket.Location.Offset + len(closingVal) - base.GetRelativeLocation().Offset,
+		SourceLength:     closingBracket.start + len(closingVal) - p.offsetAt(base.GetRelativeLocation()),
 	}, nil
 }
 
@@ -764,7 +779,7 @@ func (p *ExpressionParser) parseForInExpressionBody(ctx context.Context, idxVar,
 		Collection:       coll,
 		GoAnnotations:    nil,
 		RelativeLocation: expressionStartLocation,
-		SourceLength:     coll.GetRelativeLocation().Offset + coll.GetSourceLength() - expressionStartLocation.Offset,
+		SourceLength:     p.offsetAt(coll.GetRelativeLocation()) + coll.GetSourceLength() - p.offsetAt(expressionStartLocation),
 	}, nil
 }
 
@@ -811,14 +826,12 @@ func (p *ExpressionParser) parseParenthesisedExpression(ctx context.Context) (Ex
 // Takes expression (Expression) which is the expression to adjust.
 // Takes openParenLocation (Location) which is the position of the opening parenthesis.
 // Takes closeParenLocation (Location) which is the position of the closing parenthesis.
-func (*ExpressionParser) adjustExprForParentheses(expression Expression, openParenLocation, closeParenLocation Location) {
+func (p *ExpressionParser) adjustExprForParentheses(expression Expression, openParenLocation, closeParenLocation Location) {
 	if expression == nil {
 		return
 	}
 
-	newSourceLength := closeParenLocation.Offset + 1 - openParenLocation.Offset
-
-	expression.SetLocation(openParenLocation, newSourceLength)
+	expression.SetLocation(openParenLocation, p.offsetAt(closeParenLocation)+1-p.offsetAt(openParenLocation))
 }
 
 // parseObjectLiteral parses an object literal from the token stream.
@@ -839,7 +852,7 @@ func (p *ExpressionParser) parseObjectLiteral(ctx context.Context) (Expression, 
 		closeBrace := p.currentToken
 		closeVal := p.tokenValue()
 		p.advanceLexerToken()
-		objectLiteral.SourceLength = closeBrace.Location.Offset + len(closeVal) - braceLocation.Offset
+		objectLiteral.SourceLength = closeBrace.start + len(closeVal) - p.offsetAt(braceLocation)
 		return objectLiteral, nil
 	}
 
@@ -872,7 +885,7 @@ func (p *ExpressionParser) parseObjectLiteral(ctx context.Context) (Expression, 
 	closeBrace := p.currentToken
 	closeVal := p.tokenValue()
 	p.advanceLexerToken()
-	objectLiteral.SourceLength = closeBrace.Location.Offset + len(closeVal) - braceLocation.Offset
+	objectLiteral.SourceLength = closeBrace.start + len(closeVal) - p.offsetAt(braceLocation)
 	return objectLiteral, nil
 }
 
@@ -954,7 +967,7 @@ func (p *ExpressionParser) parseArrayLiteral(ctx context.Context) (Expression, [
 		closeBracket := p.currentToken
 		closeVal := p.tokenValue()
 		p.advanceLexerToken()
-		arr.SourceLength = closeBracket.Location.Offset + len(closeVal) - bracketLocation.Offset
+		arr.SourceLength = closeBracket.start + len(closeVal) - p.offsetAt(bracketLocation)
 		return arr, nil
 	}
 
@@ -984,7 +997,7 @@ func (p *ExpressionParser) parseArrayLiteral(ctx context.Context) (Expression, [
 	closeBracket := p.currentToken
 	closeVal := p.tokenValue()
 	p.advanceLexerToken()
-	arr.SourceLength = closeBracket.Location.Offset + len(closeVal) - bracketLocation.Offset
+	arr.SourceLength = closeBracket.start + len(closeVal) - p.offsetAt(bracketLocation)
 	return arr, nil
 }
 
@@ -1002,7 +1015,7 @@ func (p *ExpressionParser) parseFunctionCall(ctx context.Context, callee Express
 
 	if p.currentToken.Type == tokenEOF {
 		diagnostic := NewDiagnosticWithCode(Error, "Incomplete function call: expected arguments or ')'", "", CodeIncompleteConstruct, leftParenLocation, p.sourcePath)
-		return newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), []*Diagnostic{diagnostic}
+		return p.newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), []*Diagnostic{diagnostic}
 	}
 
 	if p.currentToken.Type == tokenRParen {
@@ -1011,12 +1024,12 @@ func (p *ExpressionParser) parseFunctionCall(ctx context.Context, callee Express
 
 	arguments, diagnostics := p.parseFirstArgument(ctx, arguments)
 	if len(diagnostics) > 0 {
-		return newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), diagnostics
+		return p.newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), diagnostics
 	}
 
 	arguments, diagnostics = p.parseRemainingArguments(ctx, arguments)
 	if len(diagnostics) > 0 {
-		return newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), diagnostics
+		return p.newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), diagnostics
 	}
 
 	if p.currentToken.Type != tokenRParen {
@@ -1025,7 +1038,7 @@ func (p *ExpressionParser) parseFunctionCall(ctx context.Context, callee Express
 		diagnostic := NewDiagnosticWithCode(
 			Error, msg, tokenValue, CodeMissingSeparator, leftParenLocation, p.sourcePath,
 		)
-		return newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), []*Diagnostic{diagnostic}
+		return p.newPartialCallExpr(callee, arguments, leftParenLocation, leftParenLocation), []*Diagnostic{diagnostic}
 	}
 
 	return p.completeCallExpr(callee, arguments, leftParenLocation)
@@ -1098,7 +1111,7 @@ func (p *ExpressionParser) completeCallExpr(callee Expression, arguments []Expre
 		RelativeLocation: callee.GetRelativeLocation(),
 		LparenLocation:   leftParenLocation,
 		RparenLocation:   rparenTok.Location,
-		SourceLength:     rparenTok.Location.Offset + len(rparenVal) - callee.GetRelativeLocation().Offset,
+		SourceLength:     rparenTok.start + len(rparenVal) - p.offsetAt(callee.GetRelativeLocation()),
 	}, nil
 }
 
@@ -1151,7 +1164,7 @@ func (p *ExpressionParser) parseTernaryExpression(ctx context.Context, condition
 		Alternate:        alternate,
 		RelativeLocation: condition.GetRelativeLocation(),
 		GoAnnotations:    nil,
-		SourceLength:     alternate.GetRelativeLocation().Offset + alternate.GetSourceLength() - condition.GetRelativeLocation().Offset,
+		SourceLength:     p.offsetAt(alternate.GetRelativeLocation()) + alternate.GetSourceLength() - p.offsetAt(condition.GetRelativeLocation()),
 	}, nil
 }
 
@@ -1298,8 +1311,7 @@ func handlePartialExpressionResult(expression Expression, diagnostics []*Diagnos
 // Takes rightParenLocation (Location) which marks the closing parenthesis position.
 //
 // Returns *CallExpression which is the built call expression.
-func newPartialCallExpr(callee Expression, arguments []Expression, leftParenLocation, rightParenLocation Location) *CallExpression {
-	sourceLen := calculateCallExprSourceLength(callee, arguments, leftParenLocation)
+func (p *ExpressionParser) newPartialCallExpr(callee Expression, arguments []Expression, leftParenLocation, rightParenLocation Location) *CallExpression {
 	return &CallExpression{
 		Callee:           callee,
 		GoAnnotations:    nil,
@@ -1307,7 +1319,7 @@ func newPartialCallExpr(callee Expression, arguments []Expression, leftParenLoca
 		RelativeLocation: callee.GetRelativeLocation(),
 		LparenLocation:   leftParenLocation,
 		RparenLocation:   rightParenLocation,
-		SourceLength:     sourceLen,
+		SourceLength:     p.calculateCallExprSourceLength(callee, arguments, leftParenLocation),
 	}
 }
 
@@ -1319,12 +1331,12 @@ func newPartialCallExpr(callee Expression, arguments []Expression, leftParenLoca
 // Takes leftParenLocation (Location) which is the position of the opening parenthesis.
 //
 // Returns int which is the byte length of the complete call expression.
-func calculateCallExprSourceLength(callee Expression, arguments []Expression, leftParenLocation Location) int {
+func (p *ExpressionParser) calculateCallExprSourceLength(callee Expression, arguments []Expression, leftParenLocation Location) int {
 	if len(arguments) > 0 {
 		lastArg := arguments[len(arguments)-1]
-		return lastArg.GetRelativeLocation().Offset + lastArg.GetSourceLength() - callee.GetRelativeLocation().Offset
+		return p.offsetAt(lastArg.GetRelativeLocation()) + lastArg.GetSourceLength() - p.offsetAt(callee.GetRelativeLocation())
 	}
-	return leftParenLocation.Offset + 1 - callee.GetRelativeLocation().Offset
+	return p.offsetAt(leftParenLocation) + 1 - p.offsetAt(callee.GetRelativeLocation())
 }
 
 // isIdentStart reports whether r can begin a Go identifier.
@@ -1370,4 +1382,30 @@ func init() {
 	prefixParseFunctions[tokenKeywordFalse] = (*ExpressionParser).parseBooleanLiteral
 	prefixParseFunctions[tokenKeywordNil] = (*ExpressionParser).parseNilLiteral
 	prefixParseFunctions[tokenAt] = (*ExpressionParser).parseLinkedMessage
+}
+
+// offsetOfPosition returns the byte offset of a 1-based line and rune column in input,
+// clamped to the input's length.
+//
+// Takes input (string) which is the parsed text.
+// Takes location (Location) which is the position to find.
+//
+// Returns int which is the byte offset.
+func offsetOfPosition(input string, location Location) int {
+	offset := 0
+	for range location.Line - 1 {
+		next := strings.IndexByte(input[offset:], '\n')
+		if next < 0 {
+			return len(input)
+		}
+		offset += next + 1
+	}
+	for range location.Column - 1 {
+		if offset >= len(input) {
+			break
+		}
+		_, size := utf8.DecodeRuneInString(input[offset:])
+		offset += size
+	}
+	return offset
 }

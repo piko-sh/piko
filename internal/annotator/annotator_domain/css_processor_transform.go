@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Transforms CSS selectors by applying component-specific scoping rules to ensure style
-// isolation. Handles special pseudo-classes like :global and :deep, and validates
-// selectors against component root elements.
-
 import (
 	"strings"
 
@@ -343,11 +339,11 @@ func extractStaticAttributes(n *ast_domain.TemplateNode, d *rootDescriptor) {
 //
 // Returns bool which is true if the node has v-bind:class or :class bindings.
 func hasDynamicClasses(n *ast_domain.TemplateNode) bool {
-	if n.DirClass != nil {
+	if n.GetDirective(ast_domain.DirectiveClass) != nil {
 		return true
 	}
-	for i := range n.DynamicAttributes {
-		if strings.EqualFold(n.DynamicAttributes[i].Name, "class") {
+	for i := range n.DynamicAttributes() {
+		if strings.EqualFold(n.DynamicAttributes()[i].Name, "class") {
 			return true
 		}
 	}

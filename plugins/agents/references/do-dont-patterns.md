@@ -82,7 +82,7 @@ Don't:
 Do:
 - Embed `piko.ActionMetadata` in every action struct
 - Run `go run ./cmd/generator/main.go all` after creating new actions
-- Invoke as `action.<package>.<StructNameMinusActionSuffix>(...)` - e.g. `SubmitAction` in `package contact` → `action.contact.Submit($form).call()`
+- Invoke as `action.<package>.<StructNameMinusActionSuffix>(...)` - e.g. `SubmitAction` in `package contact` → `action.contact.Submit($form)`
 - Match input `name` attributes to `Call` parameter names
 - Use `a.Response().AddHelper()` for user feedback
 - Use `piko.ValidationField()` for field-level validation errors

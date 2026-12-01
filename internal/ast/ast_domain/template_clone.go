@@ -19,10 +19,17 @@
 package ast_domain
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 )
 
-// Clone creates a shallow copy of the TemplateNode.
+var (
+	// ErrCloneDepthExceeded identifies a tree too deep to clone without sharing nodes.
+	ErrCloneDepthExceeded = errors.New("template is deeper than the maximum clone depth")
+)
+
+// Clone makes a shallow copy of the node.
 //
 // Returns *TemplateNode which is a shallow copy of the receiver.
 func (n *TemplateNode) Clone() *TemplateNode {
@@ -30,42 +37,25 @@ func (n *TemplateNode) Clone() *TemplateNode {
 		return nil
 	}
 
-	return &TemplateNode{
+	var clone *TemplateNode
+	if n.extras == nil {
+		clone = new(TemplateNode)
+	} else {
+		clone = newNodeWithExtras()
+		*clone.extras = n.extras.clone()
+	}
+	*clone = TemplateNode{
 		Key:                cloneExpression(n.Key),
-		DirKey:             cloneDirective(n.DirKey),
-		DirHTML:            cloneDirective(n.DirHTML),
 		GoAnnotations:      cloneGoAnnotations(n.GoAnnotations),
 		RuntimeAnnotations: nil,
 		AttributeWriters:   cloneDirectWriterSlice(n.AttributeWriters),
 		TextContentWriter:  n.TextContentWriter.Clone(),
-		CustomEvents:       cloneEventDirectiveMap(n.CustomEvents),
-		OnEvents:           cloneEventDirectiveMap(n.OnEvents),
-		Binds:              cloneBindsMap(n.Binds),
-		TimelineDirectives: cloneBindsMap(n.TimelineDirectives),
-		DirContext:         cloneDirective(n.DirContext),
-		DirElse:            cloneDirective(n.DirElse),
-		DirText:            cloneDirective(n.DirText),
-		DirStyle:           cloneDirective(n.DirStyle),
-		DirClass:           cloneDirective(n.DirClass),
-		DirIf:              cloneDirective(n.DirIf),
-		DirElseIf:          cloneDirective(n.DirElseIf),
-		DirFor:             cloneDirective(n.DirFor),
-		DirShow:            cloneDirective(n.DirShow),
-		DirRef:             cloneDirective(n.DirRef),
-		DirMemo:            cloneDirective(n.DirMemo),
-		DirSlot:            cloneDirective(n.DirSlot),
-		DirModel:           cloneDirective(n.DirModel),
-		DirScaffold:        cloneDirective(n.DirScaffold),
 		TagName:            n.TagName,
 		TextContent:        n.TextContent,
 		InnerHTML:          n.InnerHTML,
 		PrerenderedHTML:    n.PrerenderedHTML,
 		Children:           nil,
-		RichText:           cloneRichTextParts(n.RichText),
 		Attributes:         cloneHTMLAttributes(n.Attributes),
-		Diagnostics:        cloneDiagnostics(n.Diagnostics),
-		DynamicAttributes:  cloneDynamicAttributes(n.DynamicAttributes),
-		Directives:         cloneDirectives(n.Directives),
 		Location:           n.Location,
 		NodeRange:          n.NodeRange,
 		OpeningTagRange:    n.OpeningTagRange,
@@ -75,7 +65,11 @@ func (n *TemplateNode) Clone() *TemplateNode {
 		IsPooled:           false,
 		IsContentEditable:  n.IsContentEditable,
 		PreserveWhitespace: n.PreserveWhitespace,
+		IsHoisted:          n.IsHoisted,
+		directives:         cloneDirectiveSlots(n.directives),
+		extras:             clone.extras,
 	}
+	return clone
 }
 
 // DeepClone creates a full, deep copy of the TemplateNode and its entire subtree of
@@ -86,50 +80,6 @@ func (n *TemplateNode) DeepClone() *TemplateNode {
 	return n.deepCloneWithDepth(0)
 }
 
-// DeepCloneWithScopeAttributes creates a deep copy of the node and its entire subtree,
-// injecting `partial` and `p-key` attributes into every element node. This is used for
-// prerendering to ensure CSS scoping and hydration work correctly for prerendered
-// content.
-//
-// Takes partialScopeID (string) which is the partial scope for CSS scoping.
-//
-// Returns *TemplateNode which is the cloned subtree with attributes injected.
-func (n *TemplateNode) DeepCloneWithScopeAttributes(partialScopeID string) *TemplateNode {
-	return n.deepCloneWithScopeAttributesRecursive(partialScopeID, 0)
-}
-
-// deepCloneWithScopeAttributesRecursive performs deep cloning with attribute injection
-// and depth tracking to prevent stack overflow.
-//
-// Takes partialScopeID (string) which identifies the scope for attribute injection.
-// Takes depth (int) which tracks recursion depth to prevent stack overflow.
-//
-// Returns *TemplateNode which is the cloned node with scope attributes injected.
-func (n *TemplateNode) deepCloneWithScopeAttributesRecursive(partialScopeID string, depth int) *TemplateNode {
-	if n == nil {
-		return nil
-	}
-
-	if depth > MaxCloneDepth {
-		return n.Clone()
-	}
-
-	clone := n.Clone()
-
-	if clone.NodeType == NodeElement {
-		clone.Attributes = injectScopeAttributes(clone.Attributes, clone.Key, partialScopeID)
-	}
-
-	if len(n.Children) > 0 {
-		clone.Children = make([]*TemplateNode, len(n.Children))
-		for i, child := range n.Children {
-			clone.Children[i] = child.deepCloneWithScopeAttributesRecursive(partialScopeID, depth+1)
-		}
-	}
-
-	return clone
-}
-
 // Reset clears all fields, making the node ready for reuse. When nodes are
 // arena-allocated, the arena handles memory reuse.
 func (n *TemplateNode) Reset() {
@@ -137,7 +87,6 @@ func (n *TemplateNode) Reset() {
 	n.resetSliceFields()
 	n.resetDirectiveFields()
 	n.returnPooledResources()
-	n.clearEventMaps()
 }
 
 // resetPrimitiveFields sets all basic fields back to their zero values.
@@ -150,38 +99,20 @@ func (n *TemplateNode) resetPrimitiveFields() {
 	n.IsPooled = false
 	n.IsContentEditable = false
 	n.PreserveWhitespace = false
+	n.IsHoisted = false
 }
 
-// resetSliceFields clears all slice fields on the node by setting them to nil or to zero
-// length.
+// resetSliceFields clears the node's slices and drops its rarely set fields.
 func (n *TemplateNode) resetSliceFields() {
 	n.Attributes = nil
 	n.Children = nil
 	n.PrerenderedHTML = nil
-	n.DynamicAttributes = n.DynamicAttributes[:0]
-	n.Directives = n.Directives[:0]
-	n.Diagnostics = n.Diagnostics[:0]
-	n.RichText = n.RichText[:0]
+	n.extras = nil
 }
 
 // resetDirectiveFields clears all directive and annotation fields to nil.
 func (n *TemplateNode) resetDirectiveFields() {
-	n.DirIf = nil
-	n.DirElseIf = nil
-	n.DirElse = nil
-	n.DirFor = nil
-	n.DirShow = nil
-	n.DirModel = nil
-	n.DirRef = nil
-	n.DirMemo = nil
-	n.DirSlot = nil
-	n.DirClass = nil
-	n.DirStyle = nil
-	n.DirText = nil
-	n.DirHTML = nil
-	n.DirKey = nil
-	n.DirContext = nil
-	n.DirScaffold = nil
+	n.directives = nil
 	n.Key = nil
 	n.GoAnnotations = nil
 }
@@ -197,14 +128,6 @@ func (n *TemplateNode) returnPooledResources() {
 		PutDirectWriter(n.TextContentWriter)
 		n.TextContentWriter = nil
 	}
-}
-
-// clearEventMaps removes all entries from the event and binding maps.
-func (n *TemplateNode) clearEventMaps() {
-	clear(n.OnEvents)
-	clear(n.CustomEvents)
-	clear(n.Binds)
-	clear(n.TimelineDirectives)
 }
 
 // Clone creates a shallow copy of the TextPart.
@@ -360,7 +283,7 @@ func (p *PartialInvocationInfo) Clone() *PartialInvocationInfo {
 		PassedProps:          nil,
 		InvokerPackageAlias:  p.InvokerPackageAlias,
 		Location:             p.Location,
-		InvokerInvocationKey: "",
+		InvokerInvocationKey: p.InvokerInvocationKey,
 	}
 
 	if p.RequestOverrides != nil {
@@ -378,6 +301,45 @@ func (p *PartialInvocationInfo) Clone() *PartialInvocationInfo {
 	}
 
 	return clone
+}
+
+// DeepCloneChecked copies a template tree and rejects depths at which DeepClone would
+// share nodes.
+//
+// Returns *TemplateAST which is an independent copy, or nil for a nil tree.
+// Returns error when the tree is deeper than MaxCloneDepth, wrapping
+// ErrCloneDepthExceeded.
+func (ast *TemplateAST) DeepCloneChecked() (*TemplateAST, error) {
+	if ast == nil {
+		return nil, nil
+	}
+	for _, root := range ast.RootNodes {
+		if err := checkCloneDepth(root, 0); err != nil {
+			return nil, err
+		}
+	}
+	return ast.DeepClone(), nil
+}
+
+// checkCloneDepth reports whether a subtree fits within MaxCloneDepth.
+//
+// Takes node (*TemplateNode) which is the subtree root. An empty tree fits.
+// Takes depth (int) which is the node's depth.
+//
+// Returns error which wraps ErrCloneDepthExceeded when a node lies below the bound.
+func checkCloneDepth(node *TemplateNode, depth int) error {
+	if node == nil {
+		return nil
+	}
+	if depth > MaxCloneDepth {
+		return fmt.Errorf("node at depth %d: %w", depth, ErrCloneDepthExceeded)
+	}
+	for _, child := range node.Children {
+		if err := checkCloneDepth(child, depth+1); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // deepCloneWithDepth creates a deep copy with depth tracking to prevent stack overflow.
@@ -530,6 +492,46 @@ func cloneGoAnnotations(ann *GoGeneratorAnnotation) *GoGeneratorAnnotation {
 	return ann.Clone()
 }
 
+// cloneDirectiveSlots copies slots and their directives into fresh storage.
+//
+// Takes slots ([]directiveSlot) which are the slots to copy.
+//
+// Returns []directiveSlot which holds a clone of every directive, or nil for none.
+func cloneDirectiveSlots(slots []directiveSlot) []directiveSlot {
+	switch {
+	case len(slots) == 0:
+		return nil
+	case len(slots) == 1 && slots[0].directive != nil:
+		return newSingleDirectiveSlot(slots[0].kind, slots[0].directive.Clone())
+	}
+	directives := make([]Directive, len(slots))
+	cloned := make([]directiveSlot, len(slots))
+	for index, slot := range slots {
+		cloned[index].kind = slot.kind
+		if slot.directive != nil {
+			directives[index] = slot.directive.Clone()
+			cloned[index].directive = &directives[index]
+		}
+	}
+	return cloned
+}
+
+// clone deep-copies a node's rarely set fields.
+//
+// Returns templateNodeExtras which is the copy.
+func (e *templateNodeExtras) clone() templateNodeExtras {
+	return templateNodeExtras{
+		customEvents:       cloneEventDirectiveMap(e.customEvents),
+		onEvents:           cloneEventDirectiveMap(e.onEvents),
+		binds:              cloneBindsMap(e.binds),
+		timelineDirectives: cloneBindsMap(e.timelineDirectives),
+		richText:           cloneRichTextParts(e.richText),
+		diagnostics:        cloneDiagnostics(e.diagnostics),
+		dynamicAttributes:  cloneDynamicAttributes(e.dynamicAttributes),
+		directives:         cloneDirectives(e.directives),
+	}
+}
+
 // cloneDirective creates a copy of the given directive.
 //
 // When d is nil, returns nil.
@@ -556,80 +558,6 @@ func cloneExpression(e Expression) Expression {
 		return nil
 	}
 	return e.Clone()
-}
-
-// injectScopeAttributes adds partial and p-key attributes to an attributes slice if they
-// are not already present.
-//
-// Takes attrs ([]HTMLAttribute) which is the existing attributes slice.
-// Takes key (Expression) which is the node's key expression (may be nil).
-// Takes partialScopeID (string) which is the partial scope ID to add.
-//
-// Returns []HTMLAttribute which is a new slice with the added attributes.
-func injectScopeAttributes(attrs []HTMLAttribute, key Expression, partialScopeID string) []HTMLAttribute {
-	needsPartial := partialScopeID != "" && !hasAttributeByName(attrs, "partial")
-	needsPKey := key != nil && !hasAttributeByName(attrs, "p-key")
-
-	if !needsPartial && !needsPKey {
-		return attrs
-	}
-
-	newAttrs := slices.Clone(attrs)
-
-	if needsPartial {
-		newAttrs = append(newAttrs, HTMLAttribute{
-			Name:           "partial",
-			Value:          partialScopeID,
-			Location:       Location{},
-			NameLocation:   Location{},
-			AttributeRange: Range{},
-		})
-	}
-
-	if needsPKey {
-		if keyValue := extractStaticKeyString(key); keyValue != "" {
-			newAttrs = append(newAttrs, HTMLAttribute{
-				Name:           "p-key",
-				Value:          keyValue,
-				Location:       Location{},
-				NameLocation:   Location{},
-				AttributeRange: Range{},
-			})
-		}
-	}
-
-	return newAttrs
-}
-
-// hasAttributeByName checks whether an attribute with the given name exists.
-//
-// Takes attrs ([]HTMLAttribute) which is the list of attributes to search.
-// Takes name (string) which is the name to look for.
-//
-// Returns bool which is true if an attribute with the name is found.
-func hasAttributeByName(attrs []HTMLAttribute, name string) bool {
-	for i := range attrs {
-		if attrs[i].Name == name {
-			return true
-		}
-	}
-	return false
-}
-
-// extractStaticKeyString extracts the string value from a static key expression.
-// Returns empty string for nil or non-string-literal keys.
-//
-// Takes key (Expression) which is the key expression to extract from.
-//
-// Returns string which is the key value, or empty if not extractable.
-func extractStaticKeyString(key Expression) string {
-	if key == nil {
-		return ""
-	}
-	if sl, ok := key.(*StringLiteral); ok {
-		return sl.Value
-	}
-	return ""
 }
 
 // deepCloneSliceWithDepth creates a copy of a slice of template nodes while tracking the

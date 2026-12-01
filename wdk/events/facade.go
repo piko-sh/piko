@@ -125,14 +125,11 @@ func DefaultProviderConfig() ProviderConfig {
 	return events_domain.DefaultProviderConfig()
 }
 
-// NewWatermillLoggerAdapter creates a Watermill LoggerAdapter from a Piko logger.
-// Provider implementations use this to integrate with Watermill's logging system,
-// bridging Piko's structured logging to Watermill's internal log calls.
+// NewWatermillLoggerAdapter routes Watermill log messages through a Piko logger.
 //
-// Takes l (logger.Logger) which is the Piko logger to adapt.
+// Takes l (*logger.Logger) which is the Piko logger to adapt.
 //
-// Returns watermill.LoggerAdapter which wraps the Piko logger for use with Watermill
-// components.
-func NewWatermillLoggerAdapter(l logger.Logger) watermill.LoggerAdapter {
+// Returns watermill.LoggerAdapter which writes to l.
+func NewWatermillLoggerAdapter(l *logger.Logger) watermill.LoggerAdapter {
 	return watermilllogger.NewAdapter(l)
 }

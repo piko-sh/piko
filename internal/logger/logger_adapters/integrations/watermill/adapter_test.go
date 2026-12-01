@@ -22,121 +22,83 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
+	"sync"
 	"testing"
 
 	watermillLog "github.com/ThreeDotsLabs/watermill"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"go.opentelemetry.io/otel/trace"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
-type logCall struct {
-	method  string
+type recordedLog struct {
+	attrs   map[string]string
 	message string
-	fields  []logger_domain.Attr
+	level   slog.Level
 }
 
-type recordingLogger struct {
-	calls     []logCall
-	withCalls [][]logger_domain.Attr
+type recordStore struct {
+	records []recordedLog
+	mu      sync.Mutex
 }
 
-var (
-	_ logger_domain.Logger = (*recordingLogger)(nil)
-)
-
-func (r *recordingLogger) Error(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Error", message: message, fields: arguments})
+func (s *recordStore) snapshot() []recordedLog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.records)
 }
 
-func (r *recordingLogger) Warn(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Warn", message: message, fields: arguments})
+type recordingHandler struct {
+	store *recordStore
+	attrs []slog.Attr
 }
 
-func (r *recordingLogger) Notice(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Notice", message: message, fields: arguments})
+func (*recordingHandler) Enabled(context.Context, slog.Level) bool { return true }
+
+func (h *recordingHandler) Handle(_ context.Context, record slog.Record) error {
+	attrs := make(map[string]string, len(h.attrs)+record.NumAttrs())
+	for _, attribute := range h.attrs {
+		attrs[attribute.Key] = attribute.Value.String()
+	}
+	record.Attrs(func(attribute slog.Attr) bool {
+		attrs[attribute.Key] = attribute.Value.String()
+		return true
+	})
+
+	h.store.mu.Lock()
+	defer h.store.mu.Unlock()
+	h.store.records = append(h.store.records, recordedLog{attrs: attrs, message: record.Message, level: record.Level})
+
+	return nil
 }
 
-func (r *recordingLogger) Info(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Info", message: message, fields: arguments})
+func (h *recordingHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &recordingHandler{store: h.store, attrs: slices.Concat(h.attrs, attrs)}
 }
 
-func (r *recordingLogger) Debug(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Debug", message: message, fields: arguments})
-}
+func (h *recordingHandler) WithGroup(string) slog.Handler { return h }
 
-func (r *recordingLogger) Internal(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Internal", message: message, fields: arguments})
-}
-
-func (r *recordingLogger) Trace(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Trace", message: message, fields: arguments})
-}
-
-func (r *recordingLogger) Panic(message string, arguments ...logger_domain.Attr) {
-	r.calls = append(r.calls, logCall{method: "Panic", message: message, fields: arguments})
-}
-
-func (r *recordingLogger) With(arguments ...logger_domain.Attr) logger_domain.Logger {
-	r.withCalls = append(r.withCalls, arguments)
-	return &recordingLogger{}
-}
-
-func (*recordingLogger) Enabled(_ slog.Level) bool { return false }
-
-func (r *recordingLogger) WithContext(_ context.Context) logger_domain.Logger {
-	return r
-}
-
-func (*recordingLogger) GetContext() context.Context {
-	return context.Background()
-}
-
-func (r *recordingLogger) Span(ctx context.Context, _ string, _ ...slog.Attr) (context.Context, trace.Span, logger_domain.Logger) {
-	return ctx, nil, r
-}
-
-func (*recordingLogger) ReportError(_ trace.Span, _ error, _ string, _ ...logger_domain.Attr) {}
-
-func (r *recordingLogger) RunInSpan(ctx context.Context, _ string, operation func(context.Context, logger_domain.Logger) error, _ ...logger_domain.Attr) error {
-	return operation(ctx, r)
-}
-
-func (*recordingLogger) AddSpanLifecycleHook(_ logger_domain.SpanLifecycleHook) {}
-
-func (r *recordingLogger) WithoutAutoCaller() logger_domain.Logger {
-	return r
-}
-
-func (r *recordingLogger) WithSpanContext(_ context.Context) logger_domain.Logger {
-	return r
+func newRecordingLogger() (*logger_domain.Logger, *recordStore) {
+	store := &recordStore{}
+	return logger_domain.New(slog.New(&recordingHandler{store: store}), "watermill_test"), store
 }
 
 func TestNewAdapter(t *testing.T) {
 	t.Parallel()
 
-	t.Run("returns non-nil adapter", func(t *testing.T) {
-		t.Parallel()
+	logger, _ := newRecordingLogger()
+	adapter := NewAdapter(logger)
 
-		logger := &recordingLogger{}
-		adapter := NewAdapter(logger)
-		require.NotNil(t, adapter)
-	})
-
-	t.Run("implements watermill LoggerAdapter", func(t *testing.T) {
-		t.Parallel()
-
-		logger := &recordingLogger{}
-		adapter := NewAdapter(logger)
-		assert.Implements(t, (*watermillLog.LoggerAdapter)(nil), adapter)
-	})
+	require.NotNil(t, adapter)
+	assert.Implements(t, (*watermillLog.LoggerAdapter)(nil), adapter)
 }
 
 func TestConvertFields(t *testing.T) {
 	t.Parallel()
 
-	adapter := &Adapter{logger: &recordingLogger{}}
+	logger, _ := newRecordingLogger()
+	adapter := &Adapter{logger: logger}
 
 	t.Run("string field produces logger_domain String", func(t *testing.T) {
 		t.Parallel()
@@ -226,89 +188,73 @@ func TestConvertFields(t *testing.T) {
 	})
 }
 
-func TestAdapterError(t *testing.T) {
+func TestAdapter_LogsAtTheMappedLevel(t *testing.T) {
 	t.Parallel()
 
-	logger := &recordingLogger{}
-	adapter := &Adapter{logger: logger}
-	testError := errors.New("something failed")
-
-	adapter.Error("handler crashed", testError, watermillLog.LogFields{"topic": "events"})
-
-	require.Len(t, logger.calls, 1)
-	assert.Equal(t, "Error", logger.calls[0].method)
-	assert.Equal(t, "handler crashed", logger.calls[0].message)
-
-	hasErrorField := false
-	hasTopicField := false
-	for _, field := range logger.calls[0].fields {
-		if field.Key == "error" {
-			hasErrorField = true
-		}
-		if field.Key == "topic" {
-			hasTopicField = true
-		}
+	testCases := []struct {
+		log       func(adapter *Adapter)
+		wantAttrs map[string]string
+		name      string
+		wantText  string
+		wantLevel slog.Level
+	}{
+		{
+			name: "error carries the error and the fields",
+			log: func(adapter *Adapter) {
+				adapter.Error("handler crashed", errors.New("something failed"), watermillLog.LogFields{"topic": "events"})
+			},
+			wantText:  "handler crashed",
+			wantLevel: slog.LevelError,
+			wantAttrs: map[string]string{"error": "something failed", "topic": "events"},
+		},
+		{
+			name:      "info is internal",
+			log:       func(adapter *Adapter) { adapter.Info("subscriber started", watermillLog.LogFields{"topic": "orders"}) },
+			wantText:  "subscriber started",
+			wantLevel: logger_domain.LevelInternal,
+			wantAttrs: map[string]string{"topic": "orders"},
+		},
+		{
+			name:      "debug is internal",
+			log:       func(adapter *Adapter) { adapter.Debug("processing message", watermillLog.LogFields{"id": "abc-123"}) },
+			wantText:  "processing message",
+			wantLevel: logger_domain.LevelInternal,
+			wantAttrs: map[string]string{"id": "abc-123"},
+		},
+		{
+			name: "trace is trace",
+			log: func(adapter *Adapter) {
+				adapter.Trace("entering handler", watermillLog.LogFields{"handler": "process"})
+			},
+			wantText:  "entering handler",
+			wantLevel: logger_domain.LevelTrace,
+			wantAttrs: map[string]string{"handler": "process"},
+		},
+		{
+			name: "with adds its fields to later records",
+			log: func(adapter *Adapter) {
+				adapter.With(watermillLog.LogFields{"component": "router"}).Info("routing", nil)
+			},
+			wantText:  "routing",
+			wantLevel: logger_domain.LevelInternal,
+			wantAttrs: map[string]string{"component": "router"},
+		},
 	}
-	assert.True(t, hasErrorField)
-	assert.True(t, hasTopicField)
-}
 
-func TestAdapterInfo(t *testing.T) {
-	t.Parallel()
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	logger := &recordingLogger{}
-	adapter := &Adapter{logger: logger}
+			logger, store := newRecordingLogger()
+			tc.log(&Adapter{logger: logger})
 
-	adapter.Info("subscriber started", watermillLog.LogFields{"topic": "orders"})
-
-	require.Len(t, logger.calls, 1)
-	assert.Equal(t, "Internal", logger.calls[0].method)
-	assert.Equal(t, "subscriber started", logger.calls[0].message)
-}
-
-func TestAdapterDebug(t *testing.T) {
-	t.Parallel()
-
-	logger := &recordingLogger{}
-	adapter := &Adapter{logger: logger}
-
-	adapter.Debug("processing message", watermillLog.LogFields{"id": "abc-123"})
-
-	require.Len(t, logger.calls, 1)
-	assert.Equal(t, "Internal", logger.calls[0].method)
-	assert.Equal(t, "processing message", logger.calls[0].message)
-}
-
-func TestAdapterTrace(t *testing.T) {
-	t.Parallel()
-
-	logger := &recordingLogger{}
-	adapter := &Adapter{logger: logger}
-
-	adapter.Trace("entering handler", watermillLog.LogFields{"handler": "process"})
-
-	require.Len(t, logger.calls, 1)
-	assert.Equal(t, "Trace", logger.calls[0].method)
-	assert.Equal(t, "entering handler", logger.calls[0].message)
-}
-
-func TestAdapterWith(t *testing.T) {
-	t.Parallel()
-
-	logger := &recordingLogger{}
-	adapter := &Adapter{logger: logger}
-
-	derived := adapter.With(watermillLog.LogFields{"component": "router"})
-
-	require.NotNil(t, derived)
-	assert.IsType(t, &Adapter{}, derived)
-	require.Len(t, logger.withCalls, 1)
-
-	hasComponentField := false
-	for _, field := range logger.withCalls[0] {
-		if field.Key == "component" && field.Value.String() == "router" {
-			hasComponentField = true
-		}
+			records := store.snapshot()
+			require.Len(t, records, 1)
+			assert.Equal(t, tc.wantText, records[0].message)
+			assert.Equal(t, tc.wantLevel, records[0].level)
+			for key, value := range tc.wantAttrs {
+				assert.Equal(t, value, records[0].attrs[key], "attribute %q", key)
+			}
+		})
 	}
-	assert.True(t, hasComponentField)
 }

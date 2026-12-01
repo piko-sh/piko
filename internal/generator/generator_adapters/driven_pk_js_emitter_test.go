@@ -15,18 +15,23 @@
 // This project stands against fascism, authoritarianism, and all forms of
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
+
 package generator_adapters_test
 
 import (
 	"bytes"
 	"context"
 	"io"
+	"slices"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/generator/generator_adapters"
+	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/registry/registry_adapters"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 )
@@ -81,7 +86,7 @@ func newCapturingRegistryMock(shouldFail bool) (
 	return
 }
 
-func TestPKJSEmitter_EmitJS(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -159,8 +164,8 @@ const user: User = { name: "Alice" };
 			t.Parallel()
 
 			mock, lastArtefactID, lastSourcePath, lastContent, _, lastDesiredProfiles := newCapturingRegistryMock(false)
-			emitter := generator_adapters.NewPKJSEmitter(mock)
-			artefactID, err := emitter.EmitJS(ctx, tt.source, tt.pagePath, tt.target, "", "", false)
+			emitter := newTestPKJSEmitter(t, mock)
+			artefactID, err := compileAndStore(emitter, ctx, tt.source, tt.pagePath, tt.target, "")
 			require.NoError(t, err, "unexpected error")
 			assert.Equal(t, tt.expectedArtefactID, artefactID,
 				"expected artefact ID %q, got %q", tt.expectedArtefactID, artefactID)
@@ -193,42 +198,48 @@ const user: User = { name: "Alice" };
 		})
 	}
 }
-func TestPKJSEmitter_EmitJS_SyntaxError(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_SyntaxError(t *testing.T) {
 	t.Parallel()
 
 	mock, _, _, _, _, _ := newCapturingRegistryMock(false)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 	ctx := context.Background()
-	_, err := emitter.EmitJS(ctx, "const x = {{{", "pages/broken", generator_dto.PageScriptTarget(), "", "", false)
+	_, err := compileAndStore(emitter, ctx, "const x = {{{", "pages/broken", generator_dto.PageScriptTarget(), "")
 	assert.Error(t, err, "expected error for syntax error, got nil")
 	assert.Equal(t, int64(0), mock.UpsertArtefactCallCount.Load(),
 		"registry should not be called on transpile error")
 }
-func TestPKJSEmitter_EmitJS_RegistryError(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_RegistryError(t *testing.T) {
 	t.Parallel()
 
 	mock, _, _, _, _, _ := newCapturingRegistryMock(true)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 	ctx := context.Background()
-	_, err := emitter.EmitJS(ctx, "const x = 1;", "pages/test", generator_dto.PageScriptTarget(), "", "", false)
+	_, err := compileAndStore(emitter, ctx, "const x = 1;", "pages/test", generator_dto.PageScriptTarget(), "")
 	assert.Error(t, err, "expected error when registry fails, got nil")
 }
-func TestPKJSEmitter_EmitJS_NilRegistry(t *testing.T) {
+func TestPKJSEmitter_NilRegistryIsAConstructionError(t *testing.T) {
 	t.Parallel()
 
-	emitter := generator_adapters.NewPKJSEmitter(nil)
-	ctx := context.Background()
-	artefactID, err := emitter.EmitJS(ctx, "const x = 1;", "pages/test", generator_dto.PageScriptTarget(), "", "", false)
-	require.NoError(t, err, "unexpected error")
-	assert.Empty(t, artefactID, "expected empty artefact ID with nil registry, got %q", artefactID)
+	emitter, err := generator_adapters.NewPKJSEmitter(nil)
+
+	require.Error(t, err)
+	assert.Nil(t, emitter)
+}
+
+func newTestPKJSEmitter(t *testing.T, registryService registry_domain.RegistryService) *generator_adapters.PKJSEmitter {
+	t.Helper()
+	emitter, err := generator_adapters.NewPKJSEmitter(registryService)
+	require.NoError(t, err)
+	return emitter
 }
 func TestPKJSEmitter_ProfilesPriorityNeed(t *testing.T) {
 	t.Parallel()
 
 	mock, _, _, _, _, lastDesiredProfiles := newCapturingRegistryMock(false)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 	ctx := context.Background()
-	_, err := emitter.EmitJS(ctx, "const x = 1;", "pages/checkout", generator_dto.PageScriptTarget(), "", "", false)
+	_, err := compileAndStore(emitter, ctx, "const x = 1;", "pages/checkout", generator_dto.PageScriptTarget(), "")
 	require.NoError(t, err, "unexpected error")
 	minifiedProfile, ok := getProfileByName(*lastDesiredProfiles, "minified")
 	require.True(t, ok, "expected 'minified' profile")
@@ -236,18 +247,18 @@ func TestPKJSEmitter_ProfilesPriorityNeed(t *testing.T) {
 		"expected minified profile to have PriorityNeed, got %v", minifiedProfile.Priority)
 }
 
-func TestPKJSEmitter_EmitJS_ModuleAliasRewriting(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_ModuleAliasRewriting(t *testing.T) {
 	t.Parallel()
 
 	mock, _, _, lastContent, _, _ := newCapturingRegistryMock(false)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 	ctx := context.Background()
 
 	source := `import { greet } from '@/lib/greeting';
 const el = document.querySelector('.output');
 if (el) { el.textContent = greet("World"); }`
 
-	_, err := emitter.EmitJS(ctx, source, "pages/test", generator_dto.PageScriptTarget(), "github.com/org/repo", "", false)
+	_, err := compileAndStore(emitter, ctx, source, "pages/test", generator_dto.PageScriptTarget(), "github.com/org/repo")
 	require.NoError(t, err, "unexpected error")
 
 	assert.Contains(t, *lastContent, `"/_piko/assets/github.com/org/repo/lib/greeting.js"`,
@@ -256,17 +267,17 @@ if (el) { el.textContent = greet("World"); }`
 		"expected @/ alias to be removed from output, got:\n%s", *lastContent)
 }
 
-func TestPKJSEmitter_EmitJS_TSExtensionRewriting(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_TSExtensionRewriting(t *testing.T) {
 	t.Parallel()
 
 	mock, _, _, lastContent, _, _ := newCapturingRegistryMock(false)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 	ctx := context.Background()
 
 	source := `import { helper } from './utils.ts';
 console.log(helper());`
 
-	_, err := emitter.EmitJS(ctx, source, "pages/test", generator_dto.PageScriptTarget(), "", "", false)
+	_, err := compileAndStore(emitter, ctx, source, "pages/test", generator_dto.PageScriptTarget(), "")
 	require.NoError(t, err, "unexpected error")
 
 	assert.Contains(t, *lastContent, `"./utils.js"`,
@@ -275,7 +286,7 @@ console.log(helper());`
 		"expected .ts extension to be removed from output, got:\n%s", *lastContent)
 }
 
-func TestPKJSEmitter_EmitJS_ShapesScriptByTarget(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_ShapesScriptByTarget(t *testing.T) {
 	t.Parallel()
 
 	source := `export function increment() { pk.refs.count.textContent = "1"; }`
@@ -307,9 +318,9 @@ func TestPKJSEmitter_EmitJS_ShapesScriptByTarget(t *testing.T) {
 			t.Parallel()
 
 			mock, _, _, lastContent, _, _ := newCapturingRegistryMock(false)
-			emitter := generator_adapters.NewPKJSEmitter(mock)
+			emitter := newTestPKJSEmitter(t, mock)
 
-			_, err := emitter.EmitJS(t.Context(), source, tt.pagePath, tt.target, "", "", false)
+			_, err := compileAndStore(emitter, t.Context(), source, tt.pagePath, tt.target, "")
 
 			require.NoError(t, err)
 			for _, want := range tt.wantContains {
@@ -322,7 +333,7 @@ func TestPKJSEmitter_EmitJS_ShapesScriptByTarget(t *testing.T) {
 	}
 }
 
-func TestPKJSEmitter_EmitJS_ModuleWithFunctionsIsNotWrapped(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_ModuleWithFunctionsIsNotWrapped(t *testing.T) {
 	t.Parallel()
 
 	source := `import { ActionBuilder, createActionBuilder, registerActionFunction } from '/_piko/dist/ppframework.core.es.js';
@@ -340,9 +351,9 @@ export const action = {
 registerActionFunction('ping.Call', pingCall);
 `
 	mock, _, _, lastContent, _, _ := newCapturingRegistryMock(false)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 
-	artefactID, err := emitter.EmitJS(t.Context(), source, "pk/actions.gen", generator_dto.ModuleScriptTarget(), "", "", false)
+	artefactID, err := compileAndStore(emitter, t.Context(), source, "pk/actions.gen", generator_dto.ModuleScriptTarget(), "")
 
 	require.NoError(t, err)
 	assert.Equal(t, "pk-js/pk/actions.gen.js", artefactID)
@@ -351,13 +362,13 @@ registerActionFunction('ping.Call', pingCall);
 	assert.NotContains(t, *lastContent, "__createInstance__")
 }
 
-func TestPKJSEmitter_EmitJS_InvalidTarget(t *testing.T) {
+func TestPKJSEmitter_CompileAndStore_InvalidTarget(t *testing.T) {
 	t.Parallel()
 
 	mock, _, _, _, _, _ := newCapturingRegistryMock(false)
-	emitter := generator_adapters.NewPKJSEmitter(mock)
+	emitter := newTestPKJSEmitter(t, mock)
 
-	_, err := emitter.EmitJS(t.Context(), "const x = 1;", "partials/card", generator_dto.PartialScriptTarget(""), "", "", false)
+	_, err := compileAndStore(emitter, t.Context(), "const x = 1;", "partials/card", generator_dto.PartialScriptTarget(""), "")
 
 	require.ErrorIs(t, err, generator_dto.ErrInvalidClientScriptTarget)
 	assert.Equal(t, int64(0), mock.UpsertArtefactCallCount.Load())
@@ -379,4 +390,147 @@ func getProfileByName(profiles []registry_dto.NamedProfile, name string) (regist
 		}
 	}
 	return registry_dto.DesiredProfile{}, false
+}
+
+func compileAndStore(
+	emitter *generator_adapters.PKJSEmitter,
+	ctx context.Context,
+	source, pagePath string,
+	target generator_dto.ClientScriptTarget,
+	moduleName string,
+) (string, error) {
+	compiled, err := emitter.CompileJS(ctx, source, pagePath, target, moduleName)
+	if err != nil || compiled.ID == "" {
+		return "", err
+	}
+	if err := emitter.StoreScripts(ctx, 1, []generator_domain.CompiledScript{compiled}); err != nil {
+		return "", err
+	}
+	return compiled.ID, nil
+}
+
+func TestPKJSEmitter_CompileJSStoresNothing(t *testing.T) {
+	t.Parallel()
+
+	mock, _, _, _, _, _ := newCapturingRegistryMock(false)
+	emitter := newTestPKJSEmitter(t, mock)
+
+	compiled, err := emitter.CompileJS(t.Context(), "const x = 1;", "pages/test", generator_dto.PageScriptTarget(), "")
+
+	require.NoError(t, err)
+	assert.Equal(t, "pk-js/pages/test.js", compiled.ID)
+	assert.Contains(t, string(compiled.Code), "const x")
+	assert.Zero(t, mock.UpsertArtefactCallCount.Load(), "compiling never publishes; the commit stores the script")
+}
+
+func TestPKJSEmitter_StoreScriptsNeverLetsAnOlderGenerationOverwriteANewerOne(t *testing.T) {
+	t.Parallel()
+
+	mock, _, _, lastContent, _, _ := newCapturingRegistryMock(false)
+	emitter := newTestPKJSEmitter(t, mock)
+	newer := generator_domain.CompiledScript{ID: "pk-js/pages/a.js", Code: []byte("newer")}
+	older := generator_domain.CompiledScript{ID: "pk-js/pages/a.js", Code: []byte("older")}
+
+	require.NoError(t, emitter.StoreScripts(t.Context(), 5, []generator_domain.CompiledScript{newer}))
+	require.NoError(t, emitter.StoreScripts(t.Context(), 4, []generator_domain.CompiledScript{older}))
+
+	assert.Equal(t, "newer", *lastContent)
+	assert.Equal(t, int64(1), mock.UpsertArtefactCallCount.Load())
+	require.Error(t, emitter.StoreScripts(t.Context(), 0, []generator_domain.CompiledScript{newer}))
+	assert.Equal(t, int64(1), mock.UpsertArtefactCallCount.Load(), "an unnumbered generation stores nothing")
+}
+
+func TestPKJSEmitter_AnUnchangedScriptIsNotUpsertedAgain(t *testing.T) {
+	t.Parallel()
+
+	mock, _, _, _, _, _ := newCapturingRegistryMock(false)
+	emitter := newTestPKJSEmitter(t, mock)
+	compile := func() generator_domain.CompiledScript {
+		compiled, err := emitter.CompileJS(t.Context(), "const x = 1;", "pages/test", generator_dto.PageScriptTarget(), "")
+		require.NoError(t, err)
+		return compiled
+	}
+
+	require.NoError(t, emitter.StoreScripts(t.Context(), 1, []generator_domain.CompiledScript{compile()}))
+	require.NoError(t, emitter.StoreScripts(t.Context(), 2, []generator_domain.CompiledScript{compile()}))
+
+	assert.Equal(t, int64(1), mock.UpsertArtefactCallCount.Load(), "a later generation with the same script code stores nothing")
+}
+
+type countingRegistry struct {
+	registry_domain.RegistryService
+	upserts atomic.Int64
+	lookups atomic.Int64
+}
+
+func (r *countingRegistry) UpsertArtefact(
+	ctx context.Context,
+	artefactID, sourcePath string,
+	sourceData io.Reader,
+	storageBackendID string,
+	desiredProfiles []registry_dto.NamedProfile,
+	opts ...registry_domain.UpsertOption,
+) (*registry_dto.ArtefactMeta, error) {
+	r.upserts.Add(1)
+	return r.RegistryService.UpsertArtefact(ctx, artefactID, sourcePath, sourceData, storageBackendID, desiredProfiles, opts...)
+}
+
+func (r *countingRegistry) GetMultipleArtefacts(ctx context.Context, artefactIDs []string) ([]*registry_dto.ArtefactMeta, error) {
+	r.lookups.Add(1)
+	return r.RegistryService.GetMultipleArtefacts(ctx, artefactIDs)
+}
+
+func TestPKJSEmitter_AFreshProcessUpsertsOnlyScriptsTheRegistryDoesNotHold(t *testing.T) {
+	t.Parallel()
+
+	stored := []generator_domain.CompiledScript{
+		{ID: "pk-js/pages/a.js", Code: []byte("const a = 1;")},
+		{ID: "pk-js/pages/b.js", Code: []byte("const b = 1;")},
+	}
+	testCases := []struct {
+		name        string
+		scripts     []generator_domain.CompiledScript
+		wantUpserts int64
+	}{
+		{
+			name:        "unchanged scripts are not upserted",
+			scripts:     stored,
+			wantUpserts: 0,
+		},
+		{
+			name:        "a changed script is upserted",
+			scripts:     []generator_domain.CompiledScript{{ID: "pk-js/pages/a.js", Code: []byte("const a = 2;")}, stored[1]},
+			wantUpserts: 1,
+		},
+		{
+			name:        "a script the registry does not hold is upserted",
+			scripts:     append(slices.Clone(stored), generator_domain.CompiledScript{ID: "pk-js/pages/c.js", Code: []byte("const c = 1;")}),
+			wantUpserts: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			registry := registry_domain.NewRegistryService(
+				registry_adapters.NewMockMetadataStore(),
+				map[string]registry_domain.BlobStore{"local_disk_cache": registry_adapters.NewMockBlobStore()},
+				nil,
+				nil,
+			)
+			require.NoError(t, newTestPKJSEmitter(t, registry).StoreScripts(t.Context(), 1, stored))
+
+			counting := &countingRegistry{RegistryService: registry}
+			freshProcess := newTestPKJSEmitter(t, counting)
+			require.NoError(t, freshProcess.StoreScripts(t.Context(), 2, tc.scripts))
+
+			assert.Equal(t, tc.wantUpserts, counting.upserts.Load())
+			assert.Equal(t, int64(1), counting.lookups.Load(), "the registry is read once for the whole commit")
+
+			require.NoError(t, freshProcess.StoreScripts(t.Context(), 3, tc.scripts))
+			assert.Equal(t, tc.wantUpserts, counting.upserts.Load(), "a later commit of the same code stores nothing")
+			assert.Equal(t, int64(1), counting.lookups.Load(), "code this process stored or confirmed needs no lookup")
+		})
+	}
 }

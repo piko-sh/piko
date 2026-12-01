@@ -21,9 +21,7 @@ package annotator_domain
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -32,6 +30,8 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/workbudget"
+	"piko.sh/safeconv"
 )
 
 func TestBuildActionsFromManifest(t *testing.T) {
@@ -169,73 +169,6 @@ func TestBuildActionsFromManifest_KeysMatchActionNames(t *testing.T) {
 	}
 }
 
-func TestCalculateWorkerCount(t *testing.T) {
-	t.Parallel()
-
-	cpuCount := runtime.NumCPU()
-
-	testCases := []struct {
-		name     string
-		jobCount int
-		wantMin  int
-		wantMax  int
-	}{
-		{
-			name:     "zero jobs returns at least 1",
-			jobCount: 0,
-			wantMin:  1,
-			wantMax:  1,
-		},
-		{
-			name:     "one job returns 1",
-			jobCount: 1,
-			wantMin:  1,
-			wantMax:  1,
-		},
-		{
-			name:     "jobs equal to CPU count returns CPU count",
-			jobCount: cpuCount,
-			wantMin:  cpuCount,
-			wantMax:  cpuCount,
-		},
-		{
-			name:     "jobs exceeding CPU count caps at CPU count",
-			jobCount: cpuCount + 100,
-			wantMin:  cpuCount,
-			wantMax:  cpuCount,
-		},
-		{
-			name:     "two jobs returns min of 2 and CPU count",
-			jobCount: 2,
-			wantMin:  min(2, cpuCount),
-			wantMax:  min(2, cpuCount),
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := calculateWorkerCount(tc.jobCount)
-
-			assert.GreaterOrEqual(t, result, tc.wantMin,
-				"worker count should be at least %d", tc.wantMin)
-			assert.LessOrEqual(t, result, tc.wantMax,
-				"worker count should be at most %d", tc.wantMax)
-		})
-	}
-}
-
-func TestCalculateWorkerCount_AlwaysAtLeastOneForNonNegativeInputs(t *testing.T) {
-	t.Parallel()
-
-	for _, n := range []int{0, 1, 2, 100, 10000} {
-		result := calculateWorkerCount(n)
-		assert.GreaterOrEqual(t, result, 1,
-			"calculateWorkerCount(%d) must be >= 1", n)
-	}
-}
-
 func TestCreateErrorJobResult(t *testing.T) {
 	t.Parallel()
 
@@ -259,9 +192,8 @@ func TestCreateErrorJobResult(t *testing.T) {
 	assert.Contains(t, diagnostic.Message, "Fatal error during annotation")
 	assert.Contains(t, diagnostic.Message, "something went wrong")
 	assert.Equal(t, "/project/pages/index.pk", diagnostic.SourcePath)
-	assert.Equal(t, 1, diagnostic.Location.Line)
-	assert.Equal(t, 1, diagnostic.Location.Column)
-	assert.Equal(t, 0, diagnostic.Location.Offset)
+	assert.Equal(t, int32(1), diagnostic.Location.Line)
+	assert.Equal(t, int32(1), diagnostic.Location.Column)
 }
 
 func TestCreateErrorJobResult_PreservesSourcePath(t *testing.T) {
@@ -332,7 +264,7 @@ func TestAggregateAnnotationResults_NilResultSkipped(t *testing.T) {
 		ast_domain.Error,
 		"test error",
 		"",
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		ast_domain.Location{Line: 1, Column: 1},
 		"/test.pk",
 	)
 	resultsChan <- &annotationJobResult{
@@ -438,7 +370,7 @@ func TestAggregateAnnotationResults_DiagnosticsAccumulated(t *testing.T) {
 			ast_domain.Warning,
 			"warning message",
 			"",
-			ast_domain.Location{Line: i + 1, Column: 1, Offset: 0},
+			ast_domain.Location{Line: safeconv.IntToInt32(i + 1), Column: 1},
 			"/test.pk",
 		)
 		resultsChan <- &annotationJobResult{
@@ -541,7 +473,7 @@ func TestHandlePhase2Completion_WarningsOnly(t *testing.T) {
 				ast_domain.Warning,
 				"some warning",
 				"",
-				ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				ast_domain.Location{Line: 1, Column: 1},
 				"/test.pk",
 			),
 		},
@@ -566,7 +498,7 @@ func TestHandlePhase2Completion_ErrorsWithFaultTolerance(t *testing.T) {
 				ast_domain.Error,
 				"critical error",
 				"",
-				ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				ast_domain.Location{Line: 1, Column: 1},
 				"/test.pk",
 			),
 		},
@@ -591,7 +523,7 @@ func TestHandlePhase2Completion_ErrorsWithoutFaultTolerance(t *testing.T) {
 				ast_domain.Error,
 				"critical error",
 				"",
-				ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				ast_domain.Location{Line: 1, Column: 1},
 				"/test.pk",
 			),
 		},
@@ -616,7 +548,7 @@ func TestHandlePhase2Completion_DeduplicatesDiagnostics(t *testing.T) {
 		ast_domain.Warning,
 		"duplicate warning",
 		"expr",
-		ast_domain.Location{Line: 5, Column: 10, Offset: 0},
+		ast_domain.Location{Line: 5, Column: 10},
 		"/test.pk",
 	)
 	finalResult := &annotator_dto.ProjectAnnotationResult{
@@ -640,7 +572,7 @@ func TestHandlePhase2Completion_SemanticErrorContainsDiagnostics(t *testing.T) {
 		ast_domain.Error,
 		"undefined variable 'x'",
 		"x",
-		ast_domain.Location{Line: 10, Column: 5, Offset: 0},
+		ast_domain.Location{Line: 10, Column: 5},
 		"/project/pages/broken.pk",
 	)
 
@@ -672,21 +604,21 @@ func TestHandlePhase2Completion_MixedDiagnosticSeverities(t *testing.T) {
 				ast_domain.Warning,
 				"a warning",
 				"",
-				ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				ast_domain.Location{Line: 1, Column: 1},
 				"/test.pk",
 			),
 			ast_domain.NewDiagnostic(
 				ast_domain.Error,
 				"an error",
 				"",
-				ast_domain.Location{Line: 2, Column: 1, Offset: 0},
+				ast_domain.Location{Line: 2, Column: 1},
 				"/test.pk",
 			),
 			ast_domain.NewDiagnostic(
 				ast_domain.Info,
 				"some info",
 				"",
-				ast_domain.Location{Line: 3, Column: 1, Offset: 0},
+				ast_domain.Location{Line: 3, Column: 1},
 				"/test.pk",
 			),
 		},
@@ -702,14 +634,14 @@ func TestHandlePhase2Completion_MixedDiagnosticSeverities(t *testing.T) {
 			ast_domain.Warning,
 			"a warning",
 			"",
-			ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			ast_domain.Location{Line: 1, Column: 1},
 			"/test.pk",
 		),
 		ast_domain.NewDiagnostic(
 			ast_domain.Error,
 			"an error",
 			"",
-			ast_domain.Location{Line: 2, Column: 1, Offset: 0},
+			ast_domain.Location{Line: 2, Column: 1},
 			"/test.pk",
 		),
 	}
@@ -800,71 +732,7 @@ func TestRunAssetAggregation_DeduplicatesAcrossComponents(t *testing.T) {
 		"same asset from different components should be merged")
 }
 
-func TestFeedAnnotationJobs_EmptyComponents(t *testing.T) {
-	t.Parallel()
-
-	jobs := make(chan *annotationJob, 1)
-	components := map[string]*annotator_dto.VirtualComponent{}
-	prepareJob := func(_ context.Context, _ *annotator_dto.VirtualComponent) *annotationJob {
-		return &annotationJob{}
-	}
-
-	feedAnnotationJobs(context.Background(), jobs, prepareJob, components)
-
-	_, open := <-jobs
-	assert.False(t, open, "jobs channel should be closed")
-}
-
-func TestFeedAnnotationJobs_AllComponentsSent(t *testing.T) {
-	t.Parallel()
-
-	components := map[string]*annotator_dto.VirtualComponent{
-		"comp_a": {HashedName: "comp_a"},
-		"comp_b": {HashedName: "comp_b"},
-		"comp_c": {HashedName: "comp_c"},
-	}
-
-	jobs := make(chan *annotationJob, len(components))
-	prepareJob := func(_ context.Context, vc *annotator_dto.VirtualComponent) *annotationJob {
-		return &annotationJob{vc: vc}
-	}
-
-	feedAnnotationJobs(context.Background(), jobs, prepareJob, components)
-
-	receivedNames := make(map[string]bool)
-	for job := range jobs {
-		receivedNames[job.vc.HashedName] = true
-	}
-
-	assert.Len(t, receivedNames, 3)
-	assert.True(t, receivedNames["comp_a"])
-	assert.True(t, receivedNames["comp_b"])
-	assert.True(t, receivedNames["comp_c"])
-}
-
-func TestFeedAnnotationJobs_CancelledContext(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(fmt.Errorf("test: simulating cancelled context"))
-
-	components := map[string]*annotator_dto.VirtualComponent{
-		"comp_a": {HashedName: "comp_a"},
-		"comp_b": {HashedName: "comp_b"},
-	}
-
-	jobs := make(chan *annotationJob)
-	prepareJob := func(_ context.Context, vc *annotator_dto.VirtualComponent) *annotationJob {
-		return &annotationJob{vc: vc}
-	}
-
-	feedAnnotationJobs(ctx, jobs, prepareJob, components)
-
-	_, open := <-jobs
-	assert.False(t, open, "jobs channel should be closed after cancellation")
-}
-
-func TestPrepareAnnotationJob(t *testing.T) {
+func TestWithComponentLogSession(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
@@ -887,12 +755,8 @@ func TestPrepareAnnotationJob(t *testing.T) {
 			vc.Source = &annotator_dto.ParsedComponent{}
 			vc.Source.SourcePath = tc.sourcePath
 
-			job := service.prepareAnnotationJob(context.Background(), vc)
-
-			require.NotNil(t, job)
-			assert.Same(t, vc, job.vc)
-			_, sessionLogger := logger_domain.From(job.ctx, nil)
-			sessionLogger.Warn("session message")
+			ctx, sessionLogger := logger_domain.From(service.withComponentLogSession(t.Context(), vc), nil)
+			sessionLogger.Warn(ctx, "session message")
 			logs, found := service.logStore.GetLogs(tc.sourcePath)
 			require.True(t, found)
 			assert.Contains(t, logs, "session message")
@@ -903,151 +767,6 @@ func TestPrepareAnnotationJob(t *testing.T) {
 func newTestLogStore(t *testing.T) *CompilationLogStore {
 	t.Helper()
 	return NewCompilationLogStore(false, "", slog.LevelInfo)
-}
-
-func TestRunSrcsetAnnotation_EmptyResults(t *testing.T) {
-	t.Parallel()
-
-	service := &AnnotatorService{}
-	finalResult := &annotator_dto.ProjectAnnotationResult{
-		ComponentResults: make(map[string]*annotator_dto.AnnotationResult),
-	}
-
-	assert.NotPanics(t, func() {
-		service.runSrcsetAnnotation(context.Background(), finalResult)
-	})
-}
-
-func TestRunSrcsetAnnotation_WithComponentsNoAssets(t *testing.T) {
-	t.Parallel()
-
-	service := &AnnotatorService{}
-	finalResult := &annotator_dto.ProjectAnnotationResult{
-		ComponentResults: map[string]*annotator_dto.AnnotationResult{
-			"comp_a": {
-				AnnotatedAST: &ast_domain.TemplateAST{
-					RootNodes: []*ast_domain.TemplateNode{
-						{TagName: "div", NodeType: ast_domain.NodeElement},
-					},
-				},
-				AssetDependencies: nil,
-			},
-		},
-	}
-
-	assert.NotPanics(t, func() {
-		service.runSrcsetAnnotation(context.Background(), finalResult)
-	})
-}
-
-func TestRunSrcsetAnnotation_WithAssetDependencies(t *testing.T) {
-	t.Parallel()
-
-	service := &AnnotatorService{}
-	finalResult := &annotator_dto.ProjectAnnotationResult{
-		ComponentResults: map[string]*annotator_dto.AnnotationResult{
-			"comp_a": {
-				AnnotatedAST: &ast_domain.TemplateAST{
-					RootNodes: []*ast_domain.TemplateNode{
-						{TagName: "img", NodeType: ast_domain.NodeElement},
-					},
-				},
-				AssetDependencies: []*annotator_dto.StaticAssetDependency{
-					{
-						SourcePath:           "img/hero.jpg",
-						AssetType:            "image",
-						TransformationParams: map[string]string{},
-					},
-				},
-			},
-		},
-	}
-
-	assert.NotPanics(t, func() {
-		service.runSrcsetAnnotation(context.Background(), finalResult)
-	})
-}
-
-func TestRunSrcsetAnnotation_NilAnnotatedAST(t *testing.T) {
-	t.Parallel()
-
-	service := &AnnotatorService{}
-	finalResult := &annotator_dto.ProjectAnnotationResult{
-		ComponentResults: map[string]*annotator_dto.AnnotationResult{
-			"comp_a": {
-				AnnotatedAST: nil,
-				AssetDependencies: []*annotator_dto.StaticAssetDependency{
-					{
-						SourcePath:           "img/hero.jpg",
-						AssetType:            "image",
-						TransformationParams: map[string]string{},
-					},
-				},
-			},
-		},
-	}
-
-	assert.NotPanics(t, func() {
-		service.runSrcsetAnnotation(context.Background(), finalResult)
-	})
-}
-
-func TestFeedAnnotationJobs_PrepareJobIsCalled(t *testing.T) {
-	t.Parallel()
-
-	callCount := 0
-	components := map[string]*annotator_dto.VirtualComponent{
-		"comp_a": {HashedName: "comp_a"},
-	}
-
-	jobs := make(chan *annotationJob, len(components))
-	prepareJob := func(_ context.Context, vc *annotator_dto.VirtualComponent) *annotationJob {
-		callCount++
-		return &annotationJob{vc: vc}
-	}
-
-	feedAnnotationJobs(context.Background(), jobs, prepareJob, components)
-
-	receivedJobs := 0
-	for range jobs {
-		receivedJobs++
-	}
-
-	assert.Equal(t, 1, receivedJobs)
-	assert.Equal(t, 1, callCount, "prepareJob should be called once per component")
-}
-
-func TestCreateAnnotationWorker_ProcessesJobs(t *testing.T) {
-	t.Parallel()
-
-	service := &AnnotatorService{}
-	jobs := make(chan *annotationJob, 1)
-	results := make(chan *annotationJobResult, 1)
-
-	vm := &annotator_dto.VirtualModule{
-		Graph: &annotator_dto.ComponentGraph{
-			PathToHashedName: make(map[string]string),
-		},
-		ComponentsByHash:   make(map[string]*annotator_dto.VirtualComponent),
-		ComponentsByGoPath: make(map[string]*annotator_dto.VirtualComponent),
-	}
-
-	workerConfig := &annotationWorkerConfig{
-		componentGraph: &annotator_dto.ComponentGraph{
-			PathToHashedName: make(map[string]string),
-		},
-		virtualModule: vm,
-		typeResolver:  nil,
-		actions:       nil,
-		options:       &annotationOptions{faultTolerant: true},
-	}
-
-	workerFunction := service.createAnnotationWorker(context.Background(), jobs, results, workerConfig)
-
-	close(jobs)
-
-	err := workerFunction()
-	assert.NoError(t, err, "worker should return nil when no jobs are received")
 }
 
 func TestAggregateAnnotationResults_MixedValidAndNilResults(t *testing.T) {
@@ -1079,7 +798,7 @@ func TestAggregateAnnotationResults_MixedValidAndNilResults(t *testing.T) {
 		ast_domain.Error,
 		"component failed",
 		"",
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		ast_domain.Location{Line: 1, Column: 1},
 		"/project/pages/broken.pk",
 	)
 
@@ -1100,4 +819,47 @@ func TestAggregateAnnotationResults_MixedValidAndNilResults(t *testing.T) {
 	assert.Same(t, validResult, finalResult.ComponentResults[hashedName])
 	require.Len(t, finalResult.AllDiagnostics, 1, "diagnostic from nil result should be collected")
 	assert.Equal(t, "component failed", finalResult.AllDiagnostics[0].Message)
+}
+
+func TestAnnotationWorkerPoolReportsAPanickingComponentAndAnnotatesTheRest(t *testing.T) {
+	t.Parallel()
+
+	svc := newBudgetedTestAnnotatorService(t, nil, workbudget.New(1, 0))
+	components := map[string]*annotator_dto.VirtualComponent{
+		"comp_a": {HashedName: "comp_a", Source: &annotator_dto.ParsedComponent{SourcePath: "/project/pages/a.pk"}},
+		"comp_b": {HashedName: "comp_b", Source: &annotator_dto.ParsedComponent{SourcePath: "/project/pages/b.pk"}},
+	}
+
+	results := svc.runAnnotationWorkerPool(t.Context(), components, &annotationWorkerConfig{})
+	failedPaths := make([]string, 0, len(components))
+	for jobResult := range results {
+		assert.Nil(t, jobResult.result)
+		require.Len(t, jobResult.diagnostics, 1)
+		assert.Equal(t, ast_domain.Error, jobResult.diagnostics[0].Severity)
+		assert.Equal(t, annotator_dto.CodeFatalAnnotationError, jobResult.diagnostics[0].Code)
+		assert.Contains(t, jobResult.diagnostics[0].Message, "panicked")
+		failedPaths = append(failedPaths, jobResult.diagnostics[0].SourcePath)
+	}
+	assert.ElementsMatch(t, []string{"/project/pages/a.pk", "/project/pages/b.pk"}, failedPaths)
+}
+
+func TestAnnotationWorkerPoolReportsACancelledRunAsAnError(t *testing.T) {
+	t.Parallel()
+
+	svc := newBudgetedTestAnnotatorService(t, nil, workbudget.New(2, 0))
+	components := map[string]*annotator_dto.VirtualComponent{
+		"comp_a": {HashedName: "comp_a", Source: &annotator_dto.ParsedComponent{SourcePath: "/project/pages/a.pk"}},
+	}
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("build superseded"))
+
+	results := svc.runAnnotationWorkerPool(ctx, components, &annotationWorkerConfig{})
+	var diagnostics []*ast_domain.Diagnostic
+	for jobResult := range results {
+		assert.Nil(t, jobResult.result)
+		diagnostics = append(diagnostics, jobResult.diagnostics...)
+	}
+	require.Len(t, diagnostics, 1)
+	assert.True(t, ast_domain.HasErrors(diagnostics))
+	assert.Contains(t, diagnostics[0].Message, "build superseded")
 }

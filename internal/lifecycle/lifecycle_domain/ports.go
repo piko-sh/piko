@@ -94,37 +94,37 @@ type FileSystemWatcher interface {
 // build artefacts into a runnable InterpretedManifestRunner. This is only used in dev-i
 // mode and should be nil in compiled or production modes.
 type InterpretedBuildOrchestrator interface {
-	// BuildRunner creates a new manifest runner from scratch. This is called on the first
-	// build or when a full rebuild is needed.
+	// BuildRunner compiles a full project and creates its manifest runner.
 	//
 	// Takes result (*annotator_dto.ProjectAnnotationResult) which contains the parsed
 	// project data.
+	// Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
+	// emission reuse.
 	//
 	// Returns templater_domain.ManifestRunnerPort which is the new runner.
 	// Returns error when the build fails.
-	BuildRunner(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error)
+	BuildRunner(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error)
 
-	// MarkDirty marks changed components for recompilation on their next access.
+	// MarkDirty schedules changed components for recompilation on access.
 	//
-	// This replaces the cached manifest with the one from the result. Use
-	// MarkComponentsDirty for targeted rebuilds where only a subset of components is present
-	// in the result.
+	// A complete result replaces the manifest. A partial result updates only its entries.
 	//
 	// Takes result (*annotator_dto.ProjectAnnotationResult) which contains the changed
 	// components to mark.
+	// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 	//
 	// Returns error when marking fails.
-	MarkDirty(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error
+	MarkDirty(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) error
 
-	// MarkComponentsDirty marks changed components for recompilation, merging the partial
-	// result into the existing manifest rather than replacing it. This is used by targeted
-	// rebuilds where the result only contains the changed component and its dependents.
+	// MarkComponentsDirty merges a targeted build into the cached manifest and marks the
+	// affected components for recompilation.
 	//
 	// Takes result (*annotator_dto.ProjectAnnotationResult) which contains the changed
 	// components to mark.
+	// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 	//
 	// Returns error when marking fails.
-	MarkComponentsDirty(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error
+	MarkComponentsDirty(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) error
 
 	// IsInitialised reports whether the initial runner has been created. Callers use the
 	// result to tell the first build apart from later updates.

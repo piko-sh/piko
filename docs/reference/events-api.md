@@ -10,7 +10,7 @@ nav:
 
 # Events API
 
-Piko wraps [Watermill](https://watermill.io) for typed in-process or distributed event messaging. Two backends ship by default. In-memory GoChannel and NATS. The facade exposes shared router, publisher, and subscriber instances that Piko builds once and shares across the application. For task recipes see the [background tasks how-to](../how-to/background-tasks.md). Source file: [`wdk/events/facade.go`](https://github.com/piko-sh/piko/blob/master/wdk/events/facade.go).
+Piko wraps [Watermill](https://watermill.io) for typed event messaging, either in-process or distributed. Two backends ship with Piko, the in-memory GoChannel provider and NATS. The facade exposes a router, publisher and subscriber that Piko builds once and shares across the application. For task recipes, see the [background tasks how-to](../how-to/background-tasks.md).
 
 ## Accessors
 
@@ -29,26 +29,28 @@ The `message.*` types come from [`github.com/ThreeDotsLabs/watermill/message`](h
 | Type | Purpose |
 |---|---|
 | `Provider` | Backend-agnostic bus provider. |
-| `ProviderConfig` | Shared settings. |
-| `RouterConfig` | Router-specific settings. |
+| `ProviderConfig` | Settings shared by all providers. Its one field, `RouterConfig`, holds the router settings. |
+| `RouterConfig` | Router settings. Its one field, `CloseTimeout` (`int64`), is the number of seconds to wait for handlers when the router closes. |
 
 ## Logger adapter
 
+`NewWatermillLoggerAdapter` routes Watermill's log messages through a Piko logger:
+
 ```go
-events.NewWatermillLoggerAdapter(l logger.Logger) watermill.LoggerAdapter
+events.NewWatermillLoggerAdapter(l *logger.Logger) watermill.LoggerAdapter
 ```
 
-Bridges Piko's logger into Watermill so messages land in the same structured-log pipeline as the rest of the application.
+Watermill's messages then reach the same structured-log pipeline as the rest of the application.
 
 ## Defaults
 
-`events.DefaultProviderConfig()` returns the default config (in-memory GoChannel with back-pressure enabled).
+`events.DefaultProviderConfig()` returns a `ProviderConfig` whose `RouterConfig.CloseTimeout` is 30 seconds.
 
 ## Providers
 
 | Sub-package | Backend |
 |---|---|
-| `events_provider_gochannel` | In-memory (default). |
+| `events_provider_gochannel` | In-memory, the default. |
 | `events_provider_nats` | NATS message broker. |
 
 ## Bootstrap options
@@ -59,5 +61,6 @@ Bridges Piko's logger into Watermill so messages land in the same structured-log
 
 ## See also
 
-- [How to background tasks](../how-to/background-tasks.md) uses the router for worker pools.
+- [How to publish and subscribe to server-side events](../how-to/events.md) for publishing a message and handling it.
+- [How to run background tasks](../how-to/background-tasks.md), which uses the router for worker pools.
 - [Watermill documentation](https://watermill.io) for handler signatures and middleware.

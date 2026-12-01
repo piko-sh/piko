@@ -28,6 +28,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestDefaultServerCommand(t *testing.T) {
+	t.Run("scaffolded project runs cmd/main", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "cmd", "main"), 0o750))
+		assert.Equal(t, []string{"go", "run", "./cmd/main"}, defaultServerCommand(dir))
+	})
+
+	t.Run("empty project defaults to cmd/main", func(t *testing.T) {
+		assert.Equal(t, []string{"go", "run", "./cmd/main"}, defaultServerCommand(t.TempDir()))
+	})
+
+	t.Run("project with only cmd/server", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "cmd", "server"), 0o750))
+		assert.Equal(t, []string{"go", "run", "./cmd/server"}, defaultServerCommand(dir))
+	})
+
+	t.Run("prebuilt server binary wins", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "cmd", "main"), 0o750))
+		binary := filepath.Join(dir, "server")
+		require.NoError(t, os.WriteFile(binary, []byte("#!/bin/sh\n"), 0o600))
+		assert.Equal(t, []string{binary}, defaultServerCommand(dir))
+	})
+}
+
 func TestHarnessBeforeSetup(t *testing.T) {
 	harness := NewHarness(WithInteractive(true))
 	t.Cleanup(harness.Cleanup)

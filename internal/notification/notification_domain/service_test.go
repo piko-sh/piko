@@ -21,8 +21,12 @@ package notification_domain
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/notification/notification_dto"
 )
@@ -214,26 +218,46 @@ func TestNewServiceWithProvider(t *testing.T) {
 }
 
 func TestNewServiceWithDispatcher(t *testing.T) {
-	started := false
-	disp := &mockDispatcher{
-		StartFunc: func(_ context.Context) error {
-			started = true
-			return nil
-		},
-	}
-	service := NewServiceWithDispatcher(disp)
-	if service == nil {
-		t.Fatal("expected non-nil service")
-	}
-	if !started {
-		t.Error("expected dispatcher to be started")
-	}
-}
+	t.Parallel()
 
-func TestNewServiceWithDispatcher_Nil(t *testing.T) {
-	service := NewServiceWithDispatcher(nil)
-	if service == nil {
-		t.Fatal("expected non-nil service even with nil dispatcher")
+	startErr := errors.New("dispatcher refused to start")
+
+	testCases := []struct {
+		name        string
+		dispatcher  *mockDispatcher
+		wantErr     error
+		wantStarted bool
+	}{
+		{name: "a dispatcher is started", dispatcher: &mockDispatcher{}, wantStarted: true},
+		{name: "a dispatcher that fails to start is returned as an error", dispatcher: &mockDispatcher{}, wantErr: startErr, wantStarted: true},
+		{name: "a nil dispatcher gives a service without one", dispatcher: nil},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			started := false
+			var dispatcher NotificationDispatcherPort
+			if tc.dispatcher != nil {
+				tc.dispatcher.StartFunc = func(_ context.Context) error {
+					started = true
+					return tc.wantErr
+				}
+				dispatcher = tc.dispatcher
+			}
+
+			service, err := NewServiceWithDispatcher(dispatcher)
+
+			assert.Equal(t, tc.wantStarted, started)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, service)
+				return
+			}
+			require.NoError(t, err)
+			assert.NotNil(t, service)
+		})
 	}
 }
 
@@ -720,4 +744,42 @@ func TestClose_CombinedErrors(t *testing.T) {
 	if len(me.Errors) < 2 {
 		t.Errorf("expected at least 2 errors, got %d", len(me.Errors))
 	}
+}
+
+func TestSendToProviders_QueuesThroughDispatcher(t *testing.T) {
+	var sends atomic.Int32
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{
+		"a": countingProvider(&sends),
+		"b": countingProvider(&sends),
+	})
+
+	params := testParams("test")
+	err := service.SendToProviders(context.Background(), params, []string{"a", "b"})
+	require.NoError(t, err)
+
+	require.Len(t, *queued, 1)
+	assert.Equal(t, []string{"a", "b"}, (*queued)[0].Providers)
+	assert.Nil(t, params.Providers, "caller's params were mutated")
+	assert.Zero(t, sends.Load(), "expected no direct sends")
+}
+
+func TestSendToProviders_QueuedCopySharesNoMapsWithCaller(t *testing.T) {
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{"a": {}})
+
+	params := testParams("test")
+	params.Content.Fields = map[string]string{"host": "a"}
+	params.Content.TemplateData = map[string]any{"count": 1}
+	params.ProviderOptions = map[string]any{"channel": "#ops"}
+
+	require.NoError(t, service.SendToProviders(context.Background(), params, []string{"a"}))
+	require.Len(t, *queued, 1)
+
+	params.Content.Fields["host"] = "b"
+	params.Content.TemplateData["count"] = 2
+	params.ProviderOptions["channel"] = "#dev"
+
+	queuedParams := (*queued)[0]
+	assert.Equal(t, "a", queuedParams.Content.Fields["host"])
+	assert.Equal(t, 1, queuedParams.Content.TemplateData["count"])
+	assert.Equal(t, "#ops", queuedParams.ProviderOptions["channel"])
 }

@@ -621,7 +621,7 @@ func (*ExecutionSlot) execute(ctx context.Context, task *Task, executor TaskExec
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Task executor panicked",
+			l.Warn(ctx, "Task executor panicked",
 				logger_domain.String(attributeKeyTaskID, task.ID),
 				logger_domain.String("stack_trace", string(debug.Stack())))
 			goroutine.PanicRecoveryCount.Add(ctx, 1)
@@ -707,7 +707,7 @@ func (p *ExecutionPool) checkSlotDeadline(lane *executionLane, slot *ExecutionSl
 func (p *ExecutionPool) abandonSlot(lane *executionLane, slot *ExecutionSlot, task *Task, cause error, start time.Time) {
 	ctx, l := logger_domain.From(p.runCtx, log)
 	TaskExecutorAbandonedCount.Add(ctx, 1)
-	l.Error("Abandoned task executor that ignored cancellation",
+	l.Error(ctx, "Abandoned task executor that ignored cancellation",
 		logger_domain.String(attributeKeyTaskID, task.ID),
 		logger_domain.Error(cause))
 

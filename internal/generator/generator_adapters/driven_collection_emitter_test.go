@@ -19,7 +19,6 @@
 package generator_adapters
 
 import (
-	"context"
 	"errors"
 	"go/parser"
 	"go/token"
@@ -29,8 +28,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/safedisk"
 )
 
 type mockCollectionEncoder struct {
@@ -46,38 +43,10 @@ func (m *mockCollectionEncoder) DecodeCollectionItem(_ []byte, _ string) ([]byte
 	return nil, nil, nil, nil
 }
 
-type collectionWriteRecord struct {
-	path string
-	data []byte
-}
-
-func newCollectionTrackingFSWriter(writeErr error, writeErrOnCall int) (*generator_domain.MockFSWriter, *[]collectionWriteRecord) {
-	var writes []collectionWriteRecord
-	callCount := 0
-	return &generator_domain.MockFSWriter{
-		WriteFileFunc: func(_ context.Context, filePath string, data []byte) error {
-			callCount++
-			if writeErrOnCall > 0 && callCount == writeErrOnCall {
-				return writeErr
-			}
-			if writeErrOnCall == 0 && writeErr != nil {
-				return writeErr
-			}
-			writes = append(writes, collectionWriteRecord{path: filePath, data: data})
-			return nil
-		},
-	}, &writes
-}
-
 func TestNewDrivenCollectionEmitter(t *testing.T) {
 	t.Parallel()
 
-	encoder := &mockCollectionEncoder{}
-	fsWriter := &generator_domain.MockFSWriter{}
-	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-	defer sandbox.Close()
-
-	emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
+	emitter := NewDrivenCollectionEmitter(&mockCollectionEncoder{}, "mymod")
 
 	require.NotNil(t, emitter)
 }
@@ -89,95 +58,38 @@ func TestDrivenCollectionEmitter_EmitCollection(t *testing.T) {
 		{ID: "1", Slug: "hello-world"},
 	}
 
-	t.Run("success writes binary and Go wrapper", func(t *testing.T) {
+	t.Run("success stages binary and Go wrapper", func(t *testing.T) {
 		t.Parallel()
 
 		encoder := &mockCollectionEncoder{encodeResult: []byte("binary-data")}
-		fsWriter, writes := newCollectionTrackingFSWriter(nil, 0)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
+		emitter := NewDrivenCollectionEmitter(encoder, "mymod")
 
-		emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-		packagePath, err := emitter.EmitCollection(context.Background(), "docs", items, "dist")
+		emitted, err := emitter.EmitCollection(t.Context(), "docs", items)
 
 		require.NoError(t, err)
-		assert.Equal(t, "mymod/dist/collections/docs", packagePath)
-		require.Len(t, *writes, 2)
+		assert.Equal(t, "mymod/dist/collections/docs", emitted.PackagePath)
+		require.Len(t, emitted.Files, 2)
 
-		assert.Equal(t, "dist/collections/docs/data.bin", (*writes)[0].path)
-		assert.Equal(t, []byte("binary-data"), (*writes)[0].data)
+		assert.Equal(t, "dist/collections/docs/data.bin", emitted.Files[0].Path)
+		assert.Equal(t, []byte("binary-data"), emitted.Files[0].Content)
 
-		assert.Equal(t, "dist/collections/docs/generated.go", (*writes)[1].path)
-		goCode := string((*writes)[1].data)
+		assert.Equal(t, "dist/collections/docs/generated.go", emitted.Files[1].Path)
+		goCode := string(emitted.Files[1].Content)
 		assert.Contains(t, goCode, "package docs")
 		assert.Contains(t, goCode, "//go:embed data.bin")
 		assert.Contains(t, goCode, `RegisterStaticCollectionBlob(context.Background(), "docs"`)
-	})
-
-	t.Run("MkdirAll error", func(t *testing.T) {
-		t.Parallel()
-
-		encoder := &mockCollectionEncoder{encodeResult: []byte("data")}
-		fsWriter := &generator_domain.MockFSWriter{}
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.MkdirAllErr = errors.New("cannot create directory")
-
-		emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-		_, err := emitter.EmitCollection(context.Background(), "docs", items, "dist")
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to create collection directory")
 	})
 
 	t.Run("encode error", func(t *testing.T) {
 		t.Parallel()
 
 		encoder := &mockCollectionEncoder{encodeErr: errors.New("encode failed")}
-		fsWriter := &generator_domain.MockFSWriter{}
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
+		emitter := NewDrivenCollectionEmitter(encoder, "mymod")
 
-		emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-		_, err := emitter.EmitCollection(context.Background(), "docs", items, "dist")
+		_, err := emitter.EmitCollection(t.Context(), "docs", items)
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to encode collection")
-	})
-
-	t.Run("binary write error", func(t *testing.T) {
-		t.Parallel()
-
-		encoder := &mockCollectionEncoder{encodeResult: []byte("data")}
-		fsWriter, _ := newCollectionTrackingFSWriter(errors.New("write failed"), 1)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-
-		emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-		_, err := emitter.EmitCollection(context.Background(), "docs", items, "dist")
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to write binary data")
-	})
-
-	t.Run("Go wrapper write error", func(t *testing.T) {
-		t.Parallel()
-
-		encoder := &mockCollectionEncoder{encodeResult: []byte("data")}
-		fsWriter, _ := newCollectionTrackingFSWriter(errors.New("write failed"), 2)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-
-		emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-		_, err := emitter.EmitCollection(context.Background(), "docs", items, "dist")
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to write Go wrapper")
 	})
 }
 
@@ -235,21 +147,17 @@ func TestDrivenCollectionEmitter_EmitCollectionSanitisesPackageName(t *testing.T
 	suffix := "_" + goastutil.ShortHash("blog-posts")
 
 	encoder := &mockCollectionEncoder{encodeResult: []byte("binary-data")}
-	fsWriter, writes := newCollectionTrackingFSWriter(nil, 0)
-	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-	defer sandbox.Close()
+	emitter := NewDrivenCollectionEmitter(encoder, "mymod")
 
-	emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-	packagePath, err := emitter.EmitCollection(context.Background(), "blog-posts", items, "dist")
+	emitted, err := emitter.EmitCollection(t.Context(), "blog-posts", items)
 
 	require.NoError(t, err)
-	assert.Equal(t, "mymod/dist/collections/blog_posts"+suffix, packagePath)
-	require.Len(t, *writes, 2)
-	assert.Equal(t, "dist/collections/blog_posts"+suffix+"/data.bin", (*writes)[0].path)
-	assert.Equal(t, "dist/collections/blog_posts"+suffix+"/generated.go", (*writes)[1].path)
+	assert.Equal(t, "mymod/dist/collections/blog_posts"+suffix, emitted.PackagePath)
+	require.Len(t, emitted.Files, 2)
+	assert.Equal(t, "dist/collections/blog_posts"+suffix+"/data.bin", emitted.Files[0].Path)
+	assert.Equal(t, "dist/collections/blog_posts"+suffix+"/generated.go", emitted.Files[1].Path)
 
-	goCode := string((*writes)[1].data)
+	goCode := string(emitted.Files[1].Content)
 	assert.Contains(t, goCode, "package blog_posts"+suffix)
 	assert.Contains(t, goCode, `RegisterStaticCollectionBlob(context.Background(), "blog-posts"`,
 		"the raw name stays the registration key so templates keep resolving")
@@ -265,18 +173,14 @@ func TestDrivenCollectionEmitter_EmitCollectionQuotesRegistrationKey(t *testing.
 	items := []collection_dto.ContentItem{{ID: "1", Slug: "hello-world"}}
 
 	encoder := &mockCollectionEncoder{encodeResult: []byte("binary-data")}
-	fsWriter, writes := newCollectionTrackingFSWriter(nil, 0)
-	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-	defer sandbox.Close()
+	emitter := NewDrivenCollectionEmitter(encoder, "mymod")
 
-	emitter := NewDrivenCollectionEmitter(encoder, fsWriter, sandbox, "mymod")
-
-	_, err := emitter.EmitCollection(context.Background(), `say "hi"`, items, "dist")
+	emitted, err := emitter.EmitCollection(t.Context(), `say "hi"`, items)
 
 	require.NoError(t, err)
-	require.Len(t, *writes, 2)
+	require.Len(t, emitted.Files, 2)
 
-	goCode := string((*writes)[1].data)
+	goCode := string(emitted.Files[1].Content)
 	fset := token.NewFileSet()
 	_, parseErr := parser.ParseFile(fset, "generated.go", goCode, parser.AllErrors)
 	require.NoError(t, parseErr, "a quote in the collection name must not close the registration literal")

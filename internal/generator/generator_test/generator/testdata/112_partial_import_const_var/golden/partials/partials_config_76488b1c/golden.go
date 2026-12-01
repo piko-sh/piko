@@ -89,12 +89,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "span"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "config"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_config_76488b1c"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "config"})
+	staticNode_1.PrerenderedHTML = []byte("<span p-key=\"r.0\" class=\"config\" partial=\"partials_config_76488b1c\" partial_name=\"config\"></span>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_112_partial_import_const_var/dist/partials/partials_config_76488b1c", BuildAST)

@@ -60,11 +60,11 @@ func createMinifyCapability(config minifyConfig) capabilities_domain.CapabilityF
 		)
 		defer span.End()
 
-		l.Trace("Preparing " + config.contentType + " minification stream")
+		l.Trace(ctx, "Preparing "+config.contentType+" minification stream")
 
 		select {
 		case <-ctx.Done():
-			l.Warn("Context cancelled during execution setup", logger_domain.String(logger_domain.KeyError, context.Cause(ctx).Error()))
+			l.Warn(ctx, "Context cancelled during execution setup", logger_domain.String(logger_domain.KeyError, context.Cause(ctx).Error()))
 			span.RecordError(context.Cause(ctx))
 			span.SetStatus(codes.Error, "Context cancelled")
 			return nil, ctx.Err()
@@ -82,7 +82,7 @@ func createMinifyCapability(config minifyConfig) capabilities_domain.CapabilityF
 		)
 		span.SetStatus(codes.Ok, config.contentType+" minification stream prepared")
 
-		l.Trace(config.contentType + " minification stream prepared successfully")
+		l.Trace(ctx, config.contentType+" minification stream prepared successfully")
 		return newFatalReader(minifiedStream), nil
 	}
 }

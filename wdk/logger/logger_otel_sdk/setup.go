@@ -90,11 +90,11 @@ func createProviders(
 
 	if dropped := len(additionalProcessors) - len(sdkProcessors); dropped > 0 {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn(fmt.Sprintf("OTEL setup dropped %d span processor(s) that do not implement sdktrace.SpanProcessor", dropped))
+		l.Warn(ctx, fmt.Sprintf("OTEL setup dropped %d span processor(s) that do not implement sdktrace.SpanProcessor", dropped))
 	}
 	if dropped := len(additionalReaders) - len(sdkReaders); dropped > 0 {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn(fmt.Sprintf("OTEL setup dropped %d metric reader(s) that do not implement sdkmetric.Reader", dropped))
+		l.Warn(ctx, fmt.Sprintf("OTEL setup dropped %d metric reader(s) that do not implement sdkmetric.Reader", dropped))
 	}
 
 	sdkTP, closers, err := buildTracerProvider(ctx, config, sdkProcessors)

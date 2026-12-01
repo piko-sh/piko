@@ -41,16 +41,6 @@ var (
 
 	// fileReadErrorCount counts errors during file read operations.
 	fileReadErrorCount metric.Int64Counter
-
-	// fileWriteCount tracks the total number of file write operations.
-	fileWriteCount metric.Int64Counter
-
-	// fileWriteDuration measures the time taken for each file write operation, in
-	// milliseconds.
-	fileWriteDuration metric.Float64Histogram
-
-	// fileWriteErrorCount counts errors during file write operations.
-	fileWriteErrorCount metric.Int64Counter
 )
 
 func init() {
@@ -80,30 +70,4 @@ func init() {
 	if err != nil {
 		otel.Handle(err)
 	}
-
-	fileWriteCount, err = meter.Int64Counter(
-		"piko.generator.adapter.fs.write.count",
-		metric.WithDescription("Total number of file write operations initiated by the generator."),
-		metric.WithUnit("{file}"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-	fileWriteDuration, err = meter.Float64Histogram(
-		"piko.generator.adapter.fs.write.duration",
-		metric.WithDescription("The duration of a single file write operation."),
-		metric.WithUnit("ms"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-	fileWriteErrorCount, err = meter.Int64Counter(
-		"piko.generator.adapter.fs.write.errors",
-		metric.WithDescription("Total number of errors encountered during file write operations."),
-		metric.WithUnit("{error}"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
 }

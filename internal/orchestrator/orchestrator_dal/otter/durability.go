@@ -74,7 +74,7 @@ func (d *DAL) lockWrite() {
 //
 // Concurrent access requires the caller to hold mu; durability waits run after releasing
 // it.
-func (d *DAL) unlockWrite() {
+func (d *DAL) unlockWrite(ctx context.Context) {
 	var buffer [4]func() error
 	waits := append(buffer[:0], d.pendingWaits...)
 	clear(d.pendingWaits)
@@ -83,7 +83,7 @@ func (d *DAL) unlockWrite() {
 
 	for _, wait := range waits {
 		if err := wait(); err != nil {
-			d.markDegraded(fmt.Errorf("writing a stored task to the log: %w", err))
+			d.markDegraded(ctx, fmt.Errorf("writing a stored task to the log: %w", err))
 		}
 	}
 }
@@ -94,9 +94,10 @@ func (d *DAL) unlockWrite() {
 // An atomic update records the first degradation cause.
 //
 // Takes cause (error) which explains how the cache and log diverged.
-func (d *DAL) markDegraded(cause error) {
+func (d *DAL) markDegraded(ctx context.Context, cause error) {
 	if d.degraded.CompareAndSwap(nil, &cause) {
-		log.Error("Orchestrator task store degraded: refusing writes until restarted",
+		_, l := logger_domain.From(ctx, log)
+		l.Error(ctx, "Orchestrator task store degraded: refusing writes until restarted",
 			logger_domain.Error(cause))
 	}
 }

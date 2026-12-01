@@ -68,10 +68,10 @@ type CASResult struct {
 func cleanupTempFile(ctx context.Context, sandbox safedisk.Sandbox, tmpFile safedisk.FileHandle) {
 	_, l := logger_domain.From(ctx, log)
 	if err := tmpFile.Close(); err != nil {
-		l.Warn("closing temp file during cleanup", logger_domain.Error(err))
+		l.Warn(ctx, "closing temp file during cleanup", logger_domain.Error(err))
 	}
 	if err := sandbox.Remove(tmpFile.Name()); err != nil {
-		l.Warn("removing temp file during cleanup", logger_domain.Error(err))
+		l.Warn(ctx, "removing temp file during cleanup", logger_domain.Error(err))
 	}
 }
 
@@ -133,7 +133,7 @@ func checkCASDeduplication(
 		TransformConfig: nil,
 	}
 	if _, err := provider.Stat(ctx, statParams); err == nil {
-		l.Trace("CAS deduplication: object with this hash already exists, skipping upload",
+		l.Trace(ctx, "CAS deduplication: object with this hash already exists, skipping upload",
 			logger_domain.String(logFieldKey, generatedKey),
 			logger_domain.String(logFieldHash, actualHash))
 		return errCASDeduplicated
@@ -162,7 +162,7 @@ func handleContentAddressing(
 	params *storage_dto.PutParams, sandbox safedisk.Sandbox,
 ) (*CASResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Content-addressable storage enabled, computing hash via streaming",
+	l.Trace(ctx, "Content-addressable storage enabled, computing hash via streaming",
 		logger_domain.String(logFieldAlgorithm, params.HashAlgorithm))
 
 	tmpFile, err := sandbox.CreateTemp(".", "cas-*.tmp")
@@ -188,7 +188,7 @@ func handleContentAddressing(
 	}
 
 	generatedKey := fmt.Sprintf("cas/%s/%s", params.HashAlgorithm, actualHash)
-	l.Trace("Generated CAS key from content hash", logger_domain.String(logFieldKey, generatedKey), logger_domain.String(logFieldHash, actualHash))
+	l.Trace(ctx, "Generated CAS key from content hash", logger_domain.String(logFieldKey, generatedKey), logger_domain.String(logFieldHash, actualHash))
 
 	if err := checkCASDeduplication(ctx, provider, params.Repository, generatedKey, actualHash); err != nil {
 		cleanupTempFile(ctx, sandbox, tmpFile)
@@ -203,7 +203,7 @@ func handleContentAddressing(
 		return nil, fmt.Errorf("failed to seek temp file for upload: %w", err)
 	}
 
-	l.Trace("CAS object does not exist, proceeding with upload from temp file", logger_domain.String(logFieldKey, generatedKey))
+	l.Trace(ctx, "CAS object does not exist, proceeding with upload from temp file", logger_domain.String(logFieldKey, generatedKey))
 
 	return &CASResult{
 		Reader: tmpFile,
@@ -211,7 +211,7 @@ func handleContentAddressing(
 		Cleanup: func() {
 			_, cl := logger_domain.From(ctx, log)
 			if err := sandbox.Remove(tmpFile.Name()); err != nil {
-				cl.Warn("removing temp file during CAS cleanup", logger_domain.Error(err))
+				cl.Warn(ctx, "removing temp file during CAS cleanup", logger_domain.Error(err))
 			}
 		},
 	}, nil

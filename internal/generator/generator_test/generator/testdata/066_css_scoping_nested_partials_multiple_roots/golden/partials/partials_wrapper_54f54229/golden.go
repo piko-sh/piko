@@ -92,116 +92,31 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: partials/nested_card.pk, LINE: 22
-	staticNode_1                 *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 22
-	staticNode_1_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 23
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 23
-	staticNode_1_child_1         *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 24
-	staticNode_1_child_1_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 24
-	staticNode_2                 *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 23
-	staticNode_2_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 23
-	staticNode_3                 *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 24
-	staticNode_3_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 24
-	staticNode_4                 *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 25
-	staticNode_4_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 25
-	staticNode_5                 *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 29
-	staticNode_5_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 30
-	staticNode_5_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 30
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: partials/nested_card.pk, LINE: 22
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 22
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 23
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 24
+	staticNode_4  *pikoruntime.TemplateNode   // SOURCE: partials/nested_card.pk, LINE: 25
+	staticNode_5  *pikoruntime.TemplateNode   // SOURCE: partials/wrapper.pk, LINE: 29
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "wrapper-header"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "wrapper"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "h2"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Wrapper Header"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "p"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "wrapper-description"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = "This text should be styled by wrapper&#39;s CSS"
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
-	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "nested_card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-card"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229 partials_nested_card_3af0c4b0"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "wrapper nested_card"}}
+	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"wrapper-header\" partial=\"partials_wrapper_54f54229\" partial_name=\"wrapper\"><h2 partial=\"partials_wrapper_54f54229\" p-key=\"r.0:0\">Wrapper Header</h2><p partial=\"partials_wrapper_54f54229\" p-key=\"r.0:1\" class=\"wrapper-description\">This text should be styled by wrapper&#39;s CSS</p></div>")
+	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-card"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229 partials_nested_card_3af0c4b0"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "wrapper nested_card"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "h3"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1:0"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-title"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Nested Card Title"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<h3 partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.1:0\" class=\"nested-title\">Nested Card Title</h3>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "p"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1:1"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-content"})
-	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0.TextContent = "This text should be RED due to nested_card&#39;s scoped CSS"
-	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
+	staticNode_3.PrerenderedHTML = []byte("<p partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.1:1\" class=\"nested-content\">This text should be RED due to nested_card&#39;s scoped CSS</p>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "div"
-	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1:2"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-highlight"})
-	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0.TextContent = "This should have yellow background"
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
+	staticNode_4.PrerenderedHTML = []byte("<div partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.1:2\" class=\"nested-highlight\">This should have yellow background</div>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
-	staticNode_5.TagName = "div"
-	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.2"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "wrapper-footer"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "wrapper"})
-	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_5_child_0.TagName = "p"
-	staticNode_5_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229"})
-	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.2:0"})
-	staticNode_5_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_0_child_0.TextContent = "Wrapper Footer"
-	staticNode_5_child_0.Children = append(staticNode_5_child_0.Children, staticNode_5_child_0_child_0)
-	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
+	staticNode_5.PrerenderedHTML = []byte("<div p-key=\"r.2\" class=\"wrapper-footer\" partial=\"partials_wrapper_54f54229\" partial_name=\"wrapper\"><p partial=\"partials_wrapper_54f54229\" p-key=\"r.2:0\">Wrapper Footer</p></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_066_css_scoping_nested_partials_multiple_roots/dist/partials/partials_wrapper_54f54229", BuildAST)

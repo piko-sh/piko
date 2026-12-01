@@ -19,46 +19,62 @@
 package bootstrap
 
 import (
+	"fmt"
+
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_adapters"
 	"piko.sh/piko/internal/render/render_domain"
 )
 
-// emissionPolicy configures template code generation from production settings.
+// emissionSettings returns the configured emission options.
 //
-// Returns generator_dto.EmissionPolicy which shapes emitted code.
-func (c *Container) emissionPolicy() generator_dto.EmissionPolicy {
-	return generator_dto.EmissionPolicy{
-		EnableStaticHoisting:      config.CompilerEnableStaticHoisting,
-		EnablePrerendering:        c.experimentalPrerendering,
-		StripHTMLComments:         c.experimentalCommentStripping,
-		EnableDwarfLineDirectives: c.experimentalDwarfLineDirectives,
-		FormatGeneratedCode:       c.formatGeneratedCode,
-		VerifyGeneratedCode:       c.verifyGeneratedCode,
+// Returns generator_dto.EmissionSettings which the production and interpreted policies
+// are built from.
+func (c *Container) emissionSettings() generator_dto.EmissionSettings {
+	return generator_dto.EmissionSettings{
+		StaticHoisting:      config.CompilerEnableStaticHoisting && !c.staticHoistingDisabled,
+		Prerendering:        c.experimentalPrerendering,
+		FoldClassObjects:    !c.classObjectFoldingDisabled,
+		FoldStyleObjects:    !c.styleObjectFoldingDisabled,
+		StripHTMLComments:   c.experimentalCommentStripping,
+		DwarfLineDirectives: c.experimentalDwarfLineDirectives,
+		FormatGeneratedCode: c.formatGeneratedCode,
+		VerifyGeneratedCode: c.verifyGeneratedCode,
 	}
 }
 
-// newCodeEmitterFactory creates the factory that hands out a fresh code emitter per
-// component.
+// newStaticRenderer creates a renderer that applies each build's static rendering
+// options.
 //
-// Returns generator_domain.CodeEmitterFactoryPort which creates emitters.
-func (c *Container) newCodeEmitterFactory() generator_domain.CodeEmitterFactoryPort {
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil,
-		render_domain.WithStripHTMLComments(c.experimentalCommentStripping),
-	)
-	return driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
+// Returns optimisation.StaticRenderer which renders static subtrees.
+func newStaticRenderer() optimisation.StaticRenderer {
+	return render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
 }
 
-// newInterpretedEmission creates the emitter for interpreted builds.
+// newInterpretedEmission creates an interpreted emitter with its own client script sink.
 //
 // Takes baseDir (string) which is the project root.
 // Takes moduleName (string) which is the project module name.
 //
 // Returns *lifecycle_adapters.InterpretedEmission which emits build results.
-func (c *Container) newInterpretedEmission(baseDir, moduleName string) *lifecycle_adapters.InterpretedEmission {
-	builder := generator_domain.NewComponentArtefactBuilder(c.newCodeEmitterFactory(), c.createPKJSEmitter(), baseDir, moduleName, "")
-	return lifecycle_adapters.NewInterpretedEmission(builder, c.emissionPolicy())
+// Returns error when the emission settings turn on an optimisation without one it
+// requires, or the client script emitter or the component builder cannot be created.
+func (c *Container) newInterpretedEmission(baseDir, moduleName string) (*lifecycle_adapters.InterpretedEmission, error) {
+	policy := generator_dto.InterpretedPolicy(c.emissionSettings())
+	if _, err := optimisation.Select(policy, optimisation.ComponentPage); err != nil {
+		return nil, fmt.Errorf("creating the interpreted emission: %w", err)
+	}
+	jsEmitter, err := c.createPKJSEmitter()
+	if err != nil {
+		return nil, err
+	}
+	builder, err := generator_domain.NewComponentArtefactBuilder(driven_code_emitter_go_literal.NewEmitterFactory(), newStaticRenderer(), jsEmitter, c.getWorkBudget(), baseDir, moduleName)
+	if err != nil {
+		return nil, fmt.Errorf("creating the interpreted component builder: %w", err)
+	}
+	return lifecycle_adapters.NewInterpretedEmission(builder, jsEmitter, policy), nil
 }

@@ -31,7 +31,6 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
-	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/capabilities/capabilities_dto"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -234,15 +233,15 @@ func (p *AssetPipelineOrchestrator) ProcessBuildResult(ctx context.Context, resu
 	defer span.End()
 
 	if result == nil || len(result.FinalAssetManifest) == 0 {
-		l.Trace("No asset manifest found in build result, nothing to process.")
+		l.Trace(ctx, "No asset manifest found in build result, nothing to process.")
 		return nil
 	}
 
-	l.Trace("Processing build asset manifest to generate registry profiles...", logger_domain.Int("asset_count", len(result.FinalAssetManifest)))
+	l.Trace(ctx, "Processing build asset manifest to generate registry profiles...", logger_domain.Int("asset_count", len(result.FinalAssetManifest)))
 
 	var referenced map[string][]string
 	if !p.variantsOnDemand {
-		referenced = srcsetVariantKeys(result.ComponentResults)
+		referenced = annotator_dto.MergeSrcsetVariantReferences(result.ComponentResults)
 	}
 	produced := make(map[string]map[string]struct{}, len(result.FinalAssetManifest))
 	for _, asset := range result.FinalAssetManifest {
@@ -257,7 +256,7 @@ func (p *AssetPipelineOrchestrator) ProcessBuildResult(ctx context.Context, resu
 		}
 	}
 
-	l.Trace("Finished processing asset manifest.")
+	l.Trace(ctx, "Finished processing asset manifest.")
 	if p.variantsOnDemand {
 		return nil
 	}
@@ -279,7 +278,7 @@ func (p *AssetPipelineOrchestrator) processManifestAsset(
 	srcsetKeys []string,
 ) []registry_dto.NamedProfile {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Processing asset", logger_domain.String(fieldAssetPath, asset.SourcePath), logger_domain.String("asset_type", asset.AssetType))
+	l.Trace(ctx, "Processing asset", logger_domain.String(fieldAssetPath, asset.SourcePath), logger_domain.String("asset_type", asset.AssetType))
 
 	var desiredProfiles []registry_dto.NamedProfile
 
@@ -300,11 +299,11 @@ func (p *AssetPipelineOrchestrator) processManifestAsset(
 	}
 
 	if len(desiredProfiles) == 0 && sourceData == nil {
-		l.Trace("No desired profiles or source bytes for asset, skipping.", logger_domain.String(fieldAssetPath, asset.SourcePath))
+		l.Trace(ctx, "No desired profiles or source bytes for asset, skipping.", logger_domain.String(fieldAssetPath, asset.SourcePath))
 		return nil
 	}
 
-	l.Trace("Upserting asset",
+	l.Trace(ctx, "Upserting asset",
 		logger_domain.Int("profile_count", len(desiredProfiles)),
 		logger_domain.Bool("seeded_bytes", sourceData != nil),
 		logger_domain.String(fieldAssetPath, asset.SourcePath),
@@ -318,7 +317,7 @@ func (p *AssetPipelineOrchestrator) processManifestAsset(
 		defaultStorageBackendID,
 		desiredProfiles,
 	); err != nil {
-		l.Error("Failed to upsert asset with generated profiles", logger_domain.Error(err), logger_domain.String(fieldAssetPath, asset.SourcePath))
+		l.Error(ctx, "Failed to upsert asset with generated profiles", logger_domain.Error(err), logger_domain.String(fieldAssetPath, asset.SourcePath))
 	}
 	return desiredProfiles
 }
@@ -365,14 +364,14 @@ func (p *AssetPipelineOrchestrator) readExternalAssetBytes(ctx context.Context, 
 
 	absolutePath, err := p.resolver.ResolveAssetPath(ctx, sourcePath, "")
 	if err != nil {
-		l.Warn("Could not resolve external asset path; skipping byte seed",
+		l.Warn(ctx, "Could not resolve external asset path; skipping byte seed",
 			logger_domain.String(fieldAssetPath, sourcePath), logger_domain.Error(err))
 		return nil, false
 	}
 
 	data, err := p.reader.ReadFile(ctx, absolutePath)
 	if err != nil {
-		l.Warn("Could not read external asset bytes; skipping byte seed",
+		l.Warn(ctx, "Could not read external asset bytes; skipping byte seed",
 			logger_domain.String(fieldAssetPath, sourcePath), logger_domain.Error(err))
 		return nil, false
 	}
@@ -833,46 +832,6 @@ func WithImageVariantsOnDemand() AssetPipelineOption {
 	}
 }
 
-// srcsetVariantKeys collects the image variants the generated templates' srcsets
-// reference, by the image's source path.
-//
-// Takes components (map[string]*annotator_dto.AnnotationResult) which holds the annotated
-// templates.
-//
-// Returns map[string][]string which maps each image's source path to its referenced
-// variant keys, each once.
-func srcsetVariantKeys(components map[string]*annotator_dto.AnnotationResult) map[string][]string {
-	keys := make(map[string][]string)
-	for _, component := range components {
-		if component == nil || component.AnnotatedAST == nil {
-			continue
-		}
-		component.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
-			addSrcsetVariantKeys(keys, node)
-			return true
-		})
-	}
-	return keys
-}
-
-// addSrcsetVariantKeys records the image variants one template node's srcset references
-// under the node's src attribute, skipping variants already recorded.
-//
-// Takes keys (map[string][]string) which maps each image's source path to its referenced
-// variant keys, and is updated in place.
-// Takes node (*ast_domain.TemplateNode) which is the template node to inspect.
-func addSrcsetVariantKeys(keys map[string][]string, node *ast_domain.TemplateNode) {
-	if node.GoAnnotations == nil || len(node.GoAnnotations.Srcset) == 0 {
-		return
-	}
-	src, _ := node.GetAttribute("src")
-	for _, variant := range node.GoAnnotations.Srcset {
-		if !slices.Contains(keys[src], variant.VariantKey) {
-			keys[src] = append(keys[src], variant.VariantKey)
-		}
-	}
-}
-
 // verifySrcsetProfiles checks that every image variant a generated srcset references is a
 // profile the build registers for that image, so no srcset URL serves nothing.
 //
@@ -888,7 +847,7 @@ func verifySrcsetProfiles(
 	produced map[string]map[string]struct{},
 ) error {
 	var missing []string
-	for src, keys := range srcsetVariantKeys(components) {
+	for src, keys := range annotator_dto.MergeSrcsetVariantReferences(components) {
 		for _, key := range keys {
 			if _, ok := produced[src][key]; !ok {
 				missing = append(missing, src+"?v="+key)

@@ -71,7 +71,7 @@ func newRateLimitedUploadRequest(t *testing.T, secret []byte) *http.Request {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodPut, "/upload?token="+token, strings.NewReader("data"))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload?token="+token, strings.NewReader("data"))
 	request.Header.Set("Content-Type", "application/octet-stream")
 	request.RemoteAddr = "203.0.113.4:51000"
 
@@ -149,7 +149,7 @@ func TestPresignUploadSkipsLimitWhenUnconfigured(t *testing.T) {
 			})
 
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPut, "/upload", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload", nil)
 			request.RemoteAddr = "203.0.113.4:51000"
 
 			assert.True(t, handler.checkRateLimit(t.Context(), recorder, request))
@@ -168,7 +168,7 @@ func TestPresignRateLimitKeyIsNamespacedAndSanitised(t *testing.T) {
 		RateLimitPerMinute: 5,
 	})
 
-	request := httptest.NewRequest(http.MethodPut, "/upload", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload", nil)
 	request.RemoteAddr = "203.0.113.4:51000"
 
 	require.True(t, handler.checkRateLimit(t.Context(), httptest.NewRecorder(), request))
@@ -200,7 +200,7 @@ func TestPresignRateLimitKeyGroupsIPv6Callers(t *testing.T) {
 				RateLimitIPv6PrefixBits: testCase.bits,
 			})
 
-			request := httptest.NewRequest(http.MethodPut, "/upload", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload", nil)
 			request.RemoteAddr = "[2001:db8:1:2:aaaa::7]:51000"
 
 			require.True(t, handler.checkRateLimit(t.Context(), httptest.NewRecorder(), request))
@@ -218,7 +218,7 @@ func TestPresignRateLimitRefusesACallerWithNoKnownAddress(t *testing.T) {
 		RateLimitPerMinute: 5,
 	})
 
-	request := httptest.NewRequest(http.MethodPut, "/upload", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload", nil)
 	request.RemoteAddr = ""
 	recorder := httptest.NewRecorder()
 

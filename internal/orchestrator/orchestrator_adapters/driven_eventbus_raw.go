@@ -154,7 +154,7 @@ func processRawMessage(
 	}
 	if err := handler(msgCtx, wmMessage.Payload); err != nil {
 		_, l := logger_domain.From(msgCtx, log)
-		l.Warn("Raw message handler failed; returning the message for redelivery",
+		l.Warn(msgCtx, "Raw message handler failed; returning the message for redelivery",
 			logger_domain.String(logKeyTopic, topic),
 			logger_domain.Error(err))
 		WatermillEventBusDroppedEvents.Add(msgCtx, 1)

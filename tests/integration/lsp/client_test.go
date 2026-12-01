@@ -43,6 +43,7 @@ type stressClient struct {
 	conn                jsonrpc2.Conn
 	t                   *testing.T
 	diagnostics         map[protocol.DocumentURI][]protocol.Diagnostic
+	diagnosticsVersions map[protocol.DocumentURI]uint32
 	diagnosticsReceived chan protocol.DocumentURI
 	sentVersions        map[protocol.DocumentURI]int32
 	completedVersions   map[protocol.DocumentURI]int32
@@ -59,6 +60,7 @@ func newStressClient(t *testing.T, stream jsonrpc2.Stream) *stressClient {
 	c := &stressClient{
 		t:                   t,
 		diagnostics:         make(map[protocol.DocumentURI][]protocol.Diagnostic),
+		diagnosticsVersions: make(map[protocol.DocumentURI]uint32),
 		diagnosticsReceived: make(chan protocol.DocumentURI, 10000),
 		sentVersions:        make(map[protocol.DocumentURI]int32),
 		completedVersions:   make(map[protocol.DocumentURI]int32),
@@ -66,7 +68,7 @@ func newStressClient(t *testing.T, stream jsonrpc2.Stream) *stressClient {
 	}
 
 	c.conn = jsonrpc2.NewConn(stream)
-	c.conn.Go(context.Background(), c.handler())
+	c.conn.Go(t.Context(), c.handler())
 
 	return c
 }
@@ -85,6 +87,7 @@ func (c *stressClient) handler() jsonrpc2.Handler {
 
 			c.diagnosticsMu.Lock()
 			c.diagnostics[params.URI] = params.Diagnostics
+			c.diagnosticsVersions[params.URI] = params.Version
 			c.diagnosticsMu.Unlock()
 
 			select {
@@ -212,6 +215,12 @@ func (c *stressClient) DidSave(ctx context.Context, fileURI protocol.DocumentURI
 	})
 }
 
+func (c *stressClient) DidChangeWatchedFiles(ctx context.Context, fileURI protocol.DocumentURI, changeType protocol.FileChangeType) error {
+	return c.conn.Notify(ctx, protocol.MethodWorkspaceDidChangeWatchedFiles, &protocol.DidChangeWatchedFilesParams{
+		Changes: []*protocol.FileEvent{{URI: fileURI, Type: changeType}},
+	})
+}
+
 func (c *stressClient) Completion(ctx context.Context, fileURI protocol.DocumentURI, position protocol.Position) (*protocol.CompletionList, error) {
 	c.requestCount.Add(1)
 
@@ -303,6 +312,12 @@ func (c *stressClient) GetDiagnostics(uri protocol.DocumentURI) []protocol.Diagn
 	result := make([]protocol.Diagnostic, len(current))
 	copy(result, current)
 	return result
+}
+
+func (c *stressClient) DiagnosticsVersion(uri protocol.DocumentURI) uint32 {
+	c.diagnosticsMu.RLock()
+	defer c.diagnosticsMu.RUnlock()
+	return c.diagnosticsVersions[uri]
 }
 
 func (c *stressClient) WaitForDiagnostics(uri protocol.DocumentURI, predicate func([]protocol.Diagnostic) bool, timeout time.Duration) ([]protocol.Diagnostic, bool) {

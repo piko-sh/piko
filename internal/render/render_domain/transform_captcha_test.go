@@ -171,7 +171,7 @@ func (m *mockServerSideProvider) GenerateChallenge(action string) (string, error
 func newCaptchaNode(attributes ...ast_domain.HTMLAttribute) *ast_domain.TemplateNode {
 	return &ast_domain.TemplateNode{
 		NodeType:   ast_domain.NodeElement,
-		TagName:    tagPikoCaptcha,
+		TagName:    ast_domain.TagPikoCaptcha,
 		Attributes: attributes,
 	}
 }
@@ -414,7 +414,7 @@ func TestRenderServerSideCaptcha(t *testing.T) {
 
 		provider := &mockCaptchaProvider{}
 
-		err := renderServerSideCaptcha(provider, qw, "_captcha_token", "login")
+		err := renderServerSideCaptcha(t.Context(), provider, qw, "_captcha_token", "login")
 		require.NoError(t, err)
 		assert.Contains(t, buffer.String(), "does not support server-side token")
 	})
@@ -431,7 +431,7 @@ func TestRenderServerSideCaptcha(t *testing.T) {
 			},
 		}
 
-		err := renderServerSideCaptcha(provider, qw, "_captcha_token", "login")
+		err := renderServerSideCaptcha(t.Context(), provider, qw, "_captcha_token", "login")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "generating captcha challenge")
 		assert.Contains(t, err.Error(), "hmac key missing")
@@ -449,11 +449,29 @@ func TestRenderServerSideCaptcha(t *testing.T) {
 			},
 		}
 
-		err := renderServerSideCaptcha(provider, qw, "my_field", "signup")
+		err := renderServerSideCaptcha(t.Context(), provider, qw, "my_field", "signup")
 		require.NoError(t, err)
 
 		output := buffer.String()
-		assert.Equal(t, `<input type="hidden" name="my_field" value="token-for-signup" />`, output)
+		assert.Equal(t, `<input type="hidden" name="my_field" value="token-for-signup" />`+
+			`<input type="hidden" name="_captcha_field" value="my_field" pk-no-track />`, output)
+	})
+
+	t.Run("default field name emits no field marker", func(t *testing.T) {
+		t.Parallel()
+		var buffer bytes.Buffer
+		qw := qt.AcquireWriter(&buffer)
+		defer qt.ReleaseWriter(qw)
+
+		provider := &mockServerSideProvider{
+			GenerateChallengeFunc: func(_ string) (string, error) {
+				return "token", nil
+			},
+		}
+
+		err := renderServerSideCaptcha(t.Context(), provider, qw, "_captcha_token", "signup")
+		require.NoError(t, err)
+		assert.NotContains(t, buffer.String(), "_captcha_field")
 	})
 }
 
@@ -492,6 +510,7 @@ func TestRenderClientSideCaptcha(t *testing.T) {
 		assert.Contains(t, output, `data-captcha-field="cf_token"`)
 		assert.Contains(t, output, `pk-no-track`)
 		assert.Contains(t, output, `<input type="hidden" name="cf_token" value="" pk-no-track />`)
+		assert.Contains(t, output, `<input type="hidden" name="_captcha_field" value="cf_token" pk-no-track />`)
 	})
 
 	t.Run("invisible widget emits single hidden input with data attrs", func(t *testing.T) {
@@ -525,6 +544,7 @@ func TestRenderClientSideCaptcha(t *testing.T) {
 		assert.Contains(t, output, `data-captcha-sitekey="recaptcha-key"`)
 		assert.Contains(t, output, `data-captcha-field="_captcha_token"`)
 		assert.Contains(t, output, `pk-no-track`)
+		assert.NotContains(t, output, `_captcha_field`)
 	})
 
 	t.Run("invisible widget with action includes data-captcha-action", func(t *testing.T) {
@@ -693,7 +713,7 @@ func TestWriteCaptchaScriptTags(t *testing.T) {
 		defer qt.ReleaseWriter(qw)
 
 		rctx := NewTestRenderContextBuilder().Build()
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		rctx.httpRequest = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{CSPToken: "abc"}))
 		rctx.collectedCaptchaScripts = map[string]*captchaScriptInfo{
 			"turnstile": {

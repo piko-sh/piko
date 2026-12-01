@@ -87,7 +87,7 @@ func TestCookieCSRFSourceAdapter_GetToken(t *testing.T) {
 			mock := &mockSecureCookieWriter{}
 			adapter := newTestCSRFCookieAdapter(mock, 0, nil)
 
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			for _, c := range tc.cookies {
 				r.AddCookie(c)
 			}
@@ -104,7 +104,7 @@ func TestCookieCSRFSourceAdapter_GetOrCreateToken_ExistingCookie(t *testing.T) {
 	mock := &mockSecureCookieWriter{}
 	adapter := newTestCSRFCookieAdapter(mock, 0, nil)
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r.AddCookie(&http.Cookie{Name: "_piko_csrf_token", Value: "existing-token"})
 	w := httptest.NewRecorder()
 
@@ -125,7 +125,7 @@ func TestCookieCSRFSourceAdapter_GetOrCreateToken_GeneratesToken(t *testing.T) {
 	mock := &mockSecureCookieWriter{}
 	adapter := newTestCSRFCookieAdapter(mock, 0, reader)
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 
 	tok, err := adapter.GetOrCreateToken(r, w)
@@ -147,7 +147,7 @@ func TestCookieCSRFSourceAdapter_GetOrCreateToken_SessionCookie(t *testing.T) {
 	mock := &mockSecureCookieWriter{}
 	adapter := newTestCSRFCookieAdapter(mock, 0, reader)
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 
 	_, err := adapter.GetOrCreateToken(r, w)
@@ -163,7 +163,7 @@ func TestCookieCSRFSourceAdapter_GetOrCreateToken_PersistentCookie(t *testing.T)
 	mock := &mockSecureCookieWriter{}
 	adapter := newTestCSRFCookieAdapter(mock, 24*time.Hour, reader)
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 
 	_, err := adapter.GetOrCreateToken(r, w)
@@ -178,7 +178,7 @@ func TestCookieCSRFSourceAdapter_GetOrCreateToken_RandFailure(t *testing.T) {
 	mock := &mockSecureCookieWriter{}
 	adapter := newTestCSRFCookieAdapter(mock, 0, failingRandReader{})
 
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	w := httptest.NewRecorder()
 
 	tok, err := adapter.GetOrCreateToken(r, w)

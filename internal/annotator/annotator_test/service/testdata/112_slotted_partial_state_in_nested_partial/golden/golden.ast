@@ -1,0 +1,27 @@
+/*
+--- BEGIN AST DUMP ---
+
+<main [ANNOTATIONS: OriginPackage: main_aaf9a2e0 OriginPath: main.pk]>
+  <section class="live-panel" [ANNOTATIONS: OriginPackage: partials_live_panel_05a4371a OriginPath: partials/live_panel.pk PARTIAL InvKey: live_panel_db6e2c17 Package: partials_live_panel_05a4371a InvPackage: main_aaf9a2e0]>
+    <header class="hero" [ANNOTATIONS: OriginPackage: partials_shared_hero_c2c106cd OriginPath: partials/shared_hero.pk PARTIAL InvKey: shared_hero_live_panel_db6e2c17_9d89a20f Package: partials_shared_hero_c2c106cd InvPackage: partials_live_panel_05a4371a]>
+      <h1 id="slotted-title" [ANNOTATIONS: OriginPackage: partials_live_panel_05a4371a OriginPath: partials/live_panel.pk]>
+        <RichText>
+          {{ state.Title }}
+        </RichText>
+      </h1>
+      <span id="slotted-count" [ANNOTATIONS: OriginPackage: partials_live_panel_05a4371a OriginPath: partials/live_panel.pk]>
+        <RichText>
+          {{ state.LiveCount }}
+        </RichText>
+      </span>
+      <p class="tagline" [ANNOTATIONS: OriginPackage: partials_shared_hero_c2c106cd OriginPath: partials/shared_hero.pk]>
+        <RichText>
+          {{ state.Tagline }}
+        </RichText>
+      </p>
+    </header>
+  </section>
+</main>
+
+--- END AST DUMP ---
+*/

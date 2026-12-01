@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-const findartefactbyvariantstoragekey = `SELECT artefact_id
+const findArtefactByVariantStorageKey = `SELECT artefact_id
 FROM variant
 WHERE storage_key = ?1
 LIMIT 1;`
@@ -19,7 +19,7 @@ type FindArtefactByVariantStorageKeyRow struct {
 
 func (queries *Queries) FindArtefactByVariantStorageKey(ctx context.Context, storageKey string) (FindArtefactByVariantStorageKeyRow, bool, error) {
 	var row FindArtefactByVariantStorageKeyRow
-	err := queries.reader.QueryRowContext(ctx, findartefactbyvariantstoragekey, storageKey).Scan(&row.ArtefactID)
+	err := queries.reader.QueryRowContext(ctx, findArtefactByVariantStorageKey, storageKey).Scan(&row.ArtefactID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FindArtefactByVariantStorageKeyRow{}, false, nil
 	}
@@ -29,7 +29,7 @@ func (queries *Queries) FindArtefactByVariantStorageKey(ctx context.Context, sto
 	return row, true, nil
 }
 
-const findartefactidsbytag = `SELECT DISTINCT artefact_id
+const findArtefactIDsByTag = `SELECT DISTINCT artefact_id
 FROM variant_tag
 WHERE tag_key = ?1 AND tag_value = ?2;`
 
@@ -42,7 +42,7 @@ type FindArtefactIDsByTagRow struct {
 }
 
 func (queries *Queries) FindArtefactIDsByTag(ctx context.Context, params FindArtefactIDsByTagParams) ([]FindArtefactIDsByTagRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, findartefactidsbytag, params.TagKey, params.TagValue)
+	rows, err := queries.reader.QueryContext(ctx, findArtefactIDsByTag, params.TagKey, params.TagValue)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (queries *Queries) FindArtefactIDsByTag(ctx context.Context, params FindArt
 	return results, nil
 }
 
-const findartefactidsbytagvalues = `SELECT DISTINCT artefact_id
+const findArtefactIDsByTagValues = `SELECT DISTINCT artefact_id
 FROM variant_tag
 WHERE tag_key = ?1 AND tag_value IN (?2);`
 
@@ -81,7 +81,7 @@ func (queries *Queries) FindArtefactIDsByTagValues(ctx context.Context, params F
 	if err := pikoCheckBinds(1 + len(params.TagValues)); err != nil {
 		return nil, err
 	}
-	query := pikoSplice(findartefactidsbytagvalues, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 78, Start: 81, End: 85}, 2, len(params.TagValues)))
+	query := pikoSplice(findArtefactIDsByTagValues, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 78, Start: 81, End: 85}, 2, len(params.TagValues)))
 	args := make([]any, 0, 1+len(params.TagValues))
 	args = append(args, params.TagKey)
 	for _, v := range params.TagValues {

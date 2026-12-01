@@ -21,46 +21,40 @@ package lifecycle_adapters
 import (
 	"context"
 	"fmt"
-	"slices"
 	"sync"
 	"sync/atomic"
 
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/goroutine"
 )
 
-const (
-	// interpretedEmissionCacheSize bounds how many build results keep their emitted
-	// artefacts.
-	interpretedEmissionCacheSize = 4
-)
-
-// InterpretedEmission emits and caches component artefacts for interpreted builds.
+// InterpretedEmission emits components for interpreted builds and retains the newest
+// numbered build for reuse.
 //
-// Concurrent requests for the same annotation result share an emission. Error diagnostics
-// fail emission and warnings are logged.
+// Callers share that build's in-flight or successful emission. Unnumbered and superseded
+// builds run separately. Warnings are reported, and an error prevents script storage.
+// Successful emissions store scripts in start order per script ID, so an older emission
+// finishing late cannot overwrite newer code.
 type InterpretedEmission struct {
 	// builder emits each component with a fresh emitter.
 	builder *generator_domain.ComponentArtefactBuilder
 
-	// cache stores emitted artefacts by annotation result under mu.
-	cache map[*annotator_dto.ProjectAnnotationResult][]*generator_dto.GeneratedArtefact
+	// scripts stores the client scripts of each successful emission.
+	scripts generator_domain.PKScriptStorePort
 
-	// inFlight tracks active emissions by annotation result under mu.
-	inFlight map[*annotator_dto.ProjectAnnotationResult]*emissionCall
+	// latest holds the newest numbered emission in progress or available for reuse.
+	latest *emissionCall
 
-	// order records cached results in insertion order under mu.
-	order []*annotator_dto.ProjectAnnotationResult
-
-	// emissions counts emissions that ran (cache misses).
+	// emissions counts emissions that ran rather than being shared.
 	emissions atomic.Int64
 
-	// mu guards cache, order and inFlight.
+	// generations assigns script version numbers in emission start order.
+	generations atomic.Uint64
+
+	// mu guards latest.
 	mu sync.Mutex
 
 	// policy fixes the emission settings for the emitter's lifetime.
@@ -71,49 +65,64 @@ var (
 	_ ArtefactEmitter = (*InterpretedEmission)(nil)
 )
 
-// NewInterpretedEmission creates the dev-i emitter.
+// NewInterpretedEmission creates an emitter for interpreted builds.
 //
 // Takes builder (*generator_domain.ComponentArtefactBuilder) which emits components.
+// Takes scripts (generator_domain.PKScriptStorePort) which stores the client scripts of
+// each successful emission.
 // Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code.
 //
 // Returns *InterpretedEmission which emits build results.
-func NewInterpretedEmission(builder *generator_domain.ComponentArtefactBuilder, policy generator_dto.EmissionPolicy) *InterpretedEmission {
+func NewInterpretedEmission(
+	builder *generator_domain.ComponentArtefactBuilder,
+	scripts generator_domain.PKScriptStorePort,
+	policy generator_dto.EmissionPolicy,
+) *InterpretedEmission {
 	return &InterpretedEmission{
-		builder:   builder,
-		cache:     make(map[*annotator_dto.ProjectAnnotationResult][]*generator_dto.GeneratedArtefact),
-		order:     nil,
-		inFlight:  make(map[*annotator_dto.ProjectAnnotationResult]*emissionCall),
-		policy:    policy,
-		emissions: atomic.Int64{},
-		mu:        sync.Mutex{},
+		builder:     builder,
+		scripts:     scripts,
+		latest:      nil,
+		emissions:   atomic.Int64{},
+		generations: atomic.Uint64{},
+		mu:          sync.Mutex{},
+		policy:      policy,
 	}
 }
 
-// emissionCall is one emission that concurrent callers for the same result share.
+// emissionCall is one build's emission, shared by every caller for that build.
 type emissionCall struct {
 	// err holds the emission error once done closes.
 	err error
 
-	// done signals completion to waiters and is nil for a cache hit.
+	// done closes when the emission finishes.
 	done chan struct{}
 
-	// artefacts holds the shared output, ready on a cache hit or after done closes.
-	artefacts []*generator_dto.GeneratedArtefact
+	// artefacts holds the shared output once done closes.
+	artefacts []*generator_domain.EmittedComponent
+
+	// generation identifies the build.
+	generation coordinator_dto.BuildGeneration
 }
 
-// Emit retrieves or emits the artefacts for an annotation result.
+// Emit builds the component artefacts or shares the latest emission for the same
+// generation.
 //
-// Callers requesting the same result share the emission and its artefacts. Treat the
-// returned slice and artefacts as read-only.
+// Callers must treat the returned slice and its artefacts as read-only.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build. A zero
+// generation always starts a new emission.
 //
-// Returns []*generator_dto.GeneratedArtefact which holds the shared artefacts for the
+// Returns []*generator_domain.EmittedComponent which holds the shared artefacts for the
 // emitted components.
 // Returns error when emission fails, reports error diagnostics or waiting for another
 // caller is cancelled.
-func (e *InterpretedEmission) Emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_dto.GeneratedArtefact, error) {
-	call, leader := e.join(result)
+func (e *InterpretedEmission) Emit(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
+) ([]*generator_domain.EmittedComponent, error) {
+	call, leader := e.join(generation)
 	if !leader {
 		select {
 		case <-call.done:
@@ -122,87 +131,94 @@ func (e *InterpretedEmission) Emit(ctx context.Context, result *annotator_dto.Pr
 			return nil, fmt.Errorf("waiting for interpreted emission: %w", context.Cause(ctx))
 		}
 	}
-	if call.done == nil {
-		return call.artefacts, nil
-	}
-
-	call.artefacts, call.err = goroutine.SafeCall1(ctx, "interpreted-emission", func() ([]*generator_dto.GeneratedArtefact, error) {
+	call.artefacts, call.err = goroutine.SafeCall1(ctx, "interpreted-emission", func() ([]*generator_domain.EmittedComponent, error) {
 		return e.emit(ctx, result)
 	})
-	e.finish(result, call)
+	e.finish(call)
 	return call.artefacts, call.err
 }
 
-// join retrieves cached artefacts or selects a single caller to emit the result.
+// join reuses the latest emission for the requested generation or starts a separate call.
 //
-// Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 //
-// Returns *emissionCall which holds the artefacts directly (done is nil) on a cache hit.
-// Returns bool which is true when the caller must run the emission or use the cached
-// artefacts, false when it must wait on another caller's emission.
+// Returns *emissionCall which is the build's emission.
+// Returns bool which is true when the caller must run the emission, false when it shares
+// one already running or finished.
 //
-// Concurrency: Only one caller emits an uncached result. Other callers can wait on the
-// same call.
-func (e *InterpretedEmission) join(result *annotator_dto.ProjectAnnotationResult) (*emissionCall, bool) {
+// Concurrency: Concurrent calls share only the currently retained generation. Older and
+// unnumbered builds are emitted independently.
+func (e *InterpretedEmission) join(generation coordinator_dto.BuildGeneration) (*emissionCall, bool) {
+	call := &emissionCall{err: nil, done: make(chan struct{}), artefacts: nil, generation: generation}
+	if generation.IsZero() {
+		return call, true
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if artefacts, ok := e.cache[result]; ok {
-		return &emissionCall{err: nil, done: nil, artefacts: artefacts}, true
+	if e.latest != nil && e.latest.generation == generation {
+		return e.latest, false
 	}
-	if call, ok := e.inFlight[result]; ok {
-		return call, false
+	if e.latest == nil || !e.latest.generation.NewerThan(generation) {
+		e.latest = call
 	}
-	call := &emissionCall{err: nil, done: make(chan struct{}), artefacts: nil}
-	e.inFlight[result] = call
 	return call, true
 }
 
-// emit runs the component builder over a result.
+// emit runs the component builder over a result and, once it succeeds, stores the
+// emission's client scripts.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
 //
-// Returns []*generator_dto.GeneratedArtefact which holds the artefacts.
-// Returns error when emission fails or reports error diagnostics.
-func (e *InterpretedEmission) emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_dto.GeneratedArtefact, error) {
+// Returns []*generator_domain.EmittedComponent which holds the artefacts.
+// Returns error when building fails, diagnostics contain errors, or storing client
+// scripts fails.
+func (e *InterpretedEmission) emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_domain.EmittedComponent, error) {
+	generation := e.generations.Add(1)
 	artefacts, diagnostics, err := e.builder.Build(ctx, result, e.policy)
 	e.emissions.Add(1)
 	if err != nil {
 		return nil, fmt.Errorf("emitting interpreted artefacts: %w", err)
 	}
-	if ast_domain.HasErrors(diagnostics) {
-		return nil, annotator_domain.NewSemanticError(diagnostics)
+	if err := generator_domain.CheckEmissionDiagnostics(ctx, "", diagnostics); err != nil {
+		return nil, err
 	}
-	if len(diagnostics) > 0 {
-		_, l := logger_domain.From(ctx, log)
-		l.Warn("Code emission reported warnings", logger_domain.Int("diag_count", len(diagnostics)))
+	if err := e.scripts.StoreScripts(ctx, generation, emittedScripts(artefacts)); err != nil {
+		return nil, fmt.Errorf("storing interpreted client scripts: %w", err)
 	}
 	return artefacts, nil
 }
 
-// finish publishes an emission to its waiters and caches a successful one, evicting the
-// oldest entry when full.
+// emittedScripts collects the compiled client scripts carried by emitted artefacts.
 //
-// Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
+// Takes artefacts ([]*generator_domain.EmittedComponent) which are the emitted artefacts.
+//
+// Returns []generator_domain.CompiledScript which lists each artefact's script.
+func emittedScripts(artefacts []*generator_domain.EmittedComponent) []generator_domain.CompiledScript {
+	scripts := make([]generator_domain.CompiledScript, 0, len(artefacts))
+	for _, artefact := range artefacts {
+		if artefact.JSArtefactID == "" {
+			continue
+		}
+		scripts = append(scripts, generator_domain.CompiledScript{ID: artefact.JSArtefactID, Code: artefact.JSCode})
+	}
+	return scripts
+}
+
+// finish releases waiting callers and discards a failed emission so it can be retried.
+//
 // Takes call (*emissionCall) which holds the outcome.
 //
 // Concurrency: Closing the call's channel makes the outcome visible to waiting callers.
-func (e *InterpretedEmission) finish(result *annotator_dto.ProjectAnnotationResult, call *emissionCall) {
+func (e *InterpretedEmission) finish(call *emissionCall) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	delete(e.inFlight, result)
 	close(call.done)
-	if call.err != nil {
-		return
+	if call.err != nil && e.latest == call {
+		e.latest = nil
 	}
-	if len(e.order) >= interpretedEmissionCacheSize {
-		delete(e.cache, e.order[0])
-		e.order = slices.Delete(e.order, 0, 1)
-	}
-	e.cache[result] = call.artefacts
-	e.order = append(e.order, result)
 }
 
-// emissionCount returns how many emissions ran rather than being served from the cache.
+// emissionCount returns how many emissions ran rather than being shared.
 //
 // Returns int64 which is the count.
 func (e *InterpretedEmission) emissionCount() int64 {

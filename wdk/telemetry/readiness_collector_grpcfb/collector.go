@@ -193,7 +193,7 @@ func (r *Runtime) collect(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	defer func() {
 		if rec := recover(); rec != nil {
-			l.Warn("recovered from panic in readiness collect", logger_domain.String("panic", fmt.Sprint(rec)))
+			l.Warn(ctx, "recovered from panic in readiness collect", logger_domain.String("panic", fmt.Sprint(rec)))
 		}
 	}()
 
@@ -202,7 +202,7 @@ func (r *Runtime) collect(ctx context.Context) {
 
 	dependencies := snapshot.Dependencies
 	if len(dependencies) > maxDependencies {
-		l.Warn("readiness dependencies exceed cap, truncating sample",
+		l.Warn(ctx, "readiness dependencies exceed cap, truncating sample",
 			logger_domain.Int("total", len(dependencies)),
 			logger_domain.Int("cap", maxDependencies))
 	}

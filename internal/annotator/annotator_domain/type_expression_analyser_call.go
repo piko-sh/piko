@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Analyses function call expressions in templates by resolving function types, validating
-// arguments, and determining return types. Handles built-in functions, method calls, and
-// user-defined functions whilst ensuring type safety and correct argument passing.
-
 import (
 	"context"
 	"fmt"
@@ -31,6 +27,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
@@ -42,7 +39,8 @@ import (
 // Returns *ast_domain.GoGeneratorAnnotation which describes the type that the call
 // produces.
 func (a *typeExpressionAnalyser) resolveCallExpression(ctx context.Context, n *ast_domain.CallExpression) *ast_domain.GoGeneratorAnnotation {
-	a.ctx.Logger.Trace("[TR-DEBUG] Enter resolveCallExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "[TR-DEBUG] Enter resolveCallExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
 
 	if ann := a.tryResolveGetCollectionCall(ctx, n); ann != nil {
 		return ann
@@ -56,7 +54,7 @@ func (a *typeExpressionAnalyser) resolveCallExpression(ctx context.Context, n *a
 		return a.buildCallResult(ctx, n, resolution.Signature, argAnns, resolution.BaseAnn, resolution.MethodInfo)
 	}
 
-	return a.handleCallFailure(n, resolution.CalleeAnn)
+	return a.handleCallFailure(ctx, n, resolution.CalleeAnn)
 }
 
 // tryResolveGetCollectionCall checks if this is a GetCollection call and handles it.
@@ -66,19 +64,20 @@ func (a *typeExpressionAnalyser) resolveCallExpression(ctx context.Context, n *a
 // Returns *ast_domain.GoGeneratorAnnotation which is the resolved annotation, nil if not
 // a GetCollection call, or an empty annotation if resolution fails.
 func (a *typeExpressionAnalyser) tryResolveGetCollectionCall(ctx context.Context, n *ast_domain.CallExpression) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	collectionAnn, isGetCollection := a.typeResolver.tryResolveGetCollectionCall(ctx, a.ctx, n, a.location)
 	if !isGetCollection {
 		return nil
 	}
 
 	if collectionAnn != nil {
-		a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveCallExpression (GetCollection)",
+		l.Trace(ctx, "[TR-DEBUG] Exit resolveCallExpression (GetCollection)",
 			logger_domain.Int(logKeyDepth, a.depth),
 			logger_domain.String(logKeyExpr, n.String()))
 		return collectionAnn
 	}
 
-	a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveCallExpression (GetCollection failed)", logger_domain.Int(logKeyDepth, a.depth))
+	l.Trace(ctx, "[TR-DEBUG] Exit resolveCallExpression (GetCollection failed)", logger_domain.Int(logKeyDepth, a.depth))
 	return &ast_domain.GoGeneratorAnnotation{}
 }
 
@@ -89,9 +88,10 @@ func (a *typeExpressionAnalyser) tryResolveGetCollectionCall(ctx context.Context
 // Returns []*ast_domain.GoGeneratorAnnotation which contains the resolved annotations for
 // each argument, in order.
 func (a *typeExpressionAnalyser) resolveCallArguments(ctx context.Context, n *ast_domain.CallExpression) []*ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	argAnns := make([]*ast_domain.GoGeneratorAnnotation, len(n.Args))
 	for i, argument := range n.Args {
-		a.ctx.Logger.Trace("Resolving argument", logger_domain.Int(logKeyDepth, a.depth), logger_domain.Int("argIndex", i+1), logger_domain.String("argument", argument.String()))
+		l.Trace(ctx, "Resolving argument", logger_domain.Int(logKeyDepth, a.depth), logger_domain.Int("argIndex", i+1), logger_domain.String("argument", argument.String()))
 		argAnns[i] = a.typeResolver.resolveRecursive(ctx, a.ctx, argument, a.location, a.depth+1)
 	}
 	return argAnns
@@ -159,6 +159,7 @@ func (a *typeExpressionAnalyser) resolveGenericCallee(
 	callee *ast_domain.IndexExpression,
 	argAnns []*ast_domain.GoGeneratorAnnotation,
 ) *calleeResolution {
+	ctx, l := logger_domain.From(ctx, log)
 	baseCall := *n
 	baseCall.Callee = callee.Base
 
@@ -167,15 +168,16 @@ func (a *typeExpressionAnalyser) resolveGenericCallee(
 		return resolution
 	}
 
-	instantiated := instantiateSignature(resolution.Signature, typeArgumentStrings(callee))
+	typeArguments := typeArgumentExpressions(callee)
+	instantiated := instantiateSignature(resolution.Signature, typeArguments)
 	if instantiated == nil {
 		return resolution
 	}
 
-	a.ctx.Logger.Trace("[TR-DEBUG] Instantiated generic callee",
+	l.Trace(ctx, "[TR-DEBUG] Instantiated generic callee",
 		logger_domain.String(logKeyExpr, n.String()))
 
-	markTypeInstantiation(callee)
+	markTypeInstantiation(callee, typeArguments, &a.ctx.SFCSourcePath)
 
 	result := *resolution
 	result.Signature = instantiated
@@ -184,37 +186,73 @@ func (a *typeExpressionAnalyser) resolveGenericCallee(
 }
 
 // markTypeInstantiation records that an index expression carries type arguments rather
-// than a runtime index.
+// than a runtime index, and annotates each type argument with the type it names.
+//
+// The generator emits the instantiation from these annotations, so the type arguments are
+// parsed once, here.
 //
 // Takes callee (*ast_domain.IndexExpression) which is the instantiated generic callee.
-func markTypeInstantiation(callee *ast_domain.IndexExpression) {
+// Takes typeArguments ([]goast.Expr) which are the parsed type arguments, in the order of
+// the callee's indices.
+// Takes sourcePath (*string) which is the component source the arguments are written in.
+func markTypeInstantiation(callee *ast_domain.IndexExpression, typeArguments []goast.Expr, sourcePath *string) {
 	annotation := callee.GetGoAnnotation()
 	if annotation == nil {
 		annotation = &ast_domain.GoGeneratorAnnotation{}
 	}
 	annotation.IsTypeInstantiation = true
 	callee.SetGoAnnotation(annotation)
+
+	for position, index := range typeArgumentIndices(callee) {
+		index.SetGoAnnotation(newTypeArgumentAnnotation(typeArguments[position], sourcePath))
+	}
 }
 
-// typeArgumentStrings renders the type arguments of an index expression as type strings.
+// newTypeArgumentAnnotation builds the annotation of one explicit type argument.
+//
+// Takes typeArgument (goast.Expr) which is the parsed type argument.
+// Takes sourcePath (*string) which is the component source the argument is written in.
+//
+// Returns *ast_domain.GoGeneratorAnnotation which records the named type.
+func newTypeArgumentAnnotation(typeArgument goast.Expr, sourcePath *string) *ast_domain.GoGeneratorAnnotation {
+	annotation := &ast_domain.GoGeneratorAnnotation{}
+	annotation.OriginalSourcePath = sourcePath
+	annotation.ResolvedType = newSimpleTypeInfo(typeArgument)
+	return annotation
+}
+
+// typeArgumentIndices returns the index expressions that carry an instantiation's type
+// arguments, in source order.
 //
 // Takes callee (*ast_domain.IndexExpression) which carries the type arguments.
 //
-// Returns []string which holds one type string per argument, in source order.
-func typeArgumentStrings(callee *ast_domain.IndexExpression) []string {
-	indices := callee.Indices
-	if len(indices) == 0 {
-		if callee.Index == nil {
+// Returns []ast_domain.Expression which holds one expression per type argument.
+func typeArgumentIndices(callee *ast_domain.IndexExpression) []ast_domain.Expression {
+	if len(callee.Indices) > 0 {
+		return callee.Indices
+	}
+	if callee.Index == nil {
+		return nil
+	}
+	return []ast_domain.Expression{callee.Index}
+}
+
+// typeArgumentExpressions parses the type arguments of an index expression.
+//
+// Takes callee (*ast_domain.IndexExpression) which carries the type arguments.
+//
+// Returns []goast.Expr which holds one parsed type per argument, in source order, or nil
+// when any argument is not a type.
+func typeArgumentExpressions(callee *ast_domain.IndexExpression) []goast.Expr {
+	indices := typeArgumentIndices(callee)
+	arguments := make([]goast.Expr, 0, len(indices))
+	for _, index := range indices {
+		_, argument := templateTypeExpression(index)
+		if argument == nil {
 			return nil
 		}
-		indices = []ast_domain.Expression{callee.Index}
+		arguments = append(arguments, argument)
 	}
-
-	arguments := make([]string, 0, len(indices))
-	for _, index := range indices {
-		arguments = append(arguments, index.String())
-	}
-
 	return arguments
 }
 
@@ -222,13 +260,13 @@ func typeArgumentStrings(callee *ast_domain.IndexExpression) []string {
 // type parameters and rewrites its parameter and result type strings accordingly.
 //
 // Takes signature (*inspector_dto.FunctionSignature) which is the generic signature.
-// Takes typeArguments ([]string) which are the explicit type arguments.
+// Takes typeArguments ([]goast.Expr) which are the parsed explicit type arguments.
 //
 // Returns *inspector_dto.FunctionSignature which is the instantiated signature, or nil
 // when the callee declares no type parameters or the argument count does not match.
 func instantiateSignature(
 	signature *inspector_dto.FunctionSignature,
-	typeArguments []string,
+	typeArguments []goast.Expr,
 ) *inspector_dto.FunctionSignature {
 	if len(signature.TypeParamNames) == 0 || len(typeArguments) != len(signature.TypeParamNames) {
 		return nil
@@ -236,17 +274,15 @@ func instantiateSignature(
 
 	substitutions := make(map[string]goast.Expr, len(typeArguments))
 	for position, name := range signature.TypeParamNames {
-		argumentExpr := goastutil.TypeStringToAST(typeArguments[position])
-		if argumentExpr == nil {
-			return nil
-		}
-		substitutions[name] = argumentExpr
+		substitutions[name] = typeArguments[position]
 	}
 
 	return &inspector_dto.FunctionSignature{
 		Params:               substituteTypeStrings(signature.Params, substitutions),
 		ParamNames:           signature.ParamNames,
 		Results:              substituteTypeStrings(signature.Results, substitutions),
+		CanonicalParams:      nil,
+		CanonicalResults:     nil,
 		TypeParamNames:       nil,
 		TypeParamConstraints: nil,
 	}
@@ -264,18 +300,7 @@ func substituteTypeStrings(typeStrings []string, substitutions map[string]goast.
 	if len(typeStrings) == 0 {
 		return nil
 	}
-
-	result := make([]string, len(typeStrings))
-	for position, typeString := range typeStrings {
-		expression := goastutil.TypeStringToAST(typeString)
-		if expression == nil {
-			result[position] = typeString
-			continue
-		}
-		result[position] = goastutil.ASTToTypeString(substituteType(expression, substitutions))
-	}
-
-	return result
+	return inspector_domain.SubstituteTypeStrings(typeStrings, substitutions)
 }
 
 // resolveIdentifierCallee handles calls where the callee is a simple identifier.
@@ -316,15 +341,15 @@ func (a *typeExpressionAnalyser) resolveIdentifierCallee(ctx context.Context, n 
 	calleeAnn = a.typeResolver.resolveRecursive(ctx, a.ctx, n.Callee, a.location, a.depth+1)
 	baseAnn = calleeAnn
 
-	if methodSig, methodBaseAnn, methodFound := a.tryResolveSymbolMethod(c); methodFound {
+	if methodSig, methodBaseAnn, methodFound := a.tryResolveSymbolMethod(ctx, c); methodFound {
 		return methodSig, methodBaseAnn, calleeAnn, true
 	}
 
-	if localSig := a.tryResolveLocalFunction(c.Name); localSig != nil {
+	if localSig := a.tryResolveLocalFunction(ctx, c.Name); localSig != nil {
 		return localSig, baseAnn, calleeAnn, true
 	}
 
-	if inspectorSig := a.tryResolveInspectorFunction(c.Name); inspectorSig != nil {
+	if inspectorSig := a.tryResolveInspectorFunction(ctx, c.Name); inspectorSig != nil {
 		return inspectorSig, baseAnn, calleeAnn, true
 	}
 
@@ -348,12 +373,13 @@ func (a *typeExpressionAnalyser) tryResolveBuiltInCall(
 	calleeSymbol *Symbol,
 	argAnns []*ast_domain.GoGeneratorAnnotation,
 ) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	handler, isBuiltIn := builtInFunctions[calleeSymbol.Name]
 	if !isBuiltIn {
 		return nil
 	}
 
-	a.ctx.Logger.Trace("Callee is built-in function", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, c.Name))
+	l.Trace(ctx, "Callee is built-in function", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, c.Name))
 	handler.ValidateArgs(ctx, a.typeResolver, a.ctx, n, argAnns, a.location)
 	returnType := handler.GetReturnType(ctx, a.typeResolver, a.ctx, n, argAnns)
 	stringability, isPointer := a.typeResolver.determineStringability(ctx, a.ctx, returnType)
@@ -396,6 +422,7 @@ func (a *typeExpressionAnalyser) resolveTypeConversionCall(
 		TypeExpression:          goast.NewIdent(calleeSymbol.Name),
 		PackageAlias:            calleeSymbol.TypeInfo.PackageAlias,
 		CanonicalPackagePath:    calleeSymbol.TypeInfo.CanonicalPackagePath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: true,
 		InitialPackagePath:      "",
@@ -426,6 +453,7 @@ func (a *typeExpressionAnalyser) createBuiltInCalleeAnnotation(calleeSymbol *Sym
 		TypeExpression:          calleeSymbol.TypeInfo.TypeExpression,
 		PackageAlias:            calleeSymbol.TypeInfo.PackageAlias,
 		CanonicalPackagePath:    calleeSymbol.TypeInfo.CanonicalPackagePath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -448,7 +476,8 @@ func (a *typeExpressionAnalyser) createBuiltInCalleeAnnotation(calleeSymbol *Sym
 // Returns *inspector_dto.FunctionSignature which is the method signature if found.
 // Returns *ast_domain.GoGeneratorAnnotation which provides base type info.
 // Returns bool which indicates whether the resolution was successful.
-func (a *typeExpressionAnalyser) tryResolveSymbolMethod(c *ast_domain.Identifier) (*inspector_dto.FunctionSignature, *ast_domain.GoGeneratorAnnotation, bool) {
+func (a *typeExpressionAnalyser) tryResolveSymbolMethod(ctx context.Context, c *ast_domain.Identifier) (*inspector_dto.FunctionSignature, *ast_domain.GoGeneratorAnnotation, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	symbol, isSymbol := a.ctx.Symbols.Find(c.Name)
 	if !isSymbol || !strings.Contains(symbol.CodeGenVarName, ".") {
 		return nil, nil, false
@@ -456,7 +485,7 @@ func (a *typeExpressionAnalyser) tryResolveSymbolMethod(c *ast_domain.Identifier
 
 	parts := strings.SplitN(symbol.CodeGenVarName, ".", 2)
 	baseSymbolName, methodName := parts[0], parts[1]
-	a.ctx.Logger.Trace("Symbol resolves to method", logger_domain.Int(logKeyDepth, a.depth),
+	l.Trace(ctx, "Symbol resolves to method", logger_domain.Int(logKeyDepth, a.depth),
 		logger_domain.String("symbol", c.Name),
 		logger_domain.String("method", methodName),
 		logger_domain.String("baseSymbol", baseSymbolName))
@@ -466,19 +495,21 @@ func (a *typeExpressionAnalyser) tryResolveSymbolMethod(c *ast_domain.Identifier
 	baseAnn.BaseCodeGenVarName = &baseSymbol.CodeGenVarName
 	baseAnn.ResolvedType = baseSymbol.TypeInfo
 
-	sig := a.typeResolver.inspector.FindMethodSignature(
+	sig := a.typeResolver.inspector.FindMethodSignatureCanonical(
+		ctx,
 		baseSymbol.TypeInfo.TypeExpression,
+		baseSymbol.TypeInfo.CanonicalTypeString,
 		methodName,
 		baseSymbol.TypeInfo.CanonicalPackagePath,
 		a.ctx.CurrentGoSourcePath,
 	)
 
 	if sig != nil {
-		a.ctx.Logger.Trace("Found method signature in TypeInspector", logger_domain.Int(logKeyDepth, a.depth))
+		l.Trace(ctx, "Found method signature in TypeInspector", logger_domain.Int(logKeyDepth, a.depth))
 		return sig, baseAnn, true
 	}
 
-	a.ctx.Logger.Trace("Method signature not found", logger_domain.Int(logKeyDepth, a.depth),
+	l.Trace(ctx, "Method signature not found", logger_domain.Int(logKeyDepth, a.depth),
 		logger_domain.String("method", methodName),
 		logger_domain.String("type", goastutil.ASTToTypeString(baseSymbol.TypeInfo.TypeExpression)))
 	return nil, nil, false
@@ -490,15 +521,16 @@ func (a *typeExpressionAnalyser) tryResolveSymbolMethod(c *ast_domain.Identifier
 //
 // Returns *inspector_dto.FunctionSignature which contains the function signature if
 // found, or nil if no matching function exists.
-func (a *typeExpressionAnalyser) tryResolveLocalFunction(name string) *inspector_dto.FunctionSignature {
-	a.ctx.Logger.Trace("Checking for local function", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
+func (a *typeExpressionAnalyser) tryResolveLocalFunction(ctx context.Context, name string) *inspector_dto.FunctionSignature {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Checking for local function", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
 
 	localFuncDecl := a.typeResolver.findFuncDeclInCurrentContext(a.ctx, name)
 	if localFuncDecl == nil {
 		return nil
 	}
 
-	a.ctx.Logger.Trace("Found local function declaration", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
+	l.Trace(ctx, "Found local function declaration", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
 	return a.typeResolver.parseSignatureFromFuncDecl(localFuncDecl, a.ctx)
 }
 
@@ -508,8 +540,9 @@ func (a *typeExpressionAnalyser) tryResolveLocalFunction(name string) *inspector
 //
 // Returns *inspector_dto.FunctionSignature which is the function signature if found, or
 // nil if the function does not exist.
-func (a *typeExpressionAnalyser) tryResolveInspectorFunction(name string) *inspector_dto.FunctionSignature {
-	a.ctx.Logger.Trace("Querying TypeInspector for function", logger_domain.Int(logKeyDepth, a.depth),
+func (a *typeExpressionAnalyser) tryResolveInspectorFunction(ctx context.Context, name string) *inspector_dto.FunctionSignature {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Querying TypeInspector for function", logger_domain.Int(logKeyDepth, a.depth),
 		logger_domain.String(logKeyName, name),
 		logger_domain.String("pkg", a.ctx.CurrentGoPackageName))
 
@@ -521,7 +554,7 @@ func (a *typeExpressionAnalyser) tryResolveInspectorFunction(name string) *inspe
 	)
 
 	if sig != nil {
-		a.ctx.Logger.Trace("Found function in TypeInspector", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
+		l.Trace(ctx, "Found function in TypeInspector", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyName, name))
 	}
 	return sig
 }
@@ -534,7 +567,8 @@ func (a *typeExpressionAnalyser) tryResolveInspectorFunction(name string) *inspe
 // Returns *calleeResolution which contains the resolved signature and metadata, or a
 // resolution with Found set to false if no signature could be found.
 func (a *typeExpressionAnalyser) resolveMemberExprCallee(ctx context.Context, n *ast_domain.CallExpression, c *ast_domain.MemberExpression) *calleeResolution {
-	a.ctx.Logger.Trace("Callee is a MemberExpr; finding method/package function signature", logger_domain.Int(logKeyDepth, a.depth))
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Callee is a MemberExpr; finding method/package function signature", logger_domain.Int(logKeyDepth, a.depth))
 	calleeAnn := a.typeResolver.resolveRecursive(ctx, a.ctx, n.Callee, a.location, a.depth+1)
 
 	foundSig, baseAnnForCall, foundMethodInfo, wasFound := a.typeResolver.findCallSignature(ctx, a.ctx, c)
@@ -577,6 +611,7 @@ func (a *typeExpressionAnalyser) resolveMemberExprCallee(ctx context.Context, n 
 // Returns *ast_domain.GoGeneratorAnnotation which is the base annotation, or nil if
 // resolution fails.
 func (a *typeExpressionAnalyser) tryResolveFunctionField(ctx context.Context, c *ast_domain.MemberExpression) (*inspector_dto.FunctionSignature, *ast_domain.GoGeneratorAnnotation) {
+	ctx, l := logger_domain.From(ctx, log)
 	baseAnn := getAnnotationFromExpression(c.Base)
 	propName := getPropertyName(c)
 
@@ -601,7 +636,7 @@ func (a *typeExpressionAnalyser) tryResolveFunctionField(ctx context.Context, c 
 		return nil, nil
 	}
 
-	a.ctx.Logger.Trace("Found function-typed field", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyProp, propName))
+	l.Trace(ctx, "Found function-typed field", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyProp, propName))
 	sig := a.typeResolver.parseSignatureFromFuncType(funcType, fieldInfo.PackageAlias)
 	return sig, baseAnn
 }
@@ -629,23 +664,24 @@ func (a *typeExpressionAnalyser) buildCallResult(
 	baseAnnForCall *ast_domain.GoGeneratorAnnotation,
 	methodInfo *inspector_dto.Method,
 ) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	if sig == nil {
 		if baseAnnForCall != nil {
-			a.ctx.Logger.Trace("Using pre-computed annotation (built-in function)", logger_domain.Int(logKeyDepth, a.depth))
+			l.Trace(ctx, "Using pre-computed annotation (built-in function)", logger_domain.Int(logKeyDepth, a.depth))
 			return baseAnnForCall
 		}
 		return newFallbackAnnotation()
 	}
 
-	a.ctx.Logger.Trace("Found signature for call; validating arguments", logger_domain.Int(logKeyDepth, a.depth))
-	a.typeResolver.validateCallArguments(a.ctx, n, sig, argAnns, baseAnnForCall, a.location, a.depth+1)
+	l.Trace(ctx, "Found signature for call; validating arguments", logger_domain.Int(logKeyDepth, a.depth))
+	a.typeResolver.validateCallArguments(ctx, a.ctx, n, sig, argAnns, baseAnnForCall, a.location)
 
 	finalAnn := a.typeResolver.buildAnnotationFromSignatureResult(ctx, a.ctx, sig, baseAnnForCall, methodInfo)
 	if baseAnnForCall != nil {
 		finalAnn.BaseCodeGenVarName = baseAnnForCall.BaseCodeGenVarName
 	}
 
-	a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveCallExpression", logger_domain.Int(logKeyDepth, a.depth),
+	l.Trace(ctx, "[TR-DEBUG] Exit resolveCallExpression", logger_domain.Int(logKeyDepth, a.depth),
 		logger_domain.String(logKeyExpr, n.String()),
 		logger_domain.String(logKeyResolvedType, a.typeResolver.logAnn(finalAnn)))
 	return finalAnn
@@ -659,17 +695,30 @@ func (a *typeExpressionAnalyser) buildCallResult(
 //
 // Returns *ast_domain.GoGeneratorAnnotation which is a fallback annotation if the callee
 // was already reported as an error, or the result of reporting the failure.
-func (a *typeExpressionAnalyser) handleCallFailure(n *ast_domain.CallExpression, calleeAnn *ast_domain.GoGeneratorAnnotation) *ast_domain.GoGeneratorAnnotation {
+func (a *typeExpressionAnalyser) handleCallFailure(ctx context.Context, n *ast_domain.CallExpression, calleeAnn *ast_domain.GoGeneratorAnnotation) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	for _, diagnostic := range *a.ctx.Diagnostics {
 		if diagnostic.Location == a.location.Add(n.Callee.GetRelativeLocation()) && diagnostic.Expression == n.Callee.String() {
-			a.ctx.Logger.Trace("Callee previously diagnosed; suppressing further errors", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String("callee", n.Callee.String()))
+			l.Trace(ctx, "Callee previously diagnosed; suppressing further errors", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String("callee", n.Callee.String()))
 			fallback := newFallbackAnnotation()
-			a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveCallExpression", logger_domain.Int(logKeyDepth, a.depth),
+			l.Trace(ctx, "[TR-DEBUG] Exit resolveCallExpression", logger_domain.Int(logKeyDepth, a.depth),
 				logger_domain.String(logKeyExpr, n.String()),
 				logger_domain.String(logKeyResolvedType, a.typeResolver.logAnn(fallback)))
 			return fallback
 		}
 	}
 
-	return a.typeResolver.diagnoseCallFailure(a.ctx, n, calleeAnn, a.location, a.depth+1)
+	return a.typeResolver.diagnoseCallFailure(ctx, a.ctx, n, calleeAnn, a.location, a.depth+1)
+}
+
+// templateTypeExpression reads type text written in a template, such as a type argument
+// or a GetCollection type parameter, as a Go type expression.
+//
+// Takes expression (ast_domain.Expression) which is the template expression.
+//
+// Returns string which is the type text.
+// Returns goast.Expr which is the parsed type, or nil when the text is not a type.
+func templateTypeExpression(expression ast_domain.Expression) (string, goast.Expr) {
+	text := expression.String()
+	return text, inspector_domain.ParseTypeExpression(text)
 }

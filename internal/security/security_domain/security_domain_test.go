@@ -19,7 +19,9 @@
 package security_domain
 
 import (
+	"context"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 )
@@ -69,7 +71,7 @@ func newMockCookieSource() *mockCSRFCookieSource {
 }
 
 func newTestRequest(sessionID string) *http.Request {
-	request, _ := http.NewRequest("POST", "/test", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/test", nil)
 	request.AddCookie(&http.Cookie{Name: "session", Value: sessionID})
 	return request
 }

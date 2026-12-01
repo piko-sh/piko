@@ -29,7 +29,6 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/keepalive"
 	"piko.sh/piko/cmd/piko/internal/tui/tui_domain"
-	"piko.sh/piko/wdk/logger"
 	pb "piko.sh/piko/wdk/monitoring/monitoring_api/gen"
 )
 
@@ -325,9 +324,6 @@ func NewProviders(address string, opts ...Option) (*tui_domain.Providers, error)
 	if err != nil {
 		return nil, fmt.Errorf("establishing gRPC connection to %s: %w", address, err)
 	}
-
-	_, l := logger.From(context.Background(), log)
-	l.Debug("Connected to gRPC monitoring server", logger.String("address", address))
 
 	return &tui_domain.Providers{
 		Resources: []tui_domain.ResourceProvider{

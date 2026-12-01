@@ -382,11 +382,10 @@ func TestWriteStaticNodeAndCollectSelectors(t *testing.T) {
 	t.Run("skips nodes with DirIf", func(t *testing.T) {
 		var builder strings.Builder
 		selectors := newUsedSelectors()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirIf:    &ast_domain.Directive{Type: ast_domain.DirectiveIf, RawExpression: "show"},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, RawExpression: "show"})
 
 		err := writeStaticNodeAndCollectSelectors(&builder, node, selectors)
 
@@ -397,11 +396,10 @@ func TestWriteStaticNodeAndCollectSelectors(t *testing.T) {
 	t.Run("skips nodes with DirFor", func(t *testing.T) {
 		var builder strings.Builder
 		selectors := newUsedSelectors()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
-			DirFor:   &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"})
 
 		err := writeStaticNodeAndCollectSelectors(&builder, node, selectors)
 
@@ -1325,14 +1323,13 @@ func TestBuildStaticScaffold(t *testing.T) {
 		tAST := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{NodeType: ast_domain.NodeText, TextContent: "Static"},
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirIf:    &ast_domain.Directive{Type: ast_domain.DirectiveIf, RawExpression: "show"},
 					Children: []*ast_domain.TemplateNode{
 						{NodeType: ast_domain.NodeText, TextContent: "Conditional"},
 					},
-				},
+				}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, RawExpression: "show"}),
 			},
 		}
 
@@ -1347,14 +1344,13 @@ func TestBuildStaticScaffold(t *testing.T) {
 		tAST := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{NodeType: ast_domain.NodeText, TextContent: "Before"},
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "li",
-					DirFor:   &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"},
 					Children: []*ast_domain.TemplateNode{
 						{NodeType: ast_domain.NodeText, TextContent: "Loop Item"},
 					},
-				},
+				}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"}),
 				{NodeType: ast_domain.NodeText, TextContent: "After"},
 			},
 		}

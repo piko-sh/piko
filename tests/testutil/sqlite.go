@@ -66,7 +66,7 @@ func OpenTestDB(t testing.TB, dsn string) *sql.DB {
 	db.SetConnMaxIdleTime(testConnMaxIdleTime)
 	db.SetConnMaxLifetime(testConnMaxLifetime)
 
-	if err := db.Ping(); err != nil {
+	if err := db.PingContext(t.Context()); err != nil {
 		_ = db.Close()
 		t.Fatalf("failed to ping SQLite database: %v", err)
 	}

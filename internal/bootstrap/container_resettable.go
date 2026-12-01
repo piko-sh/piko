@@ -86,7 +86,7 @@ func (c *Container) takeCoordinatorService() coordinator_domain.CoordinatorServi
 	c.interpretedMu.Lock()
 	defer c.interpretedMu.Unlock()
 	service := c.coordinatorService
-	c.coordinatorService = nil
+	c.coordinatorService, c.coordinatorComponentFacts = nil, nil
 	return service
 }
 
@@ -98,5 +98,5 @@ func logResettableCloseError(ctx context.Context, err error) {
 		return
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Failed to close the previous dev-i daemon's resources", logger_domain.Error(err))
+	l.Warn(ctx, "Failed to close the previous dev-i daemon's resources", logger_domain.Error(err))
 }

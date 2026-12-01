@@ -1,6 +1,3 @@
-<!-- Action response caching demo. The weather.Forecast action implements
-     CacheConfig() with a 10-second TTL, so rapid calls return the same response.
-     See https://piko.sh/docs/guide/advanced-actions#caching -->
 <template>
   <div id="app">
     <h1 class="title">Cached weather API</h1>

@@ -1,3 +1,21 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
 package main
 
 import (
@@ -7,6 +25,7 @@ import (
 
 	"piko.sh/piko"
 	"piko.sh/piko/wdk/logger"
+	playground "piko.sh/piko/wdk/validation/validation_provider_playground"
 )
 
 func main() {
@@ -18,6 +37,7 @@ func main() {
 	logger.AddPrettyOutput()
 
 	ssr := piko.New(
+		piko.WithValidator(playground.NewValidator()),
 		piko.WithCSSReset(piko.WithCSSResetComplete()),
 		piko.WithWebsiteConfig(piko.WebsiteConfig{
 			Fonts: []piko.FontDefinition{

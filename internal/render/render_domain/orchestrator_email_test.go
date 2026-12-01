@@ -21,7 +21,9 @@ package render_domain
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -667,7 +669,7 @@ func TestPerformPmlTransformation(t *testing.T) {
 				WithPmlEngine(mockEngine).
 				Build()
 
-			resultAST, css := ro.performPmlTransformation(context.Background(), tc.inputAST, false)
+			resultAST, css, assetRequests := ro.performPmlTransformation(t.Context(), tc.inputAST, false)
 
 			if tc.wantNilAST {
 				assert.Nil(t, resultAST)
@@ -676,7 +678,8 @@ func TestPerformPmlTransformation(t *testing.T) {
 			}
 
 			assert.Equal(t, tc.wantCSS, css)
-			assert.Len(t, ro.GetLastEmailAssetRequests(), tc.wantAssetRequestsLen)
+			assert.NotNil(t, assetRequests)
+			assert.Len(t, assetRequests, tc.wantAssetRequestsLen)
 		})
 	}
 }
@@ -1002,7 +1005,6 @@ func TestRenderEmailContent(t *testing.T) {
 
 			rctx := NewTestRenderContextBuilder().Build()
 			rctx.isEmailMode = true
-			rctx.skipPrerenderedHTML = true
 
 			var buffer bytes.Buffer
 			qw := qt.AcquireWriter(&buffer)
@@ -1028,9 +1030,9 @@ func TestRenderEmailContent(t *testing.T) {
 func TestRenderEmail(t *testing.T) {
 	testCases := []struct {
 		transformForEmailFunction func(*ast_domain.TemplateAST, *pml_dto.Config) (*ast_domain.TemplateAST, string, []*email_dto.EmailAssetRequest, []*pml_domain.Error)
-		opts                      RenderEmailOptions
 		name                      string
 		wantContains              string
+		opts                      RenderEmailOptions
 		wantErr                   bool
 	}{
 		{
@@ -1133,7 +1135,7 @@ func TestRenderEmail(t *testing.T) {
 			request := testHTTPRequest()
 			ctx := context.Background()
 
-			err := ro.RenderEmail(ctx, &buffer, request, tc.opts)
+			_, err := ro.RenderEmail(ctx, &buffer, request, tc.opts)
 
 			if tc.wantErr {
 				assert.Error(t, err)
@@ -1156,7 +1158,7 @@ func TestRenderEmail_IncludesBaseStyles(t *testing.T) {
 	request := testHTTPRequest()
 	ctx := context.Background()
 
-	err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
+	_, err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
 		Template: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{
@@ -1202,7 +1204,7 @@ func TestRenderEmail_TransformedASTAppearsInOutput(t *testing.T) {
 	request := testHTTPRequest()
 	ctx := context.Background()
 
-	err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
+	_, err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
 		Template: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{
@@ -1239,7 +1241,7 @@ func TestRenderEmail_StoresAssetRequestsFromPipeline(t *testing.T) {
 	request := testHTTPRequest()
 	ctx := context.Background()
 
-	err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
+	requests, err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
 		Template: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{
@@ -1255,8 +1257,165 @@ func TestRenderEmail_StoresAssetRequestsFromPipeline(t *testing.T) {
 	})
 
 	require.NoError(t, err)
-	requests := ro.GetLastEmailAssetRequests()
 	require.Len(t, requests, 1)
 	assert.Equal(t, "assets/logo.png", requests[0].SourcePath)
 	assert.Equal(t, "email-default", requests[0].Profile)
+}
+
+func TestRenderEmail_ConcurrentRendersKeepTheirOwnAssetRequests(t *testing.T) {
+	ro := NewTestOrchestratorBuilder().
+		WithPmlEngine(&pml_domain.MockTransformer{
+			TransformForEmailFunc: func(inputAST *ast_domain.TemplateAST, _ *pml_dto.Config) (*ast_domain.TemplateAST, string, []*email_dto.EmailAssetRequest, []*pml_domain.Error) {
+				source := inputAST.RootNodes[0].TextContent
+				return inputAST, "", []*email_dto.EmailAssetRequest{{SourcePath: source, Profile: "email-default"}}, nil
+			},
+		}).
+		Build()
+
+	const renders = 32
+	var wg sync.WaitGroup
+	results := make([]string, renders)
+	for i := range renders {
+		wg.Go(func() {
+			var buffer bytes.Buffer
+			source := fmt.Sprintf("assets/%d.png", i)
+			requests, err := ro.RenderEmail(t.Context(), &buffer, testHTTPRequest(), RenderEmailOptions{
+				Template: &ast_domain.TemplateAST{
+					RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: source}},
+				},
+				Metadata: &templater_dto.InternalMetadata{Title: "Concurrent", Language: "en"},
+				PageID:   "concurrent",
+			})
+			if err != nil {
+				results[i] = err.Error()
+				return
+			}
+			if len(requests) == 1 {
+				results[i] = requests[0].SourcePath
+			}
+		})
+	}
+	wg.Wait()
+
+	for i, got := range results {
+		assert.Equal(t, fmt.Sprintf("assets/%d.png", i), got)
+	}
+}
+
+func TestRenderEmail_LeavesTheTemplatesPreservedBlocksInPlace(t *testing.T) {
+	ro := NewTestOrchestratorBuilder().Build()
+
+	msoBlock := &ast_domain.TemplateNode{
+		NodeType:    ast_domain.NodeRawHTML,
+		TextContent: "<!--[if mso]><table><tr><td>Outlook</td></tr></table><![endif]-->",
+	}
+	sharedParent := &ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "div",
+		Children: []*ast_domain.TemplateNode{msoBlock},
+	}
+
+	var buffer bytes.Buffer
+	_, err := ro.RenderEmail(t.Context(), &buffer, testHTTPRequest(), RenderEmailOptions{
+		Template: &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{sharedParent}},
+		Metadata: &templater_dto.InternalMetadata{Title: "Preserved", Language: "en"},
+		PageID:   "test-preserved-blocks",
+	})
+
+	require.NoError(t, err)
+	assert.Contains(t, buffer.String(), "Outlook")
+	require.Len(t, sharedParent.Children, 1, "the template's shared nodes must not lose their preserved blocks")
+	assert.Same(t, msoBlock, sharedParent.Children[0])
+}
+
+func themedDivAST() *ast_domain.TemplateAST {
+	return &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{
+			{
+				NodeType:   ast_domain.NodeElement,
+				TagName:    "div",
+				Attributes: []ast_domain.HTMLAttribute{{Name: "class", Value: "brand"}},
+			},
+		},
+	}
+}
+
+func styleOf(t *testing.T, tree *ast_domain.TemplateAST) string {
+	t.Helper()
+	require.NotNil(t, tree)
+	require.NotEmpty(t, tree.RootNodes)
+	for _, attr := range tree.RootNodes[0].Attributes {
+		if attr.Name == "style" {
+			return attr.Value
+		}
+	}
+	return ""
+}
+
+func TestPerformPremailerPass_ResolvesSiteTheme(t *testing.T) {
+	ro := NewTestOrchestratorBuilder().Build()
+	WithEmailTheme(SiteThemeVariables(map[string]string{"colour-primary": "#ff0000"}))(ro)
+
+	defaults := premailer.Options{ExpandShorthands: true, Theme: map[string]string{}}
+	result, leftover := ro.performPremailerPass(context.Background(), themedDivAST(),
+		".brand { color: var(--g-colour-primary); }", &defaults, noop.Span{})
+
+	style := styleOf(t, result)
+	assert.Contains(t, style, "#ff0000")
+	assert.NotContains(t, style, "var(")
+	assert.Empty(t, leftover, "a rule that fully inlines leaves no CSS behind")
+}
+
+func TestPerformPremailerPass_CallerThemeWins(t *testing.T) {
+	ro := NewTestOrchestratorBuilder().Build()
+	WithEmailTheme(SiteThemeVariables(map[string]string{"colour-primary": "#ff0000"}))(ro)
+
+	custom := premailer.Options{ExpandShorthands: true, Theme: map[string]string{"g-colour-primary": "#00ff00"}}
+	result, leftover := ro.performPremailerPass(context.Background(), themedDivAST(),
+		".brand { color: var(--g-colour-primary); }", &custom, noop.Span{})
+
+	assert.Contains(t, styleOf(t, result), "#00ff00")
+	assert.Empty(t, leftover, "a rule that fully inlines leaves no CSS behind")
+}
+
+func TestPerformPmlTransformation_UsesConfiguredBreakpoint(t *testing.T) {
+	testCases := []struct {
+		name       string
+		breakpoint string
+		want       string
+	}{
+		{name: "no breakpoint keeps the PML default", breakpoint: "", want: pml_dto.DefaultConfig().Breakpoint},
+		{name: "pixel breakpoint is used", breakpoint: "600px", want: "600px"},
+		{name: "decimal em breakpoint is used", breakpoint: "37.5em", want: "37.5em"},
+		{name: "rem breakpoint is used", breakpoint: "40rem", want: "40rem"},
+		{name: "CSS injection is ignored", breakpoint: "1px) { body { display:none } } @media (x", want: pml_dto.DefaultConfig().Breakpoint},
+		{name: "unitless number is ignored", breakpoint: "600", want: pml_dto.DefaultConfig().Breakpoint},
+		{name: "unit without a number is ignored", breakpoint: "px", want: pml_dto.DefaultConfig().Breakpoint},
+		{name: "negative length is ignored", breakpoint: "-600px", want: pml_dto.DefaultConfig().Breakpoint},
+		{name: "two decimal points are ignored", breakpoint: "1.2.3px", want: pml_dto.DefaultConfig().Breakpoint},
+		{name: "overlong value is ignored", breakpoint: strings.Repeat("9", maxEmailBreakpointLength) + "px", want: pml_dto.DefaultConfig().Breakpoint},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			var gotBreakpoint string
+			engine := &pml_domain.MockTransformer{
+				TransformForEmailFunc: func(tree *ast_domain.TemplateAST, config *pml_dto.Config) (*ast_domain.TemplateAST, string, []*email_dto.EmailAssetRequest, []*pml_domain.Error) {
+					gotBreakpoint = config.Breakpoint
+					return tree, "", nil, nil
+				},
+			}
+
+			ro := NewTestOrchestratorBuilder().WithPmlEngine(engine).Build()
+			WithEmailBreakpoint(testCase.breakpoint)(ro)
+			input := themedDivAST()
+
+			tree, generatedCSS, assets := ro.performPmlTransformation(context.Background(), input, false)
+
+			assert.Equal(t, testCase.want, gotBreakpoint)
+			assert.Same(t, input, tree)
+			assert.Empty(t, generatedCSS)
+			assert.NotNil(t, assets, "the asset requests are never nil")
+		})
+	}
 }

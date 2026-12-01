@@ -36,7 +36,7 @@ import (
 
 var (
 	errRouteCommitFailed = errors.New("router could not be installed")
-	errStoreViewFailed = errors.New("manifest could not be viewed")
+	errStoreViewFailed   = errors.New("manifest could not be viewed")
 )
 
 type publisherFakes struct {
@@ -124,18 +124,18 @@ func (f *publisherFakes) orchestrator() *MockInterpretedOrchestrator {
 			defer f.mu.Unlock()
 			return f.initialised
 		},
-		BuildRunnerFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+		BuildRunnerFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 			f.mark("runner")
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.initialised = true
 			return &fakeRunner{name: "runner"}, nil
 		},
-		MarkDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult) error {
+		MarkDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error {
 			f.mark("full")
 			return nil
 		},
-		MarkComponentsDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult) error {
+		MarkComponentsDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error {
 			f.mark("targeted")
 			return nil
 		},
@@ -295,7 +295,7 @@ func TestGenerationPublisher_PublishGivesUpWhenItsContextEndsBehindASlowBuild(t 
 	orchestrator := fakes.orchestrator()
 	started := make(chan struct{})
 	unblock := make(chan struct{})
-	orchestrator.BuildRunnerFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+	orchestrator.BuildRunnerFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 		close(started)
 		<-unblock
 		return &fakeRunner{name: "runner"}, nil
@@ -326,7 +326,7 @@ func TestGenerationPublisher_RunnerDoesNotWaitForAPublication(t *testing.T) {
 	orchestrator := fakes.orchestrator()
 	started := make(chan struct{})
 	unblock := make(chan struct{})
-	orchestrator.BuildRunnerFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+	orchestrator.BuildRunnerFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 		close(started)
 		<-unblock
 		return &fakeRunner{name: "runner"}, nil
@@ -387,8 +387,12 @@ func TestGenerationPublisher_FailedMarkDirtyLeavesTheGenerationUnapplied(t *test
 	fakes := &publisherFakes{initialised: true}
 	orchestrator := fakes.orchestrator()
 	markErr := errors.New("mark failed")
-	orchestrator.MarkDirtyFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult) error { return markErr }
-	orchestrator.MarkComponentsDirtyFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult) error { return markErr }
+	orchestrator.MarkDirtyFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error {
+		return markErr
+	}
+	orchestrator.MarkComponentsDirtyFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error {
+		return markErr
+	}
 	publisher := NewGenerationPublisher(GenerationPublisherDependencies{Orchestrator: orchestrator, Runners: fakes, Routes: fakes, Views: fakes, Notifier: fakes})
 
 	fullOutcome, fullErr := publisher.Publish(t.Context(), full(1))
@@ -406,7 +410,7 @@ func TestGenerationPublisher_BuildRunnerFailureInstallsNothing(t *testing.T) {
 	fakes := &publisherFakes{}
 	orchestrator := fakes.orchestrator()
 	buildErr := errors.New("compile failed")
-	orchestrator.BuildRunnerFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+	orchestrator.BuildRunnerFunc = func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 		return nil, buildErr
 	}
 	publisher := NewGenerationPublisher(GenerationPublisherDependencies{Orchestrator: orchestrator, Runners: fakes, Routes: fakes, Views: fakes, Notifier: fakes})

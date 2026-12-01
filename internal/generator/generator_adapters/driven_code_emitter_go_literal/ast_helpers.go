@@ -23,6 +23,7 @@ import (
 	"go/token"
 
 	"piko.sh/goastutil"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -175,21 +176,34 @@ func getZeroValueExpr(typeExpr goast.Expr) goast.Expr {
 		}
 
 	case *goast.Ident:
-		switch t.Name {
-		case "string":
-			return strLit("")
-		case "bool":
-			return cachedIdent("false")
-		case "int", "int8", "int16", "int32", "int64",
-			"uint", "uint8", "uint16", "uint32", "uint64", "uintptr",
-			"float32", "float64", "rune", "byte", "complex64", "complex128":
-			return intLit(0)
-		case "any", "error":
-			return cachedIdent(nilLiteral)
+		if zero := predeclaredZeroValue(t.Name); zero != nil {
+			return zero
 		}
 	}
 
 	return &goast.CompositeLit{Type: typeExpr}
+}
+
+// predeclaredZeroValue returns the zero value of a predeclared type, classified by
+// typefacts.
+//
+// Takes name (string) which is the type name.
+//
+// Returns goast.Expr which is the zero value, or nil when the name is not a predeclared
+// value type.
+func predeclaredZeroValue(name string) goast.Expr {
+	switch typefacts.BasicKind(name) {
+	case typefacts.KindString:
+		return strLit("")
+	case typefacts.KindBool:
+		return cachedIdent("false")
+	case typefacts.KindSignedInteger, typefacts.KindUnsignedInteger, typefacts.KindFloat, typefacts.KindComplex:
+		return intLit(0)
+	case typefacts.KindInterface:
+		return cachedIdent(nilLiteral)
+	default:
+		return nil
+	}
 }
 
 // createHTMLAttributeLiteral creates an HTMLAttribute struct literal for use in Go AST

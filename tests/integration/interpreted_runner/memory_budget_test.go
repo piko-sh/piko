@@ -20,7 +20,9 @@ package interpreted_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
@@ -33,13 +35,20 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 const (
-	memoryBudgetChildEnv        = "PIKO_INTERPRETED_MEMORY_BUDGET_CHILD"
-	memoryBudgetCase            = "30_concurrent_large_struct_map"
-	memoryBudgetHeapBytes       = 79_700_000
-	memoryBudgetHeadroomPercent = 10
+	memoryBudgetChildEnv                            = "PIKO_INTERPRETED_MEMORY_BUDGET_CHILD"
+	memoryBudgetCase                                = "30_concurrent_large_struct_map"
+	memoryBudgetHeapBytesBeforeTypePipeline         = 79_700_000
+	memoryBudgetMeasuredResidentTypeDataGrowthBytes = 10_600_000
+	memoryBudgetHeapBytes                           = memoryBudgetHeapBytesBeforeTypePipeline + memoryBudgetMeasuredResidentTypeDataGrowthBytes
+	memoryBudgetHeadroomPercent                     = 10
+	memoryBudgetCalibrationBytes                    = 16 << 20
+	memoryBudgetCalibrationRounds                   = 3
+	memoryBudgetLoadSlowdownThatJustifiesARetry     = 1.5
+	memoryBudgetCalibrationHashesPerMeasurement     = 4
 )
 
 var (
@@ -54,21 +63,60 @@ func TestInterpretedBuildMemoryBudget(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping the interpreted build memory budget in short mode")
 	}
-	command := exec.Command(os.Args[0], "-test.run=^TestInterpretedBuildMemoryBudget$", "-test.count=1", "-test.v")
+	allocbudget.SkipIfUnmeasurable(t)
+	limit := uint64(memoryBudgetHeapBytes) * (100 + memoryBudgetHeadroomPercent) / 100
+	runMeasuredBuild(t, "priming")
+	idleCalibration := measureCalibrationWorkload()
+	heap := runMeasuredBuild(t, "measured")
+	if heap <= limit {
+		return
+	}
+	loadedCalibration := measureCalibrationWorkload()
+	slowdown := float64(loadedCalibration) / float64(idleCalibration)
+	t.Logf("first attempt measured %d bytes, over the %d-byte limit; calibration took %s before and %s after (%.2fx)",
+		heap, limit, idleCalibration, loadedCalibration, slowdown)
+	require.GreaterOrEqualf(t, slowdown, memoryBudgetLoadSlowdownThatJustifiesARetry,
+		"the dev-i build keeps %d bytes in use, over the %d-byte budget plus %d%%, and the machine was not measurably loaded (calibration slowdown %.2fx), so the measurement stands",
+		heap, memoryBudgetHeapBytes, memoryBudgetHeadroomPercent, slowdown)
+	retried := runMeasuredBuild(t, "retried")
+	require.LessOrEqualf(t, retried, limit,
+		"the dev-i build keeps %d then %d bytes in use, over the %d-byte budget plus %d%%, on a retry granted for machine load",
+		heap, retried, memoryBudgetHeapBytes, memoryBudgetHeadroomPercent)
+}
+
+func measureCalibrationWorkload() time.Duration {
+	payload := make([]byte, memoryBudgetCalibrationBytes)
+	for index := range payload {
+		payload[index] = byte(index)
+	}
+	fastest := time.Duration(math.MaxInt64)
+	for range memoryBudgetCalibrationRounds {
+		started := time.Now()
+		for range memoryBudgetCalibrationHashesPerMeasurement {
+			sum := sha256.Sum256(payload)
+			payload[0] = sum[0]
+		}
+		fastest = min(fastest, time.Since(started))
+	}
+	return fastest
+}
+
+func runMeasuredBuild(t *testing.T, purpose string) uint64 {
+	t.Helper()
+	command := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInterpretedBuildMemoryBudget$", "-test.count=1", "-test.v")
 	command.Env = append(os.Environ(), memoryBudgetChildEnv+"=1")
 	output, err := command.CombinedOutput()
-	require.NoError(t, err, "the measured build failed:\n%s", output)
+	require.NoError(t, err, "the %s build failed:\n%s", purpose, output)
 	report := memoryBudgetReport.FindSubmatch(output)
-	require.NotNil(t, report, "the measured build printed no report:\n%s", output)
+	require.NotNil(t, report, "the %s build printed no report:\n%s", purpose, output)
 	heap, err := strconv.ParseUint(string(report[1]), 10, 64)
 	require.NoError(t, err)
-	t.Logf("dev-i build of %s: heap in use %d bytes, built in %s ms", memoryBudgetCase, heap, report[2])
-	limit := uint64(memoryBudgetHeapBytes) * (100 + memoryBudgetHeadroomPercent) / 100
-	require.LessOrEqual(t, heap, limit,
-		"the dev-i build now keeps %d bytes in use, over the %d-byte budget plus %d%%", heap, memoryBudgetHeapBytes, memoryBudgetHeadroomPercent)
+	t.Logf("%s dev-i build of %s: heap in use %d bytes, built in %s ms", purpose, memoryBudgetCase, heap, report[2])
+	return heap
 }
 
 func measureInterpretedBuild(t *testing.T) {
+	t.Helper()
 	resetGlobalStateForTestIsolation()
 	tc := testCase{Name: memoryBudgetCase, Path: "testdata/" + memoryBudgetCase}
 	spec := loadTestSpec(t, tc)

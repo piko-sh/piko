@@ -91,7 +91,7 @@ func TestPKValidator_OrphanedPartials(t *testing.T) {
 				Diagnostics: new([]*ast_domain.Diagnostic),
 			}
 
-			validator.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+			validator.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1})
 
 			gotOrphaned := make([]string, 0, len(*ctx.Diagnostics))
 			for _, diagnostic := range *ctx.Diagnostics {
@@ -765,7 +765,7 @@ func TestPKValidator_ReportOrphanedPartials(t *testing.T) {
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "pkg", "/test.go", "/test.pk")
 
 		assert.NotPanics(t, func() {
-			v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+			v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1})
 		})
 		assert.Empty(t, diagnostics)
 	})
@@ -785,7 +785,7 @@ func TestPKValidator_ReportOrphanedPartials(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "pkg", "/test.go", "/test.pk")
 
-		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1})
 
 		assert.Empty(t, diagnostics)
 	})
@@ -805,7 +805,7 @@ func TestPKValidator_ReportOrphanedPartials(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "pkg", "/test.go", "/test.pk")
 
-		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1})
 
 		assert.Empty(t, diagnostics)
 	})
@@ -825,7 +825,7 @@ func TestPKValidator_ReportOrphanedPartials(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "pkg", "/test.go", "/test.pk")
 
-		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1})
 
 		assert.Empty(t, diagnostics)
 	})
@@ -845,7 +845,7 @@ func TestPKValidator_ReportOrphanedPartials(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "pkg", "/test.go", "/test.pk")
 
-		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		v.ReportOrphanedPartials(ctx, ast_domain.Location{Line: 1, Column: 1})
 
 		require.Len(t, diagnostics, 1)
 		assert.Equal(t, ast_domain.Warning, diagnostics[0].Severity)

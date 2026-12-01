@@ -52,7 +52,7 @@ const (
 var (
 	// watchedFileGlobs are the glob patterns the client is asked to watch when it supports
 	// dynamic registration of workspace/didChangeWatchedFiles.
-	watchedFileGlobs = []string{"**/*.{pk,pkc,go}", "**/go.mod", "**/go.work"}
+	watchedFileGlobs = []string{"**/*.{pk,pkc,go}", "**/go.mod", "**/go.sum", "**/vendor/modules.txt", "**/go.work"}
 
 	// errWatchedFilesRegistrationTimeout is the cause attached to the bounded registration
 	// context so a client that never answers is distinguishable from a shutdown.
@@ -158,7 +158,9 @@ func buildWatchedFilesRegistration() *protocol.RegistrationParams {
 // registerWatchedFiles asks the client to watch project files on the server's behalf.
 //
 // Takes client (protocol.Client) which receives the registration request.
-func registerWatchedFiles(ctx context.Context, client protocol.Client) {
+//
+// Returns bool which is true when the client accepted the registration.
+func registerWatchedFiles(ctx context.Context, client protocol.Client) bool {
 	ctx, l := logger_domain.From(ctx, log)
 
 	registrationCtx, cancel := context.WithTimeoutCause(ctx, watchedFilesRegistrationTimeout, errWatchedFilesRegistrationTimeout)
@@ -166,16 +168,17 @@ func registerWatchedFiles(ctx context.Context, client protocol.Client) {
 
 	err := client.RegisterCapability(registrationCtx, buildWatchedFilesRegistration())
 	if err == nil {
-		l.Debug("Registered workspace file watchers", logger_domain.Int("globs", len(watchedFileGlobs)))
-		return
+		l.Debug(ctx, "Registered workspace file watchers", logger_domain.Int("globs", len(watchedFileGlobs)))
+		return true
 	}
 	if ctx.Err() != nil {
-		l.Debug("Workspace file watcher registration stopped by shutdown", logger_domain.Error(err))
-		return
+		l.Debug(ctx, "Workspace file watcher registration stopped by shutdown", logger_domain.Error(err))
+		return false
 	}
 	if cause := context.Cause(registrationCtx); cause != nil && !errors.Is(err, cause) {
 		err = fmt.Errorf("%w: %w", err, cause)
 	}
-	l.Warn("Registering workspace file watchers failed; external file changes will not refresh diagnostics",
+	l.Warn(ctx, "Registering workspace file watchers failed; external file changes will not refresh diagnostics",
 		logger_domain.Error(err))
+	return false
 }

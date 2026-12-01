@@ -24,27 +24,23 @@ import (
 	protocol "github.com/politepixels/golang-language-server"
 )
 
-// GetHoverInfo finds the AST node at the given position and returns hover information for
-// the symbol at that location.
-//
-// It uses the AnalysisMap to get the semantic context at that location. It also provides
-// PK-specific hover information for handlers, partials, and refs.
+// GetHoverInfo finds hover text for the Piko or Go symbol at the cursor.
 //
 // Takes position (protocol.Position) which specifies the cursor location in the document.
 //
 // Returns *protocol.Hover which contains the formatted hover contents and range, or nil
 // if no hover information is available.
-// Returns error when hover lookup fails.
+// Returns error which is always nil.
 func (d *document) GetHoverInfo(ctx context.Context, position protocol.Position) (*protocol.Hover, error) {
 	if pkHover, err := d.GetPKHoverInfo(ctx, position); err == nil && pkHover != nil {
 		return pkHover, nil
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return nil, nil
 	}
 
-	findResult := findExpressionAtPositionWithContext(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	findResult := findExpressionAtPositionWithContext(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if findResult.bestMatch == nil {
 		return nil, nil
 	}

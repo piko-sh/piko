@@ -1,6 +1,3 @@
-<!-- About page using the shared layout. piko:img renders optimised images;
-     for local paths it transforms them to served asset URLs.
-     See https://piko.sh/docs/guide/pk-templates -->
 <template>
   <div id="app">
     <piko:partial is="blog_layout"
@@ -87,7 +84,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
       {
         Name:      "Alice Williams",
         Role:      "Lead developer",
-        AvatarURL: "https://placehold.co/120x120/dbeafe/1d4ed8?text=AJ",
+        AvatarURL: "https://placehold.co/120x120/dbeafe/1d4ed8?text=AW",
       },
       {
         Name:      "Bob Chen",

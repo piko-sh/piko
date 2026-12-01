@@ -95,9 +95,7 @@ func Measure(runs int, fn func()) Result {
 // Takes fn (func()) which is the call to measure.
 func Assert(t testing.TB, budget Budget, fn func()) {
 	t.Helper()
-	if reason := skipReason(); reason != "" {
-		t.Skip(reason)
-	}
+	SkipIfUnmeasurable(t)
 
 	result := Measure(budget.Runs, fn)
 	t.Logf("allocs/op=%.2f (budget %.2f) bytes/op=%.0f (budget %d)",
@@ -108,6 +106,17 @@ func Assert(t testing.TB, budget Budget, fn func()) {
 	}
 	if budget.Bytes > 0 && result.Bytes > float64(budget.Bytes) {
 		t.Errorf("byte budget exceeded: %.0f B/op, budget %d", result.Bytes, budget.Bytes)
+	}
+}
+
+// SkipIfUnmeasurable skips allocation and memory budget checks in race builds and on
+// platforms with pointers smaller than 64 bits.
+//
+// Takes t (testing.TB) which is the test to skip.
+func SkipIfUnmeasurable(t testing.TB) {
+	t.Helper()
+	if reason := skipReason(); reason != "" {
+		t.Skip(reason)
 	}
 }
 

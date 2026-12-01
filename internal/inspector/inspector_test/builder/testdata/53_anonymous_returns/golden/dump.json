@@ -15,6 +15,9 @@
             "params": null,
             "results": [
               "struct{Port int; Host string}"
+            ],
+            "canonical_results": [
+              "struct{Port int; Host string}"
             ]
           },
           "definition_line": 21,
@@ -28,6 +31,9 @@
           "signature": {
             "params": null,
             "results": [
+              "interface{Run() error}"
+            ],
+            "canonical_results": [
               "interface{Run() error}"
             ]
           },

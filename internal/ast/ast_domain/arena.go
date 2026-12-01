@@ -18,9 +18,6 @@
 
 package ast_domain
 
-// Provides a pooled arena allocator that replaces per-object sync.Pool operations with a
-// single arena allocation per request.
-
 import (
 	"sync"
 	"sync/atomic"

@@ -30,6 +30,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/sfcparser"
+	"piko.sh/safeconv"
 )
 
 var (
@@ -153,13 +154,17 @@ func (t *partialExpansionTask) resolveAndLoadPartial(ctx context.Context) {
 	t.targetHashedName, ok = t.ec.graph.PathToHashedName[resolvedPath]
 	if !ok {
 		_, taskL := logger_domain.From(ctx, log)
-		taskL.Error("Internal consistency error: could not find hash for resolved import path in graph",
+		taskL.Error(ctx, "Internal consistency error: could not find hash for resolved import path in graph",
 			logger_domain.String("path", resolvedPath))
 		t.hasError = true
 		return
 	}
 
 	t.loadedPartial, ok = t.ec.graph.Components[t.targetHashedName]
+	if ok && t.loadedPartial.ReleasedTemplate != nil {
+		t.reportReleasedPartial(ctx, rawImportPath)
+		return
+	}
 	if !ok || t.loadedPartial.Template == nil {
 		diagnostic := ast_domain.NewDiagnosticWithCode(
 			ast_domain.Error,
@@ -172,6 +177,26 @@ func (t *partialExpansionTask) resolveAndLoadPartial(ctx context.Context) {
 		t.ec.diagnostics = append(t.ec.diagnostics, diagnostic)
 		t.hasError = true
 	}
+}
+
+// reportReleasedPartial reports an imported partial whose template was released before
+// expansion.
+//
+// Takes rawImportPath (string) which is the partial's import path.
+func (t *partialExpansionTask) reportReleasedPartial(ctx context.Context, rawImportPath string) {
+	_, taskL := logger_domain.From(ctx, log)
+	taskL.Error(ctx, "Internal consistency error: an imported partial's template was released",
+		logger_domain.String("path", t.loadedPartial.SourcePath))
+	diagnostic := ast_domain.NewDiagnosticWithCode(
+		ast_domain.Error,
+		fmt.Sprintf("Internal error: partial '%s': %v", t.userAlias, errTemplateReleased),
+		rawImportPath,
+		annotator_dto.CodePartialLoadError,
+		t.invokerNode.Location,
+		t.invokerComponent.SourcePath,
+	)
+	t.ec.diagnostics = append(t.ec.diagnostics, diagnostic)
+	t.hasError = true
 }
 
 // checkCircularDependencies checks whether the current partial expansion creates a cycle
@@ -210,11 +235,11 @@ func (t *partialExpansionTask) processCSS(ctx context.Context) {
 	var finalScopedCSS strings.Builder
 	var hasScopedStyles bool
 
-	for _, styleBlock := range t.loadedPartial.StyleBlocks {
+	for blockIndex, styleBlock := range t.loadedPartial.StyleBlocks {
 		if t.hasError {
 			return
 		}
-		scopedCSS := t.processSingleStyleBlock(ctx, styleBlock)
+		scopedCSS := t.processSingleStyleBlock(ctx, styleBlock, blockIndex)
 		if scopedCSS != "" {
 			finalScopedCSS.WriteString(scopedCSS)
 			finalScopedCSS.WriteString("\n")
@@ -231,23 +256,24 @@ func (t *partialExpansionTask) processCSS(ctx context.Context) {
 //
 // Takes styleBlock (sfcparser.Style) which contains the style content and attributes to
 // handle.
+// Takes blockIndex (int) which is the block's index among the partial's style blocks.
 //
 // Returns string which is the processed scoped style content, or an empty string for
 // global styles or empty blocks.
-func (t *partialExpansionTask) processSingleStyleBlock(ctx context.Context, styleBlock sfcparser.Style) string {
+func (t *partialExpansionTask) processSingleStyleBlock(ctx context.Context, styleBlock sfcparser.Style, blockIndex int) string {
 	styleContent := styleBlock.Content
 	if strings.TrimSpace(styleContent) == "" {
 		return ""
 	}
 
 	_, isGlobal := styleBlock.Attributes["global"]
-	styleStartLocation := ast_domain.Location{Line: styleBlock.ContentLocation.Line, Column: styleBlock.ContentLocation.Column, Offset: 0}
+	styleStartLocation := ast_domain.Location{Line: safeconv.IntToInt32(styleBlock.ContentLocation.Line), Column: safeconv.IntToInt32(styleBlock.ContentLocation.Column)}
 
 	if isGlobal {
 		t.processGlobalStyleBlock(ctx, styleContent, styleStartLocation)
 		return ""
 	}
-	return t.processScopedStyleBlock(ctx, styleContent, styleStartLocation)
+	return t.processScopedStyleBlock(ctx, styleContent, blockIndex, styleStartLocation)
 }
 
 // processGlobalStyleBlock handles a global style block and stores the result.
@@ -273,28 +299,27 @@ func (t *partialExpansionTask) processGlobalStyleBlock(ctx context.Context, styl
 
 // processScopedStyleBlock scopes CSS within a style block to the partial.
 //
+// Each run scopes the block once and shares it with pages that expand the partial.
+// Scoping reads only the partial's root elements.
+//
 // Takes styleContent (string) which is the raw CSS to process.
+// Takes blockIndex (int) which is the block's index among the partial's style blocks.
 // Takes styleStartLocation (ast_domain.Location) which marks where the style block begins
 // in the source.
 //
 // Returns string which is the scoped CSS, or empty string on error.
-func (t *partialExpansionTask) processScopedStyleBlock(ctx context.Context, styleContent string, styleStartLocation ast_domain.Location) string {
-	templateForScoping := t.loadedPartial.Template.DeepClone()
-
-	diagnostics, err := t.ec.expander.cssProcessor.ProcessAndScope(ctx, &processAndScopeParams{
-		template:      templateForScoping,
-		cssBlock:      &styleContent,
-		scopeID:       t.targetHashedName,
-		sourcePath:    t.loadedPartial.SourcePath,
-		startLocation: styleStartLocation,
-		fsReader:      t.ec.expander.fsReader,
-	})
-
-	if t.handleCSSError(err, "Fatal error scoping CSS", "<style> block", styleStartLocation) {
+func (t *partialExpansionTask) processScopedStyleBlock(
+	ctx context.Context,
+	styleContent string,
+	blockIndex int,
+	styleStartLocation ast_domain.Location,
+) string {
+	scoped := t.ec.expander.scopeStyleBlock(ctx, t.loadedPartial, t.targetHashedName, blockIndex, styleContent, styleStartLocation)
+	if t.handleCSSError(scoped.err, "Fatal error scoping CSS", "<style> block", styleStartLocation) {
 		return ""
 	}
-	t.handleCSSDiagnostics(diagnostics)
-	return styleContent
+	t.handleCSSDiagnostics(scoped.diagnostics)
+	return scoped.css
 }
 
 // handleCSSError records a diagnostic if err is not nil.
@@ -508,9 +533,9 @@ func groupContentBySlot(nodes []*ast_domain.TemplateNode) map[string]invokerSlot
 			continue
 		}
 
-		if child.NodeType == ast_domain.NodeElement && child.DirSlot != nil {
-			slotName := child.DirSlot.RawExpression
-			child.DirSlot = nil
+		if child.NodeType == ast_domain.NodeElement && child.GetDirective(ast_domain.DirectiveSlot) != nil {
+			slotName := child.GetDirective(ast_domain.DirectiveSlot).RawExpression
+			child.SetDirective(ast_domain.DirectiveSlot, nil)
 			existing := grouped[slotName]
 			existing.Nodes = append(existing.Nodes, child)
 			if existing.Location.IsSynthetic() {
@@ -791,7 +816,7 @@ func mergeDynamicAttributes(targetNode, invokerNode *ast_domain.TemplateNode, in
 	collectPartialDynamicAttrs(targetNode, finalDynAttrs, partialOrigin)
 	collectInvokerDynamicAttrs(invokerNode, targetNode, finalDynAttrs, invokerOrigin)
 
-	targetNode.DynamicAttributes = rebuildSortedDynamicAttrs(finalDynAttrs, targetNode, invokerNode, invokerOrigin)
+	targetNode.SetDynamicAttributes(rebuildSortedDynamicAttrs(finalDynAttrs, targetNode, invokerNode, invokerOrigin))
 }
 
 // ensureDynamicAttributeAnnotations sets up the GoAnnotations and DynamicAttributeOrigins
@@ -829,8 +854,8 @@ func getPartialOrigin(node *ast_domain.TemplateNode) string {
 // Takes partialOrigin (string) which names the source partial. When set, it records where
 // each attribute came from.
 func collectPartialDynamicAttrs(targetNode *ast_domain.TemplateNode, finalDynAttrs map[string]ast_domain.DynamicAttribute, partialOrigin string) {
-	for i := range targetNode.DynamicAttributes {
-		dynAttr := &targetNode.DynamicAttributes[i]
+	for i := range targetNode.DynamicAttributes() {
+		dynAttr := &targetNode.DynamicAttributes()[i]
 		attributeNameLower := strings.ToLower(dynAttr.Name)
 		finalDynAttrs[attributeNameLower] = *dynAttr
 		if partialOrigin != "" {
@@ -849,8 +874,8 @@ func collectPartialDynamicAttrs(targetNode *ast_domain.TemplateNode, finalDynAtt
 // attributes by lowercase name.
 // Takes invokerOrigin (string) which identifies where the attributes came from.
 func collectInvokerDynamicAttrs(invokerNode, targetNode *ast_domain.TemplateNode, finalDynAttrs map[string]ast_domain.DynamicAttribute, invokerOrigin string) {
-	for i := range invokerNode.DynamicAttributes {
-		invokerDynAttr := invokerNode.DynamicAttributes[i]
+	for i := range invokerNode.DynamicAttributes() {
+		invokerDynAttr := invokerNode.DynamicAttributes()[i]
 		attributeNameLower := strings.ToLower(invokerDynAttr.Name)
 
 		if strings.HasPrefix(attributeNameLower, prefixServer) || strings.HasPrefix(attributeNameLower, prefixRequest) {
@@ -961,29 +986,29 @@ func applyInvokerDirectives(targetNode, invokerNode *ast_domain.TemplateNode, in
 		}
 		return &cloned
 	}
-	if invokerNode.DirIf != nil {
-		targetNode.DirIf = stamp(invokerNode.DirIf)
+	if invokerNode.GetDirective(ast_domain.DirectiveIf) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveIf, stamp(invokerNode.GetDirective(ast_domain.DirectiveIf)))
 	}
-	if invokerNode.DirElseIf != nil {
-		targetNode.DirElseIf = stamp(invokerNode.DirElseIf)
+	if invokerNode.GetDirective(ast_domain.DirectiveElseIf) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveElseIf, stamp(invokerNode.GetDirective(ast_domain.DirectiveElseIf)))
 	}
-	if invokerNode.DirElse != nil {
-		targetNode.DirElse = stamp(invokerNode.DirElse)
+	if invokerNode.GetDirective(ast_domain.DirectiveElse) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveElse, stamp(invokerNode.GetDirective(ast_domain.DirectiveElse)))
 	}
-	if invokerNode.DirFor != nil {
-		targetNode.DirFor = stamp(invokerNode.DirFor)
+	if invokerNode.GetDirective(ast_domain.DirectiveFor) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveFor, stamp(invokerNode.GetDirective(ast_domain.DirectiveFor)))
 	}
-	if invokerNode.DirShow != nil {
-		targetNode.DirShow = stamp(invokerNode.DirShow)
+	if invokerNode.GetDirective(ast_domain.DirectiveShow) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveShow, stamp(invokerNode.GetDirective(ast_domain.DirectiveShow)))
 	}
-	if invokerNode.DirKey != nil {
-		targetNode.DirKey = stamp(invokerNode.DirKey)
+	if invokerNode.GetDirective(ast_domain.DirectiveKey) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveKey, stamp(invokerNode.GetDirective(ast_domain.DirectiveKey)))
 	}
-	if invokerNode.DirClass != nil {
-		targetNode.DirClass = stamp(invokerNode.DirClass)
+	if invokerNode.GetDirective(ast_domain.DirectiveClass) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveClass, stamp(invokerNode.GetDirective(ast_domain.DirectiveClass)))
 	}
-	if invokerNode.DirStyle != nil {
-		targetNode.DirStyle = stamp(invokerNode.DirStyle)
+	if invokerNode.GetDirective(ast_domain.DirectiveStyle) != nil {
+		targetNode.SetDirective(ast_domain.DirectiveStyle, stamp(invokerNode.GetDirective(ast_domain.DirectiveStyle)))
 	}
 }
 

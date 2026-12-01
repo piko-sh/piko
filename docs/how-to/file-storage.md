@@ -10,9 +10,11 @@ nav:
 
 # How to upload and serve files
 
-This guide shows how to upload a file from a server action, return a download link, and swap the backend between local disk and S3. See the [storage reference](../reference/storage-api.md) for the full API.
+This guide shows how to upload a file from a server action, return a download link and switch the backend between local disk and S3.
 
 ## Register a disk provider for local development
+
+During development, store files in a local directory by registering the disk provider:
 
 ```go
 package main
@@ -34,16 +36,23 @@ func main() {
         piko.WithStorageProvider("default", diskProvider),
         piko.WithDefaultStorageProvider("default"),
     )
-    ssr.Run()
+    if err := ssr.Run(piko.RunModeProd); err != nil {
+        panic(err)
+    }
 }
 ```
 
 ## Upload from an action
 
+In the action, open the uploaded file and stream it to storage with an upload builder:
+
 ```go
 package upload
 
 import (
+    "path"
+
+    "github.com/google/uuid"
     "piko.sh/piko"
     "piko.sh/piko/wdk/storage"
 )
@@ -72,7 +81,7 @@ func (a *UploadAction) Call(input UploadInput) (UploadResponse, error) {
         return UploadResponse{}, err
     }
 
-    key := "uploads/" + input.File.Name
+    key := "uploads/" + uuid.NewString() + path.Ext(input.File.Name)
     if err := builder.Key(key).ContentType(input.File.ContentType).Do(a.Ctx()); err != nil {
         return UploadResponse{}, err
     }
@@ -81,11 +90,11 @@ func (a *UploadAction) Call(input UploadInput) (UploadResponse, error) {
 }
 ```
 
-`piko.FileUpload` exposes `Name`, `ContentType`, and `Size` fields plus the `Open()` and `ReadAll()` methods.
+The action generates the storage key itself rather than trusting the file name the client sent, so uploads cannot overwrite each other and path characters such as `../` never reach the provider. `piko.FileUpload` has `Name`, `ContentType` and `Size` fields, and `Open()` and `ReadAll()` methods.
 
 ## Return a presigned download URL
 
-Presigning lives on the storage service, not the request builder. Call `GeneratePresignedDownloadURL` directly:
+A presigned URL lets the browser download a file directly from the provider for a limited time. Presigning belongs to the storage service rather than the upload builder, so call `GeneratePresignedDownloadURL` on the service:
 
 ```go
 import (
@@ -108,11 +117,11 @@ func presignedURL(ctx context.Context, key string) (string, error) {
 }
 ```
 
-Presigned URLs are time-limited. Pick a TTL that matches the user flow (short for single-use downloads, longer for embedded media).
+Choose an expiry that matches how the link is used, such as a short one for a single download and a longer one for embedded media.
 
 ## Swap to S3
 
-Change the bootstrap options:
+To store files in S3, register the S3 provider under the same name instead of the disk provider:
 
 ```go
 import (
@@ -139,11 +148,11 @@ ssr := piko.New(
 )
 ```
 
-Application code stays the same. The same upload and presign calls now hit S3.
+Because the provider keeps the name `default`, the upload and presign code above now uses S3 without any change.
 
 ## Encrypt uploads
 
-Attach a transformer by name on the upload builder. Piko registers the crypto transformer once you bootstrap a crypto provider.
+To encrypt a file before it is stored, add the `crypto-service` transformer to the upload builder. Piko registers this transformer when you configure a crypto provider at bootstrap, as [how to encrypt data at rest](encryption.md) shows:
 
 ```go
 builder.
@@ -153,10 +162,12 @@ builder.
     Do(ctx)
 ```
 
-`Transformer(name string, options ...any)` accepts a transformer name plus optional transformer-specific options. Reads automatically reverse the transformation when the metadata records the transformer used at write time.
+`Transformer(name string, options ...any)` takes a transformer name and any options that transformer accepts. Piko records the transformer in the file's metadata, so reads reverse the transformation automatically.
 
 ## See also
 
+The following pages cover storage and related pipelines:
+
 - [Storage API reference](../reference/storage-api.md) for the full API.
-- [How to assets](assets.md) for image-specific pipelines.
+- [How to configure asset transformations](assets.md) for image and video pipelines.
 - [Scenario 012: S3 file upload](../../examples/scenarios/012_file_upload/) for a runnable example with direct and presigned flows.

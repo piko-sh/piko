@@ -57,11 +57,11 @@ type secureBytesCleanupData struct {
 //
 // Returns error when VirtualFree fails to release the memory.
 func (secureBytes *SecureBytes) platformClose() error {
-	_, l := logger_domain.From(context.Background(), log)
+	ctx, l := logger_domain.From(context.Background(), log)
 	addr := uintptr(unsafe.Pointer(&secureBytes.data[0]))
 
 	if err := windows.VirtualUnlock(addr, uintptr(secureBytes.allocSize)); err != nil {
-		l.Warn("VirtualUnlock failed during SecureBytes close",
+		l.Warn(ctx, "VirtualUnlock failed during SecureBytes close",
 			logger_domain.String("id", secureBytes.id),
 			logger_domain.Error(err))
 	}
@@ -188,8 +188,8 @@ func NewSecureBytesFromSlice(source []byte, opts ...Option) (*SecureBytes, error
 // Takes argument (*secureBytesCleanupData) which contains the memory details needed to
 // zero and release the protected memory.
 func secureBytesCleanup(argument *secureBytesCleanupData) {
-	_, l := logger_domain.From(context.Background(), log)
-	l.Warn("SecureBytes finaliser called - Close() was not called explicitly",
+	ctx, l := logger_domain.From(context.Background(), log)
+	l.Warn(ctx, "SecureBytes finaliser called - Close() was not called explicitly",
 		logger_domain.String("id", argument.id),
 		logger_domain.Int("size", argument.size))
 

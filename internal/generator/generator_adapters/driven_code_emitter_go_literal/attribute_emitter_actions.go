@@ -21,152 +21,38 @@ package driven_code_emitter_go_literal
 import (
 	"fmt"
 	goast "go/ast"
-	"slices"
-	"strings"
+	"go/token"
+	"strconv"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
 	// maxFixedArityArgs is the maximum number of arguments supported by fixed-arity
 	// encoders.
 	maxFixedArityArgs = 4
+
+	// actionLiteralDecimalBase is the base of an integer literal action argument.
+	actionLiteralDecimalBase = 10
+
+	// actionLiteralFloatBitSize is the bit size of a float literal action argument.
+	actionLiteralFloatBitSize = 64
 )
 
-// emitEventHandlers processes all event directives for a template node.
-//
-// It handles two cases:
-//  1. Action/helper modifier: Creates base64 JSON payload for action and helper event
-//     handlers. The generated JS in actions.gen.ts handles the actual remote call
-//     dispatch via ActionBuilder.
-//  2. No modifier with HasClientScript: Creates base64 JSON payload for PK client
-//     handlers. DOMBinder looks up the function in PageContext, which the PK module fills
-//     in.
-//
-// Standard Go handlers (no modifier, no client script) are skipped. The runtime handles
-// these through AST node directives, not HTML attributes.
+// emitEventSlot builds a writer that encodes a client event's render-time arguments as a
+// base64 JSON payload.
 //
 // Takes nodeVar (*goast.Ident) which identifies the node variable in the generated code.
-// Takes node (*ast_domain.TemplateNode) which contains the event directives to process.
+// Takes slot (*optimisation.AttributeSlot) which is the event slot.
 //
-// Returns []goast.Stmt which contains the generated statements for event attribute
-// assignments.
+// Returns []goast.Stmt which contains the payload and writer statements.
 // Returns []*ast_domain.Diagnostic which contains any errors found during processing.
-func (ae *attributeEmitter) emitEventHandlers(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	var allStmts []goast.Stmt
-	var allDiags []*ast_domain.Diagnostic
-
-	allEvents := make(map[string][]ast_domain.Directive)
-	for eventName, directives := range node.OnEvents {
-		allEvents[eventName] = append(allEvents[eventName], directives...)
-	}
-	for eventName, directives := range node.CustomEvents {
-		allEvents[eventName] = append(allEvents[eventName], directives...)
-	}
-
-	if len(allEvents) == 0 {
-		return nil, nil
-	}
-
-	sortedEventNames := make([]string, 0, len(allEvents))
-	for k := range allEvents {
-		sortedEventNames = append(sortedEventNames, k)
-	}
-	slices.Sort(sortedEventNames)
-
-	for _, eventName := range sortedEventNames {
-		directives := allEvents[eventName]
-		for i := range directives {
-			d := &directives[i]
-
-			propKey, shouldEmit := ae.resolveEventHandlerEmission(d, eventName, node)
-			if !shouldEmit {
-				continue
-			}
-
-			payloadStmts, dwVar, bufferPointerVar, payloadDiags := ae.buildActionPayload(*d, node)
-			allStmts = append(allStmts, payloadStmts...)
-			allDiags = append(allDiags, payloadDiags...)
-
-			allStmts = append(allStmts, ae.buildDirectWriterAttributeIfNotNil(nodeVar, propKey, dwVar, bufferPointerVar)...)
-		}
-	}
-	return allStmts, allDiags
-}
-
-// resolveEventHandlerEmission checks if an event directive should produce an HTML
-// attribute and returns the attribute name.
-//
-// Takes d (*ast_domain.Directive) which is the directive to check.
-// Takes eventName (string) which is the event name for the attribute key.
-// Takes node (*ast_domain.TemplateNode) which is the parent node that holds the
-// directive; used for source path lookup when the directive has none.
-//
-// Returns string which is the p-on:* or p-event:* attribute name.
-// Returns bool which is true if the directive should produce an HTML attribute.
-//
-// Emission rules:
-//   - Action/helper modifiers: Always emit (e.g. p-on:click.prevent). Event modifiers
-//     from the directive are appended to the attribute name so that DOMBinder can apply
-//     them at runtime.
-//   - No modifier with HasClientScript: Emit (e.g. p-on:click) for DOMBinder.
-//   - No modifier without client script: Do not emit (Go runtime handles this through AST
-//     directives).
-func (ae *attributeEmitter) resolveEventHandlerEmission(d *ast_domain.Directive, eventName string, node *ast_domain.TemplateNode) (string, bool) {
-	prefix := "p-on:"
-	if d.Type != ast_domain.DirectiveOn {
-		prefix = "p-event:"
-	}
-
-	attributeName := buildEventAttributeName(prefix, eventName, d.EventModifiers)
-
-	switch d.Modifier {
-	case actionModifierName, helperModifierName:
-		return attributeName, true
-
-	case "":
-		if ae.directiveHasClientScript(d, node) {
-			return attributeName, true
-		}
-		return "", false
-
-	default:
-		return "", false
-	}
-}
-
-// directiveHasClientScript checks whether a directive comes from a component with a
-// client-side script. It first checks the directive's source path, then the parent node's
-// source path, and finally falls back to the main component's HasClientScript setting.
-//
-// Event handlers from embedded partials are then emitted even when the parent page has no
-// client script of its own.
-//
-// Takes d (*ast_domain.Directive) which is the directive to check.
-// Takes node (*ast_domain.TemplateNode) which is the parent node containing the
-// directive; used as fallback if the directive lacks its own annotations.
-//
-// Returns bool which is true if the directive's source has a client script.
-func (ae *attributeEmitter) directiveHasClientScript(d *ast_domain.Directive, node *ast_domain.TemplateNode) bool {
-	if d.GoAnnotations != nil && d.GoAnnotations.OriginalSourcePath != nil {
-		sourcePath := *d.GoAnnotations.OriginalSourcePath
-		if ae.emitter.config.SourcePathHasClientScript != nil {
-			if hasScript, ok := ae.emitter.config.SourcePathHasClientScript[sourcePath]; ok {
-				return hasScript
-			}
-		}
-	}
-
-	if node != nil && node.GoAnnotations != nil && node.GoAnnotations.OriginalSourcePath != nil {
-		sourcePath := *node.GoAnnotations.OriginalSourcePath
-		if ae.emitter.config.SourcePathHasClientScript != nil {
-			if hasScript, ok := ae.emitter.config.SourcePathHasClientScript[sourcePath]; ok {
-				return hasScript
-			}
-		}
-	}
-
-	return ae.emitter.config.HasClientScript
+func (ae *attributeEmitter) emitEventSlot(nodeVar *goast.Ident, slot *optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+	statements, dwVar, bufferPointerVar, diagnostics := ae.buildActionPayload(*slot.Event)
+	statements = append(statements, ae.buildDirectWriterAttributeIfNotNil(nodeVar, slot.Name, dwVar, bufferPointerVar)...)
+	return statements, diagnostics
 }
 
 // buildActionPayload creates a DirectWriter with base64-encoded JSON payload for remote,
@@ -181,7 +67,6 @@ func (ae *attributeEmitter) directiveHasClientScript(d *ast_domain.Directive, no
 // Returns diagnostics ([]*ast_domain.Diagnostic) which contains any validation errors.
 func (ae *attributeEmitter) buildActionPayload(
 	d ast_domain.Directive,
-	_ *ast_domain.TemplateNode,
 ) (statements []goast.Stmt, dwVarExpr goast.Expr, bufferPointerVarExpr goast.Expr, diagnostics []*ast_domain.Diagnostic) {
 	callExpr, functionName, diagnostic := ae.normaliseAndValidateDirectiveExpression(d)
 	if diagnostic != nil {
@@ -204,7 +89,7 @@ func (ae *attributeEmitter) buildActionPayload(
 func (ae *attributeEmitter) normaliseAndValidateDirectiveExpression(d ast_domain.Directive) (*ast_domain.CallExpression, *ast_domain.Identifier, *ast_domain.Diagnostic) {
 	path := ae.getSourcePath(d.GoAnnotations)
 
-	callExpr := normaliseToCallExpr(d.Expression)
+	callExpr := optimisation.NormaliseToCallExpr(d.Expression)
 	if callExpr == nil {
 		return nil, nil, ast_domain.NewDiagnostic(
 			ast_domain.Error,
@@ -297,13 +182,14 @@ func (ae *attributeEmitter) buildSingleActionArgument(argument ast_domain.Expres
 }
 
 // emitActionArgumentValue outputs the value for an action argument, using a fast path for
-// fixed literals.
+// fixed literals. A number or boolean literal keeps its type, so the payload encodes it
+// exactly as the build-time encoding of an all-static handler does.
 //
 // Takes argument (ast_domain.Expression) which is the expression to output.
 //
-// Returns argType (string) which is the argument type: "s" for static, "v" for variable,
-// "e" for event placeholder, or "f" for form placeholder.
-// Returns value (goast.Expr) which is the resulting Go expression; nil for "e" and "f"
+// Returns argType (string) which identifies the argument as "s" for static, "v" for
+// variable, "e" for event placeholder, or "f" for form placeholder.
+// Returns value (goast.Expr) which is the resulting Go expression, or nil for "e" and "f"
 // types.
 // Returns prereqs ([]goast.Stmt) which holds any statements that must run before the
 // value can be used.
@@ -321,9 +207,13 @@ func (ae *attributeEmitter) emitActionArgumentValue(argument ast_domain.Expressi
 
 	switch argNode := argument.(type) {
 	case *ast_domain.StringLiteral:
-		return "s", strLit(argNode.Value), nil, nil
-	case *ast_domain.IntegerLiteral, *ast_domain.FloatLiteral, *ast_domain.BooleanLiteral:
-		return "s", strLit(argNode.String()), nil, nil
+		return optimisation.StaticArgumentType, strLit(argNode.Value), nil, nil
+	case *ast_domain.IntegerLiteral:
+		return optimisation.StaticArgumentType, typedLiteral(typefacts.NameInt64, token.INT, strconv.FormatInt(argNode.Value, actionLiteralDecimalBase)), nil, nil
+	case *ast_domain.FloatLiteral:
+		return optimisation.StaticArgumentType, typedLiteral(typefacts.NameFloat64, token.FLOAT, strconv.FormatFloat(argNode.Value, 'g', -1, actionLiteralFloatBitSize)), nil, nil
+	case *ast_domain.BooleanLiteral:
+		return optimisation.StaticArgumentType, cachedIdent(strconv.FormatBool(argNode.Value)), nil, nil
 	default:
 		value, prereqs, diagnostics = ae.expressionEmitter.emit(argument)
 		return "v", value, prereqs, diagnostics
@@ -418,60 +308,6 @@ func (*attributeEmitter) buildEncodeActionPayloadCall(functionName string, argCo
 	}
 }
 
-// buildEventAttributeName constructs the full HTML attribute name for an event directive,
-// appending any user-facing modifiers after the event name.
-//
-// Takes prefix (string) which is "p-on:" or "p-event:".
-// Takes eventName (string) which is the DOM event name (e.g., "click").
-// Takes modifiers ([]string) which holds user-facing modifiers (e.g., ["prevent",
-// "stop"]).
-//
-// Returns string which is the complete attribute name (e.g., "p-on:click.prevent.stop").
-func buildEventAttributeName(prefix, eventName string, modifiers []string) string {
-	if len(modifiers) == 0 {
-		return fmt.Sprintf("%s%s", prefix, eventName)
-	}
-	return fmt.Sprintf("%s%s.%s", prefix, eventName, strings.Join(modifiers, "."))
-}
-
-// normaliseToCallExpr converts an expression to a CallExpr.
-//
-// This handles both CallExpr and Identifier cases. When the expression is a CallExpr, it
-// returns it directly. When the expression is an Identifier (bare handler name like
-// "handler"), it wraps it in a new CallExpr with an implicit $event argument, making bare
-// handler equivalent to handler($event).
-//
-// Takes expression (ast_domain.Expression) which is the expression to convert.
-//
-// Returns *ast_domain.CallExpression which is the converted call expression, or nil if
-// the expression is neither a CallExpr nor an Identifier.
-func normaliseToCallExpr(expression ast_domain.Expression) *ast_domain.CallExpression {
-	if ce, isCall := expression.(*ast_domain.CallExpression); isCall {
-		return ce
-	}
-
-	if identifier, isIdent := expression.(*ast_domain.Identifier); isIdent {
-		return &ast_domain.CallExpression{
-			Callee: identifier,
-			Args: []ast_domain.Expression{
-				&ast_domain.Identifier{
-					Name:             "$event",
-					GoAnnotations:    nil,
-					RelativeLocation: ast_domain.Location{},
-					SourceLength:     0,
-				},
-			},
-			GoAnnotations:    nil,
-			RelativeLocation: ast_domain.Location{},
-			LparenLocation:   ast_domain.Location{},
-			RparenLocation:   ast_domain.Location{},
-			SourceLength:     0,
-		}
-	}
-
-	return nil
-}
-
 // selectActionEncoderFunc returns the fixed-arity arena encoder function name for the
 // given argument count. Uses arena-aware functions to eliminate sync.Pool allocations.
 //
@@ -492,5 +328,20 @@ func selectActionEncoderFunc(argCount int) string {
 		return "EncodeActionPayloadBytes4Arena"
 	default:
 		return "EncodeActionPayloadBytesArena"
+	}
+}
+
+// typedLiteral builds a conversion of a basic literal to a named type, such as int64(42),
+// so the literal is boxed with that type rather than its default type.
+//
+// Takes typeName (string) which is the type to convert to.
+// Takes kind (token.Token) which is the literal kind.
+// Takes value (string) which is the literal text.
+//
+// Returns *goast.CallExpr which is the conversion expression.
+func typedLiteral(typeName string, kind token.Token, value string) *goast.CallExpr {
+	return &goast.CallExpr{
+		Fun:  cachedIdent(typeName),
+		Args: []goast.Expr{&goast.BasicLit{Kind: kind, Value: value}},
 	}
 }

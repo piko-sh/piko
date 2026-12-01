@@ -407,7 +407,7 @@ func (*eventBindingCollection) buildHandlerLogic(
 		statement, err := parseSnippetAsStatement(params.directFrameworkBody)
 		if err != nil {
 			EventBindingCreationErrorCount.Add(ctx, 1)
-			l.ReportError(span, err, "Invalid framework body for event binding")
+			l.ReportError(ctx, span, err, "Invalid framework body for event binding")
 			errorCall := fmt.Sprintf(`console.error('Error in framework event binding for %s');`, params.rawEventName)
 			statement, _ = parseSnippetAsStatement(errorCall)
 		}
@@ -417,7 +417,7 @@ func (*eventBindingCollection) buildHandlerLogic(
 	callSnippet := fmt.Sprintf("this.$$ctx.%s.call(this, e);", params.safeUserMethod)
 	statement, err := parseSnippetAsStatement(callSnippet)
 	if err != nil {
-		l.Warn("Failed to create event handler call", logger_domain.String("error", err.Error()))
+		l.Warn(ctx, "Failed to create event handler call", logger_domain.String("error", err.Error()))
 	}
 	return statement
 }
@@ -433,7 +433,7 @@ func (*eventBindingCollection) createHandlerAssignment(ctx context.Context, hand
 	handlerSnippet := fmt.Sprintf("this.%s = (e) => { this.$$ctx.%s.call(this, e); };", handlerName, safeUserMethod)
 	statement, err := parseSnippetAsStatement(handlerSnippet)
 	if err != nil {
-		l.Warn("Failed to create event handler", logger_domain.String("error", err.Error()))
+		l.Warn(ctx, "Failed to create event handler", logger_domain.String("error", err.Error()))
 	}
 	return statement
 }
@@ -525,13 +525,13 @@ func injectEventBindingsIntoConstructor(
 	startTime := time.Now()
 
 	if ec == nil || len(ec.bindings) == 0 {
-		l.Trace("No event bindings to inject.")
+		l.Trace(ctx, "No event bindings to inject.")
 		return nil
 	}
 
 	constructor, err := findAndValidateConstructor(ctx, classDecl, ec.getRegistry())
 	if err != nil {
-		l.ReportError(span, err, "Failed to find constructor method")
+		l.ReportError(ctx, span, err, "Failed to find constructor method")
 		EventBindingInjectionErrorCount.Add(ctx, 1)
 		return fmt.Errorf("finding constructor for event binding injection: %w", err)
 	}
@@ -581,7 +581,7 @@ func insertBindingsIntoConstructor(ctx context.Context, constructor *js_ast.EFun
 	ctx, l := logger_domain.From(ctx, log)
 	body := constructor.Fn.Body.Block.Stmts
 	if len(body) < 2 {
-		l.Trace("Constructor body < 2 statements, appending event bindings at end",
+		l.Trace(ctx, "Constructor body < 2 statements, appending event bindings at end",
 			logger_domain.Int("bodyLen", len(body)),
 		)
 		constructor.Fn.Body.Block.Stmts = append(constructor.Fn.Body.Block.Stmts, newStmts...)
@@ -611,7 +611,7 @@ func recordInjectionMetrics(ctx context.Context, span trace.Span, startTime time
 		attribute.Int64("durationMs", duration.Milliseconds()),
 		attribute.Int("bindingCount", bindingCount),
 	)
-	l.Trace("Injected event bindings", logger_domain.Int("count", bindingCount))
+	l.Trace(ctx, "Injected event bindings", logger_domain.Int("count", bindingCount))
 	span.SetStatus(codes.Ok, "Event bindings injected successfully")
 }
 

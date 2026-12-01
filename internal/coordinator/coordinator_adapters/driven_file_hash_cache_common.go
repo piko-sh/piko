@@ -65,14 +65,14 @@ func getFromFileHashCache(
 	mu.RUnlock()
 
 	if !exists {
-		l.Trace("Cache MISS: file not in cache.", logger_domain.String(logKeyPath, cleanPath))
+		l.Trace(ctx, "Cache MISS: file not in cache.", logger_domain.String(logKeyPath, cleanPath))
 		span.SetAttributes(attribute.String("cache.status", "MISS_NOT_FOUND"))
 		span.SetStatus(codes.Ok, "Cache miss - file not found")
 		return "", false
 	}
 
 	if !entry.ModTime.Equal(modTime) || entry.Size != size {
-		l.Trace("Cache MISS: modification time or size changed.",
+		l.Trace(ctx, "Cache MISS: modification time or size changed.",
 			logger_domain.String(logKeyPath, cleanPath),
 			logger_domain.String("cached_mod_time", entry.ModTime.Format(time.RFC3339Nano)),
 			logger_domain.String("actual_mod_time", modTime.Format(time.RFC3339Nano)),
@@ -82,7 +82,7 @@ func getFromFileHashCache(
 		return "", false
 	}
 
-	l.Trace("Cache HIT.",
+	l.Trace(ctx, "Cache HIT.",
 		logger_domain.String(logKeyPath, cleanPath),
 		logger_domain.String("hash", entry.Hash),
 	)
@@ -122,7 +122,7 @@ func setInFileHashCache(
 	cache[cleanPath] = entry
 	mu.Unlock()
 
-	l.Trace("Cache entry updated.",
+	l.Trace(ctx, "Cache entry updated.",
 		logger_domain.String(logKeyPath, cleanPath),
 		logger_domain.String("mod_time", entry.ModTime.Format(time.RFC3339Nano)),
 	)

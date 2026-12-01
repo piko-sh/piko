@@ -37,7 +37,9 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/codegenreserved"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safedisk"
@@ -60,29 +62,22 @@ const (
 	// pikoFacadePackagePath is the import path of the piko facade. Its types appear in every
 	// signature this emitter writes, so the generated file always imports it under
 	// facadePackageName whatever the user's script chose to call it.
-	pikoFacadePackagePath = "piko.sh/piko"
-
-	// buildASTDeclName is the function every generated component declares, built by
-	// createBuildASTFunctionSignature.
-	buildASTDeclName = "BuildAST"
-
-	// customTagsDeclName is the package-level variable buildCustomTagsStaticVar declares.
-	customTagsDeclName = "customTags"
+	pikoFacadePackagePath = annotator_dto.CodegenFacadePackagePath
 
 	// fetcherNamePrefix begins the name of every generated collection fetcher function.
-	fetcherNamePrefix = "fetchCollection"
+	fetcherNamePrefix = annotator_dto.CodegenFetcherNamePrefix
 
 	// tempVarNamePrefix begins the name of every generated temporary variable.
-	tempVarNamePrefix = "tempVar"
+	tempVarNamePrefix = annotator_dto.CodegenTempVarNamePrefix
 
 	// staticNodeNamePrefix begins the name of every hoisted static node variable.
-	staticNodeNamePrefix = "staticNode_"
+	staticNodeNamePrefix = annotator_dto.CodegenStaticNodeNamePrefix
 
 	// staticAttrsNamePrefix begins the name of every hoisted static attribute variable.
-	staticAttrsNamePrefix = "staticAttrs_"
+	staticAttrsNamePrefix = annotator_dto.CodegenStaticAttrsNamePrefix
 
 	// loopIterNamePrefix begins the name of every extracted p-for collection variable.
-	loopIterNamePrefix = "loopIter_"
+	loopIterNamePrefix = annotator_dto.CodegenLoopIterNamePrefix
 )
 
 var (
@@ -94,70 +89,32 @@ var (
 		},
 	}
 
-	// emitterImportAliases maps each package the emitter references to its qualifier.
-	emitterImportAliases = map[string]string{
-		"cmp":                      "",
-		"fmt":                      "",
-		"html":                     "",
-		"strconv":                  "",
-		"sort":                     "",
-		"piko.sh/piko/wdk/runtime": runtimePackageName,
-		"piko.sh/safeconv":         "",
-		pikoFacadePackagePath:      facadePackageName,
-	}
-
-	// emitterReservedQualifiers maps each qualifier the emitter's own references use onto
-	// the package path it must resolve to.
-	emitterReservedQualifiers = buildEmitterReservedQualifiers()
-
-	// reservedGeneratedDeclNames holds the package-level names the emitter declares for
-	// every component. A script declaring one of these produces a file with the name
-	// declared twice, which does not compile.
-	reservedGeneratedDeclNames = map[string]struct{}{
-		buildASTDeclName:   {},
-		customTagsDeclName: {},
-	}
-
-	// reservedGeneratedDeclPrefixes holds the prefixes of the counted names the emitter
-	// generates. A name is reserved when a run of digits is all that follows the prefix.
-	reservedGeneratedDeclPrefixes = []string{
-		fetcherNamePrefix,
-		tempVarNamePrefix,
-		staticNodeNamePrefix,
-		staticAttrsNamePrefix,
-		loopIterNamePrefix,
-	}
+	// emitterImportAliases maps each package the emitter references to its import alias,
+	// built from the reserved list annotator_dto owns.
+	emitterImportAliases = buildEmitterImportAliases()
 )
 
-// buildEmitterReservedQualifiers inverts emitterImportAliases into the qualifier-keyed
-// form the user script import check needs.
+// buildEmitterImportAliases maps import paths to aliases, omitting aliases that match the
+// package's assumed name.
 //
-// Returns map[string]string which maps each reserved qualifier to its package path.
-func buildEmitterReservedQualifiers() map[string]string {
-	qualifiers := make(map[string]string, len(emitterImportAliases))
-	for path, alias := range emitterImportAliases {
-		qualifiers[resolvedQualifier(alias, path)] = path
+// Returns map[string]string which maps each package path to its alias, or "" for none.
+func buildEmitterImportAliases() map[string]string {
+	imports := codegenreserved.Imports()
+	aliases := make(map[string]string, len(imports))
+	for _, codegenImport := range imports {
+		alias := codegenImport.Qualifier
+		if resolvedQualifier("", codegenImport.Path) == alias {
+			alias = ""
+		}
+		aliases[codegenImport.Path] = alias
 	}
-	return qualifiers
+	return aliases
 }
 
-// Emitter provides a way to produce Go code from annotated source files. It implements
-// CodeEmitterPort for use by the generator and coordinator.
+// Emitter generates Go code for one annotated component and reports statistics for its
+// most recent emission.
 type Emitter interface {
-	// EmitCode generates output code from the given annotation result.
-	//
-	// Takes annotationResult (*annotator_dto.AnnotationResult) which contains the parsed
-	// annotations to process.
-	// Takes request (generator_dto.GenerateRequest) which specifies generation options.
-	//
-	// Returns []byte which contains the generated code.
-	// Returns []*ast_domain.Diagnostic which contains any warnings or issues found.
-	// Returns error when code generation fails.
-	EmitCode(
-		ctx context.Context,
-		annotationResult *annotator_dto.AnnotationResult,
-		request generator_dto.GenerateRequest,
-	) ([]byte, []*ast_domain.Diagnostic, error)
+	generator_domain.CodeEmitterPort
 }
 
 // emitter holds the state for a single EmitCode operation. It implements CodeEmitterPort
@@ -166,6 +123,9 @@ type Emitter interface {
 type emitter struct {
 	// AnnotationResult holds the parsed annotation data used for code generation.
 	AnnotationResult *annotator_dto.AnnotationResult
+
+	// template holds the optimised template being emitted.
+	template *ast_domain.TemplateAST
 
 	// guardedKeys caches the conditionally-guarded invocation keys for the current
 	// annotation result. It is computed once per emission and read by the hoist, loop, and
@@ -181,12 +141,14 @@ type emitter struct {
 	// staticEmitter builds variable and init declarations for hoisted static nodes.
 	staticEmitter *staticEmitter
 
-	// prerenderer renders static nodes to HTML bytes at generation time. May be nil, in
-	// which case prerendering is disabled.
-	prerenderer generator_domain.StaticPrerenderer
+	// attributePlanner plans the attributes of each node in the current emission.
+	attributePlanner *optimisation.Planner
 
 	// config holds the code generation settings.
 	config EmitterConfig
+
+	// stats counts work performed during the current emission.
+	stats emissionCounters
 }
 
 // EmitCode generates a Go source file from an annotation result. It is the main entry
@@ -195,6 +157,8 @@ type emitter struct {
 //
 // Takes result (*annotator_dto.AnnotationResult) which contains the parsed annotations
 // and metadata for code generation.
+// Takes optimised (*optimisation.Result) which holds the optimised template the emitter
+// lowers and the optimisation rows selected for it.
 // Takes request (generator_dto.GenerateRequest) which specifies the generation settings
 // including paths, package name, and virtual instances.
 //
@@ -206,6 +170,7 @@ type emitter struct {
 func (em *emitter) EmitCode(
 	ctx context.Context,
 	result *annotator_dto.AnnotationResult,
+	optimised *optimisation.Result,
 	request generator_dto.GenerateRequest,
 ) ([]byte, []*ast_domain.Diagnostic, error) {
 	ctx, span, l := log.Span(ctx, "EmitCode", logger_domain.String("sourcePath", request.SourcePath))
@@ -213,7 +178,7 @@ func (em *emitter) EmitCode(
 
 	CodeEmissionCount.Add(ctx, 1)
 
-	if err := em.prepareEmission(ctx, result, request); err != nil {
+	if err := em.prepareEmission(ctx, result, optimised, request); err != nil {
 		return nil, nil, err
 	}
 
@@ -234,25 +199,32 @@ func (em *emitter) EmitCode(
 	generatedBytes, err := em.formatAndVerify(ctx, request, fileSet, fileAST)
 	if err != nil {
 		CodeEmissionErrorCount.Add(ctx, 1)
-		l.Error("Failed to format or verify generated code.", logger_domain.Error(err))
+		l.Error(ctx, "Failed to format or verify generated code.", logger_domain.Error(err))
 		return nil, allDiags, fmt.Errorf("formatting generated code for %q: %w", request.SourcePath, err)
 	}
 
-	l.Trace("Successfully generated Go code.", logger_domain.String("source", request.SourcePath))
+	em.stats.componentsEmitted.Add(1)
+	l.Trace(ctx, "Successfully generated Go code.", logger_domain.String("source", request.SourcePath))
 	return generatedBytes, allDiags, nil
 }
 
 // prepareEmission resets the emitter's state and configuration for a new emission.
 //
 // Takes result (*annotator_dto.AnnotationResult) which is the annotation being emitted.
+// Takes optimised (*optimisation.Result) which is its optimised template.
 // Takes request (generator_dto.GenerateRequest) which provides the generation settings.
 //
-// Returns error when the generated file path for line directives cannot be resolved.
+// Returns error when there is no optimised template or the generated file path for line
+// directives cannot be resolved.
 func (em *emitter) prepareEmission(
 	ctx context.Context,
 	result *annotator_dto.AnnotationResult,
+	optimised *optimisation.Result,
 	request generator_dto.GenerateRequest,
 ) error {
+	if optimised == nil {
+		return fmt.Errorf("emitting %q: %w", request.SourcePath, errNoOptimisedTemplate)
+	}
 	absBaseDir := resolveBaseDirectory(ctx, request.BaseDir, filepath.Abs)
 
 	generatedFilePath, err := resolveGeneratedFilePath(ctx, request)
@@ -261,26 +233,22 @@ func (em *emitter) prepareEmission(
 	}
 
 	em.config = EmitterConfig{
-		VirtualInstances:          request.VirtualInstances,
-		CanonicalGoPackagePath:    request.CanonicalGoPackagePath,
-		BaseDir:                   absBaseDir,
-		PackageName:               request.PackageName,
-		SourcePath:                request.SourcePath,
-		HashedName:                request.HashedName,
-		ModuleName:                request.ModuleName,
-		IsPage:                    request.IsPage,
-		HasClientScript:           result.ClientScript != "",
-		SourcePathHasClientScript: buildSourcePathClientScriptMap(result),
-		EnablePrerendering:        request.EnablePrerendering,
-		EnableStaticHoisting:      request.EnableStaticHoisting,
-		StripHTMLComments:         request.StripHTMLComments,
-		EnableDwarfLineDirectives: request.EnableDwarfLineDirectives,
-		FormatGeneratedCode:       request.FormatGeneratedCode,
-		GeneratedFilePath:         generatedFilePath,
+		VirtualInstances:       request.VirtualInstances,
+		CanonicalGoPackagePath: request.CanonicalGoPackagePath,
+		BaseDir:                absBaseDir,
+		PackageName:            request.PackageName,
+		SourcePath:             request.SourcePath,
+		HashedName:             request.HashedName,
+		ModuleName:             request.ModuleName,
+		IsPage:                 request.IsPage,
+		Policy:                 request.Policy,
+		GeneratedFilePath:      generatedFilePath,
 	}
 	em.ctx = NewEmitterContext()
 	em.AnnotationResult = result
+	em.template = optimised.Template
 	em.guardedKeys = nil
+	em.stats.reset()
 
 	em.registerEmitterImports()
 
@@ -297,8 +265,8 @@ func (em *emitter) prepareEmission(
 // Returns map[string]bool which is the set of conditionally-guarded invocation keys, or
 // nil when no annotation result is present.
 func (em *emitter) conditionallyGuardedKeys() map[string]bool {
-	if em.guardedKeys == nil && em.AnnotationResult != nil {
-		em.guardedKeys = collectConditionallyGuardedKeys(em.AnnotationResult.AnnotatedAST)
+	if em.guardedKeys == nil && em.template != nil {
+		em.guardedKeys = collectConditionallyGuardedKeys(em.template)
 	}
 	return em.guardedKeys
 }
@@ -367,8 +335,8 @@ func (em *emitter) buildFileAST(
 
 	allDiags := make([]*ast_domain.Diagnostic, 0, defaultDiagnosticCapacity)
 
-	if diagnostic := em.checkUserScriptCollisions(result, mainComponent); diagnostic != nil {
-		return nil, append(allDiags, diagnostic), nil
+	if err := assertCodegenConstraints(result, mainComponent); err != nil {
+		return nil, allDiags, err
 	}
 
 	if err := em.addBoilerplateAndUserCode(ctx, fileAST, mainComponent); err != nil {
@@ -415,21 +383,22 @@ func (em *emitter) addBoilerplateAndUserCode(
 	return copyUserCode(ctx, fileAST, mainComponent, em)
 }
 
-// generateBuildASTFunction creates the BuildAST function when an annotated AST exists.
+// generateBuildASTFunction creates the BuildAST function when an optimised template
+// exists.
 //
 // Takes request (generator_dto.GenerateRequest) which specifies the generation settings.
-// Takes result (*annotator_dto.AnnotationResult) which contains the annotated AST data.
+// Takes result (*annotator_dto.AnnotationResult) which contains the annotation data.
 // Takes fileAST (*goast.File) which is the file to add the function to.
 //
 // Returns []*ast_domain.Diagnostic which contains any issues found during generation, or
-// nil if AnnotatedAST is nil.
+// nil when there is no template.
 func (em *emitter) generateBuildASTFunction(
 	ctx context.Context,
 	request generator_dto.GenerateRequest,
 	result *annotator_dto.AnnotationResult,
 	fileAST *goast.File,
 ) []*ast_domain.Diagnostic {
-	if result.AnnotatedAST == nil {
+	if em.template == nil {
 		return nil
 	}
 
@@ -579,6 +548,9 @@ func (em *emitter) appendStaticDeclarations(fileAST *goast.File) {
 // formatAndVerify prints the AST to a byte slice, formats it with gofmt-style rules, and
 // can check that the result is valid Go syntax.
 //
+// Uses a pooled buffer to reduce memory use. Set request.Policy.VerifyGeneratedCode to
+// false to skip syntax checking for faster builds.
+//
 // Takes request (generator_dto.GenerateRequest) which provides the source path and
 // settings for checking the output.
 // Takes fset (*token.FileSet) which holds position data for the AST.
@@ -586,9 +558,6 @@ func (em *emitter) appendStaticDeclarations(fileAST *goast.File) {
 //
 // Returns []byte which contains the formatted Go source code.
 // Returns error when formatting fails or the syntax check finds a problem.
-//
-// Uses a pooled buffer to reduce memory use. Set request.VerifyGeneratedCode to false to
-// skip syntax checking for faster builds.
 func (em *emitter) formatAndVerify(ctx context.Context, request generator_dto.GenerateRequest, fset *token.FileSet, fileAST *goast.File) ([]byte, error) {
 	buffer, ok := formatterBufferPool.Get().(*bytes.Buffer)
 	if !ok {
@@ -607,7 +576,7 @@ func (em *emitter) formatAndVerify(ctx context.Context, request generator_dto.Ge
 	}
 
 	formattedBytes := insertImportGroupBlankLine(buffer.Bytes())
-	if em.config.FormatGeneratedCode {
+	if em.config.Policy.FormatGeneratedCode {
 		canonical, ferr := format.Source(formattedBytes)
 		if ferr != nil {
 			return nil, fmt.Errorf("canonicalising generated Go code for %s: %w", request.SourcePath, ferr)
@@ -617,7 +586,7 @@ func (em *emitter) formatAndVerify(ctx context.Context, request generator_dto.Ge
 
 	formattedBytes = injectUserCodeLineDirectives(formattedBytes, em.ctx.userCodeLineDirectives)
 	formattedBytes = dedentLineDirectives(formattedBytes)
-	if em.config.EnableDwarfLineDirectives {
+	if em.config.Policy.DwarfLineDirectives {
 		if err := context.Cause(ctx); err != nil {
 			return nil, fmt.Errorf("placing line directive resets for %s: %w", request.SourcePath, err)
 		}
@@ -628,7 +597,7 @@ func (em *emitter) formatAndVerify(ctx context.Context, request generator_dto.Ge
 		formattedBytes = withResets
 	}
 
-	if request.VerifyGeneratedCode {
+	if request.Policy.VerifyGeneratedCode {
 		if err := verifyGeneratedCode(request, formattedBytes); err != nil {
 			return nil, fmt.Errorf("verifying generated code for %q: %w", request.SourcePath, err)
 		}
@@ -642,6 +611,88 @@ func (em *emitter) formatAndVerify(ctx context.Context, request generator_dto.Ge
 func (em *emitter) nextTempName() string {
 	c := em.ctx.tempVarCtr.Add(1)
 	return tempVarNamePrefix + strconv.FormatInt(c, 10)
+}
+
+// planner returns the attribute planner of the current emission, creating it when
+// resetState has not run.
+//
+// Returns *optimisation.Planner which decides every node's attributes.
+func (em *emitter) planner() *optimisation.Planner {
+	if em.attributePlanner == nil {
+		em.attributePlanner = newEmissionAttributePlanner(em)
+	}
+	return em.attributePlanner
+}
+
+// newEmissionAttributePlanner creates the attribute planner for an emitter's current
+// configuration, annotation and template.
+//
+// Takes em (*emitter) which holds the configuration, annotation and template.
+//
+// Returns *optimisation.Planner which plans the emission's nodes.
+func newEmissionAttributePlanner(em *emitter) *optimisation.Planner {
+	var mainComponent *annotator_dto.VirtualComponent
+	if component, err := generator_domain.GetMainComponent(em.AnnotationResult); err == nil {
+		mainComponent = component
+	}
+	var components map[string]*annotator_dto.VirtualComponent
+	if em.AnnotationResult != nil && em.AnnotationResult.VirtualModule != nil {
+		components = em.AnnotationResult.VirtualModule.ComponentsByHash
+	}
+	return optimisation.NewPlanner(optimisation.PlanContext{
+		ClientScripts:          clientScriptFactsOf(em.AnnotationResult),
+		MainComponent:          mainComponent,
+		Components:             components,
+		PartialsWithQueryProps: partialsWithQueryProps(em.template, components),
+		ComponentHash:          em.config.HashedName,
+		RendersWithoutWriters:  false,
+	})
+}
+
+// clientScriptFactsOf returns the client script facts the annotator recorded for an
+// annotation result.
+//
+// Takes result (*annotator_dto.AnnotationResult) which is the annotation being emitted,
+// possibly nil.
+//
+// Returns annotator_dto.ClientScriptFacts which is empty for a nil result.
+func clientScriptFactsOf(result *annotator_dto.AnnotationResult) annotator_dto.ClientScriptFacts {
+	if result == nil {
+		return annotator_dto.ClientScriptFacts{SourcePathHasClientScript: nil, HasClientScript: false}
+	}
+	return result.ClientScriptFacts
+}
+
+// partialsWithQueryProps finds the public partials a template invokes whose props carry
+// query-bound primitives, reading each partial's props once.
+//
+// Takes template (*ast_domain.TemplateAST) which is the template being emitted, possibly
+// nil.
+// Takes components (map[string]*annotator_dto.VirtualComponent) which maps hashed names
+// to the build's components.
+//
+// Returns map[string]bool which maps each invoked public partial's hashed name to whether
+// it has query-bound primitive props, or nil when the template invokes none.
+func partialsWithQueryProps(template *ast_domain.TemplateAST, components map[string]*annotator_dto.VirtualComponent) map[string]bool {
+	var facts map[string]bool
+	for node := range template.Nodes() {
+		if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
+			continue
+		}
+		name := node.GoAnnotations.PartialInfo.PartialPackageName
+		component := components[name]
+		if component == nil || !component.IsPublic {
+			continue
+		}
+		if _, known := facts[name]; known {
+			continue
+		}
+		if facts == nil {
+			facts = make(map[string]bool)
+		}
+		facts[name] = len(extractPrimitiveQueryPropsFromComponent(component)) > 0
+	}
+	return facts
 }
 
 // nextStaticVarName creates a unique name for a static node variable.
@@ -700,164 +751,6 @@ func (em *emitter) buildImportBlock(
 		return nil, nil
 	}
 	return buildImportDeclFromSpecs(kept), nil
-}
-
-// checkUserScriptCollisions reports the first name a user script binds that the emitter
-// generates for itself.
-//
-// Both collisions are reported as diagnostics rather than as errors, because the
-// generator drops the diagnostics it was given whenever an error is also returned, and a
-// user writing an ordinary Go declaration deserves the same formatted, located message
-// the annotator gives them for a template mistake.
-//
-// Takes result (*annotator_dto.AnnotationResult) which supplies the invoked partials.
-// Takes mainComponent (*annotator_dto.VirtualComponent) which is the component being
-// emitted.
-//
-// Returns *ast_domain.Diagnostic describing the first collision, or nil when none exist.
-func (em *emitter) checkUserScriptCollisions(
-	result *annotator_dto.AnnotationResult,
-	mainComponent *annotator_dto.VirtualComponent,
-) *ast_domain.Diagnostic {
-	if diagnostic := checkReservedImportAliases(result, mainComponent, em); diagnostic != nil {
-		return diagnostic
-	}
-
-	if mainComponent == nil || mainComponent.RewrittenScriptAST == nil {
-		return nil
-	}
-
-	return checkReservedUserDeclNames(mainComponent, em, buildUserDeclLineMap(mainComponent, em))
-}
-
-// checkReservedImportAliases reports a reserved qualifier bound by any script whose
-// imports are merged into the generated file.
-//
-// Takes result (*annotator_dto.AnnotationResult) which supplies the invoked partials.
-// Takes mainComponent (*annotator_dto.VirtualComponent) which is the component being
-// emitted.
-// Takes em (*emitter) which supplies path computation for the reported location.
-//
-// Returns *ast_domain.Diagnostic describing the first colliding import, or nil when none
-// collide.
-func checkReservedImportAliases(
-	result *annotator_dto.AnnotationResult,
-	mainComponent *annotator_dto.VirtualComponent,
-	em *emitter,
-) *ast_domain.Diagnostic {
-	if diagnostic := checkReservedUserImportAliases(mainComponent, em); diagnostic != nil {
-		return diagnostic
-	}
-
-	if result == nil || result.VirtualModule == nil || mainComponent == nil {
-		return nil
-	}
-
-	for _, invocation := range result.UniqueInvocations {
-		if invocation.PartialHashedName == mainComponent.HashedName {
-			continue
-		}
-
-		partial := result.VirtualModule.ComponentsByHash[invocation.PartialHashedName]
-		if diagnostic := checkReservedUserImportAliases(partial, em); diagnostic != nil {
-			return diagnostic
-		}
-	}
-
-	return nil
-}
-
-// checkReservedUserImportAliases reports a script import that binds a qualifier the
-// emitter's own generated references use.
-//
-// Takes comp (*annotator_dto.VirtualComponent) which provides the script to check.
-// Takes em (*emitter) which supplies path computation for the reported location.
-//
-// Returns *ast_domain.Diagnostic describing the first colliding import, or nil when none
-// collide.
-func checkReservedUserImportAliases(comp *annotator_dto.VirtualComponent, em *emitter) *ast_domain.Diagnostic {
-	if comp == nil || comp.RewrittenScriptAST == nil {
-		return nil
-	}
-
-	importLines := buildUserImportLineMap(comp, em)
-
-	for _, spec := range userImportSpecs(comp.RewrittenScriptAST) {
-		qualifier := importSpecQualifier(spec)
-		path := importSpecPath(spec)
-
-		reservedPath, reserved := emitterReservedQualifiers[qualifier]
-		if !reserved || reservedPath == path {
-			continue
-		}
-
-		return ast_domain.NewDiagnostic(
-			ast_domain.Error,
-			fmt.Sprintf(
-				"Script import %q uses the name %q, which piko's generated code uses for %q. "+
-					"Give the import a different alias.",
-				path, qualifier, reservedPath,
-			),
-			qualifier,
-			ast_domain.Location{Line: importLines[qualifier], Column: 1, Offset: 0},
-			userCodeSourcePath(comp, em),
-		)
-	}
-
-	return nil
-}
-
-// userImportSpecs lists the import specs of a script AST in source order.
-//
-// Takes file (*goast.File) which is the script AST to read.
-//
-// Returns []*goast.ImportSpec which are the script's imports.
-func userImportSpecs(file *goast.File) []*goast.ImportSpec {
-	var specs []*goast.ImportSpec
-	for _, declaration := range file.Decls {
-		genDecl, isGen := declaration.(*goast.GenDecl)
-		if !isGen || genDecl.Tok != token.IMPORT {
-			continue
-		}
-		for _, spec := range genDecl.Specs {
-			if impSpec, ok := spec.(*goast.ImportSpec); ok {
-				specs = append(specs, impSpec)
-			}
-		}
-	}
-	return specs
-}
-
-// buildUserImportLineMap maps each qualifier a script imports under to its .pk line.
-//
-// Takes comp (*annotator_dto.VirtualComponent) which provides the script AST and source
-// location data.
-// Takes em (*emitter) which is present when source locations are available at all.
-//
-// Returns map[string]int which maps qualifiers to line numbers, or nil when source
-// location data is unavailable.
-func buildUserImportLineMap(comp *annotator_dto.VirtualComponent, em *emitter) map[string]int {
-	if em == nil || comp.Source == nil || comp.Source.Script == nil {
-		return nil
-	}
-
-	script := comp.Source.Script
-	if script.ScriptStartLocation.Line <= 0 || script.Fset == nil || script.AST == nil {
-		return nil
-	}
-
-	startLine := script.ScriptStartLocation.Line
-	result := make(map[string]int)
-
-	for _, spec := range userImportSpecs(script.AST) {
-		if !spec.Pos().IsValid() {
-			continue
-		}
-		virtualLine := script.Fset.Position(spec.Pos()).Line
-		result[importSpecQualifier(spec)] = startLine + virtualLine - 1
-	}
-
-	return result
 }
 
 // collectCandidateImportSpecs flattens importSet into the candidate import-spec slice.
@@ -989,25 +882,6 @@ func (*emitter) buildRegistrationInitFunction(result *annotator_dto.AnnotationRe
 // Returns Emitter which is ready to output Go code literals.
 func NewEmitter() Emitter {
 	return &emitter{}
-}
-
-// NewEmitterWithPrerenderer creates a new emitter with a prerenderer for static HTML
-// generation.
-//
-// Takes prerenderer (generator_domain.StaticPrerenderer) which renders static nodes to
-// HTML bytes at generation time. May be nil to disable prerendering.
-//
-// Returns Emitter which is ready to output Go code literals with prerendering.
-func NewEmitterWithPrerenderer(prerenderer generator_domain.StaticPrerenderer) Emitter {
-	return &emitter{
-		prerenderer:      prerenderer,
-		AnnotationResult: nil,
-		guardedKeys:      nil,
-		ctx:              nil,
-		astBuilder:       nil,
-		staticEmitter:    nil,
-		config:           EmitterConfig{},
-	}
 }
 
 // addStdImports adds the imports the emitter's own generated references need.
@@ -1179,151 +1053,6 @@ func copyUserCode(ctx context.Context, fileAST *goast.File, mainComponent *annot
 	return nil
 }
 
-// checkReservedUserDeclNames reports a script declaration that collides with a name the
-// emitter generates for the same file.
-//
-// Takes comp (*annotator_dto.VirtualComponent) which provides the script to check.
-// Takes em (*emitter) which supplies path computation for the reported location.
-// Takes userDeclLines (map[string]int) which maps declaration names to .pk line numbers,
-// or nil when source locations are unavailable.
-//
-// Returns *ast_domain.Diagnostic describing the first colliding declaration, or nil when
-// none collide.
-func checkReservedUserDeclNames(
-	comp *annotator_dto.VirtualComponent,
-	em *emitter,
-	userDeclLines map[string]int,
-) *ast_domain.Diagnostic {
-	for _, name := range userDeclaredNames(comp.RewrittenScriptAST) {
-		if !isReservedGeneratedName(name) {
-			continue
-		}
-		return ast_domain.NewDiagnostic(
-			ast_domain.Error,
-			fmt.Sprintf(
-				"Script declares %q, which piko generates for this component. "+
-					"Rename the declaration.",
-				name,
-			),
-			name,
-			ast_domain.Location{Line: userDeclLines[name], Column: 1, Offset: 0},
-			userCodeSourcePath(comp, em),
-		)
-	}
-
-	return nil
-}
-
-// userDeclaredNames lists the package-level names a script declares.
-//
-// Methods are excluded: their names live on their receiver, not in the file scope, so a
-// method may share a name with a generated function. Imports are excluded because the
-// emitter builds the import block itself.
-//
-// Takes file (*goast.File) which is the script AST to read.
-//
-// Returns []string which are the declared names in source order.
-func userDeclaredNames(file *goast.File) []string {
-	if file == nil {
-		return nil
-	}
-
-	names := make([]string, 0, len(file.Decls))
-	for _, declaration := range file.Decls {
-		switch decl := declaration.(type) {
-		case *goast.FuncDecl:
-			if decl.Recv == nil && decl.Name != nil {
-				names = append(names, decl.Name.Name)
-			}
-		case *goast.GenDecl:
-			if decl.Tok == token.IMPORT {
-				continue
-			}
-			names = append(names, genDeclNames(decl)...)
-		}
-	}
-	return names
-}
-
-// genDeclNames lists the names a const, var or type declaration binds.
-//
-// Takes decl (*goast.GenDecl) which is the declaration to read.
-//
-// Returns []string which are the bound names in source order.
-func genDeclNames(decl *goast.GenDecl) []string {
-	var names []string
-	for _, spec := range decl.Specs {
-		switch typed := spec.(type) {
-		case *goast.TypeSpec:
-			if typed.Name != nil {
-				names = append(names, typed.Name.Name)
-			}
-		case *goast.ValueSpec:
-			for _, ident := range typed.Names {
-				names = append(names, ident.Name)
-			}
-		}
-	}
-	return names
-}
-
-// isReservedGeneratedName reports whether a name is one the emitter generates itself.
-//
-// Takes name (string) which is the declared name to test.
-//
-// Returns bool which is true when the emitter may generate that name.
-func isReservedGeneratedName(name string) bool {
-	if _, reserved := reservedGeneratedDeclNames[name]; reserved {
-		return true
-	}
-	for _, prefix := range reservedGeneratedDeclPrefixes {
-		suffix, found := strings.CutPrefix(name, prefix)
-		if found && isAllDigits(suffix) {
-			return true
-		}
-	}
-	return false
-}
-
-// isAllDigits reports whether a string is one or more ASCII digits.
-//
-// Takes text (string) which is the string to test.
-//
-// Returns bool which is true when the string is a non-empty run of digits.
-func isAllDigits(text string) bool {
-	if text == "" {
-		return false
-	}
-	for index := range len(text) {
-		if text[index] < '0' || text[index] > '9' {
-			return false
-		}
-	}
-	return true
-}
-
-// userCodeSourcePath returns the .pk path a diagnostic about user script code names.
-//
-// Takes comp (*annotator_dto.VirtualComponent) which provides the source path.
-// Takes em (*emitter) which supplies the base directory the path is made relative to. May
-// be nil, in which case the path is reported as stored.
-//
-// Returns string which is the path, relative to the project root where one is known.
-func userCodeSourcePath(comp *annotator_dto.VirtualComponent, em *emitter) string {
-	sourcePath := ""
-	if comp != nil && comp.Source != nil {
-		sourcePath = comp.Source.SourcePath
-	}
-	if em == nil {
-		return sourcePath
-	}
-	if sourcePath == "" {
-		sourcePath = em.config.SourcePath
-	}
-
-	return em.computeRelativePath(sourcePath)
-}
-
 // buildUserDeclLineMap builds a map from user-defined declaration names to their absolute
 // line numbers in the .pk file.
 //
@@ -1359,7 +1088,7 @@ func buildUserDeclLineMap(comp *annotator_dto.VirtualComponent, em *emitter) map
 		}
 
 		virtualLine := script.Fset.Position(decl.Pos()).Line
-		pkLine := startLine + virtualLine - 1
+		pkLine := int(startLine) + virtualLine - 1
 		name, _ := declNameAndSignature(decl)
 		if name != "" {
 			result[name] = pkLine
@@ -1625,29 +1354,4 @@ func buildPolicyRegisterCall(pkgPathLit goast.Expr, registerFuncName, policyType
 			},
 		},
 	}
-}
-
-// buildSourcePathClientScriptMap creates a map from source file paths to whether those
-// files have client scripts, ensuring proper event handler output for nodes that come
-// from embedded partials, which may have their own client scripts even when the parent
-// page does not.
-//
-// Takes result (*annotator_dto.AnnotationResult) which provides access to all components
-// and their source paths.
-//
-// Returns map[string]bool which maps source paths to their client script status.
-func buildSourcePathClientScriptMap(result *annotator_dto.AnnotationResult) map[string]bool {
-	if result == nil || result.VirtualModule == nil {
-		return nil
-	}
-
-	m := make(map[string]bool, len(result.VirtualModule.ComponentsByHash))
-	for _, vc := range result.VirtualModule.ComponentsByHash {
-		if vc == nil || vc.Source == nil {
-			continue
-		}
-		hasClientScript := vc.Source.ClientScript != ""
-		m[vc.Source.SourcePath] = hasClientScript
-	}
-	return m
 }

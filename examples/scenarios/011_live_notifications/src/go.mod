@@ -2,7 +2,11 @@ module testmodule
 
 go 1.27.0
 
-require piko.sh/piko v0.0.0
+require (
+	github.com/stretchr/testify v1.12.1
+	piko.sh/piko v0.0.0
+	piko.sh/safeconv v0.1.0
+)
 
 require (
 	github.com/ThreeDotsLabs/watermill v1.5.2 // indirect
@@ -25,7 +29,6 @@ require (
 	github.com/oklog/ulid v1.3.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/sony/gobreaker/v2 v2.4.0 // indirect
-	github.com/stretchr/testify v1.12.1 // indirect
 	github.com/tdewolff/minify/v2 v2.24.15 // indirect
 	github.com/tdewolff/parse/v2 v2.8.15 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
@@ -42,11 +45,10 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
 	piko.sh/safedisk v0.3.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/vectormaths v0.4.0 // indirect

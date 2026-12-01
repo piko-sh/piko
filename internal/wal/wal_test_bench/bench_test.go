@@ -249,7 +249,7 @@ func BenchmarkDiskWAL_Append(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -280,7 +280,7 @@ func BenchmarkDiskWAL_AppendWithSync(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -313,7 +313,7 @@ func BenchmarkDiskWAL_AppendBatched(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -359,7 +359,7 @@ func BenchmarkDiskWAL_Recover(b *testing.B) {
 		}
 	}
 
-	if err := wal.Close(); err != nil {
+	if err := wal.Close(context.Background()); err != nil {
 		b.Fatal(err)
 	}
 
@@ -376,7 +376,7 @@ func BenchmarkDiskWAL_Recover(b *testing.B) {
 		_, _ = collectEntries(wal.Recover(ctx))
 
 		b.StopTimer()
-		_ = wal.Close()
+		_ = wal.Close(b.Context())
 		b.StartTimer()
 	}
 }
@@ -544,7 +544,7 @@ func BenchmarkDiskWAL_ConcurrentAppend(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer func() { _ = wal.Close() }()
+			defer func() { _ = wal.Close(context.Background()) }()
 
 			ctx := context.Background()
 			entry := wal_domain.Entry[string, testValue]{
@@ -582,7 +582,7 @@ func BenchmarkDiskWAL_ConcurrentAppendWithSync(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer func() { _ = wal.Close() }()
+			defer func() { _ = wal.Close(context.Background()) }()
 
 			ctx := context.Background()
 			entry := wal_domain.Entry[string, testValue]{
@@ -622,7 +622,7 @@ func BenchmarkDiskWAL_ConcurrentAppendBatched(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer func() { _ = wal.Close() }()
+			defer func() { _ = wal.Close(context.Background()) }()
 
 			ctx := context.Background()
 			entry := wal_domain.Entry[string, testValue]{

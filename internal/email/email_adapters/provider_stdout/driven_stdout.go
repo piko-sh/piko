@@ -95,8 +95,8 @@ func (p *stdoutProvider) Send(ctx context.Context, params *email_dto.SendParams)
 
 	_, _ = fmt.Fprint(os.Stdout, builder.String())
 
-	l.Trace("Email sent via stdout provider (development default)", logger_domain.String("provider", "stdout"))
-	l.Internal("Configure a real email provider for production via piko.WithEmailService or bootstrap.WithEmailService")
+	l.Trace(ctx, "Email sent via stdout provider (development default)", logger_domain.String("provider", "stdout"))
+	l.Internal(ctx, "Configure a real email provider for production via piko.WithEmailService or bootstrap.WithEmailService")
 
 	p.recordMetrics(ctx, startTime, statusSuccess, sendTypeSingle, 1)
 	return nil

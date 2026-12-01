@@ -10,11 +10,11 @@ nav:
 
 # Routing rules
 
-Piko routes requests by walking the `pages/` directory at build time. This page documents the mapping rules, parameter syntax, precedence, and accessor methods. For task recipes see the how-to guides on [basic routes](../how-to/routing/basic-routes.md), [dynamic routes](../how-to/routing/dynamic-routes.md), and [catch-all routes](../how-to/routing/catch-all-routes.md).
+Piko routes requests by walking the `pages/` directory at build time. This page documents the mapping rules, parameter syntax, precedence, and accessor methods. For task recipes, see the how-to guides on [basic routes](../how-to/routing/basic-routes.md), [dynamic routes](../how-to/routing/dynamic-routes.md), and [catch-all routes](../how-to/routing/catch-all-routes.md).
 
 ## File-to-route mapping
 
-Each `.pk` file in `pages/` becomes one route.
+Each `.pk` file in `pages/` becomes one route, as the following table shows.
 
 | File path | URL |
 |---|---|
@@ -25,9 +25,11 @@ Each `.pk` file in `pages/` becomes one route.
 | `pages/docs/{slug}*.pk` | `/docs/{slug}*` |
 | `pages/users/{userId}/posts/{postId}.pk` | `/users/{userId}/posts/{postId}` |
 
-The build resolves routing. Changes to `pages/` require a rebuild (`go run ./cmd/generator/main.go all` or `piko dev`).
+The build resolves routing, so changes to `pages/` require a rebuild (`go run ./cmd/generator/main.go all` or `piko dev`).
 
 ## Segment syntax
+
+Each path segment in a page's filename uses one of the following forms:
 
 | Syntax | Matches | Example file | Matches URL |
 |---|---|---|---|
@@ -37,11 +39,13 @@ The build resolves routing. Changes to `pages/` require a rebuild (`go run ./cmd
 | `{name:regex}` | one or more segments matching a regex | `pages/docs/{path:.+}.pk`, `pages/docs/{path:[a-zA-Z0-9/_-]+}.pk` | `/docs/a/b/c` |
 | `index.pk` | directory base | `pages/blog/index.pk` | `/blog` |
 
-The router uses Chi route patterns end-to-end. The filename (minus `.pk`) becomes the URL pattern verbatim - `{name}` for a single dynamic segment, `{name}*` for a catch-all. Logs, the manifest, and the registered Chi routes all use that form. The router rewrites regex catch-alls (`{name:regex}`) to chi's `*` capture and aliases them back to the named parameter at request time, so `r.PathParam("path")` returns the captured remainder.
+The router uses Chi route patterns end-to-end. The filename, without `.pk`, becomes the URL pattern verbatim, so `{name}` marks a single dynamic segment and `{name}*` marks a catch-all. Logs, the manifest, and the registered Chi routes all use that form. The router rewrites regex catch-alls (`{name:regex}`) to Chi's `*` capture and aliases them back to the named parameter at request time, so `r.PathParam("path")` returns the captured remainder.
 
-Dynamic segments capture whatever segment appears in the URL. Catch-all segments capture the remainder of the path including slashes.
+Dynamic segments capture whatever segment appears in the URL, while catch-all segments capture the remainder of the path including slashes.
 
 ## Precedence
+
+When several routes could match a URL, the router ranks them as the following diagram and list show.
 
 <p align="center">
   <img src="../diagrams/routing-precedence-tree.svg"
@@ -49,18 +53,18 @@ Dynamic segments capture whatever segment appears in the URL. Catch-all segments
        width="760"/>
 </p>
 
-When two or more patterns match the same URL, Piko sorts candidates by:
+When two or more patterns match the same URL, Piko sorts the candidates by the following keys, in order:
 
-1. Route type: static (no `{`) > dynamic (one or more `{name}`) > catch-all (`{name}*` or `{name:regex}`).
+1. Route type, with static routes (no `{`) before dynamic routes (one or more `{name}`), and dynamic routes before catch-alls (`{name}*` or `{name:regex}`).
 2. Higher total path-segment count first.
 3. Higher literal-segment count first (segments without `{`).
 4. Alphabetical key order as the final tiebreaker.
 
-Example: `pages/blog/featured.pk` beats `pages/blog/{id}.pk` on `/blog/featured`. `pages/blog/{id}.pk` beats `pages/blog/{slug}*.pk` on `/blog/42`. The literal-count step breaks ties between equal-segment dynamic patterns: `/blog/featured/{id}` (two literals) wins over `/blog/{slug}/{id}` (one literal).
+For example, `pages/blog/featured.pk` beats `pages/blog/{id}.pk` on `/blog/featured`, and `pages/blog/{id}.pk` beats `pages/blog/{slug}*.pk` on `/blog/42`. The literal-count step breaks ties between dynamic patterns with the same number of segments, so `/blog/featured/{id}`, which has two literals, wins over `/blog/{slug}/{id}`, which has one.
 
 ## Route parameter accessors
 
-Routes expose their captured parameters through `piko.RequestData`:
+Routes expose their captured parameters through the following `piko.RequestData` methods:
 
 | Method | Returns | Behaviour |
 |---|---|---|
@@ -85,24 +89,24 @@ pages/
 
 ## HTTP methods
 
-Page routes register both `GET` and `POST` so the same handler can serve initial page loads (`GET`) and action submissions to the same URL (`POST`). `PUT`, `PATCH`, `DELETE`, and `OPTIONS` are not registered. Use [server actions](server-actions.md) for general mutations. The `POST` registration on page routes exists so action calls can land on the same path that rendered the form.
+Page routes register both `GET` and `POST`, so the same handler can serve initial page loads (`GET`) and action submissions to the same URL (`POST`). The `POST` registration exists so that action calls can land on the same path that rendered the form. Page routes do not register `PUT`, `PATCH`, `DELETE` or `OPTIONS`, and [server actions](server-actions.md) handle general mutations.
 
 ## Status codes
 
-Successful page renders write `200 OK`. Non-200 status codes come from typed errors returned by `Render`, not from `piko.Metadata.Status` (the field is not read by the response writer):
+Successful page renders write `200 OK`. Non-200 status codes come from typed errors that `Render` returns, because the response writer ignores `piko.Metadata.Status`. The following line returns a 404:
 
 ```go
 return Response{}, piko.Metadata{}, &piko.NotFoundError{Message: "not found"}
 ```
 
-Redirects come from `piko.Metadata.ClientRedirect` (changes the browser URL) or `piko.Metadata.ServerRedirect` (internal rewrite, preserves the browser URL). Pair `ClientRedirect` with `RedirectStatus`. The validator accepts `301`, `302`, `303`, and `307` and falls back to `302` for any other value. See the [errors reference](errors.md) for the full error-type-to-status mapping and the [metadata reference](metadata-fields.md#status-handling) for why `Metadata.Status` is not consulted.
+Redirects come from `piko.Metadata.ClientRedirect`, which changes the browser URL, or `piko.Metadata.ServerRedirect`, which rewrites internally and keeps the browser URL. `ClientRedirect` takes its status from `RedirectStatus`, and the validator accepts `301`, `302`, `303`, and `307` and falls back to `302` for any other value. See the [errors reference](errors.md) for the full error-type-to-status mapping and the [metadata reference](metadata-fields.md#status-handling) for why `Metadata.Status` is not consulted.
 
 ## See also
 
 - [About routing](../explanation/about-routing.md) for why routes derive from filenames.
-- [How to basic routes](../how-to/routing/basic-routes.md).
-- [How to dynamic routes](../how-to/routing/dynamic-routes.md).
-- [How to catch-all routes](../how-to/routing/catch-all-routes.md).
+- [How to add a static route](../how-to/routing/basic-routes.md).
+- [How to add a dynamic route](../how-to/routing/dynamic-routes.md).
+- [How to add a catch-all route](../how-to/routing/catch-all-routes.md).
 - [How to apply middleware to a page](../how-to/routing/page-middleware.md) for authentication and request shaping.
 - [How to enable i18n routing for a page](../how-to/routing/i18n-page-opt-in.md) for locale-prefixed routes.
 - [How to control route priority](../how-to/routing/route-priority.md) for resolving overlap between dynamic routes.

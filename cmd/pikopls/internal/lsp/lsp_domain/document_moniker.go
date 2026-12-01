@@ -38,20 +38,20 @@ import (
 func (d *document) GetMonikers(ctx context.Context, position protocol.Position) ([]protocol.Moniker, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
-		l.Debug("GetMonikers: No annotated AST available")
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
+		l.Debug(ctx, "GetMonikers: No annotated AST available")
 		return []protocol.Moniker{}, nil
 	}
 
-	targetExpr, _ := findExpressionAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetExpr, _ := findExpressionAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetExpr == nil {
-		l.Debug("GetMonikers: No expression found at position")
+		l.Debug(ctx, "GetMonikers: No expression found at position")
 		return []protocol.Moniker{}, nil
 	}
 
 	ann := targetExpr.GetGoAnnotation()
 	if ann == nil {
-		l.Debug("GetMonikers: Expression has no Go annotation",
+		l.Debug(ctx, "GetMonikers: Expression has no Go annotation",
 			logger_domain.String("expr", targetExpr.String()))
 		return []protocol.Moniker{}, nil
 	}
@@ -75,7 +75,7 @@ func (*document) buildMonikerFromAnnotation(
 
 	symbolName := extractMonikerSymbolName(expression)
 	if symbolName == "" {
-		l.Debug("GetMonikers: Could not extract symbol name")
+		l.Debug(ctx, "GetMonikers: Could not extract symbol name")
 		return []protocol.Moniker{}, nil
 	}
 
@@ -89,7 +89,7 @@ func (*document) buildMonikerFromAnnotation(
 	unique := determineMonikerUniqueness(ann.ResolvedType, symbolName)
 	kind := determineMonikerKind(ann.ResolvedType, symbolName)
 
-	l.Debug("GetMonikers: Built moniker",
+	l.Debug(ctx, "GetMonikers: Built moniker",
 		logger_domain.String("identifier", identifier),
 		logger_domain.String("uniqueness", string(unique)),
 		logger_domain.String("kind", string(kind)))

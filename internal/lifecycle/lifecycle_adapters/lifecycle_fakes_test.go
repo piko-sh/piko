@@ -28,7 +28,10 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -106,8 +109,12 @@ func (p *fakeProvider) NewInterpreterPool() templater_domain.InterpreterPoolPort
 	return p.pool
 }
 
+var (
+	anyBuild = coordinator_dto.BuildGeneration{}
+)
+
 func registerTestBuilder(packagePath string) {
-	templater_domain.RegisterASTFunc(packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	templater_domain.RegisterASTFunc(packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return nil, templater_dto.InternalMetadata{}, nil
 	})
 }
@@ -119,7 +126,7 @@ func registeringCompile(call compileCall) error {
 	return nil
 }
 
-func newTestArtefact(projectRoot, moduleName, relativePath, content string) *generator_dto.GeneratedArtefact {
+func newTestArtefact(projectRoot, moduleName, relativePath, content string) *generator_domain.EmittedComponent {
 	sourcePath := filepath.Join(projectRoot, relativePath)
 	packagePath := moduleName + "/" + strings.TrimSuffix(relativePath, filepath.Ext(relativePath))
 	hashedName := strings.ReplaceAll(packagePath, "/", "_")
@@ -128,8 +135,7 @@ func newTestArtefact(projectRoot, moduleName, relativePath, content string) *gen
 		HashedName:             hashedName,
 		Source:                 &annotator_dto.ParsedComponent{SourcePath: sourcePath},
 	}
-	return &generator_dto.GeneratedArtefact{
-		Content:   []byte(content),
+	return &generator_domain.EmittedComponent{
 		Component: component,
 		Result: &annotator_dto.AnnotationResult{
 			AnnotatedAST: &ast_domain.TemplateAST{SourcePath: &sourcePath},
@@ -138,10 +144,13 @@ func newTestArtefact(projectRoot, moduleName, relativePath, content string) *gen
 				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{hashedName: component},
 			},
 		},
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			Content: []byte(content),
+		},
 	}
 }
 
-func newProjectResult(artefacts ...*generator_dto.GeneratedArtefact) *annotator_dto.ProjectAnnotationResult {
+func newProjectResult(artefacts ...*generator_domain.EmittedComponent) *annotator_dto.ProjectAnnotationResult {
 	components := make(map[string]*annotator_dto.VirtualComponent, len(artefacts))
 	for _, artefact := range artefacts {
 		components[artefact.Component.HashedName] = artefact.Component
@@ -154,12 +163,12 @@ func newProjectResult(artefacts ...*generator_dto.GeneratedArtefact) *annotator_
 }
 
 var (
-	seededArtefacts = map[*annotator_dto.ProjectAnnotationResult][]*generator_dto.GeneratedArtefact{}
+	seededArtefacts      = map[*annotator_dto.ProjectAnnotationResult][]*generator_domain.EmittedComponent{}
 	seededEmissionErrors = map[*annotator_dto.ProjectAnnotationResult]error{}
-	seededMu sync.Mutex
+	seededMu             sync.Mutex
 )
 
-func seedArtefacts(result *annotator_dto.ProjectAnnotationResult, artefacts []*generator_dto.GeneratedArtefact) {
+func seedArtefacts(result *annotator_dto.ProjectAnnotationResult, artefacts []*generator_domain.EmittedComponent) {
 	seededMu.Lock()
 	defer seededMu.Unlock()
 	seededArtefacts[result] = artefacts
@@ -173,7 +182,7 @@ func seedEmissionError(result *annotator_dto.ProjectAnnotationResult, err error)
 
 type seededEmission struct{}
 
-func (seededEmission) Emit(_ context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_dto.GeneratedArtefact, error) {
+func (seededEmission) Emit(_ context.Context, result *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) ([]*generator_domain.EmittedComponent, error) {
 	seededMu.Lock()
 	defer seededMu.Unlock()
 	if err, failed := seededEmissionErrors[result]; failed {
@@ -185,7 +194,7 @@ func (seededEmission) Emit(_ context.Context, result *annotator_dto.ProjectAnnot
 func newTestOrchestrator(t *testing.T, moduleName string, pool templater_domain.InterpreterPoolPort, provider templater_domain.InterpreterProviderPort) (*InterpretedBuildOrchestrator, string) {
 	t.Helper()
 	projectRoot := t.TempDir()
-	return NewInterpretedBuildOrchestrator(InterpretedBuildOrchestratorDependencies{
+	return NewInterpretedBuildOrchestrator(&InterpretedBuildOrchestratorDependencies{
 		InterpreterPool:     pool,
 		InterpreterProvider: provider,
 		ModuleName:          moduleName,
@@ -194,7 +203,7 @@ func newTestOrchestrator(t *testing.T, moduleName string, pool templater_domain.
 	}), projectRoot
 }
 
-func withPikoImports(artefact *generator_dto.GeneratedArtefact, importPaths ...string) *generator_dto.GeneratedArtefact {
+func withPikoImports(artefact *generator_domain.EmittedComponent, importPaths ...string) *generator_domain.EmittedComponent {
 	for _, importPath := range importPaths {
 		artefact.Component.Source.PikoImports = append(artefact.Component.Source.PikoImports, annotator_dto.PikoImport{Path: importPath})
 	}

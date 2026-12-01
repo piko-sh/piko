@@ -35,9 +35,6 @@ const (
 
 // targetedRebuildBatch collects the changes that one targeted rebuild covers.
 type targetedRebuildBatch struct {
-	// ctx is the context of the first change in the batch.
-	ctx context.Context
-
 	// changed lists the project-relative paths of changed components, in arrival order.
 	changed []string
 
@@ -67,7 +64,7 @@ type targetedRebuildBatcher struct {
 	clock clock.Clock
 
 	// run rebuilds one batch synchronously.
-	run func(batch *targetedRebuildBatch)
+	run func(ctx context.Context, batch *targetedRebuildBatch)
 
 	// acquire registers an open batch with the owner; false refuses the batch because the
 	// owner is stopping.
@@ -102,7 +99,8 @@ type targetedRebuildBatcher struct {
 // Takes acquire (func() bool) which registers an open batch with the owner and reports
 // false when the owner is stopping.
 // Takes release (func()) which ends a registration made by acquire.
-// Takes run (func(*targetedRebuildBatch)) which rebuilds one batch synchronously.
+// Takes run (func(ctx context.Context, batch *targetedRebuildBatch)) which rebuilds one
+// batch synchronously.
 //
 // Returns *targetedRebuildBatcher which accepts changes until stopped.
 func newTargetedRebuildBatcher(
@@ -110,7 +108,7 @@ func newTargetedRebuildBatcher(
 	window time.Duration,
 	acquire func() bool,
 	release func(),
-	run func(batch *targetedRebuildBatch),
+	run func(ctx context.Context, batch *targetedRebuildBatch),
 ) *targetedRebuildBatcher {
 	return &targetedRebuildBatcher{
 		clock:   clk,
@@ -153,12 +151,12 @@ func (b *targetedRebuildBatcher) addStyleChange(ctx context.Context, label strin
 }
 
 // add applies a change to the open batch, opening the batch and starting its window when
-// none is open.
+// none is open. The window's flush runs under the context of the change that started it.
 //
 // Takes label (string) which names the changed file.
 // Takes apply (func(*targetedRebuildBatch)) which records the change.
 //
-// Concurrent changes are serialised by mu.
+// Concurrency: The batcher serialises changes to the open batch.
 func (b *targetedRebuildBatcher) add(ctx context.Context, label string, apply func(*targetedRebuildBatch)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -171,14 +169,13 @@ func (b *targetedRebuildBatcher) add(ctx context.Context, label string, apply fu
 			return
 		}
 		b.pending = &targetedRebuildBatch{
-			ctx:            ctx,
 			changed:        nil,
 			styleImporters: nil,
 			labels:         nil,
 			reloadRoutes:   false,
 		}
 		if !b.running {
-			b.timer = b.clock.AfterFunc(b.window, b.flush)
+			b.timer = b.clock.AfterFunc(b.window, func() { b.flush(ctx) })
 		}
 	}
 	b.pending.labels = appendUnique(b.pending.labels, label)
@@ -186,10 +183,10 @@ func (b *targetedRebuildBatcher) add(ctx context.Context, label string, apply fu
 }
 
 // flush rebuilds the open batch when its window ends, then any batch that filled up while
-// it ran.
+// it ran, under the context of the change that started the window.
 //
-// Concurrent access is coordinated through mu; rebuilds run after releasing the lock.
-func (b *targetedRebuildBatcher) flush() {
+// Concurrency: The batcher releases its lock before running each rebuild.
+func (b *targetedRebuildBatcher) flush(ctx context.Context) {
 	b.mu.Lock()
 	b.timer = nil
 	if b.running {
@@ -214,7 +211,7 @@ func (b *targetedRebuildBatcher) flush() {
 		b.running = true
 		b.mu.Unlock()
 
-		b.runAndRelease(batch)
+		b.runAndRelease(ctx, batch)
 
 		b.mu.Lock()
 	}
@@ -224,9 +221,9 @@ func (b *targetedRebuildBatcher) flush() {
 // panics.
 //
 // Takes batch (*targetedRebuildBatch) which is the batch to rebuild.
-func (b *targetedRebuildBatcher) runAndRelease(batch *targetedRebuildBatch) {
+func (b *targetedRebuildBatcher) runAndRelease(ctx context.Context, batch *targetedRebuildBatch) {
 	defer b.release()
-	b.run(batch)
+	b.run(ctx, batch)
 }
 
 // stop discards the open batch and ignores later changes. A batch already rebuilding

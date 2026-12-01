@@ -10,28 +10,29 @@ nav:
 
 # How to add reactive state to a client component
 
-A `.pkc` component re-renders automatically when its `state` object changes. This guide covers the patterns for declaring state, mutating it, and working with nested values. See the [client components reference](../../reference/client-components.md) for the full file format.
+A `.pkc` component re-renders automatically when its `state` object changes.
 
 ## Declare state
 
-Inside `<script lang="ts">`, assign `const state = { ... }`:
+To give a component state, assign an object to `const state` inside `<script lang="ts">`:
 
 ```typescript
 const state = {
     count: 0 as number,
     message: 'Hello' as string,
-    items: [] as string[],
+    items: [] as { id: number; text: string; done: boolean }[],
     user: null as { name: string } | null,
+    update_count: 0 as number,
 };
 ```
 
-Type annotations use TypeScript's `as` cast. Every property assignment is reactive.
+Give each field a type with TypeScript's `as` cast. Piko tracks every property of `state`, so assigning to any of them triggers a re-render.
 
-Use `snake_case` for state field names. The runtime binds each field bidirectionally to an HTML attribute of the same name on the host element. Writing `state.is_loading = true` reflects out as `is_loading="true"`, and external code calling `setAttribute('is_loading', 'true')` writes back to state. snake_case avoids the camelCase-to-kebab-case conversion the runtime applies otherwise. See [client components reference](../../reference/client-components.md#state-and-html-attribute-binding) for the binding mechanics and [how to share state between components](share-state-between-components.md) for cross-PKC patterns built on it.
+Use `snake_case` for multi-word state field names, because Piko mirrors each field to an HTML attribute of the same name on the host element, and a camelCase name would become a kebab-case attribute. See the [client components reference](../../reference/client-components.md#state-and-html-attribute-binding) for the binding rules and [how to share state between components](share-state-between-components.md) for what this makes possible.
 
 ## Mutate primitive values
 
-Writes to simple properties trigger a re-render:
+Assigning to a simple property triggers a re-render:
 
 ```typescript
 function increment() {
@@ -47,11 +48,11 @@ The template updates immediately.
 
 ## Mutate arrays
 
-Arrays are reactive. `push`, `splice`, `pop`, and direct index assignment all trigger re-renders:
+Arrays in `state` are reactive too, so `push`, `splice`, `pop` and direct index assignment all trigger a re-render:
 
 ```typescript
 function addItem(text: string) {
-    state.items.push(text);
+    state.items.push({ id: Date.now(), text, done: false });
 }
 
 function removeItem(index: number) {
@@ -59,11 +60,11 @@ function removeItem(index: number) {
 }
 
 function replaceItem(index: number, text: string) {
-    state.items[index] = text;
+    state.items[index] = { ...state.items[index], text };
 }
 ```
 
-When rendering an array with `p-for`, always set `p-key` to a stable identifier:
+When you render an array with `p-for`, always set `p-key` to a stable identifier:
 
 ```piko
 <li p-for="(idx, item) in state.items" p-key="item.id">
@@ -71,22 +72,22 @@ When rendering an array with `p-for`, always set `p-key` to a stable identifier:
 </li>
 ```
 
-Without a key, Piko falls back to index-based diffing and may re-use DOM nodes incorrectly after reorders.
+Without a key, Piko matches list items by position, so it may reuse the wrong DOM nodes after the list is reordered.
 
 ## Mutate objects
 
-Property writes on nested objects are reactive:
+Writes to the properties of nested objects are reactive as well:
 
 ```typescript
 state.user = { name: 'Alice' };
 state.user.name = 'Bob';
 ```
 
-Replacing the whole object (first line above) is reactive, as is updating a single property (second line).
+Replacing the whole object, as on the first line, triggers a re-render, and so does updating a single property, as on the second.
 
 ## Non-reactive variables
 
-Any variable declared outside `state` does not trigger re-renders. Use this for transient helpers that should not appear in the UI:
+A variable declared outside `state` does not trigger re-renders, which suits short-lived helpers that should not appear in the UI:
 
 ```typescript
 let lastKeystroke = 0;
@@ -101,12 +102,12 @@ Promote a value to `state` when you want the template to reflect it.
 
 ## Computed values
 
-There is no dedicated `computed` primitive. Recompute derived values inside the render path by using template expressions:
+Piko has no dedicated `computed` primitive, so work out derived values in template expressions, which run on every render:
 
 ```html
 <template>
     <p>Items: {{ state.items.length }}</p>
-    <p>Total: {{ state.items.reduce((acc, item) => acc + item.price, 0) }}</p>
+    <p>Done: {{ state.items.filter((item) => item.done).length }}</p>
 </template>
 ```
 
@@ -114,7 +115,7 @@ For heavier computations, store the derived value in `state` and update it when 
 
 ## Lifecycle hooks
 
-Register lifecycle callbacks on the `pkc` alias (which the compiler binds to `this` for the component instance). The compiler does not auto-detect named functions - you must call `pkc.onX(callback)` explicitly:
+Register lifecycle callbacks on `pkc`, which refers to the component element. Piko does not pick up functions by name, so call the matching `pkc.on...` method for each hook:
 
 ```typescript
 pkc.onConnected(() => {
@@ -127,17 +128,17 @@ pkc.onDisconnected(() => {
 
 pkc.onUpdated((changedProperties) => {
     console.log('changed:', Array.from(changedProperties).join(', '));
-    if (changedProperties.has('name')) {
-        state.updateCount++;
+    if (changedProperties.has('message')) {
+        state.update_count++;
     }
 });
 ```
 
-`pkc.onUpdated` receives a `Set<string>` of changed property names. Use `.has(name)` and `Array.from(set)` to inspect it.
+`pkc.onUpdated` receives a `Set<string>` of changed property names, which you can inspect with `.has(name)` and `Array.from(set)`.
 
-`pkc.onBeforeRender(callback)` and `pkc.onAfterRender(callback)` round out the per-render hooks. Both run on every render.
+`pkc.onBeforeRender(callback)` and `pkc.onAfterRender(callback)` run before and after every render.
 
-`pkc.onCleanup(callback)` registers a teardown function that runs after `onDisconnected`. The callback fires once when the component disconnects, then the cleanup queue clears. Use it to co-locate setup and teardown logic - register a cleanup from inside `onConnected` and Piko runs it at the end of the matching disconnect:
+`pkc.onCleanup(callback)` registers a teardown function that runs once after `onDisconnected`, and then Piko clears the cleanup queue. This lets you keep set-up and teardown together, because a cleanup registered inside `onConnected` runs at the end of the matching disconnect:
 
 ```typescript
 pkc.onConnected(() => {
@@ -146,16 +147,15 @@ pkc.onConnected(() => {
 });
 ```
 
-Start resources inside `onConnected`, as in the example above, so they restart when a
-component moves or reconnects.
+Start resources inside `onConnected`, as in the example above, so they restart when a component moves or reconnects.
 
 See the [client components reference](../../reference/client-components.md) for the full lifecycle table.
 
 ## See also
 
-- [Client components reference](../../reference/client-components.md).
+- [Client components reference](../../reference/client-components.md) for the full file format and lifecycle table.
 - [About reactivity](../../explanation/about-reactivity.md) for the design rationale behind state and reruns.
-- [How to events](events.md) for handling clicks and form input.
+- [How to handle events in a client component](events.md) for handling clicks and form input.
 - [How to share state between components](share-state-between-components.md) for cross-PKC communication via attribute writes.
 - [How to react to slotted children](watch-slotted-children.md) for slot-driven patterns.
-- [How to event bus](event-bus.md) for cross-component messaging that does not map to a state field.
+- [How to use the event bus for cross-component messaging](event-bus.md) for cross-component messaging that does not map to a state field.

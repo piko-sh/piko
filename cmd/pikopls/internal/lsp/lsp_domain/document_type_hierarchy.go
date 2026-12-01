@@ -40,13 +40,13 @@ import (
 func (d *document) PrepareTypeHierarchy(ctx context.Context, position protocol.Position) ([]TypeHierarchyItem, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
-		l.Debug("PrepareTypeHierarchy: No annotated AST available")
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
+		l.Debug(ctx, "PrepareTypeHierarchy: No annotated AST available")
 		return []TypeHierarchyItem{}, nil
 	}
 
 	if d.TypeInspector == nil {
-		l.Debug("PrepareTypeHierarchy: No TypeInspector available")
+		l.Debug(ctx, "PrepareTypeHierarchy: No TypeInspector available")
 		return []TypeHierarchyItem{}, nil
 	}
 
@@ -55,7 +55,7 @@ func (d *document) PrepareTypeHierarchy(ctx context.Context, position protocol.P
 		return []TypeHierarchyItem{}, nil
 	}
 
-	l.Debug("PrepareTypeHierarchy: Found type",
+	l.Debug(ctx, "PrepareTypeHierarchy: Found type",
 		logger_domain.String("typeName", typeName),
 		logger_domain.String("packagePath", packagePath))
 
@@ -71,7 +71,7 @@ func (d *document) PrepareTypeHierarchy(ctx context.Context, position protocol.P
 // Returns packagePath (string) which is the canonical package path of the type.
 // Returns ok (bool) which indicates whether the extraction succeeded.
 func (d *document) extractTypeAtPosition(ctx context.Context, position protocol.Position) (typeName, packagePath string, ok bool) {
-	return extractTypeInfoAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename(), "PrepareTypeHierarchy")
+	return extractTypeInfoAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename(), "PrepareTypeHierarchy")
 }
 
 // buildTypeHierarchyItem constructs a TypeHierarchyItem for the given type.
@@ -137,19 +137,19 @@ func (d *document) getTypeHierarchyIndexAndData(
 	_, l := logger_domain.From(ctx, log)
 
 	if d.TypeInspector == nil {
-		l.Debug(opName + ": No TypeInspector available")
+		l.Debug(ctx, opName+": No TypeInspector available")
 		return nil, nil, false
 	}
 
 	data, err := extractTypeHierarchyData(item.Data)
 	if err != nil {
-		l.Debug(opName+": Could not extract data from item", logger_domain.Error(err))
+		l.Debug(ctx, opName+": Could not extract data from item", logger_domain.Error(err))
 		return nil, nil, false
 	}
 
 	index := d.TypeInspector.GetTypeHierarchyIndex()
 	if index == nil {
-		l.Debug(opName + ": Type hierarchy index not available")
+		l.Debug(ctx, opName+": Type hierarchy index not available")
 		return nil, nil, false
 	}
 
@@ -182,11 +182,11 @@ func (d *document) getTypeHierarchyRelations(
 
 	relations := lookupFn(index, data.PackagePath, data.TypeName)
 	if len(relations) == 0 {
-		l.Debug(opName + ": No relations found")
+		l.Debug(ctx, opName+": No relations found")
 		return []TypeHierarchyItem{}, nil
 	}
 
-	l.Debug(opName+": Found relations", logger_domain.Int("count", len(relations)))
+	l.Debug(ctx, opName+": Found relations", logger_domain.Int("count", len(relations)))
 	return relations, nil
 }
 

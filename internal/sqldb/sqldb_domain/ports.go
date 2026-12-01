@@ -70,6 +70,18 @@ type MigrationService interface {
 	Validate(ctx context.Context) error
 }
 
+// MigrationForcer is implemented by migration services that can record a migration as
+// applied without running it, so that bootstrap can adopt history recorded elsewhere.
+type MigrationForcer interface {
+	// Force marks the migration with the given version as applied without executing it.
+	//
+	// Takes version (int64) which is the migration to record.
+	//
+	// Returns error when the version has no up file, a later version is already recorded, or
+	// the history cannot be written.
+	Force(ctx context.Context, version int64) error
+}
+
 // SeedService applies and inspects seed data for one database.
 type SeedService interface {
 	// Apply runs every seed that has not been applied.

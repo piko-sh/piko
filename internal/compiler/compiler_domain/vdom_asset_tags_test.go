@@ -276,11 +276,9 @@ func TestExtractPikoImgAttrs(t *testing.T) {
 	})
 
 	t.Run("extracts dynamic src", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "src", Expression: &ast_domain.Identifier{Name: "imagePath"}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "src", Expression: &ast_domain.Identifier{Name: "imagePath"}},
+		})
 		attrs := extractPikoImgAttrs(node)
 		assert.Empty(t, attrs.source)
 		assert.NotNil(t, attrs.dynamicSource)
@@ -299,11 +297,9 @@ func TestExtractPikoSvgAttrs(t *testing.T) {
 	})
 
 	t.Run("extracts dynamic src", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "src", Expression: &ast_domain.Identifier{Name: "iconPath"}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "src", Expression: &ast_domain.Identifier{Name: "iconPath"}},
+		})
 		attrs := extractPikoSvgAttrs(node)
 		assert.Empty(t, attrs.source)
 		assert.NotNil(t, attrs.dynamicSource)

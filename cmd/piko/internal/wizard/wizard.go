@@ -19,6 +19,7 @@
 package wizard
 
 import (
+	"context"
 	"fmt"
 	goversion "go/version"
 	"io"
@@ -281,7 +282,7 @@ func (m *Model) updateInputOrSpinner(message tea.Msg) (tea.Model, tea.Cmd) {
 // Returns tea.Cmd which runs the tidy operation and sends a completion message.
 func (m *Model) runGoModTidy() tea.Cmd {
 	return func() tea.Msg {
-		command := exec.Command("go", "mod", "tidy")
+		command := exec.CommandContext(context.Background(), "go", "mod", "tidy")
 		command.Dir = m.Config.DestinationPath
 		if err := command.Run(); err != nil {
 			return tidyDoneMessage{

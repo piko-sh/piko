@@ -73,7 +73,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	rootAST.RootNodes = arena.GetRootNodesSlice(1)
 	tempVar1 := arena.GetNode()
 	tempVar1.NodeType = pikoruntime.NodeFragment
-	_, tempVar2Slice := arena.GetAttrSlice(4)
+	_, tempVar2Slice := arena.GetAttrSlice(3)
 	tempVar1.Attributes = tempVar2Slice
 	_, tempVar3Slice := arena.GetChildSlice(4)
 	tempVar1.Children = tempVar3Slice

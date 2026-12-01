@@ -87,7 +87,8 @@ type devDaemonBuilder struct {
 // Returns error when any build step fails.
 func (b *devDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonService, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Assembling daemon for COMPILED DEVELOPMENT mode...")
+	l.Internal(ctx, "Assembling daemon for COMPILED DEVELOPMENT mode...")
+	b.c.useDevelopmentTypeBuilds()
 
 	if err := b.resolveServices(); err != nil {
 		return nil, fmt.Errorf("resolving dev mode services: %w", err)
@@ -132,7 +133,7 @@ func (b *devDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonServi
 		return nil, fmt.Errorf("building dev mode daemon: %w", err)
 	}
 
-	l.Internal("Compiled development daemon bootstrapped successfully.")
+	l.Internal(ctx, "Compiled development daemon bootstrapped successfully.")
 	return daemon, nil
 }
 
@@ -147,6 +148,7 @@ func (b *devDaemonBuilder) resolveServices() (err error) {
 	}
 	b.c.ScheduleGCTasks()
 
+	b.c.UseSourceIndex()
 	b.coordinatorService, err = b.c.GetCoordinatorService()
 	if err != nil {
 		return fmt.Errorf("failed to get coordinator service for dev mode: %w", err)
@@ -249,7 +251,8 @@ func (b *devDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain.
 		return nil, fmt.Errorf("getting sandbox factory for dev mode watcher: %w", err)
 	}
 
-	return buildDaemonWithWatcher(ctx, "dev mode", factory, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
+	replaceClosure := b.c.devReplaceClosureWatch()
+	return buildDaemonWithWatcher(ctx, "dev mode", factory, b.c.sourceIndex, replaceClosure, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
 		return b.buildFinalDaemonDependencies(ctx, fsWatcher)
 	})
 }
@@ -266,7 +269,7 @@ func (b *devDaemonBuilder) buildFinalDaemonDependencies(ctx context.Context, fsW
 	_, l := logger_domain.From(ctx, log)
 	seoService, err := b.c.GetSEOService()
 	if err != nil {
-		l.Internal("Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
+		l.Internal(ctx, "Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
 		seoService = nil
 	}
 

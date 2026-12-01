@@ -223,7 +223,7 @@ func (s *TypeDefinitionService) writeActionStub(ctx context.Context, sandbox saf
 	}
 
 	typeDefsWritten.Add(ctx, 1)
-	l.Internal("Wrote TypeScript type definitions to project",
+	l.Internal(ctx, "Wrote TypeScript type definitions to project",
 		logger_domain.String("dest_dir", sandbox.Root()),
 	)
 

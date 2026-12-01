@@ -8,21 +8,15 @@ nav:
     order: 40
 ---
 
-# Using TimescaleDB with Piko
+# How to use TimescaleDB with Piko
 
-TimescaleDB is a postgres extension that adds time-series functionality (hypertables, continuous aggregates, compression policies, retention policies, and a rich function library including `time_bucket`, `first`, `last`, `locf`, `interpolate`, and the hyperfunctions toolkit).
+TimescaleDB is a PostgreSQL extension for time-series data. It adds hypertables, continuous aggregates, compression and retention policies, and functions such as `time_bucket`, `first`, `last`, `locf` and `interpolate`.
 
-Piko's TimescaleDB engine is a thin child of the postgres engine. It re-uses everything postgres provides (parser, type system, codegen, migration dialect) and adds:
+Piko's TimescaleDB engine reads PostgreSQL SQL plus TimescaleDB's statements and functions, so queries that use `time_bucket`, `first`, `last` and the toolkit aggregates get typed results. This guide shows how to register the engine and which TimescaleDB statements your migrations can use.
 
-- Over 120 distinct TimescaleDB function names (around 170 overload signatures): time_bucket, first/last, stats_agg, hyperloglog, policy and job management, hypertable helpers, metadata queries
-- Around 21 opaque (unknown-category) type aliases (statssummary1d, counter_summary, candlestick, tdigest, hyperloglog, uddsketch, and the rest)
-- A statement-extension that recognises four TimescaleDB-only DDL forms
+## Register a TimescaleDB database
 
-This page shows the setup steps, then documents the four extra DDL shapes Piko understands plus the EngineSpecific metadata Piko attaches to each.
-
-## Setup
-
-Register the database the same way you would for any postgres-family engine, using `piko.WithDatabase` and the `db.DatabaseRegistration` shape:
+Register the database as you would for PostgreSQL, with `piko.WithDatabase` and a `db.DatabaseRegistration`, but pass the TimescaleDB engine config:
 
 ```go
 import (
@@ -37,22 +31,26 @@ import (
 
 database, err := sql.Open("pgx", "postgres://user:pass@localhost:5432/app")
 if err != nil {
-    // handle err
+    return err
 }
 
-ssr := piko.New(
-    piko.WithDatabase("primary", &db.DatabaseRegistration{
-        DB:           database,
-        EngineConfig: db_engine_timescaledb.TimescaleDB(),
-    }),
-)
+option := piko.WithDatabase("primary", &db.DatabaseRegistration{
+    DB:           database,
+    EngineConfig: db_engine_timescaledb.TimescaleDB(),
+})
 ```
 
-The driver name remains `postgres` (TimescaleDB is wire-compatible) and the migration dialect stays `db.PostgresDialect()`, with its `piko_` tables and advisory lock. Migrations are read with TimescaleDB's rules, though: a migration that creates a continuous aggregate with its data (without `WITH NO DATA`) or calls `refresh_continuous_aggregate` runs outside a transaction, as TimescaleDB requires, with no `no_transaction` directive needed.
+Pass `option` to `internal.NewServer` in `cmd/main/main.go`, as [How to write and run database migrations](migrations.md#run-migrations-at-startup) shows for SQLite. You open the connection yourself, here with the pgx driver. The engine config reuses PostgreSQL's migration dialect, `db.PostgresDialect()`, with its `piko_` tables and advisory lock.
 
-## DDL forms Piko recognises
+Migrations follow TimescaleDB's rules, so a migration that creates a continuous aggregate with its data, meaning without `WITH NO DATA`, or calls `refresh_continuous_aggregate`, runs outside a transaction without a `no_transaction` directive. Because every statement in such a migration then runs without a transaction, put those statements in a migration of their own.
+
+## Write TimescaleDB statements in migrations
+
+Piko understands the TimescaleDB statements below in your migrations. Each one either creates a table or view, so your queries against it get typed fields, or annotates an existing one without changing its columns.
 
 ### CREATE HYPERTABLE (keyword form)
+
+To create a hypertable directly, use the `CREATE HYPERTABLE` keyword form:
 
 ```sql
 CREATE HYPERTABLE IF NOT EXISTS readings (
@@ -62,17 +60,32 @@ CREATE HYPERTABLE IF NOT EXISTS readings (
 ) PARTITION BY RANGE (ts);
 ```
 
-Produces a `MutationCreateTable` with `EngineSpecific["TIMESCALE_HYPERTABLE"] = "true"`. Schema-qualified names (`analytics.readings`) work the same way. If `IF NOT EXISTS` is present, Piko also sets `TIMESCALE_IF_NOT_EXISTS = "true"`. Piko captures trailing `PARTITION BY` / `WITH` clauses opaquely into `TIMESCALE_TRAILING`.
+`CREATE HYPERTABLE` creates the table as `CREATE TABLE` does, including schema-qualified names such as `analytics.readings`, so queries against it get typed fields. Trailing `PARTITION BY` and `WITH` clauses are accepted.
+
+### CREATE TABLE ... WITH (tsdb.hypertable)
+
+Newer TimescaleDB releases also let you create a hypertable with an ordinary `CREATE TABLE` whose `WITH` list holds TimescaleDB's `tsdb.*` keys:
+
+```sql
+CREATE TABLE readings (ts TIMESTAMPTZ NOT NULL, device_id BIGINT)
+WITH (tsdb.hypertable, tsdb.partition_column = 'ts', tsdb.chunk_interval = '1 day');
+```
+
+Piko creates the table as usual and accepts the `tsdb.*` and `timescaledb.*` keys in the `WITH` list.
 
 ### create_hypertable() function call
+
+To turn a table that an earlier `CREATE TABLE` made into a hypertable, call `create_hypertable`:
 
 ```sql
 SELECT create_hypertable('readings', 'ts', chunk_time_interval => INTERVAL '1 day');
 ```
 
-Produces a `MutationCreateTable` annotation (not a schema change). `TIMESCALE_HYPERTABLE = "true"`, `TIMESCALE_TIME_COLUMN = "ts"`, and `TIMESCALE_ANNOTATE_ONLY = "true"` mark it as a hypertable promotion of an already-created table. Piko preserves extra named arguments (`chunk_time_interval => ...`, `space_partitions => ...`) in `TIMESCALE_CALL_EXTRAS`.
+The call marks the existing table as a hypertable and changes none of its columns. A dimension builder as the second argument, as in `create_hypertable('readings', by_range('ts'))`, and further named arguments are accepted.
 
 ### CREATE MATERIALIZED VIEW with timescaledb.continuous
+
+To define a continuous aggregate, create a materialised view with the `timescaledb.continuous` option:
 
 ```sql
 CREATE MATERIALIZED VIEW hourly_temps
@@ -83,17 +96,11 @@ GROUP BY bucket
 WITH NO DATA;
 ```
 
-Produces a `MutationCreateView` with:
-
-- `TIMESCALE_CONTINUOUS_AGGREGATE = "true"`
-- `TIMESCALE_CONTINUOUS_FLAG = "true"` (from the reloption itself)
-- `TIMESCALE_MATERIALIZED_ONLY = "true"`
-- `TIMESCALE_WITH_DATA = "false"`
-- `TIMESCALE_VIEW_BODY = <raw SELECT text>`
-
-Regular `CREATE MATERIALIZED VIEW name AS SELECT ...` (without the `timescaledb.continuous` reloption) takes the built-in postgres path with no TimescaleDB metadata.
+A continuous aggregate's columns are typed from its `SELECT`, as any view's are, so a query that reads `hourly_temps` gets typed fields. Here `bucket` is a `timestamptz`, and `avg` gives a nullable value. A `CREATE MATERIALIZED VIEW` without the `timescaledb.continuous` option is read as it is on PostgreSQL.
 
 ### ALTER TABLE / ALTER MATERIALIZED VIEW SET (timescaledb.*)
+
+To turn on compression or change other TimescaleDB settings, use `ALTER TABLE ... SET` with `timescaledb.*` keys:
 
 ```sql
 ALTER TABLE readings SET (
@@ -103,21 +110,24 @@ ALTER TABLE readings SET (
 );
 ```
 
-Produces a `MutationAlterTableAlterColumn` (postgres's existing mutation kind for ALTER TABLE SET) with:
+Piko accepts `ALTER TABLE ... SET (timescaledb.*)` and `ALTER MATERIALIZED VIEW ... SET (timescaledb.*)`, and neither changes any columns. `ALTER TABLE x SET SCHEMA y` is read as it is on PostgreSQL.
 
-- `TIMESCALE_COMPRESSION_ENABLED = "true"`
-- `TIMESCALE_COMPRESSION_SEGMENTBY = "device_id"`
-- `TIMESCALE_COMPRESSION_ORDERBY = "ts DESC"`
+### Policy, job and dimension calls
 
-The `ALTER MATERIALIZED VIEW` form additionally sets `TIMESCALE_ALTER_MATERIALIZED = "true"`. Piko preserves unrecognised `timescaledb.*` keys in `TIMESCALE_RELOPTION_<KEY>` so it drops nothing silently.
+TimescaleDB manages policies, jobs and dimensions through function calls, which you can make from a migration:
 
-`ALTER TABLE x SET SCHEMA y` takes the built-in postgres path (it is not a compression operation).
+```sql
+SELECT add_retention_policy('readings', INTERVAL '30 days');
+SELECT add_dimension('readings', by_hash('device_id', 4));
+```
 
-## Function library
+Piko recognises the policy calls, such as `add_compression_policy`, `add_retention_policy`, `add_continuous_aggregate_policy` and their `remove_` forms, the job calls, such as `add_job` and `alter_job`, and calls such as `add_dimension` and `set_chunk_time_interval`. In a migration, the call must end the statement, so give each one a statement of its own. `CALL refresh_continuous_aggregate('hourly_temps', NULL, NULL)` is accepted too.
 
-The function catalogue automatically picks up `time_bucket`, `first`, `last`, `locf`, `interpolate`, `histogram`, `stats_agg`, `counter_agg`, `candlestick_agg`, `hyperloglog`, `tdigest`, `approx_percentile`, `add_compression_policy`, `add_retention_policy`, `add_continuous_aggregate_policy`, `create_hypertable`, `add_dimension`, `drop_chunks`, `show_chunks`, `compress_chunk`, `decompress_chunk`, `refresh_continuous_aggregate`, `approximate_row_count`, `hypertable_size`, plus their close relatives.
+## Query with TimescaleDB functions
 
-Piko registers the aggregate-state aliases (`statssummary1d`, `counter_summary`, `candlestick`, `tdigest`, and the rest) as opaque (unknown-category) types that codegen emits as `any`. Override the Go destination per column by naming the output column in a query header:
+The function catalogue includes `time_bucket`, `first`, `last`, `locf`, `interpolate`, `histogram`, `stats_agg`, `counter_agg`, `candlestick_agg`, `hyperloglog`, `tdigest`, `approx_percentile`, the policy and job functions and the hypertable helpers such as `hypertable_size`, plus their close relatives. You can call them in queries without any set-up.
+
+Aggregate-state types such as `statssummary1d`, `counter_summary`, `candlestick` and `tdigest` have no Go counterpart, so the generator emits them as `any`. To use your own Go type for such a column, name the output column in a `piko.column` directive in the query header:
 
 ```sql
 -- piko.query(GetCounterState, one)
@@ -127,18 +137,20 @@ SELECT counter_agg(ts, value) AS state FROM readings WHERE device_id = $1;
 
 ## Limitations
 
-- The hypertable column parser captures column names and inline constraints (NOT NULL, PRIMARY KEY, DEFAULT, REFERENCES) but treats column type text opaquely. Downstream type resolution depends on the postgres type normaliser running over the captured engine name.
-- Piko captures continuous-aggregate SELECT bodies as opaque text in `TIMESCALE_VIEW_BODY` instead of fully analysing them. Codegen that needs typed columns for a continuous aggregate relies on re-tokenising the body.
-- The TimescaleDB function overload registrations are conservative. Unusual `time_bucket` argument shapes (timezone-aware overloads) may fall through to the catalogue resolver's polymorphism handling.
+TimescaleDB shares PostgreSQL's analysis, so it has the same limits. Toolkit extensions also add functions and overloads that depend on the installed version, so a function signature Piko does not know about types as `any`, and you can give its column a type with `piko.column` as shown above. Seagull's own documentation lists the known limitations of each dialect in full.
 
-## Extending the engine
+## Use a custom TimescaleDB dialect
 
-The TimescaleDB grammar, functions and DDL live in [Seagull](https://github.com/piko-sh/seagull), the SQL analyser behind Piko's engines, as its `timescaledb` dialect. Piko's engine only selects that dialect, so its options are the postgres engine's options.
-
-To use a dialect configured beyond what `DialectOptions` carries, such as a TimescaleDB dialect built with Seagull's engine options (`dialect_engine_timescaledb.New(dialect_engine_timescaledb.WithSearchPath(...))`), pass it to the escape hatch in `wdk/db/db_provider_seagull`:
+The TimescaleDB grammar, functions and statements live in [Seagull](https://github.com/piko-sh/seagull), the SQL analyser behind Piko's engines, as its `timescaledb` dialect. To use a TimescaleDB dialect with settings the built-in engine does not expose, such as a custom search path, build it with Seagull's `dialect_engine_timescaledb.New(dialect_engine_timescaledb.WithSearchPath(...))` and pass it to `db_provider_seagull.NewEngine`:
 
 ```go
 config := db_provider_seagull.NewEngine(myDialect, "pgx", db.PostgresDialect())
 ```
 
 `NewEngine` returns a `db.EngineConfig` like the built-in engines, and Piko keeps its `piko.` directives, `piko_` tables and generated-file header. A dialect passed this way runs its migrations on the plain PostgreSQL backend, so mark a migration that creates or refreshes a continuous aggregate with `-- piko.migration(no_transaction: true)`.
+
+## See also
+
+- [How to write and run database migrations](migrations.md) for running the migrations that hold these statements.
+- [How to write type-safe database queries](queries.md) for the query annotations.
+- [How to swap database engines](swapping-engines.md) for the other engines Piko supports.

@@ -95,9 +95,9 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar7.NodeType = pikoruntime.NodeText
 	tempVar8 := arena.GetDirectWriter()
 	tempVar8.AppendString("Page ")
-	tempVar8.AppendString(strconv.FormatInt(int64(pageData.Page), 10))
+	tempVar8.AppendInt(int64(pageData.Page))
 	tempVar8.AppendString(" of ")
-	tempVar8.AppendString(strconv.FormatInt(int64(pageData.PerPage), 10))
+	tempVar8.AppendInt(int64(pageData.PerPage))
 	tempVar8.AppendString(" per page.")
 	tempVar7.TextContentWriter = tempVar8
 	tempVar5.Children = append(tempVar5.Children, tempVar7)

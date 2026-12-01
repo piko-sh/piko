@@ -88,7 +88,7 @@ func serveSSEAction(
 func newSSERequest(t *testing.T, body string) *http.Request {
 	t.Helper()
 
-	request := httptest.NewRequest(
+	request := httptest.NewRequestWithContext(t.Context(),
 		http.MethodPost, "/_piko/action/chat.Stream", strings.NewReader(body),
 	)
 	request.Header.Set("Content-Type", "application/json")

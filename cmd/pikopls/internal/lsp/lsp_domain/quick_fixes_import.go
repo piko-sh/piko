@@ -48,7 +48,7 @@ func generateAddImportFix(ctx context.Context, diagnostic protocol.Diagnostic, d
 
 	modifiedCode, goScript, err := prepareAddImportModification(document.Content, fixData)
 	if err != nil {
-		l.Debug("generateAddImportFix: failed to prepare modification", logger_domain.Error(err))
+		l.Debug(ctx, "generateAddImportFix: failed to prepare modification", logger_domain.Error(err))
 		return nil
 	}
 

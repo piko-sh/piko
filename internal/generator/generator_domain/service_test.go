@@ -34,11 +34,36 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 	"piko.sh/safedisk"
 )
+
+func completeTestPorts(baseSandbox safedisk.Sandbox) GeneratorPorts {
+	return GeneratorPorts{
+		GeneratedFiles:     fakeGeneratedFiles{},
+		Coordinator:        &mockCoordinator{},
+		Resolver:           &resolver_domain.MockResolver{},
+		RegisterEmitter:    &mockRegisterEmitter{},
+		CodeEmitterFactory: &mockCodeEmitterFactory{},
+		StaticRenderer:     stubStaticRenderer{},
+		CollectionEmitter:  DisabledCollectionEmitter(),
+		SearchIndexEmitter: DisabledSearchIndexEmitter(),
+		PKJSEmitter:        &mockPKJSEmitter{},
+		I18nEmitter:        DisabledI18nEmitter(),
+		ActionGenerator:    &mockActionGenerator{},
+		SEOViewTranslator:  DisabledSEOViewTranslator(),
+		OutputReuse:        NewAlwaysRegenerate(),
+		BaseSandbox:        baseSandbox,
+		SandboxFactory:     nil,
+	}
+}
+
+func testProductionPolicy() generator_dto.EmissionPolicy {
+	return generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true})
+}
 
 func TestNewGeneratorService(t *testing.T) {
 	t.Parallel()
@@ -48,10 +73,8 @@ func TestNewGeneratorService(t *testing.T) {
 		service, err := NewGeneratorService(
 			GeneratorPathsConfig{BaseDir: "/test"},
 			"",
-			GeneratorPorts{
-				Resolver:    &resolver_domain.MockResolver{},
-				BaseSandbox: safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite),
-			},
+			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)),
+			generator_dto.PlaygroundPolicy(),
 			WithInMemoryMode(),
 		)
 		require.NoError(t, err)
@@ -65,32 +88,131 @@ func TestNewGeneratorService(t *testing.T) {
 		service, err := NewGeneratorService(
 			GeneratorPathsConfig{BaseDir: "/test"},
 			"",
-			GeneratorPorts{
-				Resolver:    &resolver_domain.MockResolver{},
-				BaseSandbox: safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite),
-			},
+			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)),
+			generator_dto.PlaygroundPolicy(),
 			WithInMemoryMode(),
 			WithDistSandbox(sandbox),
 		)
 		require.NoError(t, err)
 		assert.NotNil(t, service)
 	})
+
+	t.Run("requires a named emission policy", func(t *testing.T) {
+		t.Parallel()
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "",
+			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)), generator_dto.EmissionPolicy{})
+		require.ErrorIs(t, err, generator_dto.ErrNoEmissionPolicy)
+	})
+
+	t.Run("rejects prerendering without static hoisting", func(t *testing.T) {
+		t.Parallel()
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "",
+			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)),
+			generator_dto.ProductionPolicy(generator_dto.EmissionSettings{Prerendering: true}))
+		require.ErrorIs(t, err, optimisation.ErrPassRequirement)
+		assert.ErrorContains(t, err, "prerender-static-subtrees requires hoist-static-subtrees")
+	})
+
+	t.Run("rejects prerendering without a static renderer", func(t *testing.T) {
+		t.Parallel()
+		ports := completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite))
+		ports.StaticRenderer = nil
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports,
+			generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, Prerendering: true}))
+		require.ErrorIs(t, err, optimisation.ErrMissingStaticRenderer)
+	})
+
+	t.Run("accepts a policy that never prerenders without a static renderer", func(t *testing.T) {
+		t.Parallel()
+		ports := completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite))
+		ports.StaticRenderer = nil
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports, generator_dto.PlaygroundPolicy())
+		require.NoError(t, err)
+	})
+
+	t.Run("rejects a non-positive staged bytes bound", func(t *testing.T) {
+		t.Parallel()
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "",
+			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)), generator_dto.PlaygroundPolicy(),
+			WithInMemoryMode(), WithMaxStagedBytes(0))
+		require.ErrorIs(t, err, errInvalidStagedBytesLimit)
+	})
+
+	t.Run("bounds the bytes a generation stages", func(t *testing.T) {
+		t.Parallel()
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "",
+			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)), generator_dto.PlaygroundPolicy(),
+			WithInMemoryMode(), WithMaxStagedBytes(1024))
+		require.NoError(t, err)
+		generator, ok := service.(*generatorService)
+		require.True(t, ok)
+		assert.Equal(t, int64(1024), generator.maxStagedBytes)
+	})
+}
+
+func TestNewGeneratorService_RejectsEachMissingPort(t *testing.T) {
+	t.Parallel()
+
+	removals := map[string]func(*GeneratorPorts){
+		"GeneratedFiles":     func(p *GeneratorPorts) { p.GeneratedFiles = nil },
+		"Coordinator":        func(p *GeneratorPorts) { p.Coordinator = nil },
+		"Resolver":           func(p *GeneratorPorts) { p.Resolver = nil },
+		"RegisterEmitter":    func(p *GeneratorPorts) { p.RegisterEmitter = nil },
+		"CodeEmitterFactory": func(p *GeneratorPorts) { p.CodeEmitterFactory = nil },
+		"CollectionEmitter":  func(p *GeneratorPorts) { p.CollectionEmitter = nil },
+		"SearchIndexEmitter": func(p *GeneratorPorts) { p.SearchIndexEmitter = nil },
+		"PKJSEmitter":        func(p *GeneratorPorts) { p.PKJSEmitter = nil },
+		"I18nEmitter":        func(p *GeneratorPorts) { p.I18nEmitter = nil },
+		"ActionGenerator":    func(p *GeneratorPorts) { p.ActionGenerator = nil },
+		"SEOViewTranslator":  func(p *GeneratorPorts) { p.SEOViewTranslator = nil },
+		"OutputReuse":        func(p *GeneratorPorts) { p.OutputReuse = nil },
+	}
+	for name, remove := range removals {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ports := completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite))
+			remove(&ports)
+
+			_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports, testProductionPolicy(), WithInMemoryMode())
+
+			require.ErrorIs(t, err, errMissingGeneratorPort)
+			assert.ErrorContains(t, err, name)
+		})
+	}
+}
+
+func TestNewGeneratorService_OutputReuseOnlyForProductionAndInterpreted(t *testing.T) {
+	t.Parallel()
+	reuse, err := NewPageOutputReuse(newFakePageOutputStore(), "build")
+	require.NoError(t, err)
+	policies := map[generator_dto.EmissionPolicy]error{
+		testProductionPolicy(): nil,
+		generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}): nil,
+		generator_dto.PlaygroundPolicy():                                  errOutputReuseOutsideItsOrigins,
+	}
+	for policy, want := range policies {
+		ports := completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite))
+		ports.OutputReuse = reuse
+
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports, policy, WithInMemoryMode())
+
+		if want == nil {
+			require.NoError(t, err, policy.Origin.String())
+			continue
+		}
+		require.ErrorIs(t, err, want, policy.Origin.String())
+	}
 }
 
 func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 	t.Parallel()
 
-	newPorts := func(baseSandbox safedisk.Sandbox) GeneratorPorts {
-		return GeneratorPorts{
-			Resolver:    &resolver_domain.MockResolver{},
-			BaseSandbox: baseSandbox,
-		}
-	}
+	newPorts := completeTestPorts
 
 	t.Run("construction does not touch the filesystem", func(t *testing.T) {
 		t.Parallel()
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
-		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox))
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox), testProductionPolicy())
 		require.NoError(t, err)
 		_, statErr := baseSandbox.Stat("dist/generated.go")
 		assert.ErrorIs(t, statErr, fs.ErrNotExist)
@@ -99,7 +221,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 	t.Run("writes the placeholder through the base sandbox", func(t *testing.T) {
 		t.Parallel()
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
-		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox))
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox), testProductionPolicy())
 		require.NoError(t, err)
 		require.NoError(t, service.EnsureDistPackage(t.Context()))
 		content, readErr := baseSandbox.ReadFile("dist/generated.go")
@@ -111,7 +233,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		t.Parallel()
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
 		distSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
-		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox),
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox), testProductionPolicy(),
 			WithDistSandbox(distSandbox))
 		require.NoError(t, err)
 		require.NoError(t, service.EnsureDistPackage(t.Context()))
@@ -124,7 +246,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 	t.Run("creates a sandbox on the base directory when none is given", func(t *testing.T) {
 		t.Parallel()
 		baseDir := t.TempDir()
-		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: baseDir}, "", newPorts(nil))
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: baseDir}, "", newPorts(nil), testProductionPolicy())
 		require.NoError(t, err)
 		_, statErr := os.Stat(filepath.Join(baseDir, "dist", "generated.go"))
 		require.ErrorIs(t, statErr, fs.ErrNotExist)
@@ -136,7 +258,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 	t.Run("does nothing in in-memory mode", func(t *testing.T) {
 		t.Parallel()
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
-		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox),
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox), testProductionPolicy(),
 			WithInMemoryMode())
 		require.NoError(t, err)
 		require.NoError(t, service.EnsureDistPackage(t.Context()))
@@ -147,7 +269,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 	t.Run("returns an error when the context is cancelled", func(t *testing.T) {
 		t.Parallel()
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
-		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox))
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox), testProductionPolicy())
 		require.NoError(t, err)
 		ctx, cancel := context.WithCancelCause(t.Context())
 		cancel(errors.New("build aborted"))
@@ -184,8 +306,8 @@ func TestGenerateSearchIndexes(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:  "nil emitter skips",
-			setup: func(s *generatorService) { s.searchIndexEmitter = nil },
+			name:  "disabled emitter emits nothing",
+			setup: func(s *generatorService) { s.searchIndexEmitter = DisabledSearchIndexEmitter() },
 			items: map[string][]collection_dto.ContentItem{"docs": {{}}},
 		},
 		{
@@ -202,8 +324,8 @@ func TestGenerateSearchIndexes(t *testing.T) {
 			name: "emitter error propagates",
 			setup: func(s *generatorService) {
 				s.searchIndexEmitter = &mockSearchIndexEmitter{
-					EmitSearchIndexFunc: func(_ context.Context, _ string, _ []collection_dto.ContentItem, _ string, _ []string) error {
-						return errors.New("index boom")
+					EmitSearchIndexFunc: func(_ context.Context, _ string, _ []collection_dto.ContentItem, _ []string) ([]StagedFile, error) {
+						return nil, errors.New("index boom")
 					},
 				}
 			},
@@ -215,7 +337,7 @@ func TestGenerateSearchIndexes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			err := s.generateSearchIndexes(ctx, tc.items)
+			err := s.generateSearchIndexes(ctx, newGenerationStage(1, "/test"), tc.items)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -232,24 +354,34 @@ func TestGenerateI18nFlatBuffer(t *testing.T) {
 	ctx := t.Context()
 
 	tests := []struct {
-		name    string
-		setup   func(s *generatorService)
-		wantErr string
+		setup     func(s *generatorService)
+		name      string
+		wantErr   string
+		wantFiles []StagedFile
 	}{
 		{
-			name:  "nil emitter skips",
-			setup: func(s *generatorService) { s.i18nEmitter = nil },
+			name:  "disabled emitter emits nothing",
+			setup: func(s *generatorService) { s.i18nEmitter = DisabledI18nEmitter() },
 		},
 		{
-			name:  "success",
+			name:  "no translations stages nothing",
 			setup: func(s *generatorService) { s.i18nEmitter = &mockI18nEmitter{} },
+		},
+		{
+			name: "translations are staged as dist/i18n.bin",
+			setup: func(s *generatorService) {
+				s.i18nEmitter = &mockI18nEmitter{
+					EmitI18nFunc: func(context.Context) ([]byte, error) { return []byte("fb"), nil },
+				}
+			},
+			wantFiles: []StagedFile{{Path: "dist/i18n.bin", Content: []byte("fb")}},
 		},
 		{
 			name: "error propagates",
 			setup: func(s *generatorService) {
 				s.i18nEmitter = &mockI18nEmitter{
-					EmitI18nFunc: func(_ context.Context, _ string) error {
-						return errors.New("i18n boom")
+					EmitI18nFunc: func(_ context.Context) ([]byte, error) {
+						return nil, errors.New("i18n boom")
 					},
 				}
 			},
@@ -260,13 +392,15 @@ func TestGenerateI18nFlatBuffer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			err := s.generateI18nFlatBuffer(ctx)
+			stage := newGenerationStage(1, "/test")
+			err := s.generateI18nFlatBuffer(ctx, stage)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
+			assert.Equal(t, tc.wantFiles, stage.files)
 		})
 	}
 }
@@ -288,8 +422,8 @@ func TestGenerateStaticCollections(t *testing.T) {
 		wantPackages  int
 	}{
 		{
-			name:          "nil emitter skips",
-			setup:         func(s *generatorService) { s.collectionEmitter = nil },
+			name:          "disabled emitter emits nothing",
+			setup:         func(s *generatorService) { s.collectionEmitter = DisabledCollectionEmitter() },
 			projectResult: &annotator_dto.ProjectAnnotationResult{VirtualModule: emptyVM},
 		},
 		{
@@ -321,8 +455,8 @@ func TestGenerateStaticCollections(t *testing.T) {
 			name: "emitter error propagates",
 			setup: func(s *generatorService) {
 				s.collectionEmitter = &mockCollectionEmitter{
-					EmitCollectionFunc: func(_ context.Context, _ string, _ []collection_dto.ContentItem, _ string) (string, error) {
-						return "", errors.New("collection boom")
+					EmitCollectionFunc: func(_ context.Context, _ string, _ []collection_dto.ContentItem) (EmittedCollection, error) {
+						return EmittedCollection{}, errors.New("collection boom")
 					},
 				}
 			},
@@ -348,7 +482,7 @@ func TestGenerateStaticCollections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			pkgs, _, err := s.generateStaticCollections(ctx, tc.projectResult)
+			pkgs, _, err := s.generateStaticCollections(ctx, newGenerationStage(1, "/test"), tc.projectResult)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -390,11 +524,20 @@ func TestEmitCollections(t *testing.T) {
 			wantLen: 2,
 		},
 		{
+			name:  "disabled emitter registers no package for any collection",
+			setup: func(s *generatorService) { s.collectionEmitter = DisabledCollectionEmitter() },
+			items: map[string][]collection_dto.ContentItem{
+				"docs": {{URL: "/docs/intro"}},
+				"blog": {{URL: "/blog/hello"}},
+			},
+			wantLen: 0,
+		},
+		{
 			name: "emitter error wraps collection name",
 			setup: func(s *generatorService) {
 				s.collectionEmitter = &mockCollectionEmitter{
-					EmitCollectionFunc: func(_ context.Context, _ string, _ []collection_dto.ContentItem, _ string) (string, error) {
-						return "", errors.New("emit fail")
+					EmitCollectionFunc: func(_ context.Context, _ string, _ []collection_dto.ContentItem) (EmittedCollection, error) {
+						return EmittedCollection{}, errors.New("emit fail")
 					},
 				}
 			},
@@ -408,7 +551,8 @@ func TestEmitCollections(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			pkgs, err := s.emitCollections(ctx, tc.items)
+			stage := newGenerationStage(1, "/test")
+			pkgs, generated, err := s.emitCollections(ctx, stage, tc.items)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -416,14 +560,53 @@ func TestEmitCollections(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Len(t, pkgs, tc.wantLen)
+			assert.Len(t, generated, tc.wantLen)
+			assert.Len(t, stage.files, tc.wantLen)
 		})
 	}
 }
 
-func TestGenerateSEOArtefacts(t *testing.T) {
+func TestCollectionGeneration_CancellationReturnsTheCause(t *testing.T) {
 	t.Parallel()
 
-	ctx := t.Context()
+	items := map[string][]collection_dto.ContentItem{"docs": {{URL: "/docs/intro"}}}
+	tests := []struct {
+		run  func(ctx context.Context, s *generatorService) error
+		name string
+	}{
+		{
+			name: "collection emission stops with the cause",
+			run: func(ctx context.Context, s *generatorService) error {
+				_, _, err := s.emitCollections(ctx, newGenerationStage(1, "/test"), items)
+				return err
+			},
+		},
+		{
+			name: "search index generation stops with the cause",
+			run: func(ctx context.Context, s *generatorService) error {
+				return s.generateSearchIndexes(ctx, newGenerationStage(1, "/test"), items)
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cause := errors.New("build superseded")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(cause)
+
+			s := newTestService(func(s *generatorService) {
+				s.collectionEmitter = &mockCollectionEmitter{}
+				s.searchIndexEmitter = &mockSearchIndexEmitter{}
+			})
+
+			require.ErrorIs(t, tc.run(ctx, s), cause)
+		})
+	}
+}
+
+func TestFinaliseProjectGeneration_StagesTheTranslatedSEOView(t *testing.T) {
+	t.Parallel()
 
 	projectResult := &annotator_dto.ProjectAnnotationResult{
 		VirtualModule: &annotator_dto.VirtualModule{
@@ -433,28 +616,20 @@ func TestGenerateSEOArtefacts(t *testing.T) {
 			},
 		},
 	}
-
-	t.Run("nil service does nothing", func(t *testing.T) {
-		t.Parallel()
-		s := newTestService(func(s *generatorService) { s.seoService = nil })
-
-		require.NoError(t, s.generateSEOArtefacts(ctx, projectResult))
+	translated := &seo_dto.ProjectView{Components: []seo_dto.ComponentView{{HashedName: "page_home"}}}
+	s := newTestService(func(s *generatorService) {
+		s.seoViewTranslator = &mockSEOViewTranslator{
+			TranslateFunc: func(result *annotator_dto.ProjectAnnotationResult) *seo_dto.ProjectView {
+				assert.Same(t, projectResult, result)
+				return translated
+			},
+		}
 	})
 
-	t.Run("error fails the build rather than exiting zero with no artefacts", func(t *testing.T) {
-		t.Parallel()
-		s := newTestService(func(s *generatorService) {
-			s.seoService = &mockSEOService{
-				GenerateArtefactsFunc: func(_ context.Context, _ *seo_dto.ProjectView) error {
-					return errors.New("seo fail")
-				},
-			}
-		})
+	staged, err := s.finaliseProjectGeneration(t.Context(), newGenerationStage(1, "/test"), projectResult, nil, nil, nil, "")
 
-		err := s.generateSEOArtefacts(ctx, projectResult)
-		require.Error(t, err)
-		assert.ErrorContains(t, err, "seo fail")
-	})
+	require.NoError(t, err)
+	assert.Same(t, translated, staged.SEOView)
 }
 
 func TestEmitClientSideJS(t *testing.T) {
@@ -468,14 +643,6 @@ func TestEmitClientSideJS(t *testing.T) {
 		annotationResult *annotator_dto.AnnotationResult
 		want             string
 	}{
-		{
-			name:  "nil emitter returns empty",
-			setup: func(s *generatorService) { s.pkJSEmitter = nil },
-			annotationResult: &annotator_dto.AnnotationResult{
-				ClientScript: "console.log('hi')",
-			},
-			want: "",
-		},
 		{
 			name:             "empty client script returns empty",
 			setup:            func(s *generatorService) { s.pkJSEmitter = &mockPKJSEmitter{} },
@@ -494,8 +661,8 @@ func TestEmitClientSideJS(t *testing.T) {
 			name: "emitter error returns empty with warning",
 			setup: func(s *generatorService) {
 				s.pkJSEmitter = &mockPKJSEmitter{
-					EmitJSFunc: func(_ context.Context, _ string, _ string, _ generator_dto.ClientScriptTarget, _ string, _ string, _ bool) (string, error) {
-						return "", errors.New("js fail")
+					CompileJSFunc: func(_ context.Context, _ string, _ string, _ generator_dto.ClientScriptTarget, _ string) (CompiledScript, error) {
+						return CompiledScript{}, errors.New("js fail")
 					},
 				}
 			},
@@ -546,9 +713,9 @@ func TestEmitClientSideJS_PassesTargetToEmitter(t *testing.T) {
 			var received generator_dto.ClientScriptTarget
 			s := newTestService(func(s *generatorService) {
 				s.pkJSEmitter = &mockPKJSEmitter{
-					EmitJSFunc: func(_ context.Context, _ string, pagePath string, target generator_dto.ClientScriptTarget, _ string, _ string, _ bool) (string, error) {
+					CompileJSFunc: func(_ context.Context, _ string, pagePath string, target generator_dto.ClientScriptTarget, _ string) (CompiledScript, error) {
 						received = target
-						return "pk-js/" + pagePath + ".js", nil
+						return CompiledScript{ID: "pk-js/" + pagePath + ".js"}, nil
 					},
 				}
 			})
@@ -569,9 +736,9 @@ func TestEmitClientSideJS_SkipsAComponentWithNoKnownKind(t *testing.T) {
 	emitted := false
 	s := newTestService(func(s *generatorService) {
 		s.pkJSEmitter = &mockPKJSEmitter{
-			EmitJSFunc: func(context.Context, string, string, generator_dto.ClientScriptTarget, string, string, bool) (string, error) {
+			CompileJSFunc: func(context.Context, string, string, generator_dto.ClientScriptTarget, string) (CompiledScript, error) {
 				emitted = true
-				return "pk-js/components/layout.js", nil
+				return CompiledScript{ID: "pk-js/components/layout.js"}, nil
 			},
 		}
 	})
@@ -584,27 +751,46 @@ func TestEmitClientSideJS_SkipsAComponentWithNoKnownKind(t *testing.T) {
 	assert.False(t, emitted)
 }
 
-func TestEmitActionsJS_EmitsAPlainModule(t *testing.T) {
+func TestCompileActionsJS_CompilesAPlainModuleFromTheStagedBytes(t *testing.T) {
 	t.Parallel()
 
 	var received generator_dto.ClientScriptTarget
-	var receivedPath string
+	var receivedPath, receivedSource string
 	s := newTestService(func(s *generatorService) {
 		s.pkJSEmitter = &mockPKJSEmitter{
-			EmitJSFunc: func(_ context.Context, _ string, pagePath string, target generator_dto.ClientScriptTarget, _ string, _ string, _ bool) (string, error) {
+			CompileJSFunc: func(_ context.Context, source string, pagePath string, target generator_dto.ClientScriptTarget, _ string) (CompiledScript, error) {
 				received = target
 				receivedPath = pagePath
-				return "pk-js/" + pagePath + ".js", nil
+				receivedSource = source
+				return CompiledScript{ID: "pk-js/" + pagePath + ".js", Code: []byte("compiled")}, nil
 			},
 		}
 	})
-	s.baseSandbox = nil
+	stage := newGenerationStage(1, "/test")
 
-	err := s.emitActionsJS(t.Context(), "", "")
+	err := s.compileActionsJS(t.Context(), stage, []byte("export const action = {};"))
 
 	require.NoError(t, err)
 	assert.Equal(t, "pk/actions.gen", receivedPath)
+	assert.Equal(t, "export const action = {};", receivedSource)
 	assert.Equal(t, generator_dto.ModuleScriptTarget(), received)
+	assert.Equal(t, CompiledScript{ID: "pk-js/pk/actions.gen.js", Code: []byte("compiled")}, stage.scripts["pk-js/pk/actions.gen.js"])
+}
+
+func TestCompileActionsJS_FailsLoudly(t *testing.T) {
+	t.Parallel()
+
+	s := newTestService(func(s *generatorService) {
+		s.pkJSEmitter = &mockPKJSEmitter{
+			CompileJSFunc: func(context.Context, string, string, generator_dto.ClientScriptTarget, string) (CompiledScript, error) {
+				return CompiledScript{}, errors.New("transpile boom")
+			},
+		}
+	})
+
+	err := s.compileActionsJS(t.Context(), newGenerationStage(1, "/test"), []byte("broken"))
+
+	require.ErrorContains(t, err, "transpile boom")
 }
 
 func TestGenerateSingleArtefact(t *testing.T) {
@@ -691,97 +877,6 @@ func TestGenerateSingleArtefact(t *testing.T) {
 	}
 }
 
-func TestGenerateAndFinaliseArtefact(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-	sourcePath := "/test/pages/index.pk"
-
-	vc := &annotator_dto.VirtualComponent{
-		HashedName:             "hash_abc",
-		CanonicalGoPackagePath: "test.module/dist/pages/hash_abc",
-		Source:                 &annotator_dto.ParsedComponent{SourcePath: sourcePath},
-	}
-
-	tests := []struct {
-		name    string
-		setup   func(s *generatorService)
-		wantErr string
-	}{
-		{
-			name: "success adds project diagnostics",
-			setup: func(s *generatorService) {
-				s.codeEmitterFactory = &mockCodeEmitterFactory{}
-			},
-		},
-		{
-			name: "semantic error formats diagnostics",
-			setup: func(s *generatorService) {
-				s.codeEmitterFactory = &mockCodeEmitterFactory{
-					NewEmitterFunc: func() CodeEmitterPort {
-						return &mockCodeEmitter{
-							EmitCodeFunc: func(_ context.Context, _ *annotator_dto.AnnotationResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
-								diagnostic := ast_domain.NewDiagnostic(ast_domain.Error, "bad template", "", ast_domain.Location{}, sourcePath)
-								return nil, []*ast_domain.Diagnostic{diagnostic}, nil
-							},
-						}
-					},
-				}
-			},
-			wantErr: "compilation failed with errors",
-		},
-		{
-			name: "non-semantic error passes through",
-			setup: func(s *generatorService) {
-				s.codeEmitterFactory = &mockCodeEmitterFactory{
-					NewEmitterFunc: func() CodeEmitterPort {
-						return &mockCodeEmitter{
-							EmitCodeFunc: func(_ context.Context, _ *annotator_dto.AnnotationResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
-								return nil, nil, errors.New("fatal crash")
-							},
-						}
-					},
-				}
-			},
-			wantErr: "fatal crash",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s := newTestService(tc.setup)
-			genCtx := &singleFileGenerationContext{
-				request: generator_dto.GenerateRequest{
-					SourcePath: sourcePath,
-					OutputPath: "/test/dist/pages/hash_abc/generated.go",
-					BaseDir:    "/test",
-				},
-				targetResult: &annotator_dto.AnnotationResult{
-					AnnotatedAST: &ast_domain.TemplateAST{SourcePath: &sourcePath},
-					VirtualModule: &annotator_dto.VirtualModule{
-						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-							"hash_abc": vc,
-						},
-					},
-				},
-				mainComponent: vc,
-				projectResult: &annotator_dto.ProjectAnnotationResult{
-					AllDiagnostics:    nil,
-					AllSourceContents: map[string][]byte{sourcePath: []byte("<template></template>")},
-				},
-			}
-			artefact, err := s.generateAndFinaliseArtefact(ctx, genCtx)
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, artefact)
-		})
-	}
-}
-
 func TestRunAnnotationPhase(t *testing.T) {
 	t.Parallel()
 
@@ -835,7 +930,7 @@ func TestRunAnnotationPhase(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			result, err := s.runAnnotationPhase(ctx, nil)
+			result, err := s.runAnnotationPhase(ctx, coordinator_dto.NewFullBuild(nil, generatorCausationID))
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -843,139 +938,6 @@ func TestRunAnnotationPhase(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.NotNil(t, result)
-		})
-	}
-}
-
-func TestResolveTargetComponent(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-	sourcePath := "/test/pages/index.pk"
-
-	tests := []struct {
-		name          string
-		setup         func(s *generatorService)
-		projectResult *annotator_dto.ProjectAnnotationResult
-		wantErr       string
-	}{
-		{
-			name: "resolve path error",
-			setup: func(s *generatorService) {
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return "", errors.New("resolve fail")
-					},
-				}
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{},
-			wantErr:       "resolve fail",
-		},
-		{
-			name: "missing hash",
-			setup: func(s *generatorService) {
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return sourcePath, nil
-					},
-				}
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{},
-					},
-				},
-			},
-			wantErr: "no hash found",
-		},
-		{
-			name: "missing result with diagnostics",
-			setup: func(s *generatorService) {
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return sourcePath, nil
-					},
-				}
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{sourcePath: "hash_abc"},
-					},
-				},
-				ComponentResults:  map[string]*annotator_dto.AnnotationResult{},
-				AllDiagnostics:    []*ast_domain.Diagnostic{ast_domain.NewDiagnostic(ast_domain.Error, "err", "", ast_domain.Location{}, sourcePath)},
-				AllSourceContents: map[string][]byte{},
-			},
-			wantErr: "compilation failed with errors",
-		},
-		{
-			name: "missing result without diagnostics",
-			setup: func(s *generatorService) {
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return sourcePath, nil
-					},
-				}
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{sourcePath: "hash_abc"},
-					},
-				},
-				ComponentResults: map[string]*annotator_dto.AnnotationResult{},
-			},
-			wantErr: "no annotation result found",
-		},
-		{
-			name: "success",
-			setup: func(s *generatorService) {
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return sourcePath, nil
-					},
-				}
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{sourcePath: "hash_abc"},
-					},
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-						"hash_abc": {
-							HashedName: "hash_abc",
-							Source:     &annotator_dto.ParsedComponent{SourcePath: sourcePath},
-						},
-					},
-				},
-				ComponentResults: map[string]*annotator_dto.AnnotationResult{
-					"hash_abc": {
-						VirtualModule: &annotator_dto.VirtualModule{
-							ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-								"hash_abc": {HashedName: "hash_abc"},
-							},
-						},
-					},
-				},
-			},
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s := newTestService(tc.setup)
-			request := generator_dto.GenerateRequest{SourcePath: "pages/index.pk"}
-			result, vc, err := s.resolveTargetComponent(ctx, request, tc.projectResult)
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.NotNil(t, result)
-			assert.NotNil(t, vc)
 		})
 	}
 }
@@ -1010,7 +972,7 @@ func TestBuildManifestAndRegister(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			artefacts := []*generator_dto.GeneratedArtefact{}
+			artefacts := []*EmittedComponent{}
 			manifest, resultArtefacts, err := s.buildManifestAndRegister(ctx, artefacts, []string{"pkg/a"})
 			if tc.wantErr != "" {
 				require.Error(t, err)
@@ -1029,93 +991,80 @@ func TestGenerateActionFiles(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
+	withActions := &annotator_dto.ProjectAnnotationResult{
+		VirtualModule: &annotator_dto.VirtualModule{
+			ActionManifest: &annotator_dto.ActionManifest{
+				Actions: []annotator_dto.ActionDefinition{{Name: "createUser"}},
+			},
+		},
+	}
 
 	tests := []struct {
-		name          string
 		setup         func(s *generatorService)
 		projectResult *annotator_dto.ProjectAnnotationResult
+		wantFiles     map[string]string
+		name          string
 		wantPath      string
 		wantErr       string
+		wantScript    string
 	}{
 		{
-			name:  "nil generator skips",
-			setup: func(s *generatorService) { s.actionGenerator = nil },
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{},
-			},
-			wantPath: "",
+			name:          "nil manifest stages the stub",
+			setup:         func(*generatorService) {},
+			projectResult: &annotator_dto.ProjectAnnotationResult{VirtualModule: &annotator_dto.VirtualModule{}},
+			wantFiles:     map[string]string{"dist/ts/actions.gen.ts": emptyActionsStub},
+			wantScript:    emptyActionsStub,
 		},
 		{
-			name: "nil manifest writes stub",
-			setup: func(s *generatorService) {
-				s.actionGenerator = &mockActionGenerator{}
-				s.pkJSEmitter = &mockPKJSEmitter{}
-			},
+			name:  "empty manifest stages the stub",
+			setup: func(*generatorService) {},
 			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{},
+				VirtualModule: &annotator_dto.VirtualModule{ActionManifest: &annotator_dto.ActionManifest{}},
 			},
-			wantPath: "",
+			wantFiles:  map[string]string{"dist/ts/actions.gen.ts": emptyActionsStub},
+			wantScript: emptyActionsStub,
 		},
 		{
-			name: "empty manifest writes stub",
+			name: "actions stage their code and compile the staged TypeScript",
 			setup: func(s *generatorService) {
-				s.actionGenerator = &mockActionGenerator{}
-				s.pkJSEmitter = &mockPKJSEmitter{}
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ActionManifest: &annotator_dto.ActionManifest{},
-				},
-			},
-			wantPath: "",
-		},
-		{
-			name: "with actions generates and returns path",
-			setup: func(s *generatorService) {
-				s.actionGenerator = &mockActionGenerator{}
-				s.pkJSEmitter = &mockPKJSEmitter{}
-
-				sandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
-				defer sandbox.Close()
-				_ = sandbox.MkdirAll("dist/ts", 0o755)
-				_ = sandbox.WriteFile("dist/ts/actions.gen.ts", []byte("export const action = {};"), 0o644)
-				s.baseSandbox = sandbox
-			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ActionManifest: &annotator_dto.ActionManifest{
-						Actions: []annotator_dto.ActionDefinition{
-							{Name: "createUser"},
-						},
+				s.actionGenerator = &mockActionGenerator{
+					GenerateActionsFunc: func(context.Context, *annotator_dto.ActionManifest, string) (GeneratedActions, error) {
+						return GeneratedActions{
+							RegistryCode:   []byte("package actions // registry"),
+							WrapperCode:    []byte("package actions // wrappers"),
+							TypeScriptCode: []byte("export const action = { createUser };"),
+						}, nil
 					},
-				},
+				}
 			},
-			wantPath: "test.module/dist/actions",
+			projectResult: withActions,
+			wantPath:      "test.module/dist/actions",
+			wantFiles: map[string]string{
+				"dist/actions/registry.go": "package actions // registry",
+				"dist/actions/wrappers.go": "package actions // wrappers",
+				"dist/ts/actions.gen.ts":   "export const action = { createUser };",
+			},
+			wantScript: "export const action = { createUser };",
 		},
 		{
 			name: "generator error propagates",
 			setup: func(s *generatorService) {
 				s.actionGenerator = &mockActionGenerator{
-					GenerateActionsFunc: func(_ context.Context, _ *annotator_dto.ActionManifest, _ string, _ string) error {
-						return errors.New("action boom")
+					GenerateActionsFunc: func(context.Context, *annotator_dto.ActionManifest, string) (GeneratedActions, error) {
+						return GeneratedActions{}, errors.New("action boom")
 					},
 				}
 			},
-			projectResult: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ActionManifest: &annotator_dto.ActionManifest{
-						Actions: []annotator_dto.ActionDefinition{{Name: "createUser"}},
-					},
-				},
-			},
-			wantErr: "action boom",
+			projectResult: withActions,
+			wantErr:       "action boom",
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			path, err := s.generateActionFiles(ctx, tc.projectResult)
+			stage := newGenerationStage(1, "/test")
+			path, err := s.generateActionFiles(ctx, stage, tc.projectResult)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -1123,110 +1072,98 @@ func TestGenerateActionFiles(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantPath, path)
+			staged := make(map[string]string, len(stage.files))
+			for _, file := range stage.files {
+				staged[file.Path] = string(file.Content)
+			}
+			assert.Equal(t, tc.wantFiles, staged)
+			assert.Equal(t, tc.wantScript, string(stage.scripts["pk-js/pk/actions.gen.js"].Code))
 		})
 	}
 }
 
-func TestCleanOrphanedInDir(t *testing.T) {
+func TestFindOrphanedInDir(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
-	validHashes := map[string]bool{"hash_abc": true, "hash_def": true}
+	components := map[string]*annotator_dto.VirtualComponent{"hash_abc": {}, "hash_def": {}}
 
 	tests := []struct {
-		setup           func() *MockFSWriter
-		name            string
-		wantRemoveCount int64
+		listed      fakeGeneratedFiles
+		name        string
+		wantErr     string
+		wantOrphans []string
 	}{
 		{
-			name: "ReadDir error returns silently",
-			setup: func() *MockFSWriter {
-				return &MockFSWriter{
-					ReadDirFunc: func(_ string) ([]os.DirEntry, error) {
-						return nil, errors.New("read fail")
-					},
-				}
-			},
-			wantRemoveCount: 0,
+			name:   "a missing directory has no orphans",
+			listed: fakeGeneratedFiles{},
 		},
 		{
-			name: "no orphans nothing removed",
-			setup: func() *MockFSWriter {
-				return &MockFSWriter{
-					ReadDirFunc: func(_ string) ([]os.DirEntry, error) {
-						return []os.DirEntry{
-							&mockDirEntry{name: "hash_abc", isDir: true},
-							&mockDirEntry{name: "hash_def", isDir: true},
-						}, nil
-					},
-				}
-			},
-			wantRemoveCount: 0,
+			name:    "a listing failure fails loudly",
+			listed:  fakeGeneratedFiles{err: errors.New("read fail")},
+			wantErr: "read fail",
 		},
 		{
-			name: "orphan dirs removed",
-			setup: func() *MockFSWriter {
-				return &MockFSWriter{
-					ReadDirFunc: func(_ string) ([]os.DirEntry, error) {
-						return []os.DirEntry{
-							&mockDirEntry{name: "hash_abc", isDir: true},
-							&mockDirEntry{name: "hash_orphan", isDir: true},
-						}, nil
-					},
-				}
-			},
-			wantRemoveCount: 1,
+			name: "no orphans",
+			listed: fakeGeneratedFiles{files: []string{
+				"dist/pages/hash_abc/generated.go",
+				"dist/pages/hash_def/generated.go",
+			}},
 		},
 		{
-			name: "files are skipped",
-			setup: func() *MockFSWriter {
-				return &MockFSWriter{
-					ReadDirFunc: func(_ string) ([]os.DirEntry, error) {
-						return []os.DirEntry{
-							&mockDirEntry{name: "some_file.go", isDir: false},
-						}, nil
-					},
-				}
-			},
-			wantRemoveCount: 0,
+			name: "orphan directories are listed once, sorted",
+			listed: fakeGeneratedFiles{files: []string{
+				"dist/pages/hash_abc/generated.go",
+				"dist/pages/hash_zed/generated.go",
+				"dist/pages/hash_orphan/generated.go",
+				"dist/pages/hash_orphan/nested/more.go",
+			}},
+			wantOrphans: []string{"dist/pages/hash_orphan", "dist/pages/hash_zed"},
+		},
+		{
+			name:   "files directly in the target directory are skipped",
+			listed: fakeGeneratedFiles{files: []string{"dist/pages/some_file.go"}},
+		},
+		{
+			name:   "files outside the target directory are skipped",
+			listed: fakeGeneratedFiles{files: []string{"dist/pagesextra/hash_orphan/generated.go"}},
 		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			fsw := tc.setup()
 			s := newTestService(func(s *generatorService) {
-				s.fsWriter = fsw
+				s.generatedFiles = tc.listed
 			})
-			s.cleanOrphanedInDir(ctx, "/test/dist/pages", validHashes)
-			assert.Equal(t, tc.wantRemoveCount, fsw.RemoveAllCallCount.Load())
+			orphans, err := s.findOrphanedInDir(ctx, "dist/pages", components)
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantOrphans, orphans)
 		})
 	}
 }
 
-func TestCleanOrphanedDirs(t *testing.T) {
+func TestFindOrphanedDirs(t *testing.T) {
 	t.Parallel()
 
-	ctx := t.Context()
-
-	fsw := &MockFSWriter{
-		ReadDirFunc: func(_ string) ([]os.DirEntry, error) {
-			return []os.DirEntry{
-				&mockDirEntry{name: "hash_orphan", isDir: true},
-			}, nil
-		},
-	}
-
 	s := newTestService(func(s *generatorService) {
-		s.fsWriter = fsw
+		s.generatedFiles = fakeGeneratedFiles{files: []string{
+			"dist/pages/hash_orphan/generated.go",
+			"dist/partials/hash_orphan/generated.go",
+			"dist/emails/hash_orphan/generated.go",
+		}}
 	})
 
 	vm := &annotator_dto.VirtualModule{
 		ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
 	}
-	s.cleanOrphanedDirs(ctx, vm)
+	orphans, err := s.findOrphanedDirs(t.Context(), vm)
 
-	assert.Equal(t, int64(3), fsw.RemoveAllCallCount.Load())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"dist/pages/hash_orphan", "dist/partials/hash_orphan", "dist/emails/hash_orphan"}, orphans)
 }
 
 func TestAggregateArtefactsAndDiagnostics(t *testing.T) {
@@ -1249,11 +1186,13 @@ func TestAggregateArtefactsAndDiagnostics(t *testing.T) {
 		{
 			name: "successful artefacts collected",
 			storeItems: map[string]any{
-				"/test/pages/index.pk": &generator_dto.GeneratedArtefact{
-					Content:       []byte("package gen"),
-					SuggestedPath: "/test/dist/pages/hash_abc/generated.go",
+				"/test/pages/index.pk": &EmittedComponent{
 					Component: &annotator_dto.VirtualComponent{
 						CanonicalGoPackagePath: "test.module/dist/pages/hash_abc",
+					},
+					GeneratedArtefact: generator_dto.GeneratedArtefact{
+						Content:       []byte("package gen"),
+						SuggestedPath: "/test/dist/pages/hash_abc/generated.go",
 					},
 				},
 			},
@@ -1314,7 +1253,7 @@ func TestAggregateArtefactsAndDiagnostics(t *testing.T) {
 	}
 }
 
-func TestProcessComponentWorker(t *testing.T) {
+func TestGenerateComponent(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -1350,16 +1289,11 @@ func TestProcessComponentWorker(t *testing.T) {
 			artefactMap:   &artefactMap,
 		}
 
-		jobs := make(chan *annotator_dto.VirtualComponent, 1)
-		jobs <- vc
-		close(jobs)
-
-		err := s.processComponentWorker(ctx, jobs, wctx)
-		require.NoError(t, err)
+		s.generateComponent(ctx, vc, wctx)
 
 		value, ok := artefactMap.Load("/test/pages/index.pk")
 		require.True(t, ok)
-		_, isArtefact := value.(*generator_dto.GeneratedArtefact)
+		_, isArtefact := value.(*EmittedComponent)
 		assert.True(t, isArtefact)
 	})
 
@@ -1383,152 +1317,13 @@ func TestProcessComponentWorker(t *testing.T) {
 			artefactMap:   &artefactMap,
 		}
 
-		jobs := make(chan *annotator_dto.VirtualComponent, 1)
-		jobs <- vc
-		close(jobs)
-
-		err := s.processComponentWorker(ctx, jobs, wctx)
-		require.NoError(t, err)
+		s.generateComponent(ctx, vc, wctx)
 
 		value, ok := artefactMap.Load("/test/pages/missing.pk")
 		require.True(t, ok)
 		_, isErr := value.(error)
 		assert.True(t, isErr)
 	})
-}
-
-func TestGenerate(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-	sourcePath := "/test/pages/index.pk"
-
-	makeProjectResult := func() *annotator_dto.ProjectAnnotationResult {
-		return &annotator_dto.ProjectAnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				Graph: &annotator_dto.ComponentGraph{
-					PathToHashedName: map[string]string{sourcePath: "hash_abc"},
-				},
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-					"hash_abc": {
-						HashedName:             "hash_abc",
-						CanonicalGoPackagePath: "test.module/dist/pages/hash_abc",
-						Source:                 &annotator_dto.ParsedComponent{SourcePath: sourcePath},
-					},
-				},
-			},
-			ComponentResults: map[string]*annotator_dto.AnnotationResult{
-				"hash_abc": {
-					AnnotatedAST: &ast_domain.TemplateAST{SourcePath: &sourcePath},
-					VirtualModule: &annotator_dto.VirtualModule{
-						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-							"hash_abc": {
-								HashedName:             "hash_abc",
-								CanonicalGoPackagePath: "test.module/dist/pages/hash_abc",
-								Source:                 &annotator_dto.ParsedComponent{SourcePath: sourcePath},
-							},
-						},
-					},
-				},
-			},
-			AllSourceContents: map[string][]byte{sourcePath: []byte("<template></template>")},
-		}
-	}
-
-	tests := []struct {
-		name    string
-		setup   func(s *generatorService)
-		wantErr string
-	}{
-		{
-			name: "happy path",
-			setup: func(s *generatorService) {
-				s.coordinator = &mockCoordinator{
-					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
-						return makeProjectResult(), nil
-					},
-				}
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return sourcePath, nil
-					},
-				}
-				s.codeEmitterFactory = &mockCodeEmitterFactory{}
-			},
-		},
-		{
-			name: "annotation failure",
-			setup: func(s *generatorService) {
-				s.coordinator = &mockCoordinator{
-					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
-						return nil, errors.New("annotation boom")
-					},
-				}
-			},
-			wantErr: "annotation boom",
-		},
-		{
-			name: "resolution failure",
-			setup: func(s *generatorService) {
-				s.coordinator = &mockCoordinator{
-					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
-						return makeProjectResult(), nil
-					},
-				}
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return "", errors.New("resolve boom")
-					},
-				}
-			},
-			wantErr: "resolve boom",
-		},
-		{
-			name: "generation failure",
-			setup: func(s *generatorService) {
-				s.coordinator = &mockCoordinator{
-					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
-						return makeProjectResult(), nil
-					},
-				}
-				s.resolver = &resolver_domain.MockResolver{
-					ResolvePKPathFunc: func(_ context.Context, _ string, _ string) (string, error) {
-						return sourcePath, nil
-					},
-				}
-				s.codeEmitterFactory = &mockCodeEmitterFactory{
-					NewEmitterFunc: func() CodeEmitterPort {
-						return &mockCodeEmitter{
-							EmitCodeFunc: func(_ context.Context, _ *annotator_dto.AnnotationResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
-								return nil, nil, errors.New("emit boom")
-							},
-						}
-					},
-				}
-			},
-			wantErr: "emit boom",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s := newTestService(tc.setup)
-			request := generator_dto.GenerateRequest{
-				SourcePath: "pages/index.pk",
-				OutputPath: "/test/dist/pages/hash_abc/generated.go",
-				BaseDir:    "/test",
-			}
-			artefact, err := s.Generate(ctx, request)
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			require.NotNil(t, artefact)
-			assert.NotEmpty(t, artefact.Content)
-		})
-	}
 }
 
 func TestGenerateProject(t *testing.T) {
@@ -1621,20 +1416,26 @@ func TestGenerateProject(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			artefacts, manifest, err := s.GenerateProject(ctx, nil)
+			staged, err := s.GenerateProject(ctx, nil)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
 				return
 			}
 			require.NoError(t, err)
-			assert.NotNil(t, manifest)
-			assert.Len(t, artefacts, tc.wantLen)
+			assert.NotNil(t, staged.Manifest)
+			assert.Len(t, staged.Artefacts, tc.wantLen)
+			assert.Positive(t, staged.Generation)
+			for _, artefact := range staged.Artefacts {
+				relative, relErr := filepath.Rel("/test", artefact.SuggestedPath)
+				require.NoError(t, relErr)
+				assert.Contains(t, stagedPaths(staged.ArtefactFiles), filepath.ToSlash(relative))
+			}
 		})
 	}
 }
 
-func TestGenerateComponentsInParallel(t *testing.T) {
+func TestEmitEveryComponentAtJoin(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -1694,7 +1495,7 @@ func TestGenerateComponentsInParallel(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			s := newTestService(tc.setup)
-			artefactMap, err := s.generateComponentsInParallel(ctx, tc.project)
+			artefactMap, err := emitEveryComponentAtJoin(ctx, s, tc.project)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -1702,63 +1503,6 @@ func TestGenerateComponentsInParallel(t *testing.T) {
 			}
 			require.NoError(t, err)
 			require.NotNil(t, artefactMap)
-		})
-	}
-}
-
-func TestRunSingleFileAnnotation(t *testing.T) {
-	t.Parallel()
-
-	ctx := t.Context()
-
-	tests := []struct {
-		name    string
-		setup   func(s *generatorService)
-		wantErr string
-	}{
-		{
-			name: "success delegates to coordinator",
-			setup: func(s *generatorService) {
-				s.coordinator = &mockCoordinator{
-					LastResultOrBuildFunc: func(_ context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
-						eps := request.EntryPoints()
-
-						if len(eps) != 1 || eps[0].Path != "pages/index.pk" {
-							return nil, errors.New("unexpected entry points")
-						}
-						return &annotator_dto.ProjectAnnotationResult{}, nil
-					},
-				}
-			},
-		},
-		{
-			name: "coordinator error propagates",
-			setup: func(s *generatorService) {
-				s.coordinator = &mockCoordinator{
-					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
-						return nil, errors.New("coordinator fail")
-					},
-				}
-			},
-			wantErr: "coordinator fail",
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			s := newTestService(tc.setup)
-			request := generator_dto.GenerateRequest{
-				SourcePath: "pages/index.pk",
-				IsPage:     true,
-			}
-			result, err := s.runSingleFileAnnotation(ctx, request)
-			if tc.wantErr != "" {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.wantErr)
-				return
-			}
-			require.NoError(t, err)
-			assert.NotNil(t, result)
 		})
 	}
 }
@@ -1798,9 +1542,9 @@ func TestFinaliseProjectGeneration(t *testing.T) {
 					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
 				},
 			}
-			artefacts, manifest, err := s.finaliseProjectGeneration(
-				ctx, projectResult,
-				[]*generator_dto.GeneratedArtefact{},
+			staged, err := s.finaliseProjectGeneration(
+				ctx, newGenerationStage(1, "/test"), projectResult,
+				[]*EmittedComponent{},
 				[]string{"pkg/a"},
 				[]string{"pkg/collection"},
 				"pkg/actions",
@@ -1811,9 +1555,11 @@ func TestFinaliseProjectGeneration(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
-			assert.NotNil(t, manifest)
+			assert.NotNil(t, staged.Manifest)
 
-			assert.NotEmpty(t, artefacts)
+			assert.NotEmpty(t, staged.Artefacts)
+			assert.Equal(t, []string{"dist/piko_register.go"}, stagedPaths(staged.ArtefactFiles))
+			assert.Empty(t, staged.Files)
 		})
 	}
 }
@@ -1879,6 +1625,69 @@ func emitClientScriptFor(
 	if vc.Source == nil {
 		vc.Source = &annotator_dto.ParsedComponent{SourcePath: request.SourcePath}
 	}
-	builder := NewComponentArtefactBuilder(nil, s.pkJSEmitter, request.BaseDir, request.ModuleName, "")
-	return builder.emitClientScript(ctx, vc, annotationResult)
+	builder, err := NewComponentArtefactBuilder(&countingEmitterFactory{}, nil, s.pkJSEmitter, nil, request.BaseDir, request.ModuleName)
+	if err != nil {
+		return err.Error()
+	}
+	script, _, err := builder.compileClientScript(ctx, vc, annotationResult)
+	if err != nil {
+		return err.Error()
+	}
+	return script.ID
+}
+
+func stagedPaths(files []StagedFile) []string {
+	result := make([]string, 0, len(files))
+	for _, file := range files {
+		result = append(result, file.Path)
+	}
+	return result
+}
+
+func TestGenerateProjectOnce_RequestsAUsedOnceBuild(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		generate func(s *generatorService) error
+		name     string
+		usedOnce bool
+	}{
+		{
+			name:     "once",
+			usedOnce: true,
+			generate: func(s *generatorService) error {
+				_, err := s.GenerateProjectOnce(t.Context(), nil)
+				return err
+			},
+		},
+		{
+			name:     "kept",
+			usedOnce: false,
+			generate: func(s *generatorService) error {
+				_, err := s.GenerateProject(t.Context(), nil)
+				return err
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			var lifetime coordinator_dto.ResultLifetime
+			var sinkSet bool
+			s := newTestService(func(s *generatorService) {
+				s.coordinator = &mockCoordinator{
+					LastResultOrBuildFunc: func(_ context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
+						lifetime = request.BuildRequest().Lifetime
+						sinkSet = request.AnnotatedComponentSink().Deliver != nil
+						return &annotator_dto.ProjectAnnotationResult{}, nil
+					},
+				}
+			})
+
+			require.NoError(t, testCase.generate(s))
+
+			assert.Equal(t, testCase.usedOnce, lifetime.UsedOnce())
+			assert.True(t, sinkSet, "both operations stream their components")
+		})
+	}
 }

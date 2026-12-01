@@ -135,7 +135,7 @@ func (s *service) TransformStream(ctx context.Context, input io.Reader, spec ima
 		fmt.Errorf("image transformation exceeded %s timeout", s.config.TransformTimeout))
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Starting image transform stream",
+	l.Trace(ctx, "Starting image transform stream",
 		logger_domain.String(metricAttributeProvider, providerName),
 		logger_domain.String("spec", validated.String()))
 

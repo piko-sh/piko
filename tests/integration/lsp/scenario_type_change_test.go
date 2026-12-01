@@ -37,7 +37,7 @@ func testScenarioTypeChange(t *testing.T) {
 	client, cleanup := harness.startSession()
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	homeURI := harness.fileURI("pages/home.pk")
@@ -46,7 +46,7 @@ func testScenarioTypeChange(t *testing.T) {
 	require.True(t, client.WaitForAnalysisComplete(homeURI, analysisTimeout),
 		"initial analysis should complete")
 
-	originalTypes := harness.readFile("types.go")
+	originalTypes := harness.readFile("sitetypes/types.go")
 	modifiedTypes := strings.Replace(
 		originalTypes,
 		"Title string",
@@ -54,9 +54,9 @@ func testScenarioTypeChange(t *testing.T) {
 		1,
 	)
 
-	harness.writeFile("types.go", modifiedTypes)
+	harness.writeFile("sitetypes/types.go", modifiedTypes)
 
-	typesURI := harness.fileURI("types.go")
+	typesURI := harness.fileURI("sitetypes/types.go")
 	require.NoError(t, client.DidOpen(ctx, typesURI, modifiedTypes))
 
 	require.True(t, client.WaitForAnalysisComplete(typesURI, analysisTimeout),
@@ -66,7 +66,7 @@ func testScenarioTypeChange(t *testing.T) {
 	require.True(t, client.WaitForAnalysisComplete(homeURI, analysisTimeout),
 		"home should re-analyse after type change")
 
-	reqCtx, reqCancel := context.WithTimeout(ctx, requestTimeout)
+	reqCtx, reqCancel := context.WithTimeoutCause(ctx, requestTimeout, errRequestTimedOut)
 	defer reqCancel()
 
 	result, err := client.Completion(reqCtx, homeURI, protocol.Position{

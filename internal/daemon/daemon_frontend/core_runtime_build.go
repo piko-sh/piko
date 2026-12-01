@@ -21,6 +21,7 @@ package daemon_frontend
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"sync"
 )
 
 const (
@@ -83,7 +84,25 @@ const (
 // which SRI hash pages must carry.
 type CoreRuntimeBuild uint8
 
+// runtimeBuildURLs holds a build's runtime version and versioned module URLs.
+type runtimeBuildURLs struct {
+	// version is the build's runtime version.
+	version string
+
+	// coreModuleURL is the versioned URL of the core runtime module.
+	coreModuleURL string
+
+	// componentsModuleURL is the versioned URL of the PKC components module.
+	componentsModuleURL string
+}
+
 var (
+	// buildURLs caches the version and module URLs for each embedded runtime build.
+	buildURLs = [...]func() runtimeBuildURLs{
+		CoreRuntimeBuildDevelopment: sync.OnceValue(CoreRuntimeBuildDevelopment.deriveURLs),
+		CoreRuntimeBuildProduction:  sync.OnceValue(CoreRuntimeBuildProduction.deriveURLs),
+	}
+
 	// minifiedModuleFiles maps each module that has build variants to the minified file the
 	// production build sends at its URL.
 	minifiedModuleFiles = map[string]string{
@@ -149,7 +168,7 @@ func (build CoreRuntimeBuild) ModuleSRIHash(fileName string) string {
 //
 // Returns string which is the version, or empty when the bundle version is unknown.
 func (build CoreRuntimeBuild) RuntimeVersion() string {
-	return build.VersionOf(RuntimeVersion())
+	return build.urls().version
 }
 
 // VersionOf derives this build's runtime version from a bundle version.
@@ -170,7 +189,7 @@ func (build CoreRuntimeBuild) VersionOf(bundleVersion string) string {
 //
 // Returns string which is the URL of ppframework.core.es.js under this build's version.
 func (build CoreRuntimeBuild) CoreModuleURL() string {
-	return build.ModuleURL(coreModuleFile)
+	return build.urls().coreModuleURL
 }
 
 // ComponentsModuleURL returns the versioned URL pages load this build of the PKC
@@ -179,7 +198,7 @@ func (build CoreRuntimeBuild) CoreModuleURL() string {
 // Returns string which is the URL of ppframework.components.es.js under this build's
 // version.
 func (build CoreRuntimeBuild) ComponentsModuleURL() string {
-	return build.ModuleURL(componentsModuleFile)
+	return build.urls().componentsModuleURL
 }
 
 // ModuleURL returns the URL of a bundle file under this build's version.
@@ -190,6 +209,29 @@ func (build CoreRuntimeBuild) ComponentsModuleURL() string {
 // version is unknown.
 func (build CoreRuntimeBuild) ModuleURL(fileName string) string {
 	return runtimeAssetURLFor(build.RuntimeVersion(), fileName)
+}
+
+// urls returns the build's runtime version and module URLs, derived once per known build.
+//
+// Returns runtimeBuildURLs which holds the values.
+func (build CoreRuntimeBuild) urls() runtimeBuildURLs {
+	if int(build) < len(buildURLs) {
+		return buildURLs[build]()
+	}
+	return build.deriveURLs()
+}
+
+// deriveURLs derives the build's runtime version from the embedded bundles and the module
+// URLs under it.
+//
+// Returns runtimeBuildURLs which holds the values.
+func (build CoreRuntimeBuild) deriveURLs() runtimeBuildURLs {
+	version := build.VersionOf(RuntimeVersion())
+	return runtimeBuildURLs{
+		version:             version,
+		coreModuleURL:       runtimeAssetURLFor(version, coreModuleFile),
+		componentsModuleURL: runtimeAssetURLFor(version, componentsModuleFile),
+	}
 }
 
 // HasBuildVariants reports whether a bundle file name is a module whose bytes depend on

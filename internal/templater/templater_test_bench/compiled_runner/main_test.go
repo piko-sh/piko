@@ -23,7 +23,12 @@ package compiled_bench_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+)
+
+const (
+	generatorGoldenCorpus = "../../../generator/generator_test/generator/testdata"
 )
 
 func TestCompiledRunner_Benchmark(t *testing.T) {
@@ -50,7 +55,17 @@ func TestCompiledRunner_Benchmark(t *testing.T) {
 		}
 
 		t.Run(bc.Name, func(t *testing.T) {
-			runBenchmarkCase(t, bc)
+			runBenchmarkCase(t, bc, loadBenchSpec(t, bc))
+		})
+	}
+
+	for name := range strings.SplitSeq(*generatorCases, ",") {
+		if name == "" {
+			continue
+		}
+		bc := benchmarkCase{Name: name, Path: filepath.Join(generatorGoldenCorpus, name)}
+		t.Run("generator/"+name, func(t *testing.T) {
+			runBenchmarkCase(t, bc, TemplaterBenchSpec{Description: "generator golden " + name, TargetPage: "pages/main.pk", ExpectedText: "<"})
 		})
 	}
 }

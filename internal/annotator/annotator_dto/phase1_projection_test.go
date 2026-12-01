@@ -19,9 +19,11 @@
 package annotator_dto
 
 import (
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPhase1Projection_EqualComparesFieldsNotTheirJoinedDigest(t *testing.T) {
@@ -46,4 +48,30 @@ func TestPhase1Projection_EqualIgnoresAliasOrder(t *testing.T) {
 	assert.False(t, first.Equal(second))
 	second.Visibility = nil
 	assert.False(t, first.Equal(second))
+}
+
+func TestPhase1Projection_DigestAndEqualCoverEveryField(t *testing.T) {
+	t.Parallel()
+
+	base := Phase1Projection{}
+	projectionType := reflect.TypeFor[Phase1Projection]()
+	for index := range projectionType.NumField() {
+		field := projectionType.Field(index)
+		changed := Phase1Projection{}
+		value := reflect.ValueOf(&changed).Elem().Field(index)
+		switch value.Kind() {
+		case reflect.String:
+			value.SetString("x")
+		case reflect.Bool:
+			value.SetBool(true)
+		case reflect.Slice:
+			value.Set(reflect.ValueOf([]string{"x"}))
+		case reflect.Pointer:
+			value.Set(reflect.New(value.Type().Elem()))
+		default:
+			require.FailNowf(t, "unsupported field kind", "field %s has kind %s; extend this test and the projection's Digest and Equal", field.Name, value.Kind())
+		}
+		assert.NotEqual(t, base.Digest(), changed.Digest(), "Digest ignores %s", field.Name)
+		assert.False(t, base.Equal(changed), "Equal ignores %s", field.Name)
+	}
 }

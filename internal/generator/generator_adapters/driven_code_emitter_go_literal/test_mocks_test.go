@@ -24,6 +24,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 )
 
@@ -72,20 +73,12 @@ var (
 )
 
 type mockAttributeEmitter struct {
-	emitFunc                      func(*goast.Ident, *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic)
-	emitDynamicAttributesOnlyFunc func(*goast.Ident, *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic)
+	emitSlotsFunc func(*goast.Ident, *ast_domain.TemplateNode, []optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic)
 }
 
-func (m *mockAttributeEmitter) emit(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	if m.emitFunc != nil {
-		return m.emitFunc(nodeVar, node)
-	}
-	return []goast.Stmt{}, nil
-}
-
-func (m *mockAttributeEmitter) emitDynamicAttributesOnly(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	if m.emitDynamicAttributesOnlyFunc != nil {
-		return m.emitDynamicAttributesOnlyFunc(nodeVar, node)
+func (m *mockAttributeEmitter) emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+	if m.emitSlotsFunc != nil {
+		return m.emitSlotsFunc(nodeVar, node, slots)
 	}
 	return []goast.Stmt{}, nil
 }

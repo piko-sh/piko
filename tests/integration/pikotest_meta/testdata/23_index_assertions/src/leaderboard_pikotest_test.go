@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	leaderboard "testcase_23_index_assertions/pages/pages_leaderboard_6f85bbc3"
+	leaderboard "testcase_23_index_assertions/dist/pages/pages_leaderboard_4621c648"
 )
 
 func TestIndex_FirstElement(t *testing.T) {

@@ -173,7 +173,7 @@ func (w *Watchdog) SubscribeEvents(ctx context.Context, since time.Time) (<-chan
 	if err := w.registerSubscriber(sub, since); err != nil {
 		close(sub.ch)
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Watchdog event subscription rejected", logger_domain.Error(err))
+		l.Warn(ctx, "Watchdog event subscription rejected", logger_domain.Error(err))
 		return sub.ch, func() {}
 	}
 	watchdogEventSubscriberCount.Add(ctx, 1)

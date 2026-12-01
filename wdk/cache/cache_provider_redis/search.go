@@ -77,7 +77,7 @@ func (a *RedisAdapter[K, V]) ensureIndexExists(ctx context.Context) error {
 	_, err := a.client.Do(ctx, "FT.INFO", a.indexName).Result()
 	if err == nil {
 		a.indexCreated = true
-		l.Internal("RediSearch index already exists", logger.String("index", a.indexName))
+		l.Internal(ctx, "RediSearch index already exists", logger.String("index", a.indexName))
 		return nil
 	}
 
@@ -136,7 +136,7 @@ func (a *RedisAdapter[K, V]) createIndex(ctx context.Context) error {
 		return fmt.Errorf("failed to create RediSearch index %s: %w", a.indexName, err)
 	}
 
-	l.Internal("Created RediSearch index",
+	l.Internal(ctx, "Created RediSearch index",
 		logger.String("index", a.indexName),
 		logger.Int("fields", len(a.schema.Fields)))
 
@@ -316,7 +316,7 @@ func (a *RedisAdapter[K, V]) parseSearchHit(ctx context.Context, rawResults []an
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key from search result",
+		l.Trace(ctx, "Failed to decode key from search result",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -338,7 +338,7 @@ func (a *RedisAdapter[K, V]) parseSearchHit(ctx context.Context, rawResults []an
 
 	var value V
 	if err := json.Unmarshal([]byte(jsonString), &value); err != nil {
-		l.Trace("Failed to unmarshal search result value",
+		l.Trace(ctx, "Failed to unmarshal search result value",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -380,14 +380,14 @@ func (a *RedisAdapter[K, V]) indexDocument(ctx context.Context, keyString string
 	}
 
 	if err := a.ensureIndexExists(ctx); err != nil {
-		l.Warn("Failed to ensure search index exists",
+		l.Warn(ctx, "Failed to ensure search index exists",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return
 	}
 
 	if err := a.setJSONValue(ctx, keyString, value); err != nil {
-		l.Warn("Failed to index document",
+		l.Warn(ctx, "Failed to index document",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 	}
@@ -492,7 +492,7 @@ func (a *RedisAdapter[K, V]) dropIndex(ctx context.Context) {
 
 	if err := a.client.Do(ctx, "FT.DROPINDEX", a.indexName).Err(); err != nil {
 		if !isUnknownIndexError(err) {
-			l.Warn("Failed to drop search index",
+			l.Warn(ctx, "Failed to drop search index",
 				logger.String("index", a.indexName),
 				logger.Error(err))
 		}
@@ -667,7 +667,7 @@ func (a *RedisAdapter[K, V]) parseVectorSearchHit(ctx context.Context, rawResult
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key from vector search result",
+		l.Trace(ctx, "Failed to decode key from vector search result",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -689,7 +689,7 @@ func (a *RedisAdapter[K, V]) parseVectorSearchHit(ctx context.Context, rawResult
 
 	var value V
 	if err := json.Unmarshal([]byte(jsonString), &value); err != nil {
-		l.Trace("Failed to unmarshal vector search result value",
+		l.Trace(ctx, "Failed to unmarshal vector search result value",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false

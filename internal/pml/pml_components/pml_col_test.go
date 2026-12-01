@@ -325,9 +325,9 @@ func TestColumn_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithTagName("pml-col").
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showColumn"},
-	}
+	})
 
 	ctx := NewTestContext().
 		WithContainerWidth(600).
@@ -337,10 +337,10 @@ func TestColumn_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showColumn", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showColumn", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func FindNodesByTagName(node *ast_domain.TemplateNode, tagName string) []*ast_domain.TemplateNode {

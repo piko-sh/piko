@@ -626,7 +626,8 @@ func (p *Page) CaptureDOM(selector string) string {
 // MatchGolden compares the normalised HTML of an element against a golden file.
 //
 // Golden files are stored at testdata/golden/<name>.html relative to the test working
-// directory. Set PIKO_UPDATE_GOLDEN=1 to create or update golden files.
+// directory. Set PIKO_UPDATE_GOLDEN=1 or pass -update-goldens to create or update golden
+// files.
 //
 // Takes selector (string) which specifies the CSS selector of the element.
 // Takes name (string) which specifies the golden file name (without extension).
@@ -637,7 +638,7 @@ func (p *Page) MatchGolden(selector, name string) *Page {
 	start := time.Now()
 
 	actual := p.CaptureDOM(selector)
-	err := compareGolden(p.t, name, actual)
+	err := compareGolden(p.t, name, actual, false)
 
 	p.afterAction("MatchGolden", selector, err != nil, time.Since(start))
 	if err != nil {

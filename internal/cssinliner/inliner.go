@@ -541,7 +541,7 @@ func (i *Inliner) resolveAndParseImport(
 	}
 	i.merged[resolvedPath] = struct{}{}
 
-	importedAST, err := i.parseRecursive(ctx, string(importedContent), resolvedPath, ast.Location{Line: 1, Column: 1, Offset: 0}, pathStack)
+	importedAST, err := i.parseRecursive(ctx, string(importedContent), resolvedPath, ast.Location{Line: 1, Column: 1}, pathStack)
 	if err != nil {
 		return nil, fmt.Errorf("parsing imported CSS %q: %w", resolvedPath, err)
 	}

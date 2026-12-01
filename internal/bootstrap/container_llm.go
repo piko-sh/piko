@@ -110,9 +110,9 @@ func (c *Container) SetLLMService(service llm_domain.Service) {
 // Returns error when the LLM service could not be created.
 func (c *Container) GetLLMService() (llm_domain.Service, error) {
 	c.llmOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.llmServiceOverride != nil {
-			l.Internal("Using provided LLMService override.")
+			l.Internal(ctx, "Using provided LLMService override.")
 			c.llmService = c.llmServiceOverride
 			return
 		}
@@ -127,7 +127,7 @@ func (c *Container) GetLLMService() (llm_domain.Service, error) {
 // and budget stores, which stay available through the service's Close call.
 func (c *Container) createDefaultLLMService() {
 	ctx, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default LLMService...")
+	l.Internal(ctx, "Creating default LLMService...")
 
 	s := llm_domain.NewService(c.llmDefaultProvider)
 
@@ -140,13 +140,13 @@ func (c *Container) createDefaultLLMService() {
 	c.configureLLMDefaults(ctx, s)
 
 	if err := c.configureLLMCache(s); err != nil {
-		l.Warn("Failed to configure LLM cache, caching disabled",
+		l.Warn(ctx, "Failed to configure LLM cache, caching disabled",
 			logger_domain.Error(err),
 		)
 	}
 
 	if err := c.configureLLMBudget(s); err != nil {
-		l.Warn("Failed to configure LLM budget store, budget tracking disabled",
+		l.Warn(ctx, "Failed to configure LLM budget store, budget tracking disabled",
 			logger_domain.Error(err),
 		)
 	}
@@ -172,7 +172,7 @@ func (c *Container) registerLLMProviders(ctx context.Context, s llm_domain.Servi
 
 		if ep, ok := provider.(llm_domain.EmbeddingProviderPort); ok {
 			if err := s.RegisterEmbeddingProvider(ctx, name, ep); err != nil {
-				l.Warn("Failed to auto-register embedding provider",
+				l.Warn(ctx, "Failed to auto-register embedding provider",
 					logger_domain.String(fieldProvider, name),
 					logger_domain.Error(err),
 				)
@@ -191,7 +191,7 @@ func (c *Container) registerStandaloneEmbeddingProviders(ctx context.Context, s 
 
 	for name, provider := range c.llmEmbeddingProviders {
 		if err := s.RegisterEmbeddingProvider(ctx, name, provider); err != nil {
-			l.Warn("Failed to register standalone embedding provider",
+			l.Warn(ctx, "Failed to register standalone embedding provider",
 				logger_domain.String(fieldProvider, name),
 				logger_domain.Error(err),
 			)
@@ -207,7 +207,7 @@ func (c *Container) configureLLMDefaults(ctx context.Context, s llm_domain.Servi
 
 	if c.llmDefaultProvider != "" && len(c.llmProviders) > 0 {
 		if err := s.SetDefaultProvider(ctx, c.llmDefaultProvider); err != nil {
-			l.Warn("Failed to set default LLM provider (provider may not exist)",
+			l.Warn(ctx, "Failed to set default LLM provider (provider may not exist)",
 				logger_domain.String(fieldProvider, c.llmDefaultProvider),
 				logger_domain.Error(err),
 			)
@@ -226,7 +226,7 @@ func (c *Container) configureDefaultEmbeddingProvider(ctx context.Context, s llm
 
 	if c.llmDefaultEmbeddingProvider != "" {
 		if err := s.SetDefaultEmbeddingProvider(c.llmDefaultEmbeddingProvider); err != nil {
-			l.Warn("Failed to set default embedding provider",
+			l.Warn(ctx, "Failed to set default embedding provider",
 				logger_domain.String(fieldProvider, c.llmDefaultEmbeddingProvider),
 				logger_domain.Error(err),
 			)
@@ -245,7 +245,7 @@ func (c *Container) configureDefaultEmbeddingProvider(ctx context.Context, s llm
 		return
 	}
 	if err := s.SetDefaultEmbeddingProvider(c.llmDefaultProvider); err != nil {
-		l.Warn("Failed to set default embedding provider",
+		l.Warn(ctx, "Failed to set default embedding provider",
 			logger_domain.String(fieldProvider, c.llmDefaultProvider),
 			logger_domain.Error(err),
 		)
@@ -284,7 +284,7 @@ func (c *Container) configureLLMCache(s llm_domain.Service) error {
 	cacheManager := llm_domain.NewCacheManager(cacheStore, defaultCacheTTL)
 	s.SetCacheManager(cacheManager)
 
-	l.Internal("LLM cache manager configured",
+	l.Internal(ctx, "LLM cache manager configured",
 		logger_domain.String(fieldProvider, c.llmCacheProvider))
 	return nil
 }
@@ -319,7 +319,7 @@ func (c *Container) configureLLMBudget(s llm_domain.Service) error {
 	budgetManager := llm_domain.NewBudgetManager(budgetStore, s.GetCostCalculator())
 	s.SetBudgetManager(budgetManager)
 
-	l.Internal("LLM budget manager configured with cache-backed store",
+	l.Internal(ctx, "LLM budget manager configured with cache-backed store",
 		logger_domain.String(fieldProvider, c.llmCacheProvider))
 	return nil
 }

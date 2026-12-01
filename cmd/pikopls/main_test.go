@@ -19,182 +19,138 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"errors"
-	"fmt"
-	"io/fs"
+	"io"
+	"net"
 	"os"
-	"path/filepath"
-	"strings"
+	"strconv"
 	"testing"
 	"time"
 
+	protocol "github.com/politepixels/golang-language-server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/safedisk"
+	"go.lsp.dev/jsonrpc2"
+	"go.lsp.dev/uri"
 )
 
-func TestResolveLogFile(t *testing.T) {
-	t.Parallel()
-
-	path, enabled := resolveLogFile(false, "")
-	assert.False(t, enabled, "file logging is off by default")
-	assert.Empty(t, path)
-
-	path, enabled = resolveLogFile(false, " /var/log/../log/pikopls.log ")
-	assert.True(t, enabled, "an explicit path enables file logging")
-	assert.Equal(t, "/var/log/pikopls.log", path)
-
-	path, enabled = resolveLogFile(true, "")
-	assert.True(t, enabled)
-	assert.Equal(t, os.TempDir(), filepath.Dir(path), "the default path lives in the OS temporary directory")
-	assert.True(t, strings.HasPrefix(filepath.Base(path), "pikopls-"))
-}
-
-func TestProtocolLogPathFor(t *testing.T) {
-	t.Parallel()
-
-	assert.Equal(t, "/var/log/pikopls.log.protocol", protocolLogPathFor("/var/log/pikopls.log"))
-
-	matched, err := filepath.Match(staleLogPattern, filepath.Base(protocolLogPathFor("/tmp/pikopls-42.log")))
-	require.NoError(t, err)
-	assert.True(t, matched, "the protocol log must be covered by the stale log cleanup pattern")
-}
-
-func TestRemoveStaleLogsIn(t *testing.T) {
-	t.Parallel()
-
-	directory := t.TempDir()
-	now := time.Now()
-	old := now.Add(-2 * staleLogMaxAge)
-
-	writeLog := func(name string, modified time.Time) {
-		t.Helper()
-		path := filepath.Join(directory, name)
-		require.NoError(t, os.WriteFile(path, []byte("log"), 0o600))
-		require.NoError(t, os.Chtimes(path, modified, modified))
-	}
-	writeLog("pikopls-1.log", old)
-	writeLog("pikopls-1.log.protocol", old)
-	writeLog("pikopls-2.log", now)
-	writeLog("unrelated.log", old)
-	require.NoError(t, os.Mkdir(filepath.Join(directory, "pikopls-dir.log"), 0o700))
-
-	sandbox, err := safedisk.NewSandbox(directory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sandbox.Close() })
-
-	removed, err := removeStaleLogsIn(sandbox, now.Add(-staleLogMaxAge))
-	require.NoError(t, err)
-	assert.Equal(t, 2, removed)
-
-	for name, wantPresent := range map[string]bool{
-		"pikopls-1.log":          false,
-		"pikopls-1.log.protocol": false,
-		"pikopls-2.log":          true,
-		"unrelated.log":          true,
-		"pikopls-dir.log":        true,
-	} {
-		_, statErr := os.Stat(filepath.Join(directory, name))
-		assert.Equal(t, wantPresent, statErr == nil, "%s present", name)
-	}
-}
-
-func TestRemoveStaleLogsIn_StopsAtRemovalCap(t *testing.T) {
-	t.Parallel()
-
-	directory := t.TempDir()
-	old := time.Now().Add(-2 * staleLogMaxAge)
-	for index := range maxStaleLogRemovals + 3 {
-		path := filepath.Join(directory, fmt.Sprintf("pikopls-%d.log", index))
-		require.NoError(t, os.WriteFile(path, nil, 0o600))
-		require.NoError(t, os.Chtimes(path, old, old))
-	}
-
-	sandbox, err := safedisk.NewSandbox(directory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sandbox.Close() })
-
-	removed, err := removeStaleLogsIn(sandbox, time.Now())
-	require.NoError(t, err)
-	assert.Equal(t, maxStaleLogRemovals, removed)
-}
-
-func TestRemoveStaleLogsIn_ReportsFailures(t *testing.T) {
-	t.Parallel()
-
-	listingFailure := safedisk.NewMockSandbox("/logs", safedisk.ModeReadWrite)
-	listingFailure.ReadDirErr = errors.New("listing denied")
-	_, err := removeStaleLogsIn(listingFailure, time.Now())
-	require.ErrorIs(t, err, listingFailure.ReadDirErr)
-
-	directory := t.TempDir()
-	old := time.Now().Add(-2 * staleLogMaxAge)
-	path := filepath.Join(directory, "pikopls-1.log")
-	require.NoError(t, os.WriteFile(path, []byte("log"), 0o600))
-	require.NoError(t, os.Chtimes(path, old, old))
-	require.NoError(t, os.Chmod(directory, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(directory, 0o700) })
-	if os.Geteuid() == 0 {
-		t.Skip("directory permissions do not bind the root user")
-	}
-
-	sandbox, err := safedisk.NewSandbox(directory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sandbox.Close() })
-
-	removed, err := removeStaleLogsIn(sandbox, time.Now())
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "removing pikopls-1.log")
-	assert.Zero(t, removed)
-}
-
-func TestValidateNumericFlags(t *testing.T) {
-	t.Parallel()
-
+func TestRunWithoutAServer(t *testing.T) {
 	testCases := []struct {
-		name           string
-		port           int
-		pprofPort      int
-		maxConnections int
-		wantErr        bool
+		name       string
+		wantOutput string
+		args       []string
+		wantExit   int
 	}{
-		{name: "defaults are valid", port: defaultTCPPort, pprofPort: defaultPprofPort, maxConnections: 64},
-		{name: "a single connection is valid", port: 1, pprofPort: 65535, maxConnections: 1},
-		{name: "port below range", port: 0, pprofPort: defaultPprofPort, maxConnections: 1, wantErr: true},
-		{name: "port above range", port: 65536, pprofPort: defaultPprofPort, maxConnections: 1, wantErr: true},
-		{name: "pprof port out of range", port: defaultTCPPort, pprofPort: -1, maxConnections: 1, wantErr: true},
-		{name: "no connections allowed", port: defaultTCPPort, pprofPort: defaultPprofPort, maxConnections: 0, wantErr: true},
+		{name: "version prints the version", args: []string{"--version"}, wantExit: exitOK, wantOutput: "pikopls "},
+		{name: "help prints the usage", args: []string{"-h"}, wantExit: exitOK, wantOutput: "-max-message-bytes"},
+		{name: "a malformed command line is a usage error", args: []string{"--port", "0"}, wantExit: exitUsage, wantOutput: "--port 0"},
 	}
-
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
+			var console bytes.Buffer
 
-			err := validateNumericFlags(testCase.port, testCase.pprofPort, testCase.maxConnections)
-			if testCase.wantErr {
-				require.ErrorIs(t, err, errInvalidFlag)
-				return
-			}
-			require.NoError(t, err)
+			exit := run(t.Context(), testCase.args, nil, &console)
+
+			assert.Equal(t, testCase.wantExit, exit)
+			assert.Contains(t, console.String(), testCase.wantOutput)
 		})
 	}
 }
 
-func TestRemoveStaleLSPLogs(t *testing.T) {
-	t.Parallel()
+func prepareServerProcess(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("GOGC", "100")
+	t.Setenv("GOMEMLIMIT", "8GiB")
+	t.Setenv("PIKO_LSP_DRIVER", "")
+	t.Setenv("PIKO_LSP_TCP_ADDR", "")
+	return root
+}
 
-	directory := t.TempDir()
-	old := time.Now().Add(-2 * staleLogMaxAge)
-	stale := filepath.Join(directory, "pikopls-7.log")
-	require.NoError(t, os.WriteFile(stale, []byte("log"), 0o600))
-	require.NoError(t, os.Chtimes(stale, old, old))
+func serveOneEditor(t *testing.T, conn io.ReadWriteCloser, root string) *protocol.InitializeResult {
+	t.Helper()
+	client := jsonrpc2.NewConn(jsonrpc2.NewStream(conn))
+	client.Go(t.Context(), func(ctx context.Context, reply jsonrpc2.Replier, _ jsonrpc2.Request) error {
+		return reply(ctx, nil, nil)
+	})
+	params := &protocol.InitializeParams{}
+	params.WorkspaceFolders = []protocol.WorkspaceFolder{{URI: string(uri.File(root)), Name: "project"}}
+	var result protocol.InitializeResult
+	_, err := client.Call(t.Context(), protocol.MethodInitialize, params, &result)
+	require.NoError(t, err)
+	var shutdown any
+	_, err = client.Call(t.Context(), protocol.MethodShutdown, nil, &shutdown)
+	require.NoError(t, err)
+	require.NoError(t, client.Close())
+	<-client.Done()
+	return &result
+}
 
-	removeStaleLSPLogs(directory, time.Now().Add(-staleLogMaxAge))
+func TestRunServesAnEditorOverStdio(t *testing.T) {
+	root := prepareServerProcess(t)
+	serverEnd, clientEnd := net.Pipe()
+	var console bytes.Buffer
+	exit := make(chan int, 1)
+	go func() { exit <- run(t.Context(), []string{"--idle-release", "0"}, serverEnd, &console) }()
 
-	_, err := os.Stat(stale)
-	assert.ErrorIs(t, err, fs.ErrNotExist)
+	result := serveOneEditor(t, clientEnd, root)
 
-	blocker := filepath.Join(directory, "file")
-	require.NoError(t, os.WriteFile(blocker, nil, 0o600))
-	removeStaleLSPLogs(filepath.Join(blocker, "child"), time.Now())
+	assert.Equal(t, exitOK, <-exit, console.String())
+	require.NotNil(t, result.ServerInfo)
+	assert.Equal(t, "pikopls", result.ServerInfo.Name)
+}
+
+func TestRunServesEditorsOverTCPUntilStopped(t *testing.T) {
+	root := prepareServerProcess(t)
+	probe, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := probe.Addr().(*net.TCPAddr).Port
+	require.NoError(t, probe.Close())
+	ctx, stop := context.WithCancelCause(t.Context())
+	var console bytes.Buffer
+	exit := make(chan int, 1)
+	go func() {
+		exit <- run(ctx, []string{"--tcp", "--port", strconv.Itoa(port), "--idle-release", "0"}, nil, &console)
+	}()
+
+	var connection net.Conn
+	require.Eventually(t, func() bool {
+		connection, err = new(net.Dialer).DialContext(t.Context(), "tcp", net.JoinHostPort(defaultTCPHost, strconv.Itoa(port)))
+		return err == nil
+	}, 30*time.Second, 10*time.Millisecond, "the server listens on the port")
+	result := serveOneEditor(t, connection, root)
+	stop(errors.New("test finished"))
+
+	assert.Equal(t, exitOK, <-exit, console.String())
+	require.NotNil(t, result.ServerInfo)
+}
+
+func TestRunRefusesAnUnknownDriver(t *testing.T) {
+	prepareServerProcess(t)
+	t.Setenv("PIKO_LSP_DRIVER", "carrier-pigeon")
+	var console bytes.Buffer
+
+	exit := run(t.Context(), []string{"--idle-release", "0"}, nil, &console)
+
+	assert.Equal(t, exitFailure, exit)
+	assert.Contains(t, console.String(), "unknown driver mode")
+}
+
+func TestDeadlineWriteCloser(t *testing.T) {
+	reader, writer, err := os.Pipe()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reader.Close() })
+	output := &deadlineWriteCloser{file: writer, timeout: time.Second}
+
+	written, err := output.Write([]byte("hello"))
+	require.NoError(t, err)
+	require.NoError(t, output.Close())
+	received, err := io.ReadAll(reader)
+
+	require.NoError(t, err)
+	assert.Equal(t, 5, written)
+	assert.Equal(t, "hello", string(received))
 }

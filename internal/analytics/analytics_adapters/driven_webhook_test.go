@@ -27,7 +27,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/json"
+	"piko.sh/piko/internal/analytics/analytics_domain"
 	"piko.sh/piko/internal/analytics/analytics_dto"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/maths"
@@ -528,5 +531,35 @@ func TestNewWebhookCollector_ErrorOnEmptyURL(t *testing.T) {
 	_, err := NewWebhookCollector("")
 	if err == nil {
 		t.Fatal("expected error for empty URL")
+	}
+}
+
+func TestNewWebhookCollector_RejectsOptionsThatAreNotPositive(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		wantErr error
+		name    string
+		options []WebhookOption
+	}{
+		{name: "positive values are accepted", options: []WebhookOption{WithWebhookBatchSize(5), WithWebhookFlushInterval(time.Second), WithWebhookTimeout(time.Second)}, wantErr: nil},
+		{name: "a zero batch size is rejected", options: []WebhookOption{WithWebhookBatchSize(0)}, wantErr: analytics_domain.ErrNonPositiveBatchSize},
+		{name: "a negative flush interval is rejected", options: []WebhookOption{WithWebhookFlushInterval(-time.Second)}, wantErr: analytics_domain.ErrNonPositiveFlushInterval},
+		{name: "a zero timeout is rejected", options: []WebhookOption{WithWebhookTimeout(0)}, wantErr: analytics_domain.ErrNonPositiveTimeout},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			collector, err := NewWebhookCollector("https://example.com/events", tc.options...)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, collector)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, collector.Close(t.Context()))
+		})
 	}
 }

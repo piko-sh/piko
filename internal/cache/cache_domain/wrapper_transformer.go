@@ -152,7 +152,7 @@ func (w *transformerWrapper[K, V]) transformAndWrap(ctx context.Context, data []
 		return nil, fmt.Errorf("failed to marshal transformed value: %w", err)
 	}
 
-	l.Trace("Transformed and wrapped cache value",
+	l.Trace(ctx, "Transformed and wrapped cache value",
 		logger_domain.Strings("transformers", chain.GetTransformerNames()),
 		logger_domain.Int("original_size", len(data)),
 		logger_domain.Int("transformed_size", len(wrappedBytes)))
@@ -171,7 +171,7 @@ func (w *transformerWrapper[K, V]) unwrapAndReverse(ctx context.Context, data []
 	ctx, l := logger_domain.From(ctx, log)
 
 	if !IsTransformedValue(data) {
-		l.Trace("Retrieved untransformed cache value (backward compatibility)")
+		l.Trace(ctx, "Retrieved untransformed cache value (backward compatibility)")
 		return data, nil
 	}
 
@@ -203,7 +203,7 @@ func (w *transformerWrapper[K, V]) unwrapAndReverse(ctx context.Context, data []
 		return nil, fmt.Errorf("reverse transformation failed: %w", err)
 	}
 
-	l.Trace("Unwrapped and reversed cache value transformations",
+	l.Trace(ctx, "Unwrapped and reversed cache value transformations",
 		logger_domain.Strings("transformers", wrapped.Transformers),
 		logger_domain.Int("transformed_size", len(data)),
 		logger_domain.Int("original_size", len(reversed)))
@@ -329,14 +329,14 @@ func (w *transformerWrapper[K, V]) SetWithTTL(ctx context.Context, key K, value 
 
 	data, err := w.encodeValue(value)
 	if err != nil {
-		l.Error("Failed to encode cache value for SetWithTTL",
+		l.Error(ctx, "Failed to encode cache value for SetWithTTL",
 			logger_domain.Error(err))
 		return fmt.Errorf("encoding failed: %w", err)
 	}
 
 	transformed, err := w.transformAndWrap(ctx, data)
 	if err != nil {
-		l.Error("Failed to transform cache value for SetWithTTL",
+		l.Error(ctx, "Failed to transform cache value for SetWithTTL",
 			logger_domain.Error(err))
 		return fmt.Errorf("transformation failed: %w", err)
 	}
@@ -362,14 +362,14 @@ func (w *transformerWrapper[K, V]) BulkSet(ctx context.Context, items map[K]V, t
 	for key, value := range items {
 		data, err := w.encodeValue(value)
 		if err != nil {
-			l.Warn("Failed to encode cache value for BulkSet, skipping",
+			l.Warn(ctx, "Failed to encode cache value for BulkSet, skipping",
 				logger_domain.Error(err))
 			continue
 		}
 
 		transformed, err := w.transformAndWrap(ctx, data)
 		if err != nil {
-			l.Warn("Failed to transform cache value for BulkSet, skipping",
+			l.Warn(ctx, "Failed to transform cache value for BulkSet, skipping",
 				logger_domain.Error(err))
 			continue
 		}
@@ -462,7 +462,7 @@ func (w *transformerWrapper[K, V]) computeCallback(
 			var err error
 			oldV, err = w.unwrapAndDecode(ctx, oldBytes)
 			if err != nil {
-				l.Error("Compute: failed to process old value", logger_domain.Error(err))
+				l.Error(ctx, "Compute: failed to process old value", logger_domain.Error(err))
 				return nil, cache_dto.ComputeActionNoop
 			}
 		}
@@ -472,7 +472,7 @@ func (w *transformerWrapper[K, V]) computeCallback(
 		if action == cache_dto.ComputeActionSet {
 			transformed, err := w.encodeAndTransform(ctx, newV)
 			if err != nil {
-				l.Error("Compute: failed to process new value", logger_domain.Error(err))
+				l.Error(ctx, "Compute: failed to process new value", logger_domain.Error(err))
 				return nil, cache_dto.ComputeActionNoop
 			}
 			return transformed, cache_dto.ComputeActionSet
@@ -532,12 +532,12 @@ func (w *transformerWrapper[K, V]) ComputeIfAbsent(ctx context.Context, key K, c
 
 			encoded, err := w.encodeValue(newV)
 			if err != nil {
-				l.Error("ComputeIfAbsent: failed to encode computed value", logger_domain.Error(err))
+				l.Error(ctx, "ComputeIfAbsent: failed to encode computed value", logger_domain.Error(err))
 				return nil
 			}
 			transformed, err := w.transformAndWrap(ctx, encoded)
 			if err != nil {
-				l.Error("ComputeIfAbsent: failed to transform computed value", logger_domain.Error(err))
+				l.Error(ctx, "ComputeIfAbsent: failed to transform computed value", logger_domain.Error(err))
 				return nil
 			}
 			return transformed
@@ -579,7 +579,7 @@ func (w *transformerWrapper[K, V]) computeIfPresentCallback(
 	return func(oldBytes []byte) ([]byte, cache_dto.ComputeAction) {
 		oldV, err := w.unwrapAndDecode(ctx, oldBytes)
 		if err != nil {
-			l.Error("ComputeIfPresent: failed to process old value", logger_domain.Error(err))
+			l.Error(ctx, "ComputeIfPresent: failed to process old value", logger_domain.Error(err))
 			return nil, cache_dto.ComputeActionNoop
 		}
 
@@ -588,7 +588,7 @@ func (w *transformerWrapper[K, V]) computeIfPresentCallback(
 		if action == cache_dto.ComputeActionSet {
 			transformed, err := w.encodeAndTransform(ctx, newV)
 			if err != nil {
-				l.Error("ComputeIfPresent: failed to process new value", logger_domain.Error(err))
+				l.Error(ctx, "ComputeIfPresent: failed to process new value", logger_domain.Error(err))
 				return nil, cache_dto.ComputeActionNoop
 			}
 			return transformed, cache_dto.ComputeActionSet
@@ -647,7 +647,7 @@ func (w *transformerWrapper[K, V]) ComputeWithTTL(ctx context.Context, key K, co
 			var err error
 			oldValue, err = w.unwrapAndDecode(ctx, oldBytes)
 			if err != nil {
-				l.Error("ComputeWithTTL: failed to decode old value", logger_domain.Error(err))
+				l.Error(ctx, "ComputeWithTTL: failed to decode old value", logger_domain.Error(err))
 				return cache_dto.ComputeResult[[]byte]{Action: cache_dto.ComputeActionNoop, Value: nil, TTL: 0}
 			}
 		}
@@ -664,7 +664,7 @@ func (w *transformerWrapper[K, V]) ComputeWithTTL(ctx context.Context, key K, co
 
 		newBytes, err := w.encodeAndTransform(ctx, result.Value)
 		if err != nil {
-			l.Error("ComputeWithTTL: failed to encode new value", logger_domain.Error(err))
+			l.Error(ctx, "ComputeWithTTL: failed to encode new value", logger_domain.Error(err))
 			return cache_dto.ComputeResult[[]byte]{Action: cache_dto.ComputeActionNoop, Value: nil, TTL: 0}
 		}
 
@@ -705,7 +705,7 @@ func (w *transformerWrapper[K, V]) encodeLoadedValues(ctx context.Context, loade
 	for k, v := range loadedValues {
 		transformed, err := w.encodeAndTransform(ctx, v)
 		if err != nil {
-			l.Warn(opName+": failed to process loaded value",
+			l.Warn(ctx, opName+": failed to process loaded value",
 				logger_domain.String(logKeyKey, fmt.Sprintf(formatAnyValue, k)),
 				logger_domain.Error(err))
 			continue
@@ -729,7 +729,7 @@ func (w *transformerWrapper[K, V]) decodeResults(ctx context.Context, byteResult
 	for k, byteValue := range byteResults {
 		value, err := w.unwrapAndDecode(ctx, byteValue)
 		if err != nil {
-			l.Warn(opName+": failed to process value",
+			l.Warn(ctx, opName+": failed to process value",
 				logger_domain.String(logKeyKey, fmt.Sprintf(formatAnyValue, k)),
 				logger_domain.Error(err))
 			continue
@@ -844,14 +844,14 @@ func (w *transformerWrapper[K, V]) All() iter.Seq2[K, V] {
 		for k, byteValue := range w.provider.All() {
 			reversed, err := w.unwrapAndReverse(ctx, byteValue)
 			if err != nil {
-				l.Warn("All: failed to reverse transform value",
+				l.Warn(ctx, "All: failed to reverse transform value",
 					logger_domain.String(logKeyKey, fmt.Sprintf(formatAnyValue, k)),
 					logger_domain.Error(err))
 				continue
 			}
 			value, err := w.decodeValue(reversed)
 			if err != nil {
-				l.Warn("All: failed to decode value",
+				l.Warn(ctx, "All: failed to decode value",
 					logger_domain.String(logKeyKey, fmt.Sprintf(formatAnyValue, k)),
 					logger_domain.Error(err))
 				continue
@@ -879,12 +879,12 @@ func (w *transformerWrapper[K, V]) Values() iter.Seq[V] {
 		for byteValue := range w.provider.Values() {
 			reversed, err := w.unwrapAndReverse(ctx, byteValue)
 			if err != nil {
-				l.Warn("Values: failed to reverse transform value", logger_domain.Error(err))
+				l.Warn(ctx, "Values: failed to reverse transform value", logger_domain.Error(err))
 				continue
 			}
 			value, err := w.decodeValue(reversed)
 			if err != nil {
-				l.Warn("Values: failed to decode value", logger_domain.Error(err))
+				l.Warn(ctx, "Values: failed to decode value", logger_domain.Error(err))
 				continue
 			}
 			if !yield(value) {

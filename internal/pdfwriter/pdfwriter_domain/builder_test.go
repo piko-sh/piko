@@ -79,9 +79,25 @@ func TestRenderBuilder_PdfA_A2A_EnablesTagged(t *testing.T) {
 	service := &pdfWriterService{}
 	builder := service.NewRender()
 
-	builder.PdfA(PdfA2A)
+	builder.Untagged().PdfA(PdfA2A)
 
-	assert.True(t, builder.tagged, "PdfA(PdfA2A) should automatically enable tagged PDF")
+	assert.True(t, builder.effectiveTagged(), "PdfA(PdfA2A) should automatically enable tagged PDF")
+}
+
+func TestRenderBuilder_PdfA_A3A_ForcesTaggedRegardlessOfUntaggedOrder(t *testing.T) {
+	service := &pdfWriterService{}
+
+	before := service.NewRender().Untagged().PdfA(PdfA3A)
+	assert.True(t, before.effectiveTagged(), "Untagged().PdfA(PdfA3A) must produce a tagged PDF")
+
+	after := service.NewRender().PdfA(PdfA3A).Untagged()
+	assert.True(t, after.effectiveTagged(), "PdfA(PdfA3A).Untagged() must still produce a tagged PDF")
+
+	afterA2A := service.NewRender().PdfA(PdfA2A).Untagged()
+	assert.True(t, afterA2A.effectiveTagged(), "PdfA(PdfA2A).Untagged() must still produce a tagged PDF")
+
+	basic := service.NewRender().PdfA(PdfA3B).Untagged()
+	assert.False(t, basic.effectiveTagged(), "PdfA(PdfA3B).Untagged() should honour Untagged")
 }
 
 func TestRenderBuilder_DefaultIsTagged(t *testing.T) {
@@ -106,7 +122,7 @@ func TestRenderBuilder_PdfA_A2B_DoesNotForceTagged(t *testing.T) {
 
 	builder.Untagged().PdfA(PdfA2B)
 
-	assert.False(t, builder.tagged, "PdfA(PdfA2B) must not re-enable tagging after Untagged()")
+	assert.False(t, builder.effectiveTagged(), "PdfA(PdfA2B) must not re-enable tagging after Untagged()")
 }
 
 func TestRenderBuilder_MultipleStylesheets(t *testing.T) {
@@ -375,7 +391,7 @@ func TestRenderBuilder_Request_SetsFieldAndReturnsBuilder(t *testing.T) {
 
 	service := &pdfWriterService{}
 	builder := service.NewRender()
-	req, _ := http.NewRequest(http.MethodGet, "http://example.com", nil)
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.com", nil)
 
 	result := builder.Request(req)
 

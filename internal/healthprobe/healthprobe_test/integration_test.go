@@ -146,7 +146,7 @@ func TestHealthProbeSystem_EndToEnd_AllHealthy(t *testing.T) {
 
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeLiveness(recorder, request)
 
@@ -167,7 +167,7 @@ func TestHealthProbeSystem_EndToEnd_AllHealthy(t *testing.T) {
 		t.Errorf("Expected 2 probes, got %d", len(livenessResponse.Dependencies))
 	}
 
-	request = httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder = httptest.NewRecorder()
 	handler.ServeReadiness(recorder, request)
 
@@ -187,7 +187,7 @@ func TestHealthProbeSystem_EndToEnd_OneUnhealthy(t *testing.T) {
 	service := healthprobe_domain.NewService(registry, 5*time.Second, "IntegrationTestApp")
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeLiveness(recorder, request)
 
@@ -195,7 +195,7 @@ func TestHealthProbeSystem_EndToEnd_OneUnhealthy(t *testing.T) {
 		t.Errorf("Liveness should be healthy, got status %d", recorder.Code)
 	}
 
-	request = httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder = httptest.NewRecorder()
 	handler.ServeReadiness(recorder, request)
 
@@ -223,7 +223,7 @@ func TestHealthProbeSystem_TimeoutHandling(t *testing.T) {
 	service := healthprobe_domain.NewService(registry, 100*time.Millisecond, "TimeoutTestApp")
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 
 	startTime := time.Now()
@@ -270,7 +270,7 @@ func TestHealthProbeSystem_NestedDependencies(t *testing.T) {
 	service := healthprobe_domain.NewService(registry, 5*time.Second, "NestedTestApp")
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeReadiness(recorder, request)
 
@@ -298,7 +298,7 @@ func TestHealthProbeSystem_NoProbes(t *testing.T) {
 	service := healthprobe_domain.NewService(registry, 5*time.Second, "EmptyTestApp")
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeLiveness(recorder, request)
 
@@ -332,7 +332,7 @@ func TestHealthProbeSystem_ConcurrentChecks(t *testing.T) {
 	service := healthprobe_domain.NewService(registry, 5*time.Second, "ConcurrentTestApp")
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder := httptest.NewRecorder()
 
 	startTime := time.Now()
@@ -365,7 +365,7 @@ func TestHealthProbeSystem_MultipleHTTPRequests(t *testing.T) {
 
 	for range requestCount {
 		go func() {
-			request := httptest.NewRequest(http.MethodGet, "/live", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 			recorder := httptest.NewRecorder()
 			handler.ServeLiveness(recorder, request)
 			results <- recorder.Code
@@ -410,7 +410,7 @@ func TestHealthProbeSystem_RealWorldScenario(t *testing.T) {
 	service := healthprobe_domain.NewService(registry, 5*time.Second, "MyApplication")
 	handler := healthprobe_adapters.NewHTTPHandlerAdapter(service)
 
-	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeReadiness(recorder, request)
 
@@ -507,7 +507,7 @@ func BenchmarkHTTPHandler_Liveness(b *testing.B) {
 
 	b.ResetTimer()
 	for b.Loop() {
-		request := httptest.NewRequest(http.MethodGet, "/live", nil)
+		request := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/live", nil)
 		recorder := httptest.NewRecorder()
 		handler.ServeLiveness(recorder, request)
 	}

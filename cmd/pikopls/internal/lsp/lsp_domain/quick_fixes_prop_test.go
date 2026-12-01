@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -266,10 +265,9 @@ func TestGenerateAddMissingPropFix(t *testing.T) {
 				URI:     "file:///test.pk",
 				Content: []byte("<template><div></div></template>"),
 			}
-			ws := &workspace{
-				documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-				docCache:  NewDocumentCache(),
-			}
+			ws := newTestWorkspace(func(testWorkspace *workspace) {
+				testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+			})
 
 			diagnostic := protocol.Diagnostic{
 				Range: protocol.Range{
@@ -279,7 +277,7 @@ func TestGenerateAddMissingPropFix(t *testing.T) {
 				Data: tc.data,
 			}
 
-			action := generateAddMissingPropFix(context.Background(), diagnostic, testDocument, ws)
+			action := generateAddMissingPropFix(t.Context(), diagnostic, testDocument, ws)
 
 			if tc.wantNil {
 				if action != nil {
@@ -306,10 +304,9 @@ func TestGenerateAddMissingPropFix_ValidCase(t *testing.T) {
 		}).
 		Build()
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -323,7 +320,7 @@ func TestGenerateAddMissingPropFix_ValidCase(t *testing.T) {
 		},
 	}
 
-	action := generateAddMissingPropFix(context.Background(), diagnostic, testDocument, ws)
+	action := generateAddMissingPropFix(t.Context(), diagnostic, testDocument, ws)
 
 	if action == nil {
 		t.Fatal("expected non-nil action")

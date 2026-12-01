@@ -27,8 +27,6 @@ import (
 	protocol "github.com/politepixels/golang-language-server"
 	"go.lsp.dev/jsonrpc2"
 	"piko.sh/piko/internal/formatter/formatter_domain"
-	"piko.sh/piko/internal/inspector/inspector_domain"
-	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 type mockFormatterService struct {
@@ -114,7 +112,7 @@ func TestWillSaveWaitUntil_EnabledWithDocInCache_ReturnsEdits(t *testing.T) {
 		Reason:       protocol.TextDocumentSaveReasonManual,
 	}
 
-	edits, err := server.WillSaveWaitUntil(context.Background(), params)
+	edits, err := server.WillSaveWaitUntil(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -147,7 +145,7 @@ func TestWillSaveWaitUntil_EnabledContentUnchanged_ReturnsEmpty(t *testing.T) {
 		Reason:       protocol.TextDocumentSaveReasonManual,
 	}
 
-	edits, err := server.WillSaveWaitUntil(context.Background(), params)
+	edits, err := server.WillSaveWaitUntil(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -169,7 +167,7 @@ func TestWillSaveWaitUntil_EnabledNotInCache_ReturnsEmpty(t *testing.T) {
 		Reason:       protocol.TextDocumentSaveReasonManual,
 	}
 
-	edits, err := server.WillSaveWaitUntil(context.Background(), params)
+	edits, err := server.WillSaveWaitUntil(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -199,7 +197,7 @@ func TestFormatting_EnabledWithDoc_ReturnsEdits(t *testing.T) {
 		TextDocument: protocol.TextDocumentIdentifier{URI: testURI},
 	}
 
-	edits, err := server.Formatting(context.Background(), params)
+	edits, err := server.Formatting(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -223,7 +221,7 @@ func TestFormatting_EnabledNotInCache_ReturnsNil(t *testing.T) {
 		TextDocument: protocol.TextDocumentIdentifier{URI: "file:///missing.pk"},
 	}
 
-	edits, err := server.Formatting(context.Background(), params)
+	edits, err := server.Formatting(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -257,7 +255,7 @@ func TestRangeFormatting_EnabledWithDoc_ReturnsEdits(t *testing.T) {
 		},
 	}
 
-	edits, err := server.RangeFormatting(context.Background(), params)
+	edits, err := server.RangeFormatting(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -285,7 +283,7 @@ func TestRangeFormatting_EnabledNotInCache_ReturnsNil(t *testing.T) {
 		},
 	}
 
-	edits, err := server.RangeFormatting(context.Background(), params)
+	edits, err := server.RangeFormatting(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -317,7 +315,7 @@ func TestOnTypeFormatting_EnabledWithDoc_ReturnsEdits(t *testing.T) {
 		Ch:           "\n",
 	}
 
-	edits, err := server.OnTypeFormatting(context.Background(), params)
+	edits, err := server.OnTypeFormatting(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -343,7 +341,7 @@ func TestOnTypeFormatting_EnabledNotInCache_ReturnsNil(t *testing.T) {
 		Ch:           "\n",
 	}
 
-	edits, err := server.OnTypeFormatting(context.Background(), params)
+	edits, err := server.OnTypeFormatting(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -367,7 +365,7 @@ func TestImplementation_WithExistingDocument(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 5},
 	}
 
-	locations, err := server.Implementation(context.Background(), params)
+	locations, err := server.Implementation(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -384,7 +382,7 @@ func TestImplementation_NilWorkspace_ReturnsEmpty(t *testing.T) {
 		Position:     protocol.Position{},
 	}
 
-	locations, err := server.Implementation(context.Background(), params)
+	locations, err := server.Implementation(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -408,7 +406,7 @@ func TestMoniker_WithExistingDocument(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 5},
 	}
 
-	monikers, err := server.Moniker(context.Background(), params)
+	monikers, err := server.Moniker(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -425,7 +423,7 @@ func TestMoniker_NilWorkspace_ReturnsEmpty(t *testing.T) {
 		Position:     protocol.Position{},
 	}
 
-	monikers, err := server.Moniker(context.Background(), params)
+	monikers, err := server.Moniker(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -452,7 +450,7 @@ func TestRename_WithReferences_GeneratesEdits(t *testing.T) {
 		NewName:      "newName",
 	}
 
-	edit, err := server.Rename(context.Background(), params)
+	edit, err := server.Rename(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -478,7 +476,7 @@ func TestReferences_ReturnsEmptyForDocWithoutAnnotations(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 5},
 	}
 
-	locations, err := server.References(context.Background(), params)
+	locations, err := server.References(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -508,7 +506,7 @@ func TestRequest_InlayHint(t *testing.T) {
 		},
 	}
 
-	result, err := server.Request(context.Background(), "textDocument/inlayHint", params)
+	result, err := server.Request(t.Context(), "textDocument/inlayHint", params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -534,7 +532,7 @@ func TestRequest_PrepareTypeHierarchy(t *testing.T) {
 		"position": map[string]any{"line": 0, "character": 5},
 	}
 
-	result, err := server.Request(context.Background(), "textDocument/prepareTypeHierarchy", params)
+	result, err := server.Request(t.Context(), "textDocument/prepareTypeHierarchy", params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -569,7 +567,7 @@ func TestRequest_TypeHierarchySupertypes(t *testing.T) {
 		},
 	}
 
-	result, err := server.Request(context.Background(), "typeHierarchy/supertypes", params)
+	result, err := server.Request(t.Context(), "typeHierarchy/supertypes", params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -604,7 +602,7 @@ func TestRequest_TypeHierarchySubtypes(t *testing.T) {
 		},
 	}
 
-	result, err := server.Request(context.Background(), "typeHierarchy/subtypes", params)
+	result, err := server.Request(t.Context(), "typeHierarchy/subtypes", params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -616,7 +614,7 @@ func TestRequest_TypeHierarchySubtypes(t *testing.T) {
 func TestRequest_UnknownMethod_ReturnsMethodNotFound(t *testing.T) {
 	server := &Server{}
 
-	_, err := server.Request(context.Background(), "unknown/method", nil)
+	_, err := server.Request(t.Context(), "unknown/method", nil)
 	if !errors.Is(err, jsonrpc2.ErrMethodNotFound) {
 		t.Errorf("expected ErrMethodNotFound, got %v", err)
 	}
@@ -663,7 +661,7 @@ func TestSignalAnalysisComplete_WithConn_SendsNotification(t *testing.T) {
 	}
 	ws.setConn(conn)
 
-	ws.signalAnalysisComplete(context.Background(), testURI)
+	ws.signalAnalysisComplete(t.Context(), testURI)
 
 	if receivedMethod != "piko/analysisComplete" {
 		t.Errorf("expected method %q, got %q", "piko/analysisComplete", receivedMethod)
@@ -674,12 +672,12 @@ func TestSignalAnalysisComplete_NilConn_DoesNotPanic(t *testing.T) {
 	ws := createTestWorkspace()
 	ws.setConn(nil)
 
-	ws.signalAnalysisComplete(context.Background(), "file:///test.pk")
+	ws.signalAnalysisComplete(t.Context(), "file:///test.pk")
 }
 
 func TestExecuteCommand_RefreshDiagnostics_ReturnsMessage(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	ws.docCache.Set("file:///a.pk", []byte("a"))
@@ -695,7 +693,7 @@ func TestExecuteCommand_RefreshDiagnostics_ReturnsMessage(t *testing.T) {
 		Command: "piko.refreshDiagnostics",
 	}
 
-	result, err := server.ExecuteCommand(context.Background(), params)
+	result, err := server.ExecuteCommand(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -713,7 +711,7 @@ func TestExecuteCommand_UnknownCommand_WithDocCache_ReturnsError(t *testing.T) {
 		Command: "unknown.command",
 	}
 
-	_, err := server.ExecuteCommand(context.Background(), params)
+	_, err := server.ExecuteCommand(t.Context(), params)
 	if err == nil {
 		t.Error("expected error for unknown command")
 	}
@@ -721,7 +719,7 @@ func TestExecuteCommand_UnknownCommand_WithDocCache_ReturnsError(t *testing.T) {
 
 func TestDidChangeWatchedFiles_WithChangedFiles_TriggersAnalysis(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	server := &Server{
@@ -738,7 +736,7 @@ func TestDidChangeWatchedFiles_WithChangedFiles_TriggersAnalysis(t *testing.T) {
 		},
 	}
 
-	err := server.DidChangeWatchedFiles(context.Background(), params)
+	err := server.DidChangeWatchedFiles(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -755,137 +753,9 @@ func TestDidChangeWatchedFiles_NoChangedFiles_Returns(t *testing.T) {
 		},
 	}
 
-	err := server.DidChangeWatchedFiles(context.Background(), params)
+	err := server.DidChangeWatchedFiles(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
-	}
-}
-
-func TestNestedCompositeToTypeScript_AllBranches(t *testing.T) {
-	gen := newTypeScriptGenerator()
-
-	testCases := []struct {
-		name     string
-		part     *inspector_dto.CompositePart
-		expected string
-	}{
-		{
-			name: "nested slice",
-			part: &inspector_dto.CompositePart{
-				CompositeType: inspector_dto.CompositeTypeSlice,
-				CompositeParts: []*inspector_dto.CompositePart{
-					{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "string"},
-				},
-			},
-			expected: "string[]",
-		},
-		{
-			name: "nested array",
-			part: &inspector_dto.CompositePart{
-				CompositeType: inspector_dto.CompositeTypeArray,
-				CompositeParts: []*inspector_dto.CompositePart{
-					{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "int"},
-				},
-			},
-			expected: "number[]",
-		},
-		{
-			name: "nested map",
-			part: &inspector_dto.CompositePart{
-				CompositeType: inspector_dto.CompositeTypeMap,
-				CompositeParts: []*inspector_dto.CompositePart{
-					{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "string", Role: "key"},
-					{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "int", Role: "value"},
-				},
-			},
-			expected: "Record<string, number>",
-		},
-		{
-			name: "nested pointer",
-			part: &inspector_dto.CompositePart{
-				CompositeType: inspector_dto.CompositeTypePointer,
-				CompositeParts: []*inspector_dto.CompositePart{
-					{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "bool"},
-				},
-			},
-			expected: "boolean | null",
-		},
-		{
-			name: "default falls back to primitive",
-			part: &inspector_dto.CompositePart{
-				CompositeType: inspector_dto.CompositeTypeGeneric,
-				TypeString:    "float64",
-			},
-			expected: "number",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := gen.nestedCompositeToTypeScript(tc.part)
-			if result != tc.expected {
-				t.Errorf("got %q, want %q", result, tc.expected)
-			}
-		})
-	}
-}
-
-func TestCompositePartToTypeScript_NestedComposite(t *testing.T) {
-	gen := newTypeScriptGenerator()
-
-	part := &inspector_dto.CompositePart{
-		CompositeType: inspector_dto.CompositeTypeSlice,
-		CompositeParts: []*inspector_dto.CompositePart{
-			{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "string"},
-		},
-	}
-
-	result := gen.compositePartToTypeScript(part)
-	if result != "string[]" {
-		t.Errorf("got %q, want %q", result, "string[]")
-	}
-}
-
-func TestCompositePartToTypeScript_NilPart(t *testing.T) {
-	gen := newTypeScriptGenerator()
-
-	result := gen.compositePartToTypeScript(nil)
-	if result != "unknown" {
-		t.Errorf("got %q, want %q", result, "unknown")
-	}
-}
-
-func TestSliceOrArrayToTypeScript_EmptyParts(t *testing.T) {
-	gen := newTypeScriptGenerator()
-
-	result := gen.sliceOrArrayToTypeScript(nil)
-	if result != "unknown[]" {
-		t.Errorf("got %q, want %q", result, "unknown[]")
-	}
-}
-
-func TestPointerToTypeScript_EmptyParts(t *testing.T) {
-	gen := newTypeScriptGenerator()
-
-	result := gen.pointerToTypeScript(nil)
-	if result != "unknown | null" {
-		t.Errorf("got %q, want %q", result, "unknown | null")
-	}
-}
-
-func TestGoTypeToTypeScript_CompositeType(t *testing.T) {
-	gen := newTypeScriptGenerator()
-
-	field := &inspector_dto.Field{
-		CompositeType: inspector_dto.CompositeTypeSlice,
-		CompositeParts: []*inspector_dto.CompositePart{
-			{CompositeType: inspector_dto.CompositeTypeNone, TypeString: "int"},
-		},
-	}
-
-	result := gen.goTypeToTypeScript(field)
-	if result != "number[]" {
-		t.Errorf("got %q, want %q", result, "number[]")
 	}
 }
 
@@ -906,7 +776,7 @@ func TestPrepareRename_DocumentNotDirty_ReturnsResult(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 5},
 	}
 
-	_, err := server.PrepareRename(context.Background(), params)
+	_, err := server.PrepareRename(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
@@ -929,21 +799,11 @@ func TestSignatureHelp_FallbackPath_ReturnsResult(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 5},
 	}
 
-	result, err := server.SignatureHelp(context.Background(), params)
+	result, err := server.SignatureHelp(t.Context(), params)
 	if err != nil {
 		t.Fatalf("expected no error, got %v", err)
 	}
 	if result == nil {
 		t.Error("expected non-nil result")
-	}
-}
-
-func TestGetTypeQuerier_ManagerWithNoQuerier_ReturnsNil(t *testing.T) {
-	ws := createTestWorkspace()
-	ws.typeInspectorManager = &inspector_domain.TypeBuilder{}
-
-	result := ws.getTypeQuerier(context.Background())
-	if result != nil {
-		t.Error("expected nil when querier is not available")
 	}
 }

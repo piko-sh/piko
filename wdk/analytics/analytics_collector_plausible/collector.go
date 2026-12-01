@@ -37,6 +37,7 @@ import (
 	"piko.sh/piko/wdk/analytics"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/goroutine"
+	"piko.sh/piko/wdk/maths"
 )
 
 const (
@@ -138,51 +139,35 @@ func WithEndpoint(url string) Option {
 	}
 }
 
-// WithBatchSize sets the number of events buffered before triggering a flush. Defaults to
-// 10.
+// WithBatchSize sets the number of buffered events that triggers a flush.
 //
-// Takes size (int) which is the batch capacity.
+// Takes size (int) which must be positive and defaults to 10.
 //
-// Returns Option which configures the batch size.
+// Returns Option which sets the flush threshold.
 func WithBatchSize(size int) Option {
 	return func(c *Collector) {
-		if size <= 0 {
-			log.Warn("WithBatchSize ignored non-positive value",
-				logger_domain.Int("size", size))
-			return
-		}
 		c.batchSize = size
 	}
 }
 
-// WithFlushInterval sets the time between automatic batch flushes. Defaults to 5 seconds.
+// WithFlushInterval sets the time between automatic batch flushes.
 //
-// Takes d (time.Duration) which is the flush interval.
+// Takes d (time.Duration) which must be positive. The default is five seconds.
 //
 // Returns Option which configures the interval.
 func WithFlushInterval(d time.Duration) Option {
 	return func(c *Collector) {
-		if d <= 0 {
-			log.Warn("WithFlushInterval ignored non-positive value",
-				logger_domain.String("duration", d.String()))
-			return
-		}
 		c.flushInterval = d
 	}
 }
 
-// WithTimeout sets the HTTP client timeout for event POSTs. Defaults to 10 seconds.
+// WithTimeout sets the HTTP timeout for sending a batch.
 //
-// Takes d (time.Duration) which is the client timeout.
+// Takes d (time.Duration) which must be positive. The default is ten seconds.
 //
 // Returns Option which configures the timeout.
 func WithTimeout(d time.Duration) Option {
 	return func(c *Collector) {
-		if d <= 0 {
-			log.Warn("WithTimeout ignored non-positive value",
-				logger_domain.String("duration", d.String()))
-			return
-		}
 		c.client.Timeout = d
 	}
 }
@@ -269,7 +254,9 @@ type Collector struct {
 // Takes opts (...Option) which configure the collector.
 //
 // Returns analytics.Collector which sends events to Plausible.
-// Returns error when the domain or configuration is invalid.
+// Returns error when the domain or configuration is invalid. Nonpositive settings wrap
+// analytics.ErrNonPositiveBatchSize, ErrNonPositiveFlushInterval or
+// ErrNonPositiveTimeout.
 func NewCollector(domain string, opts ...Option) (analytics.Collector, error) {
 	if domain == "" {
 		return nil, errors.New("analytics: Plausible domain must not be empty")
@@ -289,6 +276,9 @@ func NewCollector(domain string, opts ...Option) (analytics.Collector, error) {
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.client.Timeout <= 0 {
+		return nil, fmt.Errorf("analytics: Plausible collector: %w: %s", analytics.ErrNonPositiveTimeout, c.client.Timeout)
 	}
 
 	batcher, err := analytics_domain.NewBatcher[snapshot](
@@ -321,7 +311,7 @@ func (c *Collector) Start(ctx context.Context) {
 // Takes event (*analytics_dto.Event) which carries the event data.
 //
 // Returns error which is always nil.
-func (c *Collector) Collect(_ context.Context, event *analytics_dto.Event) error {
+func (c *Collector) Collect(ctx context.Context, event *analytics_dto.Event) error {
 	snap := snapshot{
 		userAgent: event.UserAgent,
 		clientIP:  event.ClientIP,
@@ -345,21 +335,7 @@ func (c *Collector) Collect(_ context.Context, event *analytics_dto.Event) error
 	}
 
 	if event.Revenue != nil {
-		revenueValue := *event.Revenue
-		if currencyCode, currencyError := revenueValue.CurrencyCode(); currencyError == nil {
-			if number, numberError := revenueValue.Number(); numberError == nil {
-				snap.payload.Revenue = &revenuePayload{
-					Currency: currencyCode,
-					Amount:   number,
-				}
-			} else {
-				log.Warn("Analytics Plausible revenue number extraction failed",
-					logger_domain.Error(numberError))
-			}
-		} else {
-			log.Warn("Analytics Plausible revenue currency code extraction failed",
-				logger_domain.Error(currencyError))
-		}
+		snap.payload.Revenue = resolveRevenue(ctx, event.Revenue)
 	}
 
 	if event.Properties != nil {
@@ -377,6 +353,32 @@ func (c *Collector) Collect(_ context.Context, event *analytics_dto.Event) error
 
 	c.batcher.Add(snap)
 	return nil
+}
+
+// resolveRevenue converts a monetary amount to a Plausible revenue payload.
+//
+// Panics: A nil revenue pointer causes a panic.
+//
+// Takes revenue (*maths.Money) which supplies the amount and currency.
+//
+// Returns *revenuePayload which holds the amount and currency, or nil if either cannot
+// be read.
+func resolveRevenue(ctx context.Context, revenue *maths.Money) *revenuePayload {
+	ctx, l := logger_domain.From(ctx, log)
+	revenueValue := *revenue
+	currencyCode, currencyError := revenueValue.CurrencyCode()
+	if currencyError != nil {
+		l.Warn(ctx, "Analytics Plausible revenue currency code extraction failed",
+			logger_domain.Error(currencyError))
+		return nil
+	}
+	number, numberError := revenueValue.Number()
+	if numberError != nil {
+		l.Warn(ctx, "Analytics Plausible revenue number extraction failed",
+			logger_domain.Error(numberError))
+		return nil
+	}
+	return &revenuePayload{Currency: currencyCode, Amount: number}
 }
 
 // Flush sends any buffered events to Plausible.

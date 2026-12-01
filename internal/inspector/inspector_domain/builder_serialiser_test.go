@@ -79,7 +79,7 @@ func setupEncoderTest(t *testing.T, sources map[string]string) *inspector_dto.Ty
 	require.NoError(t, err, "go/packages.Load should not fail for valid test source")
 	require.False(t, packages.PrintErrors(loadedPackages) > 0, "There should be no type-checking errors in the test source")
 
-	typeData, err := extractAndEncode(loadedPackages, moduleName)
+	typeData, err := extractAndEncode(t.Context(), loadedPackages, moduleName)
 	require.NoError(t, err, "extractAndEncode should not fail")
 	require.NotNil(t, typeData)
 

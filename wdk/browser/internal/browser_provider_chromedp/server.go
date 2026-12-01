@@ -63,7 +63,7 @@ func WaitForServerReady(port int, timeout time.Duration) error {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for server on port %d to become ready", port)
 		case <-ticker.C:
-			conn, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", port), serverDialTimeout)
+			conn, err := (&net.Dialer{Timeout: serverDialTimeout}).DialContext(ctx, "tcp", fmt.Sprintf("localhost:%d", port))
 			if err == nil {
 				_ = conn.Close()
 				return nil

@@ -28,7 +28,6 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 )
 
 var (
@@ -126,11 +125,11 @@ func (r *importResolver) importRelativePath(importPath string) (relativePath str
 //
 // Takes projectRoot (string) which is the directory source paths are relative to.
 // Takes moduleName (string) which is the project's Go module path.
-// Takes artefacts (iter.Seq[*generator_dto.GeneratedArtefact]) which yields the artefacts
-// whose components imports may name.
+// Takes artefacts (iter.Seq[*generator_domain.EmittedComponent]) which yields the
+// artefacts whose components imports may name.
 //
 // Returns *importResolver which resolves imports against those components.
-func newImportResolver(projectRoot, moduleName string, artefacts iter.Seq[*generator_dto.GeneratedArtefact]) *importResolver {
+func newImportResolver(projectRoot, moduleName string, artefacts iter.Seq[*generator_domain.EmittedComponent]) *importResolver {
 	packageByRelativePath := make(map[string]string)
 	for artefact := range artefacts {
 		component, _ := generator_domain.GetMainComponent(artefact.Result)

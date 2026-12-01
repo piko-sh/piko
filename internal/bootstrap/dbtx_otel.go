@@ -274,8 +274,8 @@ func (o *otelDBTX) WrapDBTX(inner any) any {
 	if !ok {
 
 		o.reportOnce.Do(func() {
-			_, l := logger_domain.From(context.Background(), log)
-			l.Warn("database instrumentation not applied: connection is not a DBTX; "+
+			ctx, l := logger_domain.From(context.Background(), log)
+			l.Warn(ctx, "database instrumentation not applied: connection is not a DBTX; "+
 				"statements run inside a transaction will not be traced or measured",
 				logger_domain.String("db.namespace", o.databaseNamespace),
 				logger_domain.String("type", fmt.Sprintf("%T", inner)),

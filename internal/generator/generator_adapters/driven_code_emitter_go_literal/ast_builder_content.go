@@ -30,6 +30,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 // buildInitialRenderCall creates the AST statements for the initial render call block:
@@ -231,7 +232,7 @@ func createComponentNotFoundDiagnostic(hashedName string) []*ast_domain.Diagnost
 		ast_domain.Error,
 		message,
 		"main component",
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		ast_domain.Location{Line: 1, Column: 1},
 		"",
 	)
 	return []*ast_domain.Diagnostic{diagnostic}
@@ -296,7 +297,7 @@ func buildRenderErrorHandler() goast.Stmt {
 							Fun:  &goast.SelectorExpr{X: cachedIdent(identRenderErr), Sel: cachedIdent("Error")},
 							Args: []goast.Expr{},
 						},
-						strLit(generator_dto.CodeRenderError),
+						strLit(pagecontract_dto.CodeRenderError),
 						strLit(""),
 						strLit("Render() error"),
 						intLit(0),

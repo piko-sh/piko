@@ -37,8 +37,8 @@ import (
 	"piko.sh/piko/internal/assetpath"
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/markdown/markdown_dto"
 	svg "piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_svgwriter"
@@ -184,8 +184,8 @@ func mountManifestRoutes(pagePaths []string, name string) (chi.Router, error) {
 	base := filepath.Join(string(filepath.Separator), "fuzz-fixture")
 	var paths generator_domain.GeneratorPathsConfig
 	paths.PagesSourceDir = "pages"
-	manifestBuilder := generator_domain.NewManifestBuilder(paths, defaultLocale, base)
-	artefacts := make([]*generator_dto.GeneratedArtefact, 0, len(pagePaths))
+	manifestBuilder := generator_domain.NewManifestBuilder(paths, defaultLocale, base, config.WebsiteConfig{})
+	artefacts := make([]*generator_domain.EmittedComponent, 0, len(pagePaths))
 	for index, route := range pagePaths {
 		artefacts = append(artefacts, pageArtefact(filepath.Join(base, "pages", filepath.FromSlash(strings.TrimPrefix(route, "/")+".pk")), index))
 	}
@@ -222,8 +222,8 @@ func mountManifestRoutes(pagePaths []string, name string) (chi.Router, error) {
 // Takes source (string) which is the page's absolute source path.
 // Takes index (int) which distinguishes the page's hashed name.
 //
-// Returns *generator_dto.GeneratedArtefact which describes the generated page.
-func pageArtefact(source string, index int) *generator_dto.GeneratedArtefact {
+// Returns *generator_domain.EmittedComponent which describes the generated page.
+func pageArtefact(source string, index int) *generator_domain.EmittedComponent {
 	var parsed annotator_dto.ParsedComponent
 	parsed.SourcePath = source
 	parsed.ComponentType = "page"
@@ -233,7 +233,7 @@ func pageArtefact(source string, index int) *generator_dto.GeneratedArtefact {
 	component.IsPublic = true
 	component.HashedName = fmt.Sprintf("page%d", index)
 	component.Source = &parsed
-	var artefact generator_dto.GeneratedArtefact
+	var artefact generator_domain.EmittedComponent
 	artefact.Component = &component
 	artefact.Result = &annotator_dto.AnnotationResult{}
 	return &artefact
@@ -270,10 +270,10 @@ func checkResolver(ctx context.Context, choices *tape.Tape, _ *casefile.Case) er
 //
 // Returns error which reports a model mismatch or failed production operation, or nil
 // when the check passes.
-func checkTranslations(_ context.Context, choices *tape.Tape, _ *casefile.Case) error {
+func checkTranslations(ctx context.Context, choices *tape.Tape, _ *casefile.Case) error {
 	store := i18n_domain.NewStore(defaultLocale)
 	word := label(choices)
-	if problems := store.AddTranslations(defaultLocale, map[string]string{"welcome": "Hello ${name}"}); len(problems) > 0 {
+	if problems := store.AddTranslations(ctx, defaultLocale, map[string]string{"welcome": "Hello ${name}"}); len(problems) > 0 {
 		return property("template", "translation parse: %v", problems)
 	}
 	if got, ok := store.ResolveMessage("welcome", frenchLocale, map[string]any{"name": word}, 0); !ok || got != "Hello "+word {
@@ -291,7 +291,7 @@ func checkTranslations(_ context.Context, choices *tape.Tape, _ *casefile.Case) 
 	if got := i18n_domain.SelectPluralForm(count, pluralLocale, []string{"one", "many"}); got != want {
 		return property("plural", "plural %s %d got %q, want %q", pluralLocale, count, got, want)
 	}
-	return checkLocaleSnapshots(store, choices)
+	return checkLocaleSnapshots(ctx, store, choices)
 }
 
 // checkLocaleSnapshots checks lookups after each locale snapshot replacement.
@@ -304,9 +304,9 @@ func checkTranslations(_ context.Context, choices *tape.Tape, _ *casefile.Case) 
 //
 // Returns error which reports a model mismatch or failed production operation, or nil
 // when the check passes.
-func checkLocaleSnapshots(store *i18n_domain.Store, choices *tape.Tape) error {
+func checkLocaleSnapshots(ctx context.Context, store *i18n_domain.Store, choices *tape.Tape) error {
 	locales := []string{defaultLocale, frenchLocale, "fr-CA"}
-	if problems := store.AddTranslations("fr-CA", map[string]string{"registered": "yes"}); len(problems) > 0 {
+	if problems := store.AddTranslations(ctx, "fr-CA", map[string]string{"registered": "yes"}); len(problems) > 0 {
 		return property("locale-data", "regional registration: %v", problems)
 	}
 	steps := make([]int, 0, fixedLocaleSteps+2)
@@ -325,7 +325,7 @@ func checkLocaleSnapshots(store *i18n_domain.Store, choices *tape.Tape) error {
 		} else {
 			delete(model, name)
 		}
-		if problems := store.AddTranslations(name, messages); len(problems) > 0 {
+		if problems := store.AddTranslations(ctx, name, messages); len(problems) > 0 {
 			return property("locale-data", "%v", problems)
 		}
 		for _, locale := range locales {

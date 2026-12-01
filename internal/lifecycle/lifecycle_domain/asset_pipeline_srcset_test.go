@@ -53,8 +53,9 @@ func pageWithSrcset(src string, keys ...string) map[string]*annotator_dto.Annota
 		GoAnnotations: &ast_domain.GoGeneratorAnnotation{Srcset: srcset},
 	}
 	img.SetAttribute("src", src)
+	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{img}}
 	return map[string]*annotator_dto.AnnotationResult{
-		"page": {AnnotatedAST: &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{img}}},
+		"page": {AnnotatedAST: tree, SrcsetVariants: annotator_dto.SrcsetVariantsOf(tree)},
 	}
 }
 

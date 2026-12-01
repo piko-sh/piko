@@ -131,10 +131,10 @@ func TestFullConfiguration_InitialisationAndOutput(t *testing.T) {
 	InitDefaultFactory(slogLogger)
 	log := logger_domain.GetLogger("test-integration")
 
-	log.Debug("This is a debug message", logger_domain.String("user", "tester"))
-	log.Info("This is an info message", logger_domain.Int("code", 200))
-	log.Warn("This is a warning message", logger_domain.Error(io.EOF))
-	log.Error("This is an error message", logger_domain.String("critical", "true"))
+	log.Debug(context.Background(), "This is a debug message", logger_domain.String("user", "tester"))
+	log.Info(context.Background(), "This is an info message", logger_domain.Int("code", 200))
+	log.Warn(context.Background(), "This is a warning message", logger_domain.Error(io.EOF))
+	log.Error(context.Background(), "This is an error message", logger_domain.String("critical", "true"))
 
 	err = shutdown(context.Background())
 	assert.NoError(t, err)

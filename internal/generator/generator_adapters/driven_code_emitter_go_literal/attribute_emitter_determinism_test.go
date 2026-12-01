@@ -48,9 +48,9 @@ var (
 
 func newBindDeterminismNode() *ast_domain.TemplateNode {
 	node := createMockTemplateNode(ast_domain.NodeElement, "a", "")
-	node.Binds = make(map[string]*ast_domain.Directive, len(bindDeterminismNames))
+	node.SetBinds(make(map[string]*ast_domain.Directive, len(bindDeterminismNames)))
 	for _, name := range slices.Backward(bindDeterminismNames) {
-		node.Binds[name] = &ast_domain.Directive{
+		node.Binds()[name] = &ast_domain.Directive{
 			Type: ast_domain.DirectiveBind,
 			Arg:  name,
 			Expression: &ast_domain.Identifier{
@@ -75,31 +75,35 @@ func newRecordingAttributeEmitter(visited *[]string) *attributeEmitter {
 	return newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
 }
 
-func TestEmitDynamicAttributes_BindsEmittedInNameOrder(t *testing.T) {
+func TestEmitSlots_BindsEmittedInNameOrder(t *testing.T) {
 	t.Parallel()
 
 	for range bindDeterminismRuns {
 		var visited []string
 		ae := newRecordingAttributeEmitter(&visited)
-		attributeSliceExpression := &goast.SelectorExpr{X: cachedIdent("node"), Sel: cachedIdent("Attributes")}
+		node := materialisedFor(t, ae.emitter, newBindDeterminismNode())
+		plan := ae.emitter.planner().PlanMaterialised(node, "")
 
-		_, diagnostics := ae.emitDynamicAttributes(cachedIdent("node"), attributeSliceExpression, newBindDeterminismNode())
+		_, diagnostics := ae.emitSlots(cachedIdent("node"), node, plan.Slots)
 
 		require.Empty(t, diagnostics)
 		require.Equal(t, bindDeterminismNames, visited, "p-bind attributes must be emitted in name order on every run")
 	}
 }
 
-func TestEmitBindAttributes_BindsEmittedInNameOrder(t *testing.T) {
+func TestAttributePlan_BindSlotsInNameOrder(t *testing.T) {
 	t.Parallel()
 
 	for range bindDeterminismRuns {
 		var visited []string
 		ae := newRecordingAttributeEmitter(&visited)
 
-		_, diagnostics := ae.emitBindAttributes(cachedIdent("node"), newBindDeterminismNode())
+		plan := ae.emitter.planner().PlanMaterialised(materialisedFor(t, ae.emitter, newBindDeterminismNode()), "")
 
-		require.Empty(t, diagnostics)
-		require.Equal(t, bindDeterminismNames, visited, "p-bind attribute writers must be emitted in name order on every run")
+		names := make([]string, 0, len(plan.Slots))
+		for _, slot := range plan.Slots {
+			names = append(names, slot.Name)
+		}
+		require.Equal(t, bindDeterminismNames, names, "p-bind slots must be planned in name order on every run")
 	}
 }

@@ -113,8 +113,16 @@ func (rcv *ResolvedTypeInfoFB) MutateIsExportedPackageSymbol(n bool) bool {
 	return rcv._tab.MutateBoolSlot(18, n)
 }
 
+func (rcv *ResolvedTypeInfoFB) CanonicalTypeString() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(20))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func ResolvedTypeInfoFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(8)
+	builder.StartObject(9)
 }
 func ResolvedTypeInfoFBAddTypeExprString(builder *flatbuffers.Builder, typeExprString flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(typeExprString), 0)
@@ -139,6 +147,9 @@ func ResolvedTypeInfoFBAddIsSynthetic(builder *flatbuffers.Builder, isSynthetic 
 }
 func ResolvedTypeInfoFBAddIsExportedPackageSymbol(builder *flatbuffers.Builder, isExportedPackageSymbol bool) {
 	builder.PrependBoolSlot(7, isExportedPackageSymbol, false)
+}
+func ResolvedTypeInfoFBAddCanonicalTypeString(builder *flatbuffers.Builder, canonicalTypeString flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(8, flatbuffers.UOffsetT(canonicalTypeString), 0)
 }
 func ResolvedTypeInfoFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

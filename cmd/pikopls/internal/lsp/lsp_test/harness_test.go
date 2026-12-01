@@ -50,6 +50,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 	"piko.sh/piko/wdk/json"
 )
 
@@ -103,9 +104,11 @@ type TestHarness struct {
 	tc                   testCase
 	spec                 TopLevelTestSpec
 	serverConfig         bootstrap.ServerConfig
+	frozenTrees          *frozenTreeRecorder
 }
 
 func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 	spec := loadTestSpec(t, tc)
 
 	srcDir := filepath.Join(tc.Path, "src")
@@ -170,8 +173,11 @@ func (h *TestHarness) setupServices(absSrcDir string) {
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
 		Resolver:      h.resolver,
 		FSReader:      h.fsReader,
-		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(h.typeInspectorManager),
-		CSSProcessor:  cssProcessor,
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(h.typeInspectorManager.PrepareForEditor),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
+		CSSProcessor: cssProcessor,
 		PathsConfig: annotator_domain.AnnotatorPathsConfig{
 			PartialsSourceDir: *h.serverConfig.Paths.PartialsSourceDir,
 			PagesSourceDir:    *h.serverConfig.Paths.PagesSourceDir,
@@ -182,7 +188,7 @@ func (h *TestHarness) setupServices(absSrcDir string) {
 		CollectionService:   nil,
 		EnableDebugLogFiles: true,
 		DebugLogDir:         "tmp/logs",
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	cacheService := newTestCacheService()
 	coordinatorCache, cacheErr := coordinator_adapters.NewBuildResultCache(context.Background(), cacheService)
@@ -211,15 +217,16 @@ func (h *TestHarness) buildLSPServer() (*lsp_domain.Server, *lsp_domain.Document
 	require.NoError(h.t, err, "constructing LSP file reader")
 	formatter := formatter_domain.NewFormatterService()
 
+	h.frozenTrees = newFrozenTreeRecorder(coordinator_domain.NewEditorAnalysisBuilder(h.coordinatorService))
 	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDependencies{
-		Coordinator:          h.coordinatorService,
-		Resolver:             h.resolver,
-		TypeInspectorManager: h.typeInspectorManager,
-		DocCache:             docCache,
-		FSReader:             lspReader,
-		PathsConfig:          h.pathsConfig,
-		Formatter:            formatter,
-		FormattingEnabled:    true,
+		Coordinator:       h.frozenTrees,
+		Resolver:          h.resolver,
+		TypeFacts:         lsp_adapters.NewTypeFactsInspector(),
+		DocCache:          docCache,
+		FSReader:          lspReader,
+		PathsConfig:       h.pathsConfig,
+		Formatter:         formatter,
+		FormattingEnabled: true,
 	})
 
 	return pikoServer, docCache
@@ -272,6 +279,7 @@ func (h *TestHarness) runLSPTest() {
 	require.NoError(h.t, err, "Initialized notification should succeed")
 
 	h.processLSPActions(ctx, mockClient)
+	h.frozenTrees.requireUnchanged(h.t)
 
 	err = mockClient.Shutdown(ctx)
 	require.NoError(h.t, err, "Shutdown should succeed")
@@ -512,6 +520,7 @@ func (h *TestHarness) processCodeAction(ctx context.Context, client *MockClient,
 }
 
 func loadTestSpec(t testing.TB, tc testCase) TopLevelTestSpec {
+	t.Helper()
 	specPath := filepath.Join(tc.Path, "testspec.json")
 	data, err := os.ReadFile(specPath)
 	require.NoError(t, err, "Failed to read testspec.json for test case: %s", tc.Name)

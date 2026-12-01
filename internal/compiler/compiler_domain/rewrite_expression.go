@@ -208,7 +208,7 @@ func rewriteExpressionStmt(goCtx context.Context, statement js_ast.Stmt, ctx *Re
 		rewriteExpression(goCtx, node.Value, false, ctx)
 	default:
 		_, l := logger_domain.From(goCtx, log)
-		l.Warn("Unhandled statement type in rewriter", logger_domain.String("type", fmt.Sprintf("%T", node)))
+		l.Warn(goCtx, "Unhandled statement type in rewriter", logger_domain.String("type", fmt.Sprintf("%T", node)))
 	}
 }
 
@@ -591,7 +591,7 @@ func rewriteCollectionOrFunctionExpr(goCtx context.Context, expression js_ast.Ex
 		rewriteYieldExpr(goCtx, node, ctx)
 	default:
 		_, l := logger_domain.From(goCtx, log)
-		l.Warn("Unhandled expression type in rewriter", logger_domain.String("type", fmt.Sprintf("%T", node)))
+		l.Warn(goCtx, "Unhandled expression type in rewriter", logger_domain.String("type", fmt.Sprintf("%T", node)))
 	}
 }
 

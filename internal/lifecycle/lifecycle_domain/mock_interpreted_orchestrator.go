@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 )
 
@@ -30,13 +31,13 @@ import (
 // returns zero values from nil function fields and tracks call counts atomically.
 type MockInterpretedOrchestrator struct {
 	// BuildRunnerFunc is the function called by BuildRunner.
-	BuildRunnerFunc func(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error)
+	BuildRunnerFunc func(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error)
 
 	// MarkDirtyFunc is the function called by MarkDirty.
-	MarkDirtyFunc func(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error
+	MarkDirtyFunc func(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) error
 
 	// MarkComponentsDirtyFunc is the function called by MarkComponentsDirty.
-	MarkComponentsDirtyFunc func(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error
+	MarkComponentsDirtyFunc func(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) error
 
 	// IsInitialisedFunc is the function called by IsInitialised.
 	IsInitialisedFunc func() bool
@@ -83,45 +84,61 @@ var (
 	_ InterpretedBuildOrchestrator = (*MockInterpretedOrchestrator)(nil)
 )
 
-// BuildRunner creates a new manifest runner from a build result.
+// BuildRunner calls BuildRunnerFunc when configured.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which is the build output to
 // create a runner from.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 //
-// Returns (ManifestRunnerPort, error), or (nil, nil) if BuildRunnerFunc is nil.
-func (m *MockInterpretedOrchestrator) BuildRunner(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+// Returns templater_domain.ManifestRunnerPort which is the callback result, or nil
+// without a callback.
+// Returns error which is the callback error, or nil without a callback.
+func (m *MockInterpretedOrchestrator) BuildRunner(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
+) (templater_domain.ManifestRunnerPort, error) {
 	m.BuildRunnerCallCount.Add(1)
 	if m.BuildRunnerFunc != nil {
-		return m.BuildRunnerFunc(ctx, result)
+		return m.BuildRunnerFunc(ctx, result, generation)
 	}
 	return nil, nil
 }
 
-// MarkDirty marks changed components for recompilation on their next access.
+// MarkDirty calls MarkDirtyFunc when configured.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which is the build output
 // identifying dirty components.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 //
-// Returns error, or nil if MarkDirtyFunc is nil.
-func (m *MockInterpretedOrchestrator) MarkDirty(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error {
+// Returns error from the callback, or nil without a callback.
+func (m *MockInterpretedOrchestrator) MarkDirty(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
+) error {
 	m.MarkDirtyCallCount.Add(1)
 	if m.MarkDirtyFunc != nil {
-		return m.MarkDirtyFunc(ctx, result)
+		return m.MarkDirtyFunc(ctx, result, generation)
 	}
 	return nil
 }
 
-// MarkComponentsDirty marks changed components for recompilation, merging the partial
-// result into the existing manifest.
+// MarkComponentsDirty calls MarkComponentsDirtyFunc when configured.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which contains the changed
 // components.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 //
-// Returns error, or nil if MarkComponentsDirtyFunc is nil.
-func (m *MockInterpretedOrchestrator) MarkComponentsDirty(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error {
+// Returns error from the callback, or nil without a callback.
+func (m *MockInterpretedOrchestrator) MarkComponentsDirty(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
+) error {
 	m.MarkComponentsDirtyCallCount.Add(1)
 	if m.MarkComponentsDirtyFunc != nil {
-		return m.MarkComponentsDirtyFunc(ctx, result)
+		return m.MarkComponentsDirtyFunc(ctx, result, generation)
 	}
 	return nil
 }

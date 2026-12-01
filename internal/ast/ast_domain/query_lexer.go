@@ -18,12 +18,8 @@
 
 package ast_domain
 
-// Provides lexical analysis for CSS selector parsing by tokenizing selector strings into
-// identifiers, operators, and punctuation. Implements pooled QueryLexer instances with
-// efficient token recognition for classes, IDs, attributes, pseudo-classes, and
-// combinators.
-
 import (
+	"piko.sh/safeconv"
 	"sync"
 	"unicode"
 )
@@ -192,7 +188,7 @@ func (l *QueryLexer) Release() {
 // Returns QueryToken which holds the parsed token with its type, literal value, and
 // position in the source.
 func (l *QueryLexer) NextToken() QueryToken {
-	location := Location{Line: l.line, Column: l.column, Offset: 0}
+	location := Location{Line: safeconv.IntToInt32(l.line), Column: safeconv.IntToInt32(l.column)}
 
 	if l.isWhitespace() {
 		l.skipWhitespace()

@@ -121,7 +121,7 @@ func (c *metadataCache) SetMultiple(ctx context.Context, artefacts []*registry_d
 	}
 
 	if err := c.cache.BulkSet(ctx, items); err != nil {
-		l.Warn("Failed to bulk set artefacts in cache",
+		l.Warn(ctx, "Failed to bulk set artefacts in cache",
 			logger_domain.Int("artefact_count", len(artefacts)),
 			logger_domain.Error(err))
 		for _, art := range artefacts {
@@ -136,7 +136,7 @@ func (c *metadataCache) SetMultiple(ctx context.Context, artefacts []*registry_d
 func (c *metadataCache) Delete(ctx context.Context, artefactID string) {
 	ctx, l := logger_domain.From(ctx, log)
 	_ = c.cache.Invalidate(ctx, artefactID)
-	l.Trace("Deleted artefact from cache", logger_domain.String("artefactID", artefactID))
+	l.Trace(ctx, "Deleted artefact from cache", logger_domain.String("artefactID", artefactID))
 }
 
 // Close shuts down the cache and releases resources.
@@ -145,7 +145,7 @@ func (c *metadataCache) Delete(ctx context.Context, artefactID string) {
 func (c *metadataCache) Close(ctx context.Context) error {
 	err := c.cache.Close(ctx)
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Metadata cache closed.")
+	l.Internal(ctx, "Metadata cache closed.")
 	return err
 }
 

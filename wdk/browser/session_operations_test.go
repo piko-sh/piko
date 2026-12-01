@@ -21,12 +21,14 @@ package browser
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
 	"time"
 
+	"github.com/chromedp/cdproto"
 	"github.com/stretchr/testify/require"
 )
 
@@ -76,4 +78,38 @@ func TestNewTabRequiresAPage(t *testing.T) {
 	_, err := (&Session{}).NewTab(t.Context())
 
 	require.ErrorIs(t, err, errSessionHasNoPage)
+}
+
+func TestIsExecutionContextReplacedRecognisesOnlyAReplacedContext(t *testing.T) {
+	testCases := []struct {
+		err  error
+		name string
+		want bool
+	}{
+		{name: "missing context", err: &cdproto.Error{Code: executionContextErrorCode, Message: "Cannot find context with specified id"}, want: true},
+		{name: "destroyed context", err: &cdproto.Error{Code: executionContextErrorCode, Message: "Execution context was destroyed."}, want: true},
+		{name: "wrapped", err: fmt.Errorf("polling: %w", &cdproto.Error{Code: executionContextErrorCode, Message: "Cannot find context with specified id"}), want: true},
+		{name: "same code, other message", err: &cdproto.Error{Code: executionContextErrorCode, Message: "Object reference chain is too long"}, want: false},
+		{name: "other code", err: &cdproto.Error{Code: -32601, Message: "Cannot find context with specified id"}, want: false},
+		{name: "not a protocol error", err: errors.New("Cannot find context with specified id"), want: false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			require.Equal(t, testCase.want, isExecutionContextReplaced(testCase.err))
+		})
+	}
+}
+
+func TestWaitForExpressionRetry(t *testing.T) {
+	t.Run("returns after the retry delay", func(t *testing.T) {
+		require.NoError(t, waitForExpressionRetry(t.Context()))
+	})
+
+	t.Run("returns the cause when the context ends first", func(t *testing.T) {
+		cause := errors.New("expression wait abandoned")
+		cancelledCtx, cancel := context.WithCancelCause(t.Context())
+		cancel(cause)
+
+		require.ErrorIs(t, waitForExpressionRetry(cancelledCtx), cause)
+	})
 }

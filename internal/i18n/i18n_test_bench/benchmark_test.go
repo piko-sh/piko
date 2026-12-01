@@ -60,10 +60,10 @@ func setupBenchmark(b *testing.B, tc testCase) bootstrap.ServerConfig {
 	return serverConfig
 }
 
-func setupStore() *i18n_domain.Store {
+func setupStore(ctx context.Context) *i18n_domain.Store {
 	store := i18n_domain.NewStore("en-GB")
 
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(ctx, "en-GB", map[string]string{
 
 		"common.hello":       "Hello",
 		"common.welcome":     "Welcome to our application",
@@ -98,17 +98,17 @@ func setupStore() *i18n_domain.Store {
 			"Thank you for shopping with @common.brand!",
 	})
 
-	store.AddTranslations("de-DE", map[string]string{
+	store.AddTranslations(ctx, "de-DE", map[string]string{
 		"common.hello":   "Hallo",
 		"common.welcome": "Willkommen in unserer Anwendung",
 		"items.count":    "ein Artikel|${count} Artikel",
 	})
 
-	store.AddTranslations("ru-RU", map[string]string{
+	store.AddTranslations(ctx, "ru-RU", map[string]string{
 		"items.count": "${count} яблоко|${count} яблока|${count} яблок",
 	})
 
-	store.AddTranslations("ar", map[string]string{
+	store.AddTranslations(ctx, "ar", map[string]string{
 		"items.count": "صفر|واحد|اثنان|قليل|كثير|آخر",
 	})
 
@@ -154,7 +154,7 @@ func BenchmarkFSService_Loading(b *testing.B) {
 }
 
 func BenchmarkStore_Get(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 
 	keys := []string{
 		"common.hello",
@@ -202,7 +202,7 @@ func BenchmarkStore_Get(b *testing.B) {
 }
 
 func BenchmarkStore_ResolveMessage(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 	scope := map[string]any{"name": "Test User"}
 
 	b.Run("simple_message", func(b *testing.B) {
@@ -292,7 +292,7 @@ func BenchmarkParseTemplate(b *testing.B) {
 }
 
 func BenchmarkRender(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 	buffer := i18n_domain.NewStrBuf(256)
 
 	b.Run("literal_only", func(b *testing.B) {
@@ -300,7 +300,7 @@ func BenchmarkRender(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result := i18n_domain.Render(entry, nil, nil, "en-GB", buffer)
+			result := i18n_domain.Render(b.Context(), entry, nil, nil, "en-GB", buffer)
 			if result == "" {
 				b.Fatal("Render failed")
 			}
@@ -313,7 +313,7 @@ func BenchmarkRender(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result := i18n_domain.Render(entry, vars, nil, "en-GB", buffer)
+			result := i18n_domain.Render(b.Context(), entry, vars, nil, "en-GB", buffer)
 			if result == "" {
 				b.Fatal("Render failed")
 			}
@@ -330,7 +330,7 @@ func BenchmarkRender(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result := i18n_domain.Render(entry, vars, nil, "en-GB", buffer)
+			result := i18n_domain.Render(b.Context(), entry, vars, nil, "en-GB", buffer)
 			if result == "" {
 				b.Fatal("Render failed")
 			}
@@ -343,7 +343,7 @@ func BenchmarkRender(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result := i18n_domain.Render(entry, nil, &count, "en-GB", buffer)
+			result := i18n_domain.Render(b.Context(), entry, nil, &count, "en-GB", buffer)
 			if result == "" {
 				b.Fatal("Render failed")
 			}
@@ -357,7 +357,7 @@ func BenchmarkRender(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result := i18n_domain.Render(entry, vars, &count, "en-GB", buffer)
+			result := i18n_domain.Render(b.Context(), entry, vars, &count, "en-GB", buffer)
 			if result == "" {
 				b.Fatal("Render failed")
 			}
@@ -375,7 +375,7 @@ func BenchmarkRender(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for b.Loop() {
-			result := i18n_domain.Render(entry, vars, nil, "en-GB", buffer)
+			result := i18n_domain.Render(b.Context(), entry, vars, nil, "en-GB", buffer)
 			if result == "" {
 				b.Fatal("Render failed")
 			}
@@ -625,7 +625,7 @@ func BenchmarkDateTime_FluentAPI(b *testing.B) {
 }
 
 func BenchmarkTranslation_String(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 	pool := i18n_domain.NewStrBufPool(256)
 
 	b.Run("literal_only", func(b *testing.B) {
@@ -737,7 +737,7 @@ func BenchmarkTranslation_String(b *testing.B) {
 }
 
 func BenchmarkTranslation_Count(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 	pool := i18n_domain.NewStrBufPool(256)
 
 	counts := []int{0, 1, 2, 5, 10, 21, 22, 100}
@@ -920,7 +920,7 @@ func BenchmarkStrBuf_String(b *testing.B) {
 }
 
 func BenchmarkStore_GetParallel(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 	keys := []string{
 		"common.hello",
 		"greeting.personal",
@@ -940,7 +940,7 @@ func BenchmarkStore_GetParallel(b *testing.B) {
 }
 
 func BenchmarkTranslation_StringParallel(b *testing.B) {
-	store := setupStore()
+	store := setupStore(b.Context())
 	pool := i18n_domain.NewStrBufPool(256)
 	entry, _ := store.Get("en-GB", "greeting.personal")
 

@@ -266,7 +266,7 @@ func renderNode(ctx context.Context, rc *renderContext, node *Node, parentStyle 
 	}
 
 	if rc.depth >= maxSVGRenderDepth {
-		l.Warn("SVG render depth limit reached, refusing to descend further",
+		l.Warn(ctx, "SVG render depth limit reached, refusing to descend further",
 			logger_domain.Int("max_depth", maxSVGRenderDepth),
 			logger_domain.String("tag", node.Tag))
 		return
@@ -414,7 +414,7 @@ func renderUse(ctx context.Context, rc *renderContext, node *Node, parentStyle *
 	}
 
 	if _, active := rc.activeHrefs[href]; active {
-		l.Warn("cyclic SVG <use> reference detected, skipping to avoid unbounded recursion",
+		l.Warn(ctx, "cyclic SVG <use> reference detected, skipping to avoid unbounded recursion",
 			logger_domain.String("href", href))
 		return
 	}
@@ -559,7 +559,7 @@ func renderPath(ctx context.Context, rc *renderContext, node *Node, style *Style
 	commands, err := ParsePathData(d)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Debug("failed to parse SVG path data, skipping path",
+		l.Debug(ctx, "failed to parse SVG path data, skipping path",
 			logger_domain.Error(err))
 		return
 	}

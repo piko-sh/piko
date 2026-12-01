@@ -58,11 +58,11 @@ func VideoThumbnail(videoService video_domain.Service) capabilities_domain.Capab
 
 		spec, err := buildThumbnailSpec(params)
 		if err != nil {
-			l.ReportError(span, err, "Invalid thumbnail parameters")
+			l.ReportError(ctx, span, err, "Invalid thumbnail parameters")
 			return nil, fmt.Errorf("invalid thumbnail parameters: %w", err)
 		}
 
-		l.Trace("Extracting video thumbnail",
+		l.Trace(ctx, "Extracting video thumbnail",
 			logger_domain.Duration("timestamp", spec.Timestamp),
 			logger_domain.String("format", spec.Format),
 			logger_domain.Int("width", spec.Width),
@@ -71,7 +71,7 @@ func VideoThumbnail(videoService video_domain.Service) capabilities_domain.Capab
 
 		result, err := videoService.ExtractThumbnail(ctx, inputData, spec)
 		if err != nil {
-			l.ReportError(span, err, "Video service failed to extract thumbnail")
+			l.ReportError(ctx, span, err, "Video service failed to extract thumbnail")
 			return nil, fmt.Errorf("failed to extract thumbnail: %w", err)
 		}
 

@@ -10,11 +10,11 @@ nav:
 
 # How to conditionally render elements
 
-Piko templates have three directives for conditional rendering: `p-if`, `p-else-if`, and `p-else` (removes from the DOM), plus `p-show` (hides via CSS). This guide covers when to use each. See the [directives reference](../../reference/directives.md) for the full syntax.
+Piko templates render elements conditionally with `p-if`, `p-else-if` and `p-else`, which remove the element from the DOM, and with `p-show`, which hides it with CSS. This guide shows when to use each.
 
 ## Render based on a boolean
 
-`p-if` removes the element from the DOM when the expression is false:
+To render an element only when a condition holds, put `p-if` on it. The element is removed from the DOM when the expression is false:
 
 ```piko
 <template>
@@ -34,7 +34,7 @@ For expressions more complex than negation, use comparison and logical operators
 
 ## Chain alternatives with `p-else-if` and `p-else`
 
-Chain conditions for mutually exclusive rendering. Only the first matching branch renders:
+When exactly one of several elements should render, chain the conditions, and only the first matching branch renders:
 
 ```piko
 <template>
@@ -49,9 +49,16 @@ Chain conditions for mutually exclusive rendering. Only the first matching branc
 
 `p-else-if` and `p-else` must immediately follow a `p-if` or another `p-else-if` at the same nesting level.
 
-## Toggle visibility with `p-show`
+## Choose between `p-if` and `p-show`
 
-`p-show` toggles CSS `display` instead of removing the element. The element stays in the DOM.
+The two directives differ in what happens to the element while it is hidden, so pick the one whose behaviour you want:
+
+| Directive | DOM presence when false | Pick when |
+|---|---|---|
+| `p-if` | Element removed | Content rarely changes, rendering is expensive, or state on the hidden element should reset |
+| `p-show` | Element present, hidden with CSS | Content toggles often, rendering is cheap, or input state must survive the hide |
+
+When a `p-show` expression is false, Piko adds `display: none !important;` to the element, so other CSS rules that set `display` cannot override the hide:
 
 ```html
 <div p-show="state.IsExpanded" class="details-panel">
@@ -59,11 +66,48 @@ Chain conditions for mutually exclusive rendering. Only the first matching branc
 </div>
 ```
 
-Use `p-show` when the state toggles frequently: keeping the element mounted avoids DOM churn. Use `p-if` when the element is expensive to render and Piko displays it rarely.
+In a `.pk` page or partial, `state` holds the output of the server `Render` function and does not change in the browser. A visibility toggle on a page therefore needs a round trip to the server, so drive it through a query parameter and reload the page, or reload a partial that wraps the section. For a toggle that stays in the browser, move the markup into a `.pkc` client component, where `state` is reactive.
+
+## Keep a hidden element's state with `p-show`
+
+When a section toggles often and the user's input must survive, as with tabs that hold form fields, put the toggle in a client component and hide the inactive panels with `p-show`. In a PKC component, `p-on:` takes a method name or a method call rather than an inline statement, so define a small method for each action:
+
+```piko
+<!-- components/tabs.pkc -->
+<template>
+    <div class="tabs">
+        <button p-on:click="showProfile">Profile</button>
+        <button p-on:click="showSecurity">Security</button>
+
+        <div p-show="state.tab == 'profile'">
+            <slot name="profile"></slot>
+        </div>
+        <div p-show="state.tab == 'security'">
+            <slot name="security"></slot>
+        </div>
+    </div>
+</template>
+
+<script lang="ts">
+const state = {
+    tab: 'profile'
+};
+
+function showProfile() {
+    state.tab = 'profile';
+}
+
+function showSecurity() {
+    state.tab = 'security';
+}
+</script>
+```
+
+Both panels stay mounted, so the fields keep their contents and focus when the user switches tabs and back. `p-show` does not branch, so each panel needs its own expression.
 
 ## Branch on enumerated values
 
-For finite enums, a `p-if` chain reads cleanly:
+When a value can take one of a fixed set of options, a `p-if` chain reads cleanly:
 
 ```piko
 <div p-if="state.Role == 'admin'">
@@ -80,7 +124,7 @@ For finite enums, a `p-if` chain reads cleanly:
 </div>
 ```
 
-For five or more branches, route to one of a fixed list of literal partials with `p-if`. The component linker resolves the `is` attribute on `<piko:partial>` at compile time, so it must be a literal alias, not an expression:
+When each branch renders a large block, move each block into its own partial and switch between them with `p-if`. The `is` attribute must be a literal alias, because Piko resolves it at build time:
 
 ```piko
 <piko:partial p-if="state.Role == 'admin'" is="role-admin" />
@@ -88,10 +132,13 @@ For five or more branches, route to one of a fixed list of literal partials with
 <piko:partial p-else is="role-user" />
 ```
 
-Each branch invokes a different compiled partial. To dispatch over a long list of roles without listing each branch, do the dispatch inside the partial itself (a single `role.pk` partial whose `Render` switches on `props.Role`).
+Each branch invokes a different compiled partial. For a long list of roles that you do not want to write out branch by branch, choose inside the partial instead, for example with a single `role.pk` partial whose `Render` switches on `props.Role`.
 
 ## See also
 
+These pages cover related material:
+
 - [Directives reference](../../reference/directives.md) for the full syntax.
 - [How to loop over data in a template](loops.md).
+- [How to control partial refresh behaviour](partial-refresh.md) for reloading a section from the server when a toggle changes.
 - [Template syntax reference](../../reference/template-syntax.md) for operators and expressions.

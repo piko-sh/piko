@@ -1,6 +1,6 @@
 # Project Structure
 
-Use this guide when scaffolding a new Piko project or understanding directory conventions. The wizard scaffolds a fixed shape; the framework reads no config files apart from an optional `config.json` that the generator reads for i18n routes.
+The wizard creates the following layout for a new Piko project.
 
 ## Scaffolding
 
@@ -106,7 +106,7 @@ Run modes accepted by `cmd/main` from `os.Args[1]`: `dev` (default), `dev-i` (in
 
 ## Environment variables
 
-The framework reads no configuration environment variables apart from `PIKO_LOG_LEVEL` (raises the bootstrap logger before options apply); the scaffolded `logger.AddPrettyOutput()` reads `LOG_LEVEL`. Config struct `env:` tags (`PIKO_PORT`, etc.) are not read - use `With*` options (see `references/configuration.md`).
+Pass settings to `piko.New` in `internal/piko.go`. The scaffold’s `logger.AddPrettyOutput()` also reads `LOG_LEVEL`. For framework environment variables and the optional website `config.json`, see [Configuration](configuration.md).
 
 ## LLM mistake checklist
 
@@ -117,7 +117,7 @@ The framework reads no configuration environment variables apart from `PIKO_LOG_
 - Looking for `actions/actions.go` (does not exist; registration is in generated `dist/`).
 - Writing `actions/<file>.go` at the top level (real layout is `actions/<package>/<file>.go`).
 - Looking for `cmd/tui/` (does not exist; the TUI is a CLI subcommand: `piko tui`).
-- Looking for a config file (none - everything is `With*` options in `internal/piko.go`).
+- Editing generated files to configure the server. Use the scaffold’s options in `internal/piko.go`.
 
 ## Related
 

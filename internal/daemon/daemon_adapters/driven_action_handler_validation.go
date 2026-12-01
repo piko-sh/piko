@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 
@@ -139,6 +140,30 @@ func (h *ActionHandler) writeCSRFError(w http.ResponseWriter, err error) {
 	})
 }
 
+// captchaTokenFieldName reads and removes the "_captcha_field" marker.
+//
+// Takes arguments (map[string]any) which holds the parsed request body.
+//
+// Returns string which names the token field. The default is "_captcha_token" when the
+// marker is missing, empty, invalid or names itself.
+// Returns error which wraps errInvalidCaptchaMarker when the marker is present and is not
+// a string.
+func captchaTokenFieldName(arguments map[string]any) (string, error) {
+	raw, present := arguments[captcha_dto.FieldMarkerName]
+	delete(arguments, captcha_dto.FieldMarkerName)
+	if !present {
+		return captchaTokenKey, nil
+	}
+	marker, isString := raw.(string)
+	if !isString {
+		return captchaTokenKey, fmt.Errorf("%w, got %T", errInvalidCaptchaMarker, raw)
+	}
+	if marker == "" || marker == captcha_dto.FieldMarkerName {
+		return captchaTokenKey, nil
+	}
+	return marker, nil
+}
+
 // validateCaptcha verifies and removes captcha arguments for protected actions.
 //
 // Actions without protection or a captcha configuration are allowed. Protected actions
@@ -152,6 +177,8 @@ func (h *ActionHandler) writeCSRFError(w http.ResponseWriter, err error) {
 //
 // Returns error when captcha validation fails, nil on success or when skipped.
 func (h *ActionHandler) validateCaptcha(ctx context.Context, request *http.Request, action any, arguments map[string]any, actionName string) error {
+	tokenKey, markerErr := captchaTokenFieldName(arguments)
+
 	captchaAction, ok := action.(daemon_domain.CaptchaProtected)
 	if !ok {
 		delete(arguments, captchaTokenKey)
@@ -164,11 +191,17 @@ func (h *ActionHandler) validateCaptcha(ctx context.Context, request *http.Reque
 		return nil
 	}
 
+	if markerErr != nil {
+		delete(arguments, captchaTokenKey)
+		return markerErr
+	}
+
 	var token string
-	if rawToken, ok := arguments[captchaTokenKey].(string); ok {
+	if rawToken, ok := arguments[tokenKey].(string); ok {
 		token = rawToken
 	}
 	delete(arguments, captchaTokenKey)
+	delete(arguments, tokenKey)
 
 	if token == "" {
 		return captcha_dto.ErrTokenMissing
@@ -258,7 +291,7 @@ func (h *ActionHandler) writeCaptchaRateLimitError(w http.ResponseWriter) {
 // Returns map[string]any which contains the parsed arguments.
 // Returns error when decoding the request body fails.
 func (h *ActionHandler) parseRequestBody(request *http.Request) (map[string]any, error) {
-	if request.ContentLength == 0 || request.Method == http.MethodGet {
+	if request.ContentLength == 0 {
 		return make(map[string]any), nil
 	}
 
@@ -288,20 +321,45 @@ func (h *ActionHandler) parseRequestBody(request *http.Request) (map[string]any,
 	return arguments, nil
 }
 
-// queryArguments lifts a request's query string into the argument map an action binds
-// from.
+// queryArguments reads action arguments from the request's query string.
+//
+// A single value becomes a string. Repeated values become a []any in query order. The
+// ephemeral CSRF token is omitted. A query with more than limit ampersands is rejected
+// before parsing. After parsing, each non-token pair counts towards the limit.
 //
 // Takes request (*http.Request) which supplies the query string.
+// Takes limit (int) which caps the number of argument pairs.
 //
-// Returns map[string]any which holds at most maxQueryArgumentKeys parameters.
-func queryArguments(request *http.Request) map[string]any {
-	query := request.URL.Query()
-	arguments := make(map[string]any, min(len(query), maxQueryArgumentKeys))
+// Returns map[string]any which contains the arguments on success, including an empty map
+// for an empty query. The map is nil on error.
+// Returns error which wraps errTooManyQueryArguments when the limit is exceeded or
+// errInvalidQuery when parsing fails.
+func queryArguments(request *http.Request, limit int) (map[string]any, error) {
+	rawQuery := request.URL.RawQuery
+	if rawQuery == "" {
+		return make(map[string]any), nil
+	}
+	if strings.Count(rawQuery, "&") > limit {
+		return nil, fmt.Errorf("%w: limit %d", errTooManyQueryArguments, limit)
+	}
 
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errInvalidQuery, err)
+	}
+
+	pairs := 0
 	for key, values := range query {
-		if len(arguments) >= maxQueryArgumentKeys {
-			break
+		if key != csrfEphemeralTokenKey {
+			pairs += len(values)
 		}
+	}
+	if pairs > limit {
+		return nil, fmt.Errorf("%w: %d pairs, limit %d", errTooManyQueryArguments, pairs, limit)
+	}
+
+	arguments := make(map[string]any, len(query))
+	for key, values := range query {
 		if len(values) == 0 || key == csrfEphemeralTokenKey {
 			continue
 		}
@@ -312,13 +370,13 @@ func queryArguments(request *http.Request) map[string]any {
 		}
 
 		repeated := make([]any, len(values))
-		for i, value := range values {
-			repeated[i] = value
+		for index, value := range values {
+			repeated[index] = value
 		}
 		arguments[key] = repeated
 	}
 
-	return arguments
+	return arguments, nil
 }
 
 // validateJSONStructuralDepth scans a JSON byte stream and ensures the maximum
@@ -631,8 +689,8 @@ func (h *ActionHandler) warnOncePerAction(
 	}
 
 	once.Do(func() {
-		_, l := logger_domain.From(request.Context(), log)
+		ctx, l := logger_domain.From(request.Context(), log)
 
-		l.Warn(message, logger_domain.String(attributeKeyAction, entry.Name))
+		l.Warn(ctx, message, logger_domain.String(attributeKeyAction, entry.Name))
 	})
 }

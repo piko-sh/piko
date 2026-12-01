@@ -87,7 +87,7 @@ var (
 			Title:      "Missing is attribute",
 			Severities: []Severity{SeverityError},
 			Summary:    "A <piko:partial> or <piko:element> has no is attribute.",
-			Detail:     "<piko:partial> needs is set to the alias of an imported partial, and <piko:element> needs is set to the tag it should render.",
+			Detail:     "The is attribute names an imported partial on <piko:partial> and the HTML tag to render on <piko:element>.",
 			Example:    nil,
 			Fix:        "Add the is attribute.",
 			Unused:     false,
@@ -96,8 +96,8 @@ var (
 			Code: annotator_dto.CodeInvalidPartialAttribute, Name: "InvalidPartialAttribute", Family: FamilyTemplateAnalysis,
 			Title:      "Invalid is attribute",
 			Severities: []Severity{SeverityError},
-			Summary:    "The is attribute on <piko:partial> or <piko:element> has a value it cannot use.",
-			Detail:     "<piko:partial is> must be a static string, because partials are resolved when the project is built. <piko:element is> cannot target piko:partial, piko:slot or piko:element.",
+			Summary:    "The is attribute has an invalid value on <piko:partial> or <piko:element>.",
+			Detail:     "Piko resolves partials at build time, so <piko:partial> requires a static alias. The is attribute on <piko:element> cannot name piko:partial, piko:slot or piko:element.",
 			Example:    nil,
 			Fix:        "Use a static partial alias, or a plain HTML tag name.",
 			Unused:     false,
@@ -106,7 +106,7 @@ var (
 			Code: annotator_dto.CodeUndefinedPartialAlias, Name: "UndefinedPartialAlias", Family: FamilyTemplateAnalysis,
 			Title:      "Undefined partial alias",
 			Severities: []Severity{SeverityError},
-			Summary:    "A <piko:partial is> names an alias that is not imported.",
+			Summary:    "The is attribute on <piko:partial> names an alias the script does not import.",
 			Detail:     "Partials are imported in the Go script block under an alias, and is refers to that alias.",
 			Example:    nil,
 			Fix:        "Import the partial under that alias, or fix the alias in is.",
@@ -127,7 +127,7 @@ var (
 			Title:      "No such slot",
 			Severities: []Severity{SeverityWarning},
 			Summary:    "Content is passed to a slot the component does not have.",
-			Detail:     "The component declares no <piko:slot> with that name, so the content is never rendered. When a declared slot name is close, the message suggests it.",
+			Detail:     "The component renders no content for an undeclared slot. If a declared <piko:slot> has a similar name, the message suggests it.",
 			Example:    nil,
 			Fix:        "Use one of the component's slot names, or add the slot to the component.",
 			Unused:     false,
@@ -229,10 +229,11 @@ var (
 			Title:      "$event or $form misused",
 			Severities: []Severity{SeverityError},
 			Summary:    "$event or $form is used outside an event handler, or used in a way it does not support.",
-			Detail:     "Use $event and $form only in p-on and p-event handlers. $event is the browser's event object.",
-			Example:    nil,
-			Fix:        "Pass $event or $form whole to the handler, and read their properties inside it.",
-			Unused:     false,
+			Detail: "Only p-on and p-event handlers can pass $event or $form to a function. Each must be passed as a whole argument. " +
+				"Use $event for the browser event object.",
+			Example: nil,
+			Fix:     "Pass $event or $form whole to the handler, and read their properties inside it.",
+			Unused:  false,
 		},
 		{
 			Code: annotator_dto.CodeInvalidLoopExpression, Name: "InvalidLoopExpression", Family: FamilyTemplateAnalysis,
@@ -293,8 +294,9 @@ var (
 			Detail: "Without String or MarshalText, Go's default formatting is used, which is rarely what you want in HTML. It is also reported for p-timeline outside .pkc " +
 				"files, where it is not supported.",
 			Example: nil,
-			Fix:     "Implement fmt.Stringer or encoding.TextMarshaler on the type, convert the value to a string, or use a server. attribute if it is only needed on the server.",
-			Unused:  false,
+			Fix: "Implement fmt.Stringer or encoding.TextMarshaler on the type, or convert the value to a string. When the value goes to a partial that " +
+				"only needs it on the server, pass it as a server-only prop with the server. prefix, such as :server.stats.",
+			Unused: false,
 		},
 		{
 			Code: annotator_dto.CodeUnknownProp, Name: "UnknownProp", Family: FamilyTemplateAnalysis,
@@ -399,7 +401,7 @@ var (
 			Summary:    "A built-in function such as len, cap, append, min or max is called incorrectly.",
 			Detail:     "The call has the wrong number of arguments, or arguments of a type the function does not accept, such as len on a number or min with mixed types.",
 			Example:    nil,
-			Fix:        "Call the function as Go does.",
+			Fix:        "Call the function with the arguments and types that Go's built-in of the same name accepts.",
 			Unused:     false,
 		},
 		{
@@ -473,9 +475,10 @@ var (
 			Title:      "Invalid arithmetic",
 			Severities: []Severity{SeverityError},
 			Summary:    "An arithmetic operator is used with types it is not defined for.",
-			Detail: "Use compatible numbers for numeric arithmetic and + to join two strings. You can add or subtract two durations, add a duration " +
-				"to an instant in either order, or subtract a duration from an instant. Subtracting two instants gives a duration. You can add or " +
-				"subtract Money with Money or Decimal. Use a standard number with Money for multiplication or division.",
+			Detail: "Arithmetic requires compatible numeric types. The + operator also joins two strings. You can add or subtract two durations. " +
+				"Adding an instant and a duration in either order gives an instant, as does subtracting a duration from an instant. " +
+				"Subtracting two instants gives a duration. Money supports addition and subtraction with Money or Decimal. " +
+				"For multiplication or division with Money, the other operand must be a plain number.",
 			Example: nil,
 			Fix:     "Convert the operands to compatible types, or use the Money methods.",
 			Unused:  false,
@@ -527,10 +530,11 @@ var (
 			Title:      "Action error",
 			Severities: []Severity{SeverityError, SeverityWarning},
 			Summary:    "An action could not be discovered, or a template calls it incorrectly.",
-			Detail: "It is an error when the actions directory cannot be read or parsed, or an action has no Call method. It is a warning when a template calls an action " +
-				"that does not exist, or passes a field its input does not have, misses a required field, or passes the wrong type.",
+			Detail: "Piko reports an error if it cannot read or parse the actions directory, an action lacks Call, or Method() fails to return a single piko.Method* constant. " +
+				"An action that inherits Method() from a type outside the actions directory registers as POST with a warning. " +
+				"A template also receives a warning for an unknown action, an unknown field, a missing required field, or an argument of the wrong type.",
 			Example: nil,
-			Fix:     "Fix the action in the actions directory, or the call in the template.",
+			Fix:     "Fix the action in the actions directory, declare Method() on the action struct itself, or fix the call in the template.",
 			Unused:  false,
 		},
 		{
@@ -664,6 +668,37 @@ var (
 				File: "partials/quote_table.pk", Line: 8, Column: 47, Width: 14,
 				Source:  `      <button type="button" p-modal:selector="[modal=qoute]">Edit</button>`,
 				Message: "Modal selector \"[modal=qoute]\" matches no element with modal=\"qoute\" on page app/pages/quotes.pk or in any partial. Did you mean 'quote'?",
+			},
+			Unused: false,
+		},
+		{
+			Code: annotator_dto.CodeReservedGeneratedName, Name: "ReservedGeneratedName", Family: FamilyTemplateAnalysis,
+			Title:      "Script name reserved by generated code",
+			Severities: []Severity{SeverityError},
+			Summary:    "A script reuses a name reserved by the generated Go code for its component.",
+			Detail: "Generated code shares the script's package. A conflict occurs if an import names a " +
+				"different package with a reserved alias, such as fmt, or a package-level declaration " +
+				"uses a reserved name, such as BuildAST or staticNode_1.",
+			Fix: "Give the import a different alias, or rename the declaration.",
+			Example: &Example{
+				File: "pages/index.pk", Line: 9, Column: 5, Width: 3,
+				Source:  `    fmt "strings"`,
+				Message: "Script import \"strings\" uses the name \"fmt\", which piko's generated code uses for \"fmt\". Give the import a different alias.",
+			},
+			Unused: false,
+		},
+		{
+			Code: annotator_dto.CodeUnclosedBlock, Name: "UnclosedBlock", Family: FamilyTemplateAnalysis,
+			Title:      "Comment or block never closed",
+			Severities: []Severity{SeverityError},
+			Summary:    "A comment, start tag or top-level block is still open at the end of the component file.",
+			Detail: "The parser treats the rest of the file as part of the open comment, tag or block. " +
+				"It can therefore miss later blocks.",
+			Fix: "Close the comment with -->, finish the start tag with >, or add the block's closing tag.",
+			Example: &Example{
+				File: "pages/index.pk", Line: 1, Column: 1, Width: 4,
+				Source:  `<!--`,
+				Message: "comment is never closed with -->, so the rest of the file is treated as part of it",
 			},
 			Unused: false,
 		},

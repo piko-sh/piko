@@ -184,7 +184,7 @@ func (p *voyageProvider) Embed(ctx context.Context, request *llm_dto.EmbeddingRe
 		model = p.defaultModel
 	}
 
-	l.Debug("Sending Voyage embedding request",
+	l.Debug(ctx, "Sending Voyage embedding request",
 		logger.String("model", model),
 		logger.Int("input_count", len(request.Input)),
 	)

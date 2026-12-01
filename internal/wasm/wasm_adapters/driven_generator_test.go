@@ -26,7 +26,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/wasm/wasm_data"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
@@ -141,9 +143,11 @@ func TestConvertArtefacts_PrecedenceGeneratorWinsOverFSWriter(t *testing.T) {
 	fsWriter := NewInMemoryFSWriter()
 	require.NoError(t, fsWriter.WriteFile(t.Context(), "shared/path.go", []byte("from-fs")))
 
-	generatorArtefacts := []*generator_dto.GeneratedArtefact{{
-		SuggestedPath: "shared/path.go",
-		Content:       []byte("from-generator"),
+	generatorArtefacts := []*generator_domain.EmittedComponent{{
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			SuggestedPath: "shared/path.go",
+			Content:       []byte("from-generator"),
+		},
 	}}
 
 	result := adapter.convertArtefacts(generatorArtefacts, fsWriter, nil, nil)
@@ -176,9 +180,11 @@ func TestConvertArtefacts_MergesUniquePathsFromAllThreeSources(t *testing.T) {
 	pkJSEmitter := NewInMemoryPKJSEmitter()
 	require.NoError(t, pkJSEmitter.Put("pk-js/components/c.js", "comp"))
 
-	generatorArtefacts := []*generator_dto.GeneratedArtefact{{
-		SuggestedPath: "pages/p.go",
-		Content:       []byte("page"),
+	generatorArtefacts := []*generator_domain.EmittedComponent{{
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			SuggestedPath: "pages/p.go",
+			Content:       []byte("page"),
+		},
 	}}
 
 	result := adapter.convertArtefacts(generatorArtefacts, fsWriter, pkJSEmitter, nil)
@@ -314,31 +320,31 @@ func TestGeneratorAdapter_CreateGeneratorService(t *testing.T) {
 
 func TestWASMPageSourcesFollowTheirManifestPackages(t *testing.T) {
 	adapter := NewGeneratorAdapter()
-	manifest := &generator_dto.Manifest{Pages: map[string]generator_dto.ManifestPageEntry{}}
-	var inputs []*generator_dto.GeneratedArtefact
+	manifest := &pagecontract_dto.Manifest{Pages: map[string]pagecontract_dto.ManifestPageEntry{}}
+	var inputs []*generator_domain.EmittedComponent
 	for _, name := range []string{"right", "left"} {
 		path := "pages/" + name + ".pk"
 		pkg := "example.test/dist/" + name
-		manifest.Pages[path] = generator_dto.ManifestPageEntry{PackagePath: pkg, OriginalSourcePath: path}
-		inputs = append(inputs, &generator_dto.GeneratedArtefact{SuggestedPath: "dist/" + name + "/page.go", Component: &annotator_dto.VirtualComponent{CanonicalGoPackagePath: pkg, IsPage: true}})
+		manifest.Pages[path] = pagecontract_dto.ManifestPageEntry{PackagePath: pkg, OriginalSourcePath: path}
+		inputs = append(inputs, &generator_domain.EmittedComponent{Component: &annotator_dto.VirtualComponent{CanonicalGoPackagePath: pkg, IsPage: true}, GeneratedArtefact: generator_dto.GeneratedArtefact{SuggestedPath: "dist/" + name + "/page.go"}})
 	}
 	exported := adapter.convertManifest(manifest)
 	actual := adapter.convertArtefacts(inputs, NewInMemoryFSWriter(), nil, manifest)
 	for i, want := range []string{"pages/right.pk", "pages/left.pk"} {
 		require.Equal(t, want, actual[i].SourcePath)
-		require.Equal(t, want, exported.Pages[want].SourcePath)
+		require.Equal(t, want, exported.Pages[want].OriginalSourcePath)
 	}
 }
 
 func TestManifestSourcePathsCoversEveryComponentKind(t *testing.T) {
 	t.Parallel()
 
-	manifest := &generator_dto.Manifest{
-		Pages:      map[string]generator_dto.ManifestPageEntry{"pages/home.pk": {PackagePath: "example.test/dist/home", OriginalSourcePath: "pages/home.pk"}},
-		Partials:   map[string]generator_dto.ManifestPartialEntry{"partials/card.pk": {PackagePath: "example.test/dist/card", OriginalSourcePath: "partials/card.pk"}},
-		Emails:     map[string]generator_dto.ManifestEmailEntry{"emails/welcome.pk": {PackagePath: "example.test/dist/welcome", OriginalSourcePath: "emails/welcome.pk"}},
-		Pdfs:       map[string]generator_dto.ManifestPdfEntry{"pdfs/invoice.pk": {PackagePath: "example.test/dist/invoice", OriginalSourcePath: "pdfs/invoice.pk"}},
-		ErrorPages: map[string]generator_dto.ManifestErrorPageEntry{"pages/!404.pk": {PackagePath: "example.test/dist/notfound", OriginalSourcePath: "pages/!404.pk"}},
+	manifest := &pagecontract_dto.Manifest{
+		Pages:      map[string]pagecontract_dto.ManifestPageEntry{"pages/home.pk": {PackagePath: "example.test/dist/home", OriginalSourcePath: "pages/home.pk"}},
+		Partials:   map[string]pagecontract_dto.ManifestPartialEntry{"partials/card.pk": {PackagePath: "example.test/dist/card", OriginalSourcePath: "partials/card.pk"}},
+		Emails:     map[string]pagecontract_dto.ManifestEmailEntry{"emails/welcome.pk": {PackagePath: "example.test/dist/welcome", OriginalSourcePath: "emails/welcome.pk"}},
+		Pdfs:       map[string]pagecontract_dto.ManifestPdfEntry{"pdfs/invoice.pk": {PackagePath: "example.test/dist/invoice", OriginalSourcePath: "pdfs/invoice.pk"}},
+		ErrorPages: map[string]pagecontract_dto.ManifestErrorPageEntry{"pages/!404.pk": {PackagePath: "example.test/dist/notfound", OriginalSourcePath: "pages/!404.pk"}},
 	}
 
 	assert.Equal(t, map[string]string{
@@ -360,7 +366,47 @@ func TestWASMPublicPageRoutePatterns(t *testing.T) {
 	require.True(t, response.Success, response.Error)
 	for file, route := range map[string]string{"pages/alpha.pk": "/alpha", "pages/group/beta.pk": "/group/beta"} {
 		p := response.Manifest.Pages[file]
-		require.Equal(t, file, p.SourcePath)
+		require.Equal(t, file, p.OriginalSourcePath)
 		require.Equal(t, route, p.RoutePatterns["en"])
 	}
+}
+
+func TestWASMGenerateReturnsTheStagedActionsModule(t *testing.T) {
+	response, err := NewGeneratorAdapter(WithStdlibDataGetter(wasm_data.GetStdlibTypeData)).Generate(t.Context(), &wasm_dto.GenerateFromSourcesRequest{
+		Sources:    map[string]string{"pages/index.pk": "<template><p>A</p></template>"},
+		ModuleName: "example.test/app",
+	})
+	require.NoError(t, err)
+	require.True(t, response.Success, response.Error)
+
+	byPath := make(map[string]wasm_dto.GeneratedArtefact, len(response.Artefacts))
+	for _, artefact := range response.Artefacts {
+		byPath[artefact.Path] = artefact
+	}
+	typeScript, ok := byPath["dist/ts/actions.gen.ts"]
+	require.True(t, ok, "the staged actions TypeScript reaches the playground: %v", response.Artefacts)
+	actionsScript, ok := byPath["pk-js/pk/actions.gen.js"]
+	require.True(t, ok, "the actions module is compiled from the staged TypeScript")
+	assert.Contains(t, typeScript.Content, "export const action = {}")
+	assert.Contains(t, actionsScript.Content, "export const action = {}")
+}
+
+func TestApplyStagedGenerationKeepsRealActionsAndStoresScripts(t *testing.T) {
+	t.Parallel()
+
+	fsWriter := NewInMemoryFSWriter()
+	scripts := NewInMemoryPKJSEmitter()
+	staged := &generator_domain.StagedGeneration{
+		Files: []generator_domain.StagedFile{
+			{Path: "dist/actions/registry.go", Content: []byte("package actions")},
+			{Path: "dist/ts/actions.gen.ts", Content: []byte("export const action = { user };")},
+		},
+		Scripts:    []generator_domain.CompiledScript{{ID: "pk-js/pk/actions.gen.js", Code: []byte("export const action = { user };")}},
+		Generation: 1,
+	}
+
+	require.NoError(t, applyStagedGeneration(t.Context(), staged, fsWriter, scripts))
+
+	assert.Equal(t, "package actions", string(fsWriter.GetWrittenFiles()["dist/actions/registry.go"]))
+	assert.Equal(t, "export const action = { user };", scripts.GetArtefacts()["pk-js/pk/actions.gen.js"])
 }

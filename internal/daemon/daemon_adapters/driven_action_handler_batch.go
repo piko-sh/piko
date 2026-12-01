@@ -58,7 +58,7 @@ func (h *ActionHandler) handleBatch(w http.ResponseWriter, request *http.Request
 
 	ctx, l := logger_domain.From(ctx, log)
 	h.trackBatchMetrics(ctx, request)
-	l.Trace("Handling batch action request")
+	l.Trace(ctx, "Handling batch action request")
 
 	batchReq, ok := h.parseBatchRequest(ctx, w, request)
 	if !ok {
@@ -81,7 +81,7 @@ func (h *ActionHandler) handleBatch(w http.ResponseWriter, request *http.Request
 	span.SetAttributes(attribute.Int("batch.action_count", len(batchReq.Actions)))
 	results, allSuccess := h.executeBatchActions(ctx, w, request, batchReq.Actions, batchReq.Parallel)
 
-	l.Trace("Batch action request completed",
+	l.Trace(ctx, "Batch action request completed",
 		logger_domain.Int("total_actions", len(batchReq.Actions)),
 		logger_domain.Bool("all_success", allSuccess),
 	)
@@ -116,7 +116,7 @@ func (h *ActionHandler) parseBatchRequest(
 	}
 
 	if csrfErr := h.validateCSRFWithToken(request, batchReq.CSRFEphemeralToken); csrfErr != nil {
-		l.Warn("CSRF validation failed for batch request",
+		l.Warn(ctx, "CSRF validation failed for batch request",
 			logger_domain.Error(csrfErr),
 		)
 		h.writeCSRFError(w, csrfErr)
@@ -394,7 +394,7 @@ func (h *ActionHandler) executeSingleAction(
 // string (RATE_LIMITED for ErrRateLimited, otherwise CAPTCHA_FAILED).
 func buildBatchCaptchaResult(ctx context.Context, name string, captchaErr error) daemon_dto.BatchActionResult {
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Captcha validation failed",
+	l.Warn(ctx, "Captcha validation failed",
 		logger_domain.String(attributeKeyAction, name),
 		logger_domain.Error(captchaErr),
 	)
@@ -684,7 +684,7 @@ func (*ActionHandler) recordSlowAction(
 
 	actionSlowCount.Add(ctx, 1,
 		metric.WithAttributes(attribute.String(attributeKeyAction, actionName)))
-	l.Warn("Slow action execution detected",
+	l.Warn(ctx, "Slow action execution detected",
 		logger_domain.String(attributeKeyAction, actionName),
 		logger_domain.String("elapsed", elapsed.String()),
 		logger_domain.String("threshold", threshold.String()),

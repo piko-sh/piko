@@ -19,9 +19,15 @@
 package browser
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/wdk/browser/internal/browser_provider_chromedp"
 )
 
@@ -83,57 +89,41 @@ func TestFormatStepDescription(t *testing.T) {
 				Action:   tc.action,
 				Selector: tc.selector,
 			}
-			got := formatStepDescription(tc.stepNum, step)
-			if got != tc.want {
-				t.Errorf("formatStepDescription(%d, step) = %q, want %q", tc.stepNum, got, tc.want)
-			}
+			assert.Equal(t, tc.want, formatStepDescription(tc.stepNum, step))
 		})
 	}
 }
 
-func TestIsAssertionAction(t *testing.T) {
+func TestClassifySpecStep(t *testing.T) {
 	assertionActions := []string{
-		"checkText",
-		"checkAttribute",
-		"checkElementCount",
-		"checkVisible",
-		"checkValue",
-		"captureDOM",
+		"checkText", "checkTextContains", "checkTextNotContains", "checkValue",
+		"checkAttribute", "checkAttributeContains", "checkAttributeNotContains",
+		"checkClass", "checkStyle", "checkFocused", "checkNotFocused",
+		"checkVisible", "checkHidden", "checkEnabled", "checkDisabled",
+		"checkChecked", "checkUnchecked", "checkElementCount", "checkHTML",
+		"checkFormData", "checkConsoleMessage", "checkNoConsoleMessage",
+		"checkNoConsoleErrors", "checkNoConsoleWarnings",
 	}
-
 	for _, action := range assertionActions {
-		t.Run(action+" is assertion", func(t *testing.T) {
-			if !isAssertionAction(action) {
-				t.Errorf("isAssertionAction(%q) = false, want true", action)
-			}
-		})
+		assert.Equal(t, specStepAssertion, classifySpecStep(action), "action %q", action)
 	}
 
-	nonAssertionActions := []string{
-		"click",
-		"fill",
-		"press",
-		"navigate",
-		"wait",
-		"type",
-		"hover",
-		"focus",
-		"blur",
-		"submit",
-		"scroll",
-		"checkClass",
-		"checkHTML",
-		"unknown",
-		"",
-	}
+	assert.Equal(t, specStepCaptureDOM, classifySpecStep("captureDOM"))
 
-	for _, action := range nonAssertionActions {
-		t.Run(action+" is not assertion", func(t *testing.T) {
-			if isAssertionAction(action) {
-				t.Errorf("isAssertionAction(%q) = true, want false", action)
-			}
-		})
+	stepActions := []string{
+		"click", "fill", "press", "navigate", "wait", "type", "hover", "focus",
+		"blur", "submit", "scroll", "check", "uncheck", "waitForText", "eval",
+		"unknown", "",
 	}
+	for _, action := range stepActions {
+		assert.Equal(t, specStepAction, classifySpecStep(action), "action %q", action)
+	}
+}
+
+func TestSpecGoldenName(t *testing.T) {
+	assert.Equal(t, "home", specGoldenName("home.html"))
+	assert.Equal(t, "nested/home", specGoldenName("nested/home"))
+	assert.Equal(t, "", specGoldenName("  "))
 }
 
 func TestStepDetail(t *testing.T) {
@@ -158,4 +148,134 @@ func TestStepDetail(t *testing.T) {
 			assert.Equal(t, testCase.want, StepDetail(&testCase.step))
 		})
 	}
+}
+
+// specRecordingTB captures the failures a spec reports so that tests can assert on them.
+// Fatal and Fatalf stop the calling goroutine, as they do on a real testing.T.
+type specRecordingTB struct {
+	testing.TB
+	fatal  string
+	errors []string
+}
+
+func (*specRecordingTB) Helper() {}
+
+func (*specRecordingTB) Logf(string, ...any) {}
+
+func (r *specRecordingTB) Errorf(format string, args ...any) {
+	r.errors = append(r.errors, fmt.Sprintf(format, args...))
+}
+
+func (r *specRecordingTB) Fatal(args ...any) {
+	r.fatal = fmt.Sprint(args...)
+	runtime.Goexit()
+}
+
+func (r *specRecordingTB) Fatalf(format string, args ...any) {
+	r.fatal = fmt.Sprintf(format, args...)
+	runtime.Goexit()
+}
+
+// runRecorded waits for body to return or stop its goroutine with Fatal or Fatalf.
+//
+// Takes t (*testing.T) which supplies the underlying test.
+// Takes body (func(tb testing.TB)) which runs with the recorder.
+//
+// Returns *specRecordingTB which holds the reported failures.
+func runRecorded(t *testing.T, body func(tb testing.TB)) *specRecordingTB {
+	t.Helper()
+
+	recorder := &specRecordingTB{TB: t}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		body(recorder)
+	}()
+	<-done
+	return recorder
+}
+
+func TestExecuteBrowserStepsDispatchesEachStepKind(t *testing.T) {
+	actionCtx := &browser_provider_chromedp.ActionContext{Ctx: t.Context()}
+	steps := []browser_provider_chromedp.BrowserStep{
+		{Action: "captureDOM", Selector: "main"},
+		{Action: "checkNoConsoleErrors"},
+		{Action: "wait", Value: "0"},
+		{Action: "bogus"},
+		{Action: "checkNoConsoleWarnings"},
+	}
+
+	recorder := runRecorded(t, func(tb testing.TB) {
+		executeBrowserSteps(tb, actionCtx, steps, defaultSpecOptions())
+	})
+
+	require.Len(t, recorder.errors, 2, "assertion and capture failures continue the spec")
+	assert.Contains(t, recorder.errors[0], `step 1: captureDOM "main" failed`)
+	assert.Contains(t, recorder.errors[0], errMissingGoldenFile.Error())
+	assert.Contains(t, recorder.errors[1], "step 2: checkNoConsoleErrors failed")
+	assert.Contains(t, recorder.fatal, "step 4: bogus failed", "an action failure stops the spec")
+}
+
+func TestExecuteBrowserStepsStopsWhenTheSpecTimesOut(t *testing.T) {
+	cause := errors.New("spec exceeded its timeout")
+	ctx, cancel := context.WithTimeoutCause(t.Context(), time.Millisecond, cause)
+	t.Cleanup(cancel)
+	<-ctx.Done()
+
+	actionCtx := &browser_provider_chromedp.ActionContext{Ctx: ctx}
+	steps := []browser_provider_chromedp.BrowserStep{{Action: "wait", Value: "0"}}
+
+	recorder := runRecorded(t, func(tb testing.TB) {
+		executeBrowserSteps(tb, actionCtx, steps, defaultSpecOptions())
+	})
+
+	assert.Contains(t, recorder.fatal, "step 1: wait not run")
+	assert.Contains(t, recorder.fatal, cause.Error())
+	assert.Empty(t, recorder.errors)
+}
+
+func TestExecuteBrowserStepsTimeoutDuringTheStepPauseStopsTheNextStep(t *testing.T) {
+	cause := errors.New("spec exceeded its timeout")
+	ctx, cancel := context.WithTimeoutCause(t.Context(), specStepDelay/2, cause)
+	t.Cleanup(cancel)
+
+	actionCtx := &browser_provider_chromedp.ActionContext{Ctx: ctx}
+	steps := []browser_provider_chromedp.BrowserStep{
+		{Action: "wait", Value: "0"},
+		{Action: "wait", Value: "0"},
+	}
+
+	recorder := runRecorded(t, func(tb testing.TB) {
+		executeBrowserSteps(tb, actionCtx, steps, defaultSpecOptions())
+	})
+
+	assert.Contains(t, recorder.fatal, "step 2: wait not run")
+	assert.Contains(t, recorder.fatal, cause.Error())
+}
+
+func TestPauseBetweenStepsReturnsWhenContextIsCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pauseBetweenSteps(ctx)
+	}()
+
+	select {
+	case <-done:
+	case <-time.After(time.Minute):
+		require.Fail(t, "pauseBetweenSteps ignored a cancelled context")
+	}
+}
+
+func TestRunSpecWithoutHarnessFails(t *testing.T) {
+	require.Nil(t, getGlobalHarness())
+
+	recorder := runRecorded(t, func(tb testing.TB) {
+		RunSpec(tb, "testdata/missing.json", WithSpecTimeout(time.Second), WithUpdateGoldens(true))
+	})
+
+	assert.Contains(t, recorder.fatal, "no harness available")
 }

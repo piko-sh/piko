@@ -19,64 +19,36 @@
 package driven_code_emitter_go_literal
 
 import (
-	"fmt"
 	goast "go/ast"
 	"go/token"
-	"html"
-	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
-// emitStyleAttribute creates statements for the style attribute.
-//
-// It handles static styles, dynamic style expressions, and p-show visibility.
-// Returns nil values when no style-related attributes exist.
+// emitStyleAttribute creates the style writer of a node with a dynamic style expression
+// or p-show, merging the static style the stage left raw in its merge form. A static
+// style without either is a static attribute the stage materialised and is not emitted
+// here.
 //
 // Takes nodeVar (*goast.Ident) which identifies the node variable in the AST.
 // Takes node (*ast_domain.TemplateNode) which provides the template node data.
 //
-// Returns []goast.Stmt which contains the generated statements for the style.
+// Returns []goast.Stmt which contains the generated statements for the style, or nil when
+// the node has no style writer.
 // Returns []*ast_domain.Diagnostic which contains any errors found.
 func (ae *attributeEmitter) emitStyleAttribute(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	staticStyle := extractStaticStyle(node)
-	dynamicExpr := extractDynamicStyleExpression(node)
-	hasShow := node.DirShow != nil
-
-	if staticStyle == "" && dynamicExpr == nil && !hasShow {
+	if !optimisation.HasStyleWriter(node) {
 		return nil, nil
 	}
-
-	attributeSlice := &goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldAttributes)}
-
-	if dynamicExpr == nil && !hasShow {
-		return ae.emitStaticOnlyStyle(attributeSlice, staticStyle), nil
-	}
-
+	staticStyle, dynamicExpr := optimisation.WrittenStyle(node)
 	return ae.emitDynamicStyle(nodeVar, node, staticStyle, dynamicExpr)
-}
-
-// emitStaticOnlyStyle creates a static style attribute and appends it to a slice.
-//
-// Takes attributeSlice (goast.Expr) which is the slice to append the attribute to.
-// Takes staticStyle (string) which is the CSS style value.
-//
-// Returns []goast.Stmt which contains the statement that appends the attribute.
-func (*attributeEmitter) emitStaticOnlyStyle(attributeSlice goast.Expr, staticStyle string) []goast.Stmt {
-	attributeLiteral := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-		Elts: []goast.Expr{
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(attributeNameStyle)},
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit(html.EscapeString(staticStyle))},
-		},
-	}
-	return []goast.Stmt{appendToSlice(attributeSlice, attributeLiteral)}
 }
 
 // emitDynamicStyle handles dynamic styles with optional p-show directive.
 //
-// Uses DirectWriter for zero-allocation deferred HTML escaping. Checks node.DirShow
-// directly instead of using a flag.
+// Uses DirectWriter for zero-allocation deferred HTML escaping. Checks the node's p-show
+// directive directly instead of using a flag.
 //
 // Takes nodeVar (*goast.Ident) which identifies the target node variable.
 // Takes node (*ast_domain.TemplateNode) which provides the template node.
@@ -93,7 +65,7 @@ func (ae *attributeEmitter) emitDynamicStyle(
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	styleVar, allStmts, allDiags := ae.buildStyleExpression(staticStyle, dynamicExpr)
 
-	if node.DirShow != nil {
+	if node.GetDirective(ast_domain.DirectiveShow) != nil {
 		styleVar, allStmts, allDiags = ae.applyShowDirective(node, styleVar, allStmts, allDiags)
 	}
 
@@ -102,8 +74,11 @@ func (ae *attributeEmitter) emitDynamicStyle(
 	return allStmts, allDiags
 }
 
-// buildStyleExpression builds a style expression from fixed and dynamic sources. Uses
-// *BytesArena helpers for zero-allocation rendering via arena allocation.
+// buildStyleExpression builds a style expression from fixed and dynamic sources.
+//
+// It uses *BytesArena helpers for zero-allocation rendering via arena allocation. A style
+// the stage folded into optimisation.StyleDeclarations lowers to its declarations. Other
+// values keep the runtime merge.
 //
 // Takes staticStyle (string) which is the fixed CSS style string.
 // Takes dynamicExpr (*ast_domain.Expression) which is a dynamic style value to process.
@@ -129,6 +104,12 @@ func (ae *attributeEmitter) buildStyleExpression(
 		}
 	}
 
+	if dynamicExpr != nil {
+		if folded, ok := (*dynamicExpr).(*optimisation.StyleDeclarations); ok {
+			return ae.emitStyleDeclarations(folded)
+		}
+	}
+
 	if staticStyle != "" {
 		sourceExprs = append(sourceExprs, strLit(staticStyle))
 	}
@@ -142,7 +123,7 @@ func (ae *attributeEmitter) buildStyleExpression(
 
 	var finalStyleVar goast.Expr
 	if staticStyle == "" && dynamicExpr != nil {
-		ann := getAnnotationFromExpression(*dynamicExpr)
+		ann := optimisation.AnnotationFromExpression(*dynamicExpr)
 		helperName := getSpecialisedHelperName(ann, "MergeStylesBytesArena", map[string]string{
 			"string":            "StylesFromStringBytesArena",
 			"map[string]string": "StylesFromStringMapBytesArena",
@@ -175,10 +156,10 @@ func (ae *attributeEmitter) applyShowDirective(
 	tempStyleVar := cachedIdent(ae.emitter.nextTempName())
 	allStmts = append(allStmts, defineAndAssign(tempStyleVar.Name, styleVar))
 
-	condGoExpr, condPrereqs, condDiags := ae.expressionEmitter.emit(node.DirShow.Expression)
+	condGoExpr, condPrereqs, condDiags := ae.expressionEmitter.emit(node.GetDirective(ast_domain.DirectiveShow).Expression)
 	allStmts = append(allStmts, condPrereqs...)
 	allDiags = append(allDiags, condDiags...)
-	condGoExpr = wrapInTruthinessCallIfNeeded(condGoExpr, node.DirShow.Expression)
+	condGoExpr = wrapInTruthinessCallIfNeeded(condGoExpr, node.GetDirective(ast_domain.DirectiveShow).Expression)
 
 	ifStmt := &goast.IfStmt{
 		Cond: &goast.UnaryExpr{Op: token.NOT, X: condGoExpr},
@@ -213,39 +194,8 @@ func (ae *attributeEmitter) buildStyleWithDirectWriter(nodeVar *goast.Ident, sty
 
 	return []goast.Stmt{
 		defineAndAssign(bufferPointerVar, styleVar),
-		ae.buildDirectWriterBlock(nodeVar, attributeNameStyle, bufferPointerIdent, "AppendEscapePooledBytes"),
+		ae.buildDirectWriterBlock(nodeVar, optimisation.AttributeNameStyle, bufferPointerIdent, "AppendEscapePooledBytes"),
 	}
-}
-
-// extractStaticStyle retrieves the static style attribute value from a node.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to extract from.
-//
-// Returns string which is the style attribute value, or empty if not found.
-func extractStaticStyle(node *ast_domain.TemplateNode) string {
-	staticStyle, _ := node.GetAttribute(attributeNameStyle)
-	return staticStyle
-}
-
-// extractDynamicStyleExpression returns the dynamic style expression from a template
-// node.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns *ast_domain.Expression which is the style expression, or nil if the node has no
-// dynamic style.
-func extractDynamicStyleExpression(node *ast_domain.TemplateNode) *ast_domain.Expression {
-	if node.DirStyle != nil && node.DirStyle.Expression != nil {
-		return &node.DirStyle.Expression
-	}
-
-	for i := range node.DynamicAttributes {
-		if strings.EqualFold(node.DynamicAttributes[i].Name, attributeNameStyle) {
-			return &node.DynamicAttributes[i].Expression
-		}
-	}
-
-	return nil
 }
 
 // selectBuildStyleBytesHelper returns the appropriate fixed-arity

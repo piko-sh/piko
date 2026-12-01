@@ -19,11 +19,16 @@
 package cache_test
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/apitest"
 	"piko.sh/piko/wdk/cache"
+	"piko.sh/piko/wdk/cache/cache_provider_otter"
 )
 
 func TestCacheFacadeAPI(t *testing.T) {
@@ -37,6 +42,16 @@ func TestCacheFacadeAPI(t *testing.T) {
 		"Provider": (*cache.Provider)(nil),
 
 		"ProviderPort": (*cache.ProviderPort[string, string])(nil),
+
+		"Transactional": (*cache.Transactional[string, string])(nil),
+
+		"TransactionCache": (*cache.TransactionCache[string, string])(nil),
+
+		"TransactionOption": cache.TransactionOption(nil),
+
+		"BeginTransaction": cache.BeginTransaction[string, string],
+
+		"WithTransactionClock": cache.WithTransactionClock,
 
 		"EncoderPort": (*cache.EncoderPort[string])(nil),
 
@@ -113,4 +128,84 @@ func TestCacheFacadeAPI(t *testing.T) {
 	}
 
 	apitest.Check(t, surface, filepath.Join("facade_test.golden.yaml"))
+}
+
+type facadeCustomer struct {
+	Name string
+}
+
+type facadeProductID struct {
+	SKU string
+}
+
+func TestOtterProvider_StructValuesThroughPublicAPI(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := cache.NewService("otter")
+	require.NoError(t, service.RegisterProvider(ctx, "otter", cache_provider_otter.NewOtterProvider()))
+
+	customers, err := cache.CreateNamespace[string, facadeCustomer](ctx, service, "otter", "customers",
+		cache.Options[string, facadeCustomer]{MaximumEntries: 100})
+	require.NoError(t, err)
+	require.NoError(t, customers.Set(ctx, "c1", facadeCustomer{Name: "Ada"}))
+	customer, found, err := customers.GetIfPresent(ctx, "c1")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "Ada", customer.Name)
+
+	builder, err := cache.NewCacheBuilder[facadeProductID, *facadeCustomer](service)
+	require.NoError(t, err)
+	products, err := builder.Provider("otter").Namespace("products").MaximumEntries(100).Build(ctx)
+	require.NoError(t, err)
+	require.NoError(t, products.Set(ctx, facadeProductID{SKU: "a"}, &facadeCustomer{Name: "Grace"}))
+	product, found, err := products.GetIfPresent(ctx, facadeProductID{SKU: "a"})
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "Grace", product.Name)
+}
+
+func TestNewCacheWithStructValues(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := cache.NewService("otter")
+	require.NoError(t, service.RegisterProvider(ctx, "otter", cache_provider_otter.NewOtterProvider()))
+
+	orders, err := cache.NewCache[facadeProductID, facadeCustomer](service, cache.Options[facadeProductID, facadeCustomer]{
+		Namespace:      "orders",
+		MaximumEntries: 100,
+	})
+	require.NoError(t, err)
+	require.NoError(t, orders.Set(ctx, facadeProductID{SKU: "o1"}, facadeCustomer{Name: "Lin"}))
+	order, found, err := orders.GetIfPresent(ctx, facadeProductID{SKU: "o1"})
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "Lin", order.Name)
+}
+
+func TestBeginTransactionRollsBackThroughPublicAPI(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	service := cache.NewService("otter")
+	require.NoError(t, service.RegisterProvider(ctx, "otter", cache_provider_otter.NewOtterProvider()))
+
+	customers, err := cache.CreateNamespace[string, facadeCustomer](ctx, service, "otter", "transactional",
+		cache.Options[string, facadeCustomer]{MaximumEntries: 100})
+	require.NoError(t, err)
+	require.NoError(t, customers.Set(ctx, "kept", facadeCustomer{Name: "Ada"}))
+
+	transaction := cache.BeginTransaction[string, facadeCustomer](ctx, customers, cache.WithTransactionClock(nil))
+	require.NoError(t, transaction.Set(ctx, "kept", facadeCustomer{Name: "Changed"}))
+	require.NoError(t, transaction.Set(ctx, "added", facadeCustomer{Name: "Grace"}))
+	require.NoError(t, transaction.Rollback(ctx))
+
+	kept, found, err := customers.GetIfPresent(ctx, "kept")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "Ada", kept.Name, "rollback restores the earlier value")
+	_, found, err = customers.GetIfPresent(ctx, "added")
+	require.NoError(t, err)
+	assert.False(t, found, "rollback removes keys the transaction added")
 }

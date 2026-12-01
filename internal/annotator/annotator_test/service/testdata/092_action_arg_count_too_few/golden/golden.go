@@ -28,7 +28,6 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					OriginalPackageAlias: new("main_aaf9a2e0"),
 					OriginalSourcePath:   new("main.pk"),
-					IsStatic:             true,
 					IsStructurallyStatic: true,
 				},
 				Key: &ast_domain.StringLiteral{
@@ -59,8 +58,6 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 							OriginalPackageAlias: new("main_aaf9a2e0"),
 							OriginalSourcePath:   new("main.pk"),
 							NeedsCSRF:            true,
-							IsStatic:             true,
-							IsStructurallyStatic: true,
 						},
 						Key: &ast_domain.StringLiteral{
 							Value: "r.0:0",

@@ -568,6 +568,21 @@ func TestAddNotificationProvider(t *testing.T) {
 	assert.Same(t, provider, c.notificationProviders["slack"])
 }
 
+func TestAddNotificationProvider_KeepsRegistrationOrder(t *testing.T) {
+	t.Parallel()
+	c := NewContainer()
+
+	names := []string{"zulip", "slack", "pagerduty", "discord", "teams", "ntfy"}
+	for _, name := range names {
+		c.AddNotificationProvider(name, &stubNotificationProviderPort{})
+	}
+	replacement := &stubNotificationProviderPort{}
+	c.AddNotificationProvider("slack", replacement)
+
+	assert.Equal(t, names, c.notificationProviderOrder)
+	assert.Same(t, replacement, c.notificationProviders["slack"])
+}
+
 func TestSetNotificationDefaultProvider(t *testing.T) {
 	t.Parallel()
 	c := NewContainer()

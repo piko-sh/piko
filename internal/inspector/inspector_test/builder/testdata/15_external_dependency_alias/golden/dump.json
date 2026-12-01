@@ -13,6 +13,8 @@
           "defined_in_file_path": "15_external_dependency_alias/src/main.go",
           "type_string": "main.Event",
           "underlying_type_string": "struct{EventID guuid.UUID}",
+          "canonical_type_string": "testcase_15_external_dependency_alias.Event",
+          "canonical_underlying_type_string": "struct{EventID github.com/google/uuid.UUID}",
           "fields": [
             {
               "definition_file_path": "15_external_dependency_alias/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Event",
               "name": "EventID",
               "type_string": "guuid.UUID",
+              "canonical_type_string": "github.com/google/uuid.UUID",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "byte",
+                  "canonical_type_string": "byte",
                   "role": "element",
                   "underlying_type_string": "byte",
                   "pkg_path": "",

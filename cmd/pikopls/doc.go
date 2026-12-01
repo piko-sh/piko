@@ -16,50 +16,45 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package main implements the Piko LSP server binary.
+// Command pikopls serves completions, definitions, hover information, diagnostics and
+// document symbols for Piko templates over the Language Server Protocol (LSP).
 //
-// This command starts a Language Server Protocol (LSP) server that provides IDE features
-// for Piko templates, including hover information, autocompletion, go-to-definition,
-// diagnostics, and document symbols. It bootstraps the dependency injection container and
-// wires up LSP-specific adapters before running the server.
+// # Connect an editor
 //
-// # Transport modes
+// Install the server and put the resulting pikopls executable on your editor's PATH.
 //
-// The server supports two transport modes:
+//	go install piko.sh/piko/cmd/pikopls@latest
 //
-//   - stdio: Communicates via stdin/stdout (default). Suitable for editor integrations
-//     that launch the server as a subprocess.
-//   - tcp: Listens on a configurable TCP address. Useful for debugging and remote
-//     connections.
+// For an editor that launches its own language server, use pikopls as the command.
+// With no flags it reads LSP messages from standard input and replies on standard
+// output. Add --formatting to enable document formatting or --gopls-bridge to ask
+// gopls for Go information inside template script blocks. Use --gopls-path if the
+// server cannot find the gopls executable.
 //
-// The mode is selected via the --tcp flag or the PIKO_LSP_DRIVER environment variable.
-// TCP address is configured via --host/--port flags or the PIKO_LSP_TCP_ADDR environment
-// variable.
+// To connect an editor to a running server over TCP, start the listener and configure
+// the editor to connect to the same host and port.
 //
-// # Flags
+//	pikopls --tcp --host 127.0.0.1 --port 4389
 //
-//   - --tcp: Use TCP mode instead of stdio
-//   - --host: TCP host to bind to (default 127.0.0.1)
-//   - --port: TCP port to listen on (default 4389)
-//   - --max-connections: Maximum concurrent TCP connections (default 64; plugins that
-//     launch a private TCP server pass 1)
-//   - --formatting: Enable document formatting capabilities
-//   - --file-logging: Enable file logging to pikopls-<pid>.log in the OS temporary
-//     directory
-//   - --log-file: Write debug logs to this exact path (implies --file-logging)
-//   - --pprof: Enable pprof profiling server
-//   - --pprof-port: Port for the pprof HTTP server (default 6060)
-//   - --version: Print the pikopls version and exit
+// The example uses the default TCP address. When --tcp is absent, PIKO_LSP_DRIVER
+// selects stdio or tcp and PIKO_LSP_TCP_ADDR supplies the TCP address.
 //
-// # Integration
+// # Connection limits
 //
-// The binary bootstraps a [bootstrap.Container] and overrides several service
-// implementations with LSP-specific adapters:
+// --max-connections limits concurrent TCP clients to 64 by default. Set it to 1 for
+// a private listener. --max-message-bytes limits incoming message bodies to 64 MiB by
+// default. --max-pending-messages allows 1024 queued or running messages per connection
+// by default. The server disconnects a client that exceeds the pending-message limit.
 //
-//   - File system reads are routed through a document cache so the server operates on
-//     in-memory buffer contents.
-//   - Diagnostic output is silenced to prevent compiler diagnostics from interfering with
-//     LSP protocol messages.
-//   - The render registry is replaced with a no-op implementation since rendering is not
-//     required during language analysis.
+// # Logs and diagnostics
+//
+// Use --file-logging to write debug logs to pikopls-<pid>.log in the system temporary
+// directory, or use --log-file to choose a path. To collect a Go runtime profile,
+// enable --pprof and select the port with --pprof-port. The default port is 6060.
+//
+//	pikopls --version
+//	pikopls -h
+//
+// The first command prints the installed version. The second lists all flags, including
+// memory limits, idle memory release and limits on gopls child processes.
 package main

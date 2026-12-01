@@ -130,15 +130,13 @@ func TestNewIntrospectionCacheEntry(t *testing.T) {
 	vm := &annotator_dto.VirtualModule{}
 	tr := &annotator_domain.TypeResolver{}
 	cg := &annotator_dto.ComponentGraph{}
-	hashes := map[string]string{"a.pk": "abc123"}
 
-	entry := newIntrospectionCacheEntry(vm, tr, cg, hashes)
+	entry := newIntrospectionCacheEntry(vm, tr, cg)
 
 	require.NotNil(t, entry)
 	assert.Equal(t, vm, entry.VirtualModule)
 	assert.Equal(t, tr, entry.TypeResolver)
 	assert.Equal(t, cg, entry.ComponentGraph)
-	assert.Equal(t, hashes, entry.ScriptHashes)
 	assert.Equal(t, CurrentIntrospectionCacheVersion, entry.Version)
 	assert.WithinDuration(t, time.Now(), entry.Timestamp, 5*time.Second)
 }

@@ -60,6 +60,9 @@ var (
 	// "card_0123456789abcdef.es.js". The hash changes whenever the asset's content changes,
 	// including when the framework runtime it imports is rebuilt.
 	generatedAssetHashPattern = regexp.MustCompile(`(/_piko/assets/generated/[^"'\s]*_)[0-9a-f]{16}(\.[a-z.]*js)`)
+
+	// csrfTokenPattern matches ephemeral and action CSRF token values in rendered forms.
+	csrfTokenPattern = regexp.MustCompile(`(data-csrf-(?:ephemeral|action)-token=")[^"]*(")`)
 )
 
 // NormaliseOptions controls how DOM normalisation is performed.
@@ -97,11 +100,8 @@ func DefaultNormaliseOptions() NormaliseOptions {
 	}
 }
 
-// NormaliseDOM cleans HTML for deterministic comparison.
-//
-// It removes the runtime version from framework bundle URLs before formatting, so a
-// captured DOM matches across runtime builds and a long URL wraps the same way whatever
-// the version.
+// NormaliseDOM cleans HTML for deterministic comparison. It normalises runtime bundle
+// versions and per-request CSRF tokens before formatting.
 //
 // Takes html (string) which is the raw HTML content to normalise.
 // Takes opts (NormaliseOptions) which controls normalisation behaviour.
@@ -112,6 +112,7 @@ func NormaliseDOM(html string, opts NormaliseOptions) string {
 
 	normalised = integrityPattern.ReplaceAllString(normalised, "${1}sha384-NORMALISED${2}")
 	normalised = generatedAssetHashPattern.ReplaceAllString(normalised, "${1}HASH${2}")
+	normalised = csrfTokenPattern.ReplaceAllString(normalised, "${1}NORMALISED${2}")
 
 	if opts.ReplaceUUIDs {
 		normalised = uuidPattern.ReplaceAllString(normalised, "[UUID]")

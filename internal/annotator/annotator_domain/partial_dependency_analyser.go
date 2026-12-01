@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Analyses dependencies between partial components to determine optimal expansion order
-// and detect circular references. Builds a dependency graph and performs topological
-// sorting to ensure partials are expanded in the correct sequence.
-
 import (
 	"fmt"
 	"strings"
@@ -38,16 +34,13 @@ type PartialDependencyAnalyser struct {
 	dependencies map[string]map[string]bool
 
 	// aliasToComponent maps a partial alias to its component info for diagnostics.
-	aliasToComponent map[string]*componentInfo
+	aliasToComponent map[string]componentInfo
 }
 
 // componentInfo holds details about a component for use in error messages.
 type componentInfo struct {
 	// sourcePath is the path to the file where the component is defined.
 	sourcePath string
-
-	// clientScript is the JavaScript code for client-side rendering.
-	clientScript string
 
 	// location is the position of this component in the source code.
 	location ast_domain.Location
@@ -61,7 +54,7 @@ type componentInfo struct {
 func NewPartialDependencyAnalyser() *PartialDependencyAnalyser {
 	return &PartialDependencyAnalyser{
 		dependencies:     make(map[string]map[string]bool),
-		aliasToComponent: make(map[string]*componentInfo),
+		aliasToComponent: make(map[string]componentInfo),
 	}
 }
 
@@ -123,10 +116,9 @@ func (pda *PartialDependencyAnalyser) processComponent(
 	importAliases := pda.collectImportAliases(comp)
 	pda.recordDependencies(comp, sourceName, importAliases)
 
-	pda.aliasToComponent[sourceName] = &componentInfo{
-		sourcePath:   comp.Source.SourcePath,
-		clientScript: comp.Source.ClientScript,
-		location:     ast_domain.Location{},
+	pda.aliasToComponent[sourceName] = componentInfo{
+		sourcePath: comp.Source.SourcePath,
+		location:   ast_domain.Location{},
 	}
 }
 
@@ -139,10 +131,9 @@ func (pda *PartialDependencyAnalyser) registerImportAliases(comp *annotator_dto.
 		if imp.Alias == "" || imp.Alias == "_" {
 			continue
 		}
-		pda.aliasToComponent[imp.Alias] = &componentInfo{
-			sourcePath:   comp.Source.SourcePath,
-			location:     imp.Location,
-			clientScript: "",
+		pda.aliasToComponent[imp.Alias] = componentInfo{
+			sourcePath: comp.Source.SourcePath,
+			location:   imp.Location,
 		}
 	}
 }

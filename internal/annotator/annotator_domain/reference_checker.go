@@ -18,12 +18,6 @@
 
 package annotator_domain
 
-// Reports literal names in client scripts and templates that can never resolve at
-// runtime. These are pk.refs names that no p-ref declares, partial names that no partial
-// has, and [modal=name] selectors that no modal element matches. Only literal names are
-// checked, and every check counts the templates the runtime can add to a page later, so a
-// warning means the name is missing from every template that could supply it.
-
 import (
 	"cmp"
 	"context"
@@ -38,6 +32,7 @@ import (
 	"piko.sh/piko/internal/jsscan"
 	"piko.sh/piko/internal/linguistics/linguistics_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -111,8 +106,11 @@ type templateNames struct {
 	hasDynamicPartialName bool
 }
 
-// referenceChecker reports literal references that no template in the build can resolve.
-// It indexes every template once, so each check is a map lookup.
+// referenceChecker reports literal references to absent p-ref names, partials and modal
+// selectors.
+//
+// It checks every template that can provide the target, including templates the runtime
+// may add later.
 type referenceChecker struct {
 	// virtualModule holds every component in the build.
 	virtualModule *annotator_dto.VirtualModule
@@ -205,6 +203,27 @@ func (n *templateNames) addTree(tree *ast_domain.TemplateAST) {
 	})
 }
 
+// addReleased records the names a released template declared.
+//
+// Takes released (*annotator_dto.ReleasedTemplate) which holds the facts, or nil.
+func (n *templateNames) addReleased(released *annotator_dto.ReleasedTemplate) {
+	if released == nil {
+		return
+	}
+	for _, name := range released.Refs {
+		n.refs[name] = struct{}{}
+	}
+	for _, name := range released.Modals {
+		n.modals[name] = struct{}{}
+	}
+	for _, name := range released.PartialNames {
+		n.partialNames[name] = struct{}{}
+	}
+	n.hasDynamicRef = n.hasDynamicRef || released.HasDynamicRef
+	n.hasDynamicModal = n.hasDynamicModal || released.HasDynamicModal
+	n.hasDynamicPartialName = n.hasDynamicPartialName || released.HasDynamicPartialName
+}
+
 // addNode collects the names one node declares.
 //
 // Takes node (*ast_domain.TemplateNode) which is the node to read.
@@ -213,8 +232,8 @@ func (n *templateNames) addNode(node *ast_domain.TemplateNode) {
 		n.addRawHTML(node.InnerHTML)
 		return
 	}
-	if node.DirRef != nil && node.DirRef.RawExpression != "" {
-		n.refs[node.DirRef.RawExpression] = struct{}{}
+	if node.GetDirective(ast_domain.DirectiveRef) != nil && node.GetDirective(ast_domain.DirectiveRef).RawExpression != "" {
+		n.refs[node.GetDirective(ast_domain.DirectiveRef).RawExpression] = struct{}{}
 	}
 	for index := range node.Attributes {
 		attribute := &node.Attributes[index]
@@ -285,6 +304,7 @@ func (c *referenceChecker) indexComponent(hashedName string, component *annotato
 	names := newTemplateNames()
 	if component.Source != nil {
 		names.addTree(component.Source.Template)
+		names.addReleased(component.Source.ReleasedTemplate)
 	}
 	c.componentNames[hashedName] = names
 	c.projectNames.merge(names)
@@ -317,7 +337,7 @@ func (c *referenceChecker) checkComponent(
 		return nil
 	}
 	if isPageComponent(component) && result != nil {
-		c.collectModalUsages(component, result.AnnotatedAST)
+		c.collectModalUsages(component, result.ModalFacts)
 	}
 	if component.Source.ClientScript == "" {
 		return nil
@@ -482,47 +502,36 @@ func (c *referenceChecker) partialNameHint(component *annotator_dto.VirtualCompo
 // them to the page, as a modal's own content is.
 //
 // Takes page (*annotator_dto.VirtualComponent) which is the page.
-// Takes tree (*ast_domain.TemplateAST) which is the page's expanded template, holding its
-// layout and partials.
-func (c *referenceChecker) collectModalUsages(page *annotator_dto.VirtualComponent, tree *ast_domain.TemplateAST) {
-	if tree == nil || c.partialTemplateNames.hasDynamicModal {
+// Takes facts (*annotator_dto.PageModalFacts) which hold what the page's expanded
+// template, with its layout and partials, declares and selects, or nil when the page has
+// no template.
+func (c *referenceChecker) collectModalUsages(page *annotator_dto.VirtualComponent, facts *annotator_dto.PageModalFacts) {
+	if facts == nil || c.partialTemplateNames.hasDynamicModal || facts.HasDynamicModal {
 		return
 	}
-	pageNames := newTemplateNames()
-	pageNames.addTree(tree)
-	if pageNames.hasDynamicModal {
-		return
+	known := make(map[string]struct{}, len(facts.Modals)+len(c.partialTemplateNames.modals))
+	for _, name := range facts.Modals {
+		known[name] = struct{}{}
 	}
-	known := maps.Clone(pageNames.modals)
 	maps.Copy(known, c.partialTemplateNames.modals)
 	pageLabel := componentLabel(page)
-	tree.Walk(func(node *ast_domain.TemplateNode) bool {
-		for index := range node.Attributes {
-			c.recordModalSelector(node, &node.Attributes[index], known, page, pageLabel)
-		}
-		return true
-	})
+	for index := range facts.Selectors {
+		c.recordModalSelector(&facts.Selectors[index], known, pageLabel)
+	}
 }
 
-// recordModalSelector records one attribute when it holds a simple modal selector that no
-// known modal name matches.
+// recordModalSelector records one modal selector when it is in the simple form and no
+// known modal name matches it.
 //
-// Takes node (*ast_domain.TemplateNode) which holds the attribute.
-// Takes attribute (*ast_domain.HTMLAttribute) which may hold a modal selector.
+// Takes selector (*annotator_dto.ModalSelectorUse) which is the selector as written.
 // Takes known (map[string]struct{}) which holds the modal names in reach.
-// Takes page (*annotator_dto.VirtualComponent) which is the page being checked.
 // Takes pageLabel (string) which names the page in messages.
 func (c *referenceChecker) recordModalSelector(
-	node *ast_domain.TemplateNode,
-	attribute *ast_domain.HTMLAttribute,
+	selector *annotator_dto.ModalSelectorUse,
 	known map[string]struct{},
-	page *annotator_dto.VirtualComponent,
 	pageLabel string,
 ) {
-	if !isModalSelectorAttribute(attribute.Name) {
-		return
-	}
-	name, ok := parseModalSelector(attribute.Value)
+	name, ok := parseModalSelector(selector.Value)
 	if !ok {
 		return
 	}
@@ -530,18 +539,18 @@ func (c *referenceChecker) recordModalSelector(
 		return
 	}
 	key := modalUsageKey{
-		sourcePath: nodeSourcePath(node, page.Source.SourcePath),
-		line:       attribute.Location.Line,
-		column:     attribute.Location.Column,
+		sourcePath: selector.SourcePath,
+		line:       int(selector.Location.Line),
+		column:     int(selector.Location.Column),
 	}
 	usage, exists := c.modalUsages[key]
 	if !exists {
 		usage = &modalUsage{
-			selector:   attribute.Value,
+			selector:   selector.Value,
 			name:       name,
 			suggestion: linguistics_domain.ClosestName(name, sortedNames(known)),
 			pages:      nil,
-			location:   attribute.Location,
+			location:   selector.Location,
 		}
 		c.modalUsages[key] = usage
 	}
@@ -597,9 +606,9 @@ func newScriptLocator(script string, start ast_domain.Location) *scriptLocator {
 func (l *scriptLocator) locate(offset int) ast_domain.Location {
 	line, column := l.lines.Position(offset)
 	if line == 1 {
-		column += max(l.start.Column, 1) - 1
+		column += int(max(l.start.Column, 1) - 1)
 	}
-	return ast_domain.Location{Line: max(l.start.Line, 1) + line - 1, Column: column, Offset: 0}
+	return ast_domain.Location{Line: max(l.start.Line, 1) + safeconv.IntToInt32(line) - 1, Column: safeconv.IntToInt32(column)}
 }
 
 // checkUnresolvedReferences reports literal references in the given components that no
@@ -630,7 +639,7 @@ func checkUnresolvedReferences(
 		diagnostics = append(diagnostics, checker.checkComponent(hashedName, components[hashedName], results[hashedName])...)
 	}
 	diagnostics = append(diagnostics, checker.modalDiagnostics()...)
-	l.Internal("[ANNOTATOR] Checked literal references.",
+	l.Internal(ctx, "[ANNOTATOR] Checked literal references.",
 		logger_domain.Int("components", len(components)),
 		logger_domain.Int(attributeKeyDiagnosticCount, len(diagnostics)))
 	return diagnostics
@@ -662,10 +671,10 @@ func isPageComponent(component *annotator_dto.VirtualComponent) bool {
 //
 // Returns bool which is true when the attribute is bound.
 func isBoundAttribute(node *ast_domain.TemplateNode, name string) bool {
-	if _, bound := node.Binds[name]; bound {
+	if _, bound := node.Binds()[name]; bound {
 		return true
 	}
-	return slices.ContainsFunc(node.DynamicAttributes, func(attribute ast_domain.DynamicAttribute) bool {
+	return slices.ContainsFunc(node.DynamicAttributes(), func(attribute ast_domain.DynamicAttribute) bool {
 		return strings.EqualFold(attribute.Name, name)
 	})
 }

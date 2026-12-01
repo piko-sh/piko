@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -628,7 +627,7 @@ func TestHasPassedPropAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := hasPassedPropAtPosition(context.Background(), tc.node, tc.position)
+			result := hasPassedPropAtPosition(t.Context(), tc.node, tc.position)
 			if result != tc.expected {
 				t.Errorf("hasPassedPropAtPosition() = %v, want %v", result, tc.expected)
 			}
@@ -693,7 +692,7 @@ func TestHasBindDirectiveAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := hasBindDirectiveAtPosition(context.Background(), tc.binds, tc.position)
+			result := hasBindDirectiveAtPosition(t.Context(), tc.binds, tc.position)
 			if result != tc.expected {
 				t.Errorf("hasBindDirectiveAtPosition() = %v, want %v", result, tc.expected)
 			}
@@ -762,7 +761,7 @@ func TestHasEventDirectiveAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := hasEventDirectiveAtPosition(context.Background(), tc.onEvents, tc.position)
+			result := hasEventDirectiveAtPosition(t.Context(), tc.onEvents, tc.position)
 			if result != tc.expected {
 				t.Errorf("hasEventDirectiveAtPosition() = %v, want %v", result, tc.expected)
 			}
@@ -816,7 +815,7 @@ func TestCheckAttrRangeMatch(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := checkAttrRangeMatch(context.Background(), tc.attributeName, &tc.r, tc.position, tc.attributeType)
+			result := checkAttrRangeMatch(t.Context(), tc.attributeName, &tc.r, tc.position, tc.attributeType)
 			if result != tc.expected {
 				t.Errorf("checkAttrRangeMatch() = %v, want %v", result, tc.expected)
 			}
@@ -839,53 +838,45 @@ func TestHasStandardDirectiveAtPosition(t *testing.T) {
 		},
 		{
 			name: "position in DirIf range",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 20},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 20},
 				},
-			},
+			}),
 			position: protocol.Position{Line: 0, Character: 5},
 			expected: true,
 		},
 		{
 			name: "position in DirFor range",
-			node: &ast_domain.TemplateNode{
-				DirFor: &ast_domain.Directive{
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 2, Column: 1},
-						End:   ast_domain.Location{Line: 2, Column: 30},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 2, Column: 1},
+					End:   ast_domain.Location{Line: 2, Column: 30},
 				},
-			},
+			}),
 			position: protocol.Position{Line: 1, Character: 10},
 			expected: true,
 		},
 		{
 			name: "position outside all directives",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 10},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 10},
 				},
-			},
+			}),
 			position: protocol.Position{Line: 5, Character: 0},
 			expected: false,
 		},
 		{
 			name: "synthetic directive skipped",
-			node: &ast_domain.TemplateNode{
-				DirShow: &ast_domain.Directive{
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{},
-						End:   ast_domain.Location{Line: 1, Column: 10},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{},
+					End:   ast_domain.Location{Line: 1, Column: 10},
 				},
-			},
+			}),
 			position: protocol.Position{Line: 0, Character: 5},
 			expected: false,
 		},
@@ -893,7 +884,7 @@ func TestHasStandardDirectiveAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := hasStandardDirectiveAtPosition(context.Background(), tc.node, tc.position)
+			result := hasStandardDirectiveAtPosition(t.Context(), tc.node, tc.position)
 			if result != tc.expected {
 				t.Errorf("hasStandardDirectiveAtPosition() = %v, want %v", result, tc.expected)
 			}
@@ -916,69 +907,60 @@ func TestHasDirectiveAtPosition(t *testing.T) {
 		},
 		{
 			name: "matches standard directive",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 20},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 20},
 				},
-			},
+			}),
 			position: protocol.Position{Line: 0, Character: 5},
 			expected: true,
 		},
 		{
 			name: "matches bind directive",
-			node: &ast_domain.TemplateNode{
-				Binds: map[string]*ast_domain.Directive{
-					"class": {
-						Arg: "class",
+			node: (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+				"class": {
+					Arg: "class",
+					AttributeRange: ast_domain.Range{
+						Start: ast_domain.Location{Line: 1, Column: 1},
+						End:   ast_domain.Location{Line: 1, Column: 20},
+					},
+				},
+			}),
+			position: protocol.Position{Line: 0, Character: 5},
+			expected: true,
+		},
+		{
+			name: "matches event directive",
+			node: (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{
+						Arg: "click",
 						AttributeRange: ast_domain.Range{
 							Start: ast_domain.Location{Line: 1, Column: 1},
 							End:   ast_domain.Location{Line: 1, Column: 20},
 						},
 					},
 				},
-			},
-			position: protocol.Position{Line: 0, Character: 5},
-			expected: true,
-		},
-		{
-			name: "matches event directive",
-			node: &ast_domain.TemplateNode{
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{
-							Arg: "click",
-							AttributeRange: ast_domain.Range{
-								Start: ast_domain.Location{Line: 1, Column: 1},
-								End:   ast_domain.Location{Line: 1, Column: 20},
-							},
-						},
-					},
-				},
-			},
+			}),
 			position: protocol.Position{Line: 0, Character: 5},
 			expected: true,
 		},
 		{
 			name: "no match across all directive types",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 10},
+				},
+			}).SetBinds(map[string]*ast_domain.Directive{
+				"class": {
 					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 10},
+						Start: ast_domain.Location{Line: 2, Column: 1},
+						End:   ast_domain.Location{Line: 2, Column: 10},
 					},
 				},
-				Binds: map[string]*ast_domain.Directive{
-					"class": {
-						AttributeRange: ast_domain.Range{
-							Start: ast_domain.Location{Line: 2, Column: 1},
-							End:   ast_domain.Location{Line: 2, Column: 10},
-						},
-					},
-				},
-			},
+			}),
 			position: protocol.Position{Line: 10, Character: 0},
 			expected: false,
 		},
@@ -986,7 +968,7 @@ func TestHasDirectiveAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := hasDirectiveAtPosition(context.Background(), tc.node, tc.position)
+			result := hasDirectiveAtPosition(t.Context(), tc.node, tc.position)
 			if result != tc.expected {
 				t.Errorf("hasDirectiveAtPosition() = %v, want %v", result, tc.expected)
 			}

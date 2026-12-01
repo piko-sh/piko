@@ -19,16 +19,16 @@
 package manifest
 
 import (
-	"piko.sh/piko/internal/generator/generator_schema"
+	"piko.sh/piko/internal/pagecontract/pagecontract_schema"
 )
 
 var (
 	// SchemaHash is the SHA-256 hash of manifest.fbs.
-	SchemaHash = generator_schema.SchemaHash
+	SchemaHash = pagecontract_schema.SchemaHash
 
 	// Unpack validates the schema hash and returns the raw FlatBuffer payload.
-	Unpack = generator_schema.Unpack
+	Unpack = pagecontract_schema.Unpack
 
 	// Validate reports whether data was serialised with the current schema version.
-	Validate = generator_schema.Validate
+	Validate = pagecontract_schema.Validate
 )

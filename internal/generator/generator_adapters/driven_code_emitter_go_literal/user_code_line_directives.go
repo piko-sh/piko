@@ -114,7 +114,7 @@ func (m *userCodeStatementMapper) reportIncompleteMapping(ctx context.Context) {
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Some user statements could not be mapped to their .pk lines; breakpoints on them may not bind",
+	l.Warn(ctx, "Some user statements could not be mapped to their .pk lines; breakpoints on them may not bind",
 		logger_domain.String("sourcePath", m.directivePath),
 		logger_domain.Int("mismatchedStatements", m.mismatchedStatements),
 		logger_domain.Bool("depthLimitReached", m.depthLimitReached),
@@ -385,7 +385,7 @@ func (em *emitter) recordUserDeclLineDirective(
 // Returns *userCodeStatementMapper which is nil when compiler-honoured line directives
 // are disabled or the component lacks source location data.
 func newUserCodeStatementMapper(component *annotator_dto.VirtualComponent, em *emitter) *userCodeStatementMapper {
-	if em == nil || !em.config.EnableDwarfLineDirectives || component == nil || component.Source == nil {
+	if em == nil || !em.config.Policy.DwarfLineDirectives || component == nil || component.Source == nil {
 		return nil
 	}
 
@@ -398,7 +398,7 @@ func newUserCodeStatementMapper(component *annotator_dto.VirtualComponent, em *e
 		emitter:              em,
 		originalFileSet:      script.Fset,
 		directivePath:        em.lineDirectivePath(component.Source.SourcePath),
-		scriptStartLine:      script.ScriptStartLocation.Line,
+		scriptStartLine:      int(script.ScriptStartLocation.Line),
 		mismatchedStatements: 0,
 		depthLimitReached:    false,
 	}
@@ -414,12 +414,12 @@ func newUserCodeStatementMapper(component *annotator_dto.VirtualComponent, em *e
 // off or no output path was given.
 // Returns error when the output path cannot be made absolute.
 func resolveGeneratedFilePath(ctx context.Context, request generator_dto.GenerateRequest) (string, error) {
-	if !request.EnableDwarfLineDirectives {
+	if !request.Policy.DwarfLineDirectives {
 		return "", nil
 	}
 	if request.OutputPath == "" {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("No output path for generated code; code after mapped .pk lines will report .pk positions",
+		l.Warn(ctx, "No output path for generated code; code after mapped .pk lines will report .pk positions",
 			logger_domain.String("sourcePath", request.SourcePath))
 		return "", nil
 	}
@@ -447,7 +447,7 @@ func pairFunctionsForMapping(
 	pairs, err := pairUserFunctions(component.Source.Script.AST, component.RewrittenScriptAST)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Some user functions could not be mapped to their .pk lines; breakpoints in them may not bind",
+		l.Warn(ctx, "Some user functions could not be mapped to their .pk lines; breakpoints in them may not bind",
 			logger_domain.String("sourcePath", statementMapper.directivePath),
 			logger_domain.Error(err))
 	}

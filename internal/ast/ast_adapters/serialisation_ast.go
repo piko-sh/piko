@@ -61,6 +61,7 @@ var (
 		ast_domain.DirectiveKey:      ast_schema_gen.DirectiveTypeKEY,
 		ast_domain.DirectiveContext:  ast_schema_gen.DirectiveTypeCONTEXT,
 		ast_domain.DirectiveScaffold: ast_schema_gen.DirectiveTypeSCAFFOLD,
+		ast_domain.DirectiveTimeline: ast_schema_gen.DirectiveTypeTIMELINE,
 	}
 
 	// fbToGoDirectiveType maps FlatBuffer DirectiveType constants back to Go equivalents,
@@ -89,6 +90,7 @@ var (
 		ast_schema_gen.DirectiveTypeCONTEXT:  ast_domain.DirectiveContext,
 		ast_schema_gen.DirectiveTypeSCAFFOLD: ast_domain.DirectiveScaffold,
 		ast_schema_gen.DirectiveTypeSLOT:     ast_domain.DirectiveSlot,
+		ast_schema_gen.DirectiveTypeTIMELINE: ast_domain.DirectiveTimeline,
 	}
 )
 
@@ -218,28 +220,28 @@ func (s *encoder) buildControlFlowDirectiveOffsets(node *ast_domain.TemplateNode
 	var off templateNodeDirectiveOffsets
 	var err error
 
-	if off.dirIf, err = s.buildDirective(node.DirIf); err != nil {
+	if off.dirIf, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveIf)); err != nil {
 		return off, fmt.Errorf("building DirIf: %w", err)
 	}
-	if off.dirElseIf, err = s.buildDirective(node.DirElseIf); err != nil {
+	if off.dirElseIf, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveElseIf)); err != nil {
 		return off, fmt.Errorf("building DirElseIf: %w", err)
 	}
-	if off.dirElse, err = s.buildDirective(node.DirElse); err != nil {
+	if off.dirElse, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveElse)); err != nil {
 		return off, fmt.Errorf("building DirElse: %w", err)
 	}
-	if off.dirFor, err = s.buildDirective(node.DirFor); err != nil {
+	if off.dirFor, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveFor)); err != nil {
 		return off, fmt.Errorf("building DirFor: %w", err)
 	}
-	if off.dirShow, err = s.buildDirective(node.DirShow); err != nil {
+	if off.dirShow, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveShow)); err != nil {
 		return off, fmt.Errorf("building DirShow: %w", err)
 	}
-	if off.dirKey, err = s.buildDirective(node.DirKey); err != nil {
+	if off.dirKey, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveKey)); err != nil {
 		return off, fmt.Errorf("building DirKey: %w", err)
 	}
-	if off.dirMemo, err = s.buildDirective(node.DirMemo); err != nil {
+	if off.dirMemo, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveMemo)); err != nil {
 		return off, fmt.Errorf("building DirMemo: %w", err)
 	}
-	if off.dirContext, err = s.buildDirective(node.DirContext); err != nil {
+	if off.dirContext, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveContext)); err != nil {
 		return off, fmt.Errorf("building DirContext: %w", err)
 	}
 	return off, nil
@@ -259,28 +261,28 @@ func (s *encoder) buildBindingDirectiveOffsets(
 ) (templateNodeDirectiveOffsets, error) {
 	var err error
 
-	if off.dirModel, err = s.buildDirective(node.DirModel); err != nil {
+	if off.dirModel, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveModel)); err != nil {
 		return off, fmt.Errorf("building DirModel: %w", err)
 	}
-	if off.dirRef, err = s.buildDirective(node.DirRef); err != nil {
+	if off.dirRef, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveRef)); err != nil {
 		return off, fmt.Errorf("building DirRef: %w", err)
 	}
-	if off.dirSlot, err = s.buildDirective(node.DirSlot); err != nil {
+	if off.dirSlot, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveSlot)); err != nil {
 		return off, fmt.Errorf("building DirSlot: %w", err)
 	}
-	if off.dirClass, err = s.buildDirective(node.DirClass); err != nil {
+	if off.dirClass, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveClass)); err != nil {
 		return off, fmt.Errorf("building DirClass: %w", err)
 	}
-	if off.dirStyle, err = s.buildDirective(node.DirStyle); err != nil {
+	if off.dirStyle, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveStyle)); err != nil {
 		return off, fmt.Errorf("building DirStyle: %w", err)
 	}
-	if off.dirText, err = s.buildDirective(node.DirText); err != nil {
+	if off.dirText, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveText)); err != nil {
 		return off, fmt.Errorf("building DirText: %w", err)
 	}
-	if off.dirHTML, err = s.buildDirective(node.DirHTML); err != nil {
+	if off.dirHTML, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveHTML)); err != nil {
 		return off, fmt.Errorf("building DirHTML: %w", err)
 	}
-	if off.dirScaffold, err = s.buildDirective(node.DirScaffold); err != nil {
+	if off.dirScaffold, err = s.buildDirective(node.GetDirective(ast_domain.DirectiveScaffold)); err != nil {
 		return off, fmt.Errorf("building DirScaffold: %w", err)
 	}
 	return off, nil
@@ -317,6 +319,9 @@ type templateNodeVectorOffsets struct {
 
 	// attributeWriters is the offset to the vector of attribute writer directives.
 	attributeWriters flatbuffers.UOffsetT
+
+	// timelineDirectives is the offset to the serialised p-timeline directives map vector.
+	timelineDirectives flatbuffers.UOffsetT
 }
 
 // buildTemplateNodeVectors builds all vector offsets for a template node.
@@ -329,34 +334,37 @@ func (s *encoder) buildTemplateNodeVectors(node *ast_domain.TemplateNode) (templ
 	var off templateNodeVectorOffsets
 	var err error
 
-	if off.richText, err = buildVectorOfValues(s, node.RichText, (*encoder).buildTextPart); err != nil {
+	if off.richText, err = buildVectorOfValues(s, node.RichText(), (*encoder).buildTextPart); err != nil {
 		return off, err
 	}
 	if off.attrs, err = buildVectorOfValues(s, node.Attributes, (*encoder).buildHTMLAttribute); err != nil {
 		return off, err
 	}
-	if off.dynAttrs, err = buildVectorOfValues(s, node.DynamicAttributes, (*encoder).buildDynamicAttribute); err != nil {
+	if off.dynAttrs, err = buildVectorOfValues(s, node.DynamicAttributes(), (*encoder).buildDynamicAttribute); err != nil {
 		return off, err
 	}
-	if off.diagnostics, err = buildVectorOfPtrs(s, node.Diagnostics, (*encoder).buildDiagnostic); err != nil {
+	if off.diagnostics, err = buildVectorOfPtrs(s, node.Diagnostics(), (*encoder).buildDiagnostic); err != nil {
 		return off, err
 	}
 	if off.children, err = buildVectorOfPtrs(s, node.Children, (*encoder).buildTemplateNode); err != nil {
 		return off, err
 	}
-	if off.directives, err = buildVectorOfValues(s, node.Directives, (*encoder).buildDirective); err != nil {
+	if off.directives, err = buildVectorOfValues(s, node.Directives(), (*encoder).buildDirective); err != nil {
 		return off, err
 	}
-	if off.onEvents, err = s.buildOnEventsMap(node.OnEvents); err != nil {
+	if off.onEvents, err = s.buildOnEventsMap(node.OnEvents()); err != nil {
 		return off, err
 	}
-	if off.customEvents, err = s.buildCustomEventsMap(node.CustomEvents); err != nil {
+	if off.customEvents, err = s.buildCustomEventsMap(node.CustomEvents()); err != nil {
 		return off, err
 	}
-	if off.binds, err = s.buildBindsMap(node.Binds); err != nil {
+	if off.binds, err = s.buildBindsMap(node.Binds()); err != nil {
 		return off, err
 	}
 	if off.attributeWriters, err = buildVectorOfPtrs(s, node.AttributeWriters, (*encoder).buildDirectWriter); err != nil {
+		return off, err
+	}
+	if off.timelineDirectives, err = s.buildBindsMap(node.TimelineDirectives()); err != nil {
 		return off, err
 	}
 
@@ -568,6 +576,7 @@ func (s *encoder) assembleTemplateNodeFB(
 	ast_schema_gen.TemplateNodeFBAddOnEvents(s.builder, vecOff.onEvents)
 	ast_schema_gen.TemplateNodeFBAddCustomEvents(s.builder, vecOff.customEvents)
 	ast_schema_gen.TemplateNodeFBAddBinds(s.builder, vecOff.binds)
+	ast_schema_gen.TemplateNodeFBAddTimelineDirectives(s.builder, vecOff.timelineDirectives)
 	ast_schema_gen.TemplateNodeFBAddKey(s.builder, annOff.key)
 	ast_schema_gen.TemplateNodeFBAddGoAnnotations(s.builder, annOff.goAnn)
 	ast_schema_gen.TemplateNodeFBAddRuntimeAnnotations(s.builder, annOff.runAnn)
@@ -1049,55 +1058,56 @@ func (d *decoder) unpackTemplateNodeRanges(fb *ast_schema_gen.TemplateNodeFB, no
 func (d *decoder) unpackTemplateNodeVectors(ctx context.Context, fb *ast_schema_gen.TemplateNodeFB, node *ast_domain.TemplateNode) error {
 	var err error
 
-	if node.RichText, err = unpackVector(d, fb.RichTextLength(), fb.RichText, (*decoder).unpackTextPart); err != nil {
+	richText, err := unpackVector(d, fb.RichTextLength(), fb.RichText, (*decoder).unpackTextPart)
+	if err != nil {
 		return fmt.Errorf("unpacking RichText: %w", err)
 	}
+	node.SetRichText(richText)
 	if node.Attributes, err = unpackVector(d, fb.AttributesLength(), fb.Attributes, (*decoder).unpackHTMLAttribute); err != nil {
 		return fmt.Errorf("unpacking Attributes: %w", err)
 	}
-	if node.DynamicAttributes, err = unpackVector(d, fb.DynamicAttributesLength(), fb.DynamicAttributes, (*decoder).unpackDynamicAttribute); err != nil {
+	dynamicAttributes, err := unpackVector(d, fb.DynamicAttributesLength(), fb.DynamicAttributes, (*decoder).unpackDynamicAttribute)
+	if err != nil {
 		return fmt.Errorf("unpacking DynamicAttributes: %w", err)
 	}
-	if node.Diagnostics, err = unpackPtrVector(d, fb.DiagnosticsLength(), fb.Diagnostics, (*decoder).unpackDiagnostic); err != nil {
+	node.SetDynamicAttributes(dynamicAttributes)
+	diagnostics, err := unpackPtrVector(d, fb.DiagnosticsLength(), fb.Diagnostics, (*decoder).unpackDiagnostic)
+	if err != nil {
 		return fmt.Errorf("unpacking Diagnostics: %w", err)
 	}
+	node.SetDiagnostics(diagnostics)
 	if node.Children, err = d.unpackTemplateNodeVector(ctx, fb.ChildrenLength(), fb.Children); err != nil {
 		return fmt.Errorf("unpacking Children: %w", err)
 	}
-	if node.Directives, err = unpackVector(d, fb.DirectivesLength(), fb.Directives, (*decoder).unpackDirectiveValue); err != nil {
+	directives, err := unpackVector(d, fb.DirectivesLength(), fb.Directives, (*decoder).unpackDirectiveValue)
+	if err != nil {
 		return fmt.Errorf("unpacking Directives: %w", err)
 	}
-	if node.OnEvents, err = d.unpackOnEventsMap(fb); err != nil {
+	node.SetDirectives(directives)
+	onEvents, err := d.unpackOnEventsMap(fb)
+	if err != nil {
 		return fmt.Errorf("unpacking OnEvents: %w", err)
 	}
-	if node.CustomEvents, err = d.unpackCustomEventsMap(fb); err != nil {
+	node.SetOnEvents(onEvents)
+	customEvents, err := d.unpackCustomEventsMap(fb)
+	if err != nil {
 		return fmt.Errorf("unpacking CustomEvents: %w", err)
 	}
-	if node.Binds, err = d.unpackBindsMap(fb); err != nil {
+	node.SetCustomEvents(customEvents)
+	binds, err := d.unpackBindsMap(fb)
+	if err != nil {
 		return fmt.Errorf("unpacking Binds: %w", err)
 	}
+	node.SetBinds(binds)
 	if node.AttributeWriters, err = d.unpackDirectWriters(ctx, fb); err != nil {
 		return fmt.Errorf("unpacking AttributeWriters: %w", err)
 	}
-
-	return nil
-}
-
-// unpackTemplateNodeDirectives unpacks all distributed directive fields into the node.
-//
-// Takes fb (*ast_schema_gen.TemplateNodeFB) which provides the serialised template node
-// data.
-// Takes node (*ast_domain.TemplateNode) which receives the unpacked directives.
-//
-// Returns error when any directive fails to unpack.
-func (d *decoder) unpackTemplateNodeDirectives(fb *ast_schema_gen.TemplateNodeFB, node *ast_domain.TemplateNode) error {
-	for _, slot := range directiveSlots {
-		directive, err := d.unpackDirective(slot.fetch(fb, &d.dirFB))
-		if err != nil {
-			return fmt.Errorf("unpacking %s: %w", slot.name, err)
-		}
-		*slot.target(node) = directive
+	timelineDirectives, err := d.unpackTimelineDirectivesMap(fb)
+	if err != nil {
+		return fmt.Errorf("unpacking TimelineDirectives: %w", err)
 	}
+	node.SetTimelineDirectives(timelineDirectives)
+
 	return nil
 }
 
@@ -1138,7 +1148,25 @@ func (d *decoder) unpackTemplateNode(ctx context.Context, fb *ast_schema_gen.Tem
 	if fb == nil {
 		return nil, nil
 	}
+	if err := d.descend(); err != nil {
+		return nil, err
+	}
+	node, err := d.unpackTemplateNodeFields(ctx, fb)
+	d.ascend()
+	if d.depthErr != nil {
+		return nil, d.depthErr
+	}
+	return node, err
+}
 
+// unpackTemplateNodeFields converts the fields of a non-nil FlatBuffer template node to a
+// domain object.
+//
+// Takes fb (*ast_schema_gen.TemplateNodeFB) which is the FlatBuffer node to convert.
+//
+// Returns *ast_domain.TemplateNode which is the converted domain object.
+// Returns error when unpacking ranges, vectors, directives, or annotations fails.
+func (d *decoder) unpackTemplateNodeFields(ctx context.Context, fb *ast_schema_gen.TemplateNodeFB) (*ast_domain.TemplateNode, error) {
 	node := newDecodedTemplateNode(fb)
 
 	if err := d.unpackTemplateNodeRanges(fb, node); err != nil {
@@ -1201,7 +1229,7 @@ func (d *decoder) unpackDirectWriter(ctx context.Context, fb *ast_schema_gen.Dir
 			dw.AppendBool(partFB.B())
 		default:
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Unknown writer part type during deserialisation",
+			l.Warn(ctx, "Unknown writer part type during deserialisation",
 				logger_domain.Int("part_type", int(partType)),
 				logger_domain.String("writer_name", dw.Name))
 		}
@@ -1231,7 +1259,9 @@ func (d *decoder) unpackEventModifiers(fb *ast_schema_gen.DirectiveFB) ([]string
 	return modifiers, nil
 }
 
-// unpackDirective converts a FlatBuffer directive into a domain directive.
+// unpackDirective decodes a template directive.
+//
+// It copies the wrapper before nested expressions can reuse it.
 //
 // Takes fb (*ast_schema_gen.DirectiveFB) which is the FlatBuffer directive to convert.
 //
@@ -1242,6 +1272,8 @@ func (d *decoder) unpackDirective(fb *ast_schema_gen.DirectiveFB) (*ast_domain.D
 	if fb == nil {
 		return nil, nil
 	}
+	own := *fb
+	fb = &own
 
 	var goType ast_domain.DirectiveType
 	fbTypeVal := fb.Type()

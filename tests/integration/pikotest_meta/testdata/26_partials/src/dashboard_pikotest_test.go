@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	dashboard "testcase_26_partials/pages/pages_dashboard_0fcaf832"
+	dashboard "testcase_26_partials/dist/pages/pages_dashboard_f17c0b60"
 )
 
 func TestPartials_MainPageElements(t *testing.T) {

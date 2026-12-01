@@ -28,6 +28,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -57,53 +58,6 @@ const (
 
 	// typeFunction is the type name used to mark function declarations.
 	typeFunction = "function"
-
-	// rankNone is the rank for types that cannot be compared numerically.
-	rankNone = 0
-
-	// rankBool is the ranking weight for boolean type fields.
-	rankBool = 1
-
-	// rankSmallInt is the sort rank for small integer types.
-	rankSmallInt = 2
-
-	// rankMediumSmall is the ranking value for items with medium-small priority.
-	rankMediumSmall = 3
-
-	// rankMedium is the middle priority rank value.
-	rankMedium = 4
-
-	// rankStandard is the default ranking value for standard matches.
-	rankStandard = 5
-
-	// rankLargeInt is the sort rank for large integer types.
-	rankLargeInt = 6
-
-	// rankFloat32 is the sort order for the float32 type.
-	rankFloat32 = 9
-
-	// rankFloat64 is the priority rank for float64 when comparing types.
-	rankFloat64 = 10
-
-	// rankBigInt is the sort rank for big integer values.
-	rankBigInt = 11
-
-	// rankDecimal is the rank for decimal number literals in type precedence.
-	rankDecimal = 12
-)
-
-const (
-	// familyNone marks a type that is not numeric.
-	familyNone = iota
-
-	// familyStandard is the font family for standard text output.
-	familyStandard
-
-	// familyBigInt represents the type family for arbitrary-precision integers.
-	familyBigInt
-
-	// familyDecimal is the number family for decimal values.
-	familyDecimal
 )
 
 const (
@@ -223,28 +177,6 @@ var (
 			GetReturnType: getBigIntReturnType,
 		},
 	}
-
-	// numericRankMap provides O(1) lookup for type promotion ranks.
-	numericRankMap = map[string]int{
-		"maths.Decimal": rankDecimal,
-		"maths.BigInt":  rankBigInt,
-		"float64":       rankFloat64,
-		"float32":       rankFloat32,
-		"int64":         rankLargeInt,
-		"uint64":        rankLargeInt,
-		"int":           rankStandard,
-		"uint":          rankStandard,
-		"uintptr":       rankStandard,
-		"int32":         rankMedium,
-		"uint32":        rankMedium,
-		"rune":          rankMedium,
-		"int16":         rankMediumSmall,
-		"uint16":        rankMediumSmall,
-		"int8":          rankSmallInt,
-		"uint8":         rankSmallInt,
-		"byte":          rankSmallInt,
-		"bool":          rankBool,
-	}
 )
 
 // determineInspectorContext finds the correct package and file context for inspector
@@ -257,46 +189,39 @@ var (
 // Returns packagePath (string) which is the package path to use for lookups.
 // Returns filePath (string) which is the file path where the type is defined.
 func (tr *TypeResolver) determineInspectorContext(ctx context.Context, analysisContext *AnalysisContext, typeInfo *ast_domain.ResolvedTypeInfo) (packagePath, filePath string) {
+	ctx, l := logger_domain.From(ctx, log)
 	importerPackagePath := typeInfo.CanonicalPackagePath
 	importerFilePath := analysisContext.CurrentGoSourcePath
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[stringability] Determining inspector context...",
-			logger_domain.String("initial_pkg_path", importerPackagePath),
-			logger_domain.String("initial_file_path", importerFilePath),
-		)
-	}
+	l.Trace(ctx, "[stringability] Determining inspector context...",
+		logger_domain.String("initial_pkg_path", importerPackagePath),
+		logger_domain.String("initial_file_path", importerFilePath),
+	)
 
 	if importerPackagePath == "" {
 		importerPackagePath = analysisContext.CurrentGoFullPackagePath
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] No canonical path on typeInfo, falling back to current context.",
-				logger_domain.String("using_pkg_path", importerPackagePath),
-			)
-		}
+		l.Trace(ctx, "[stringability] No canonical path on typeInfo, falling back to current context.",
+			logger_domain.String("using_pkg_path", importerPackagePath),
+		)
 		return importerPackagePath, importerFilePath
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[stringability] Canonical path found. Looking up type DTO to find its defining file.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[stringability] Canonical path found. Looking up type DTO to find its defining file.",
 			logger_domain.String("type_to_find", goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)),
 			logger_domain.String("in_pkg", importerPackagePath),
 		)
 	}
-	dto, _ := tr.inspector.ResolveExprToNamedTypeWithMemoization(ctx, typeInfo.TypeExpression, importerPackagePath, importerFilePath)
+	dto, _ := tr.resolveNamedTypeInfo(ctx, typeInfo.TypeExpression, typeInfo.CanonicalTypeString, importerPackagePath, importerFilePath)
 	if dto != nil && dto.DefinedInFilePath != "" {
 		importerFilePath = dto.DefinedInFilePath
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] Found type DTO and its defining file.",
-				logger_domain.String("resolved_file_path", importerFilePath),
-			)
-		}
+		l.Trace(ctx, "[stringability] Found type DTO and its defining file.",
+			logger_domain.String("resolved_file_path", importerFilePath),
+		)
 	} else {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] Could not find specific DTO for type, proceeding with best-effort file path.",
-				logger_domain.String("best_effort_file_path", importerFilePath),
-			)
-		}
+		l.Trace(ctx, "[stringability] Could not find specific DTO for type, proceeding with best-effort file path.",
+			logger_domain.String("best_effort_file_path", importerFilePath),
+		)
 	}
 
 	return importerPackagePath, importerFilePath
@@ -305,7 +230,7 @@ func (tr *TypeResolver) determineInspectorContext(ctx context.Context, analysisC
 // checkPointerStringability checks if a pointer type can be converted to a string by
 // unwrapping the pointer and checking its base type.
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which contains the resolved type details
 // for the pointer.
 // Takes starExpr (*goast.StarExpr) which is the pointer type expression to check.
@@ -320,8 +245,9 @@ func (tr *TypeResolver) checkPointerStringability(
 	typeInfo *ast_domain.ResolvedTypeInfo,
 	starExpr *goast.StarExpr,
 ) (stringability int, isPointer, isStringable bool) {
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[stringability] Type is a pointer, unwrapping and recursing.",
+	ctx, l := logger_domain.From(ctx, log)
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[stringability] Type is a pointer, unwrapping and recursing.",
 			logger_domain.String("pointer_type", goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)),
 		)
 	}
@@ -330,6 +256,7 @@ func (tr *TypeResolver) checkPointerStringability(
 		TypeExpression:          starExpr.X,
 		PackageAlias:            getPackageAliasFromType(starExpr.X, typeInfo.PackageAlias),
 		CanonicalPackagePath:    typeInfo.CanonicalPackagePath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -339,15 +266,13 @@ func (tr *TypeResolver) checkPointerStringability(
 
 	baseStringability, _ := tr.determineStringability(ctx, analysisContext, elementTypeInfo)
 	if baseStringability != int(inspector_dto.StringableNone) {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] Found stringability on pointer's base type.",
-				logger_domain.Int("stringability_code", baseStringability),
-			)
-		}
+		l.Trace(ctx, "[stringability] Found stringability on pointer's base type.",
+			logger_domain.Int("stringability_code", baseStringability),
+		)
 		return baseStringability, true, true
 	}
 
-	analysisContext.Logger.Trace("[stringability] Pointer's base type was not stringable, continuing check on pointer itself.")
+	l.Trace(ctx, "[stringability] Pointer's base type was not stringable, continuing check on pointer itself.")
 	return 0, false, false
 }
 
@@ -359,12 +284,13 @@ func (tr *TypeResolver) checkPointerStringability(
 // Returns int which shows the stringability level of the type.
 // Returns bool which is true when stringability is via a pointer receiver.
 func (tr *TypeResolver) determineStringability(ctx context.Context, analysisContext *AnalysisContext, typeInfo *ast_domain.ResolvedTypeInfo) (int, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return int(inspector_dto.StringableNone), false
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[stringability] Starting check",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[stringability] Starting check",
 			logger_domain.String("type_expr", goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)),
 			logger_domain.String("type_info_pkg_alias", typeInfo.PackageAlias),
 			logger_domain.String("type_info_canonical_path", typeInfo.CanonicalPackagePath),
@@ -378,21 +304,17 @@ func (tr *TypeResolver) determineStringability(ctx context.Context, analysisCont
 	}
 
 	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	if goastutil.IsPrimitiveOrBuiltin(typeString) {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] Type is a primitive or built-in.",
-				logger_domain.String("type", typeString),
-			)
-		}
+	if isPrimitiveStringable(typeInfo) {
+		l.Trace(ctx, "[stringability] Type is a primitive or built-in.",
+			logger_domain.String("type", typeString),
+		)
 		return int(inspector_dto.StringablePrimitive), false
 	}
 
 	if tr.isJSONStringableType(ctx, analysisContext, typeInfo.TypeExpression) {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] Type is a map or slice, using JSON stringability.",
-				logger_domain.String("type", typeString),
-			)
-		}
+		l.Trace(ctx, "[stringability] Type is a map or slice, using JSON stringability.",
+			logger_domain.String("type", typeString),
+		)
 		return int(inspector_dto.StringableViaJSON), false
 	}
 
@@ -401,7 +323,7 @@ func (tr *TypeResolver) determineStringability(ctx context.Context, analysisCont
 
 // resolveStringabilityViaInspector resolves a type to its named-type DTO's stringability.
 //
-// Takes analysisContext (*AnalysisContext) which provides the logger and current context.
+// Takes analysisContext (*AnalysisContext) which provides the current analysis state.
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to resolve.
 //
 // Returns int which is the resolved stringability value.
@@ -411,35 +333,35 @@ func (tr *TypeResolver) resolveStringabilityViaInspector(
 	analysisContext *AnalysisContext,
 	typeInfo *ast_domain.ResolvedTypeInfo,
 ) (int, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	importerPackagePath, importerFilePath := tr.determineInspectorContext(ctx, analysisContext, typeInfo)
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[stringability] Calling ResolveExprToNamedTypeWithMemoization for final lookup.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[stringability] Calling ResolveExprToNamedTypeWithMemoization for final lookup.",
 			logger_domain.String("type_expr", goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)),
 			logger_domain.String("using_pkg_context", importerPackagePath),
 			logger_domain.String("using_file_context", importerFilePath),
 		)
 	}
-	namedType, packageName := tr.inspector.ResolveExprToNamedTypeWithMemoization(
+	namedType, packageName := tr.resolveNamedTypeInfo(
 		ctx,
 		typeInfo.TypeExpression,
+		typeInfo.CanonicalTypeString,
 		importerPackagePath,
 		importerFilePath,
 	)
 
 	if namedType != nil {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[stringability] SUCCESS: Inspector found named type DTO.",
-				logger_domain.String("found_type_name", namedType.Name),
-				logger_domain.String("found_in_pkg_alias", packageName),
-				logger_domain.Int("stringability_from_dto", int(namedType.Stringability)),
-			)
-		}
+		l.Trace(ctx, "[stringability] SUCCESS: Inspector found named type DTO.",
+			logger_domain.String("found_type_name", namedType.Name),
+			logger_domain.String("found_in_pkg_alias", packageName),
+			logger_domain.Int("stringability_from_dto", int(namedType.Stringability)),
+		)
 		return int(namedType.Stringability), false
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[stringability] FAILURE: Inspector could not resolve a named type DTO. Type is not stringable.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[stringability] FAILURE: Inspector could not resolve a named type DTO. Type is not stringable.",
 			logger_domain.String("type_expr", goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)),
 		)
 	}
@@ -454,7 +376,7 @@ func (tr *TypeResolver) resolveStringabilityViaInspector(
 // Takes argAnns ([]*ast_domain.GoGeneratorAnnotation) which holds argument types.
 // Takes baseLocation (ast_domain.Location) which anchors diagnostic positions.
 func validateLenCapArgs(
-	_ context.Context,
+	ctx context.Context,
 	tr *TypeResolver,
 	analysisContext *AnalysisContext,
 	callExpr *ast_domain.CallExpression,
@@ -475,7 +397,7 @@ func validateLenCapArgs(
 	if argAnn == nil || argAnn.ResolvedType == nil {
 		return
 	}
-	if !tr.isLenable(argAnn.ResolvedType) {
+	if !tr.isLenable(ctx, argAnn.ResolvedType) {
 		typeName := goastutil.ASTToTypeString(argAnn.ResolvedType.TypeExpression, argAnn.ResolvedType.PackageAlias)
 		message := fmt.Sprintf("Invalid argument for '%s': type '%s' is not an array, slice, map, or string", functionName, typeName)
 		finalLocation := baseLocation.Add(callExpr.Args[0].GetRelativeLocation())
@@ -560,7 +482,7 @@ func getAppendReturnType(_ context.Context, _ *TypeResolver, _ *AnalysisContext,
 // Takes baseLocation (ast_domain.Location) which is the base position for error
 // reporting.
 func validateAppendArgs(
-	_ context.Context,
+	ctx context.Context,
 	tr *TypeResolver,
 	analysisContext *AnalysisContext,
 	callExpr *ast_domain.CallExpression,
@@ -577,7 +499,7 @@ func validateAppendArgs(
 		return
 	}
 	sliceAnn := argAnns[0]
-	sliceElementType, ok := tr.getSliceElementType(sliceAnn.ResolvedType)
+	sliceElementType, ok := tr.getSliceElementType(ctx, sliceAnn.ResolvedType)
 	if !ok {
 		typeName := goastutil.ASTToTypeString(sliceAnn.ResolvedType.TypeExpression, sliceAnn.ResolvedType.PackageAlias)
 		message := fmt.Sprintf("Invalid first argument for 'append': type '%s' is not a slice", typeName)
@@ -602,11 +524,11 @@ func validateAppendArgs(
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to check.
 //
 // Returns bool which is true for arrays, maps, and strings.
-func (tr *TypeResolver) isLenable(typeInfo *ast_domain.ResolvedTypeInfo) bool {
+func (tr *TypeResolver) isLenable(ctx context.Context, typeInfo *ast_domain.ResolvedTypeInfo) bool {
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return false
 	}
-	underlyingType := tr.inspector.ResolveToUnderlyingAST(typeInfo.TypeExpression, typeInfo.PackageAlias)
+	underlyingType := tr.resolveUnderlyingTypeAST(ctx, typeInfo.TypeExpression, typeInfo.CanonicalTypeString, typeInfo.PackageAlias)
 	switch t := underlyingType.(type) {
 	case *goast.ArrayType, *goast.MapType:
 		return true
@@ -622,17 +544,18 @@ func (tr *TypeResolver) isLenable(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 //
 // Returns *ast_domain.ResolvedTypeInfo which describes the slice element type.
 // Returns bool which indicates whether typeInfo was a slice type.
-func (tr *TypeResolver) getSliceElementType(typeInfo *ast_domain.ResolvedTypeInfo) (*ast_domain.ResolvedTypeInfo, bool) {
+func (tr *TypeResolver) getSliceElementType(ctx context.Context, typeInfo *ast_domain.ResolvedTypeInfo) (*ast_domain.ResolvedTypeInfo, bool) {
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return nil, false
 	}
-	underlyingType := tr.inspector.ResolveToUnderlyingAST(typeInfo.TypeExpression, typeInfo.PackageAlias)
+	underlyingType := tr.resolveUnderlyingTypeAST(ctx, typeInfo.TypeExpression, typeInfo.CanonicalTypeString, typeInfo.PackageAlias)
 	if arrayType, isSlice := underlyingType.(*goast.ArrayType); isSlice && arrayType.Len == nil {
 		packageAlias := getPackageAliasFromType(arrayType.Elt, typeInfo.PackageAlias)
 		return &ast_domain.ResolvedTypeInfo{
 			TypeExpression:          arrayType.Elt,
 			PackageAlias:            packageAlias,
 			CanonicalPackagePath:    typeInfo.CanonicalPackagePath,
+			CanonicalTypeString:     "",
 			IsSynthetic:             false,
 			IsExportedPackageSymbol: false,
 			InitialPackagePath:      "",
@@ -758,6 +681,7 @@ func (tr *TypeResolver) isNamedTypeJSONSafe(ctx context.Context, analysisContext
 		TypeExpression:          typeExpr,
 		PackageAlias:            "",
 		CanonicalPackagePath:    "",
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -835,6 +759,11 @@ func getMinMaxReturnType(_ context.Context, _ *TypeResolver, _ *AnalysisContext,
 
 // isAssignable checks whether a source type can be assigned to a destination type.
 //
+// Beyond the rules for nil, any, type parameters and numerics, types match by canonical
+// identity when both sides have one, so the same type imported under different aliases
+// matches and same-named types from different packages do not. Without canonical identity
+// on both sides the alias-qualified strings are compared.
+//
 // Takes source (*ast_domain.ResolvedTypeInfo) which is the type being assigned.
 // Takes destination (*ast_domain.ResolvedTypeInfo) which is the target type.
 //
@@ -845,6 +774,11 @@ func isAssignable(source, destination *ast_domain.ResolvedTypeInfo) bool {
 	}
 	if isAssignableByRule(source, destination) {
 		return true
+	}
+	sourceIdentity, sourceKnown := resolvedTypeIdentity(source)
+	destinationIdentity, destinationKnown := resolvedTypeIdentity(destination)
+	if sourceKnown && destinationKnown {
+		return sourceIdentity == destinationIdentity
 	}
 	return goastutil.ASTToTypeString(source.TypeExpression, source.PackageAlias) == goastutil.ASTToTypeString(destination.TypeExpression, destination.PackageAlias)
 }
@@ -945,27 +879,17 @@ func isBoolLike(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 //
 // Returns bool which is true if the type is maths.Money, false otherwise.
 func isMoneyType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return false
-	}
-	return goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias) == "maths.Money"
+	return typefacts.WellKnownOf(typeInfo.TypeRef()) == typefacts.WellKnownMoney
 }
 
 // isComparableWithNil checks whether the given type can be compared with nil.
 //
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to check.
 //
-// Returns bool which is true for pointer, slice, map, interface, function, and channel
-// types.
+// Returns bool which is true for pointer, slice, map, interface, function and channel
+// types, and for named types whose underlying type is one of those.
 func isComparableWithNil(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return false
-	}
-	switch typeInfo.TypeExpression.(type) {
-	case *goast.StarExpr, *goast.ArrayType, *goast.MapType, *goast.InterfaceType, *goast.FuncType, *goast.ChanType:
-		return true
-	}
-	return false
+	return typefacts.IsNillable(typeInfo.TypeRef())
 }
 
 // isNilType checks whether the given type represents the nil type.
@@ -1006,59 +930,32 @@ func getPackageAliasFromType(typeExpr goast.Expr, fallback string) string {
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which provides the resolved type
 // information to classify.
 //
-// Returns int which is the numeric family, one of familyDecimal, familyBigInt or
-// familyStandard, or familyNone if the type is not numeric.
-func getNumericFamily(typeInfo *ast_domain.ResolvedTypeInfo) int {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return familyNone
-	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	switch typeString {
-	case "maths.Decimal":
-		return familyDecimal
-	case "maths.BigInt":
-		return familyBigInt
-	}
-	if isNumericType(typeInfo) {
-		return familyStandard
-	}
-	return familyNone
+// Returns typefacts.NumericFamily which is the numeric family, or typefacts.FamilyNone if
+// the type is not numeric.
+func getNumericFamily(typeInfo *ast_domain.ResolvedTypeInfo) typefacts.NumericFamily {
+	return typefacts.FamilyOf(typeInfo.TypeRef())
 }
 
-// isNumericType checks whether a type is a standard Go numeric primitive, such as int,
-// float64, or similar built-in number types.
+// isNumericType checks whether a type is a Go integer or floating-point type, directly or
+// through its underlying type.
 //
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which provides the resolved type
 // information to check.
 //
-// Returns bool which is true if the type is a numeric primitive.
+// Returns bool which is true if the type is numeric.
 func isNumericType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return false
-	}
-	identifier, ok := typeInfo.TypeExpression.(*goast.Ident)
-	if !ok {
-		return false
-	}
-	return goastutil.IsPrimitiveOrBuiltin(identifier.Name) && identifier.Name != typeString && identifier.Name != "bool"
+	return typefacts.IsNumeric(typeInfo.TypeRef())
 }
 
-// isStandardInteger reports whether a type is a standard Go integer type.
+// isStandardInteger reports whether a type is a Go integer type, directly or through its
+// underlying type.
 //
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which provides the resolved type
 // information to check.
 //
-// Returns bool which is true if the type is a standard integer type.
+// Returns bool which is true if the type is an integer type.
 func isStandardInteger(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return false
-	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	switch typeString {
-	case "float64", "float32":
-		return false
-	}
-	return isNumericType(typeInfo)
+	return typefacts.IsInteger(typeInfo.TypeRef())
 }
 
 // isArithmeticType checks if two types can be used together in arithmetic.
@@ -1094,15 +991,15 @@ func areNumericTypesCompatible(left, right *ast_domain.ResolvedTypeInfo) bool {
 	leftFamily := getNumericFamily(left)
 	rightFamily := getNumericFamily(right)
 
-	if leftFamily > familyNone && leftFamily == rightFamily {
+	if leftFamily > typefacts.FamilyNone && leftFamily == rightFamily {
 		return true
 	}
 
-	if (leftFamily == familyDecimal && rightFamily > familyNone) || (rightFamily == familyDecimal && leftFamily > familyNone) {
+	if (leftFamily == typefacts.FamilyDecimal && rightFamily > typefacts.FamilyNone) || (rightFamily == typefacts.FamilyDecimal && leftFamily > typefacts.FamilyNone) {
 		return true
 	}
 
-	if (leftFamily == familyBigInt && isStandardInteger(right)) || (rightFamily == familyBigInt && isStandardInteger(left)) {
+	if (leftFamily == typefacts.FamilyBigInt && isStandardInteger(right)) || (rightFamily == typefacts.FamilyBigInt && isStandardInteger(left)) {
 		return true
 	}
 
@@ -1125,8 +1022,8 @@ func areMoneyTypesCompatible(left, right *ast_domain.ResolvedTypeInfo) bool {
 		return true
 	}
 
-	isLeftNumeric := getNumericFamily(left) > familyNone
-	isRightNumeric := getNumericFamily(right) > familyNone
+	isLeftNumeric := getNumericFamily(left) > typefacts.FamilyNone
+	isRightNumeric := getNumericFamily(right) > typefacts.FamilyNone
 	if (isLeftMoney && isRightNumeric) || (isRightMoney && isLeftNumeric) {
 		return true
 	}
@@ -1172,7 +1069,31 @@ func temporalTypeName(info *ast_domain.ResolvedTypeInfo) string {
 func (a *typeExpressionAnalyser) temporalAnnotation(name string) *ast_domain.GoGeneratorAnnotation {
 	info := newSimpleTypeInfoWithAlias(&goast.SelectorExpr{X: goast.NewIdent(timePackagePath), Sel: goast.NewIdent(name)}, timePackagePath)
 	info.CanonicalPackagePath = timePackagePath
+	info.CanonicalTypeString = timePackagePath + "." + name
 	return newAnnotationFull(info, &a.ctx.SFCSourcePath, int(inspector_dto.StringableViaStringer))
+}
+
+// mathsAnnotation returns the annotation of a maths literal's type, such as maths.Decimal
+// for 0.1d and maths.BigInt for 999n.
+//
+// Takes name (string) which is the type's name in Piko's maths package.
+//
+// Returns *ast_domain.GoGeneratorAnnotation which holds the maths type.
+func (a *typeExpressionAnalyser) mathsAnnotation(name string) *ast_domain.GoGeneratorAnnotation {
+	info := newSimpleTypeInfoWithAlias(mathsTypeExpression(name), mathsPackageAlias)
+	info.CanonicalPackagePath = typefacts.MathsPackagePath
+	info.CanonicalTypeString = typefacts.MathsPackagePath + "." + name
+	return newAnnotationFull(info, &a.ctx.SFCSourcePath, int(inspector_dto.StringableViaStringer))
+}
+
+// mathsTypeExpression returns the type expression of a type in Piko's maths package,
+// qualified by the package's conventional alias.
+//
+// Takes name (string) which is the type's name, such as Money.
+//
+// Returns goast.Expr which is the selector maths.<name>.
+func mathsTypeExpression(name string) goast.Expr {
+	return &goast.SelectorExpr{X: goast.NewIdent(mathsPackageAlias), Sel: goast.NewIdent(name)}
 }
 
 // areComparableForOrdering checks if two types can be compared using ordering operators
@@ -1248,27 +1169,7 @@ func areNumericLikeComparable(left, right *ast_domain.ResolvedTypeInfo) bool {
 //
 // Returns bool which is true if the type is numeric or boolean-like.
 func isNumericLike(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	return isNumeric(typeInfo) || isBoolLike(typeInfo)
-}
-
-// isNumeric reports whether the given type is a numeric type.
-//
-// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to check.
-//
-// Returns bool which is true if the type is a built-in numeric type such as int, float64,
-// or byte.
-func isNumeric(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return false
-	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression)
-	switch typeString {
-	case "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64",
-		"float32", "float64", "rune", "byte", "uintptr":
-		return true
-	}
-	return false
+	return isNumericType(typeInfo) || isBoolLike(typeInfo)
 }
 
 // getTranslationFuncReturnType returns the type information for T() and LT() translation
@@ -1387,36 +1288,46 @@ func isPointerToType(source, destination *ast_domain.ResolvedTypeInfo) bool {
 	return sourceTypeString == destBaseTypeString
 }
 
-// getNumericRank returns the rank for numeric type promotion.
-//
-// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which provides the resolved type
-// information to rank.
-//
-// Returns int which is the numeric rank, or rankNone if the type is nil or not found in
-// the rank map.
-func getNumericRank(typeInfo *ast_domain.ResolvedTypeInfo) int {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return rankNone
-	}
-
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	if rank, ok := numericRankMap[typeString]; ok {
-		return rank
-	}
-	return rankNone
-}
-
-// promoteNumericTypes returns the type with the higher numeric rank.
+// promoteNumericTypes returns the operand type a numeric expression promotes to.
 //
 // It assumes the types have already been checked for compatibility by isArithmeticType.
 //
 // Takes left (*ast_domain.ResolvedTypeInfo) which is the first type to compare.
 // Takes right (*ast_domain.ResolvedTypeInfo) which is the second type to compare.
 //
-// Returns *ast_domain.ResolvedTypeInfo which is the type with the higher rank.
+// Returns *ast_domain.ResolvedTypeInfo which is the type with the higher rank, the left
+// one on a tie.
 func promoteNumericTypes(left, right *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
-	if getNumericRank(left) >= getNumericRank(right) {
+	if typefacts.Promote(left.TypeRef(), right.TypeRef()) == typefacts.SideLeft {
 		return left
 	}
 	return right
+}
+
+// isPrimitiveStringable reports whether a type is a predeclared primitive or built-in
+// type, which the emitter converts to a string without reflection and without asking the
+// inspector.
+//
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to check.
+//
+// Returns bool which is true for predeclared primitive and built-in types.
+func isPrimitiveStringable(typeInfo *ast_domain.ResolvedTypeInfo) bool {
+	if typeInfo == nil || typeInfo.TypeExpression == nil {
+		return false
+	}
+	name := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
+	return typefacts.IsPredeclared(name) || typefacts.IsTypeExpressionKeyword(name)
+}
+
+// loopIndexStringability selects primitive conversion for predeclared loop key types and
+// leaves named keys to runtime conversion.
+//
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which is the index type.
+//
+// Returns int which is the inspector_dto stringability value.
+func loopIndexStringability(typeInfo *ast_domain.ResolvedTypeInfo) int {
+	if isPrimitiveStringable(typeInfo) {
+		return int(inspector_dto.StringablePrimitive)
+	}
+	return int(inspector_dto.StringableNone)
 }

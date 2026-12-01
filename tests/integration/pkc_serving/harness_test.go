@@ -89,8 +89,9 @@ func runTestCase(t *testing.T, tc testutil.TestCase) {
 	if len(base.Spec.HTTPChecks) > 0 {
 		for _, check := range base.Spec.HTTPChecks {
 			func() {
-				url := harness.server.URL + check.RequestPath
-				response, err := http.Get(url)
+				request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, harness.server.URL+check.RequestPath, nil)
+				require.NoError(t, err)
+				response, err := http.DefaultClient.Do(request)
 				require.NoError(t, err, "HTTP request failed: %s", check.RequestPath)
 				defer func() { _ = response.Body.Close() }()
 

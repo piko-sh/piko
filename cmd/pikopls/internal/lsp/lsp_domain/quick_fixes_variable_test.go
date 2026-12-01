@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -295,10 +294,9 @@ func TestGenerateUndefinedVariableFixes(t *testing.T) {
 				URI:     "file:///test.pk",
 				Content: []byte(`<template><div></div></template>`),
 			}
-			ws := &workspace{
-				documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-				docCache:  NewDocumentCache(),
-			}
+			ws := newTestWorkspace(func(testWorkspace *workspace) {
+				testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+			})
 
 			diagnostic := protocol.Diagnostic{
 				Range: protocol.Range{
@@ -308,7 +306,7 @@ func TestGenerateUndefinedVariableFixes(t *testing.T) {
 				Data: tc.data,
 			}
 
-			actions := generateUndefinedVariableFixes(context.Background(), diagnostic, testDocument, ws)
+			actions := generateUndefinedVariableFixes(t.Context(), diagnostic, testDocument, ws)
 
 			if len(actions) != tc.wantLen {
 				t.Errorf("len(actions) = %d, want %d", len(actions), tc.wantLen)
@@ -331,10 +329,9 @@ type Props struct {
 		URI:     "file:///test.pk",
 		Content: []byte(sfcContent),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -368,7 +365,7 @@ type Props struct {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			action := generateAddToPropsEdit(context.Background(), diagnostic, testDocument, ws, tc.fixData)
+			action := generateAddToPropsEdit(t.Context(), diagnostic, testDocument, ws, tc.fixData)
 
 			if tc.wantNil {
 				if action != nil {
@@ -405,10 +402,9 @@ func TestGenerateAddToPropsEdit_ReturnsNilOnInvalidContent(t *testing.T) {
 		URI:     "file:///test.pk",
 		Content: []byte(`<template><div></div></template>`),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -417,7 +413,7 @@ func TestGenerateAddToPropsEdit_ReturnsNilOnInvalidContent(t *testing.T) {
 		},
 	}
 
-	action := generateAddToPropsEdit(context.Background(), diagnostic, testDocument, ws, undefinedVariableData{
+	action := generateAddToPropsEdit(t.Context(), diagnostic, testDocument, ws, undefinedVariableData{
 		PropName: "Missing",
 	})
 

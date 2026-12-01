@@ -102,6 +102,78 @@ type BuildModeConfig struct {
 	// environment variables.
 	E2EMode *bool `json:"-" yaml:"-"`
 
+	// PageOutputMaxRecords limits how many page outputs can be reused on the next build.
+	PageOutputMaxRecords *int `json:"pageOutputMaxRecords" yaml:"pageOutputMaxRecords" default:"65536" env:"PIKO_PAGE_OUTPUT_MAX_RECORDS" flag:"pageOutputMaxRecords" usage:"Maximum page outputs the page output ledger keeps for reuse."`
+
+	// GenerationCommitMaxFiles limits the number of files a generation may replace before
+	// any are written.
+	GenerationCommitMaxFiles *int `json:"generationCommitMaxFiles" yaml:"generationCommitMaxFiles" default:"65536" env:"PIKO_GENERATION_COMMIT_MAX_FILES" flag:"generationCommitMaxFiles" usage:"Maximum files one generation commit may replace."`
+
+	// GenerationCommitMaxJournalBytes limits the encoded size of one generation commit's
+	// journal, which is also the most recovery reads back.
+	GenerationCommitMaxJournalBytes *int64 `json:"generationCommitMaxJournalBytes" yaml:"generationCommitMaxJournalBytes" default:"33554432" env:"PIKO_GENERATION_COMMIT_MAX_JOURNAL_BYTES" flag:"generationCommitMaxJournalBytes" usage:"Maximum bytes of one generation commit's journal."`
+
+	// GenerationMaxStagedBytes limits the total file and client script content one
+	// generation may stage before it is committed.
+	GenerationMaxStagedBytes *int64 `json:"generationMaxStagedBytes" yaml:"generationMaxStagedBytes" default:"4294967296" env:"PIKO_GENERATION_MAX_STAGED_BYTES" flag:"generationMaxStagedBytes" usage:"Maximum bytes of files and client scripts one generation may stage."`
+
+	// PageOutputMaxFileBytes limits the size in bytes of a generated file the page output
+	// ledger hashes for reuse.
+	PageOutputMaxFileBytes *int64 `json:"pageOutputMaxFileBytes" yaml:"pageOutputMaxFileBytes" default:"67108864" env:"PIKO_PAGE_OUTPUT_MAX_FILE_BYTES" flag:"pageOutputMaxFileBytes" usage:"Maximum bytes of one generated file hashed for page output reuse."`
+
+	// ClientScriptCompileMemoBytes limits the bytes of compiled client scripts kept between
+	// builds.
+	ClientScriptCompileMemoBytes *int `json:"clientScriptCompileMemoBytes" yaml:"clientScriptCompileMemoBytes" default:"67108864" env:"PIKO_CLIENT_SCRIPT_COMPILE_MEMO_BYTES" flag:"clientScriptCompileMemoBytes" usage:"Maximum bytes of compiled client scripts remembered between builds."`
+
+	// CoordinatorShutdownTimeout limits the total seconds shutdown waits for builds and
+	// pending annotation cache writes.
+	CoordinatorShutdownTimeout *int `json:"coordinatorShutdownTimeout" yaml:"coordinatorShutdownTimeout" default:"30" env:"PIKO_COORDINATOR_SHUTDOWN_TIMEOUT" flag:"coordinatorShutdownTimeout" usage:"Seconds shutdown waits for the build coordinator's builds and cache writes."`
+
+	// ManifestMaxBytes limits the size in bytes of a component manifest the server will
+	// load.
+	ManifestMaxBytes *int `json:"manifestMaxBytes" yaml:"manifestMaxBytes" default:"268435456" env:"PIKO_MANIFEST_MAX_BYTES" flag:"manifestMaxBytes" usage:"Maximum size in bytes of the component manifest file the server reads."`
+
+	// TypeCacheMaxBytes limits the persisted Go type cache in bytes, evicting the least
+	// recently used entries first.
+	TypeCacheMaxBytes *int `json:"typeCacheMaxBytes" yaml:"typeCacheMaxBytes" default:"1073741824" env:"PIKO_TYPE_CACHE_MAX_BYTES" flag:"typeCacheMaxBytes" usage:"Maximum total bytes of the persisted Go type cache."`
+
+	// TypeCacheMaxEntriesPerModule limits how many of the newest type cache entries each
+	// module retains.
+	TypeCacheMaxEntriesPerModule *int `json:"typeCacheMaxEntriesPerModule" yaml:"typeCacheMaxEntriesPerModule" default:"16" env:"PIKO_TYPE_CACHE_MAX_ENTRIES_PER_MODULE" flag:"typeCacheMaxEntriesPerModule" usage:"Maximum persisted Go type cache entries kept per module root."`
+
+	// TypeCacheMaxFileBytes limits the size in bytes of one persisted Go type cache file
+	// read back. Larger files are treated as cache misses.
+	TypeCacheMaxFileBytes *int64 `json:"typeCacheMaxFileBytes" yaml:"typeCacheMaxFileBytes" default:"268435456" env:"PIKO_TYPE_CACHE_MAX_FILE_BYTES" flag:"typeCacheMaxFileBytes" usage:"Maximum bytes of one persisted Go type cache file read back."`
+
+	// TypeExportCacheDirectory is the directory the Go package loader keeps dependency
+	// export data in, reused across builds and processes. Empty selects piko/exportdata
+	// under the user cache directory.
+	TypeExportCacheDirectory *string `json:"typeExportCacheDirectory" yaml:"typeExportCacheDirectory" env:"PIKO_TYPE_EXPORT_CACHE_DIRECTORY" flag:"typeExportCacheDirectory" usage:"Directory for cached Go dependency export data; empty uses the user cache directory."`
+
+	// TypeExportCacheMaxBytes limits the dependency export data cache on disk, trimming the
+	// least recently used entries once it grows past the limit.
+	TypeExportCacheMaxBytes *int64 `json:"typeExportCacheMaxBytes" yaml:"typeExportCacheMaxBytes" default:"2147483648" env:"PIKO_TYPE_EXPORT_CACHE_MAX_BYTES" flag:"typeExportCacheMaxBytes" usage:"Maximum total bytes of cached Go dependency export data."`
+
+	// TypeLoadGoListTimeout limits the seconds one go list run may take while loading Go
+	// packages for type inspection.
+	TypeLoadGoListTimeout *int `json:"typeLoadGoListTimeout" yaml:"typeLoadGoListTimeout" default:"1800" env:"PIKO_TYPE_LOAD_GO_LIST_TIMEOUT" flag:"typeLoadGoListTimeout" usage:"Seconds one go list run may take while loading Go packages."`
+
+	// TypeLoadMaxGoListOutputBytes limits the JSON one go list run may write while loading
+	// Go packages. A larger listing fails the load.
+	TypeLoadMaxGoListOutputBytes *int `json:"typeLoadMaxGoListOutputBytes" yaml:"typeLoadMaxGoListOutputBytes" default:"1073741824" env:"PIKO_TYPE_LOAD_MAX_GO_LIST_OUTPUT_BYTES" flag:"typeLoadMaxGoListOutputBytes" usage:"Maximum bytes of JSON one go list run may write."`
+
+	// TypeLoadWorkers limits the goroutines that load Go packages concurrently for type
+	// inspection.
+	TypeLoadWorkers *int `json:"typeLoadWorkers" yaml:"typeLoadWorkers" default:"64" env:"PIKO_TYPE_LOAD_WORKERS" flag:"typeLoadWorkers" usage:"Maximum Go packages loaded concurrently for type inspection."`
+
+	// TypeLoadDisableListingCache makes every type load run go list instead of reusing a
+	// listing saved by an earlier load.
+	TypeLoadDisableListingCache *bool `json:"typeLoadDisableListingCache" yaml:"typeLoadDisableListingCache" default:"false" env:"PIKO_TYPE_LOAD_DISABLE_LISTING_CACHE" flag:"typeLoadDisableListingCache" usage:"Run go list on every type load instead of reusing a saved listing."`
+
+	// CollectionContentMaxFileBytes limits the size in bytes of each collection file read
+	// for versioning. Larger files fail the build.
+	CollectionContentMaxFileBytes *int `json:"collectionContentMaxFileBytes" yaml:"collectionContentMaxFileBytes" default:"1073741824" env:"PIKO_COLLECTION_CONTENT_MAX_FILE_BYTES" flag:"collectionContentMaxFileBytes" usage:"Maximum bytes of one collection content file read to version the content."`
+
 	// VerifyFileHashesOnHit rehashes source files even when their cached size and
 	// modification time match.
 	VerifyFileHashesOnHit *bool `json:"verifyFileHashesOnHit" yaml:"verifyFileHashesOnHit" default:"false" env:"PIKO_VERIFY_FILE_HASHES" flag:"verifyFileHashesOnHit" usage:"Re-hash every source each build instead of trusting cached file hashes (debugging)."`
@@ -126,6 +198,10 @@ type NetworkConfig struct {
 	// MaxParallelBatchWorkers bounds how many entries of one parallel batch run at once.
 	MaxParallelBatchWorkers *int `json:"maxParallelBatchWorkers" yaml:"maxParallelBatchWorkers" default:"8" env:"PIKO_MAX_PARALLEL_BATCH_WORKERS" flag:"maxParallelBatchWorkers" usage:"Maximum entries of one parallel action batch that run at once."`
 
+	// MaxActionQueryArguments bounds how many name=value pairs the query string of a GET or
+	// HEAD action may carry. A request with more is refused with 400 Bad Request.
+	MaxActionQueryArguments *int `json:"maxActionQueryArguments" yaml:"maxActionQueryArguments" default:"1000" env:"PIKO_MAX_ACTION_QUERY_ARGUMENTS" flag:"maxActionQueryArguments" usage:"Maximum name=value pairs in the query string of a GET or HEAD action."`
+
 	// AutoNextPort enables automatic port selection when the default port is in use.
 	AutoNextPort *bool `json:"autoNextPort" yaml:"autoNextPort" default:"false" env:"PIKO_AUTO_PORT" flag:"autoNextPort" usage:"Automatically find the next port if the default is in use."`
 
@@ -133,7 +209,8 @@ type NetworkConfig struct {
 	// 127.0.0.1 restricts access to localhost.
 	BindAddress *string `json:"bindAddress" yaml:"bindAddress" env:"PIKO_BIND_ADDRESS" flag:"bindAddress" usage:"Address the HTTP server binds to; empty binds every interface."`
 
-	// ForceHTTPS enables redirection from HTTP to HTTPS; false allows plain HTTP.
+	// ForceHTTPS redirects HTTP to HTTPS and enables HSTS, HTTPS-only CORS origins and
+	// Secure CSRF cookies. TLS.Enabled also enables these settings.
 	ForceHTTPS *bool `json:"forceHttps" yaml:"forceHttps" default:"false" env:"PIKO_FORCE_HTTPS" flag:"forceHttps" usage:"Redirect all HTTP requests to HTTPS."`
 
 	// RequestTimeoutSeconds sets the maximum duration in seconds for dynamic HTTP requests
@@ -217,9 +294,12 @@ type OtlpConfig struct {
 	Headers map[string]string `json:"headers" yaml:"headers" env:"PIKO_OTLP_HEADERS" flag:"otlpHeaders" usage:"Key-value pairs for OTLP headers (e.g., 'key1:val1,key2:val2')." summary:"hide"`
 
 	// Protocol specifies the transport protocol: "grpc", "http", or "https".
-	Protocol *string `json:"protocol" yaml:"protocol" default:"http" env:"PIKO_OTLP_PROTOCOL" flag:"otlpProtocol" usage:"Protocol for OTLP exporter ('grpc' or 'http/protobuf')."`
+	Protocol *string `json:"protocol" yaml:"protocol" default:"http" env:"PIKO_OTLP_PROTOCOL" flag:"otlpProtocol" usage:"Protocol for OTLP exporter ('grpc', 'http' or 'https')."`
 
-	// Endpoint is the target address for the OTLP collector (e.g. "localhost:4317").
+	// Endpoint is the target address for the OTLP collector, for example "localhost:4317".
+	//
+	// An "http://" scheme selects a plaintext connection and "https://" selects TLS. A bare
+	// host:port uses TLS for gRPC and "https", and plaintext for "http".
 	Endpoint *string `json:"endpoint" yaml:"endpoint" default:"localhost:4317" env:"PIKO_OTLP_ENDPOINT" flag:"otlpEndpoint" usage:"Target endpoint for OTLP traces (e.g., 'localhost:4317')."`
 
 	// TraceSampleRate specifies the fraction of traces to sample (0.0 to 1.0). Applies to
@@ -235,8 +315,10 @@ type OtlpConfig struct {
 
 // OtlpTLSConfig holds TLS settings for the OTLP exporter connection.
 type OtlpTLSConfig struct {
-	// Insecure disables TLS certificate verification when true; default is true.
-	Insecure *bool `json:"insecure" yaml:"insecure" default:"true" env:"PIKO_OTLP_TLS_INSECURE" flag:"otlpTlsInsecure" usage:"Disable TLS certificate verification for OTLP endpoint."`
+	// Insecure disables TLS certificate verification when true, and defaults to false.
+	//
+	// The connection still uses TLS. Use an "http://" endpoint for a plaintext connection.
+	Insecure *bool `json:"insecure" yaml:"insecure" default:"false" env:"PIKO_OTLP_TLS_INSECURE" flag:"otlpTlsInsecure" usage:"Skip TLS certificate verification for the OTLP endpoint (TLS is still used)."`
 }
 
 // SecurityConfig holds security-related settings, including cryptographic encryption,
@@ -257,14 +339,10 @@ type SecurityConfig struct {
 	// SameSite attributes. Enabled by default for secure-by-default behaviour.
 	Cookies CookieSecurityConfig `json:"cookies" yaml:"cookies"`
 
-	// EncryptionKey is the base64-encoded 32-byte (256-bit) encryption key for the default
-	// local AES-GCM provider, preferably loaded from the PIKO_ENCRYPTION_KEY environment
-	// variable in production.
-	EncryptionKey *string `json:"encryptionKey" yaml:"encryptionKey" default:"" env:"PIKO_ENCRYPTION_KEY" flag:"encryptionKey" usage:"Base64-encoded encryption key for local AES-GCM provider." summary:"hide"`
-
-	// CSRF configures CSRF token enforcement. Defaults provide defence-in-depth by requiring
-	// tokens on browser requests.
-	CSRF CSRFConfig `json:"csrf" yaml:"csrf"`
+	// SpamDetectEnabled enables the built-in spam detection rules engine. When true and no
+	// providers are registered via options, the built-in rules engine is automatically
+	// configured.
+	SpamDetectEnabled *bool `json:"spamDetectEnabled" yaml:"spamDetectEnabled" default:"false" env:"PIKO_SPAM_DETECT_ENABLED" flag:"spamDetectEnabled" usage:"Enable built-in spam detection."`
 
 	// CryptoProvider specifies which encryption provider to use. Options: "local_aes_gcm"
 	// (default, always available), "aws_kms", "gcp_kms" (require explicit adapter
@@ -285,29 +363,31 @@ type SecurityConfig struct {
 	// adapter registration).
 	CaptchaProvider *string `json:"captchaProvider" yaml:"captchaProvider" default:"" env:"PIKO_CAPTCHA_PROVIDER" flag:"captchaProvider" usage:"Captcha provider to use (hmac_challenge, turnstile, recaptcha_v3, hcaptcha)." validate:"omitempty,oneof=hmac_challenge turnstile recaptcha_v3 hcaptcha"`
 
-	// CaptchaSiteKey is the site key / widget key for the configured captcha provider.
-	// Required for Turnstile, reCAPTCHA, and hCaptcha.
-	CaptchaSiteKey *string `json:"captchaSiteKey" yaml:"captchaSiteKey" default:"" env:"PIKO_CAPTCHA_SITE_KEY" flag:"captchaSiteKey" usage:"Site key for the captcha provider."`
+	// EncryptionKey is the base64-encoded 32-byte (256-bit) encryption key for the default
+	// local AES-GCM provider, preferably loaded from the PIKO_ENCRYPTION_KEY environment
+	// variable in production.
+	EncryptionKey *string `json:"encryptionKey" yaml:"encryptionKey" default:"" env:"PIKO_ENCRYPTION_KEY" flag:"encryptionKey" usage:"Base64-encoded encryption key for local AES-GCM provider." summary:"hide"`
 
-	// CaptchaSecretKey is the secret key for server-side captcha verification.
+	// CaptchaSecretKey is the HMAC secret of the built-in hmac_challenge provider. Cloud
+	// providers take their secret key from the Config passed to their NewProvider.
 	CaptchaSecretKey *string `json:"captchaSecretKey" yaml:"captchaSecretKey" default:"" env:"PIKO_CAPTCHA_SECRET_KEY" flag:"captchaSecretKey" usage:"Secret key for captcha verification." summary:"hide"`
 
 	// CaptchaScoreThreshold is the minimum score (0.0-1.0) for score-based providers like
 	// reCAPTCHA v3. Default 0.5.
 	CaptchaScoreThreshold *float64 `json:"captchaScoreThreshold" yaml:"captchaScoreThreshold" default:"0.5" env:"PIKO_CAPTCHA_SCORE_THRESHOLD" flag:"captchaScoreThreshold" usage:"Minimum captcha score threshold (0.0-1.0)." validate:"omitempty,gte=0,lte=1"`
 
-	// SpamDetectEnabled enables the built-in spam detection rules engine. When true and no
-	// providers are registered via options, the built-in rules engine is automatically
-	// configured.
-	SpamDetectEnabled *bool `json:"spamDetectEnabled" yaml:"spamDetectEnabled" default:"false" env:"PIKO_SPAM_DETECT_ENABLED" flag:"spamDetectEnabled" usage:"Enable built-in spam detection."`
+	// CSRF configures CSRF token enforcement. Defaults provide defence-in-depth by requiring
+	// tokens on browser requests.
+	CSRF CSRFConfig `json:"csrf" yaml:"csrf"`
 
 	// SpamDetectScoreThreshold is the composite score above which submissions are rejected.
 	// Default 0.7.
 	SpamDetectScoreThreshold *float64 `json:"spamDetectScoreThreshold" yaml:"spamDetectScoreThreshold" default:"0.7" env:"PIKO_SPAM_DETECT_SCORE_THRESHOLD" flag:"spamDetectScoreThreshold" usage:"Spam detection score threshold (0.0-1.0)." validate:"omitempty,gte=0,lte=1"`
 
-	// SpamDetectBlocklistPatterns is a list of regex patterns for the built-in blocklist
-	// rule.
-	SpamDetectBlocklistPatterns []string `json:"spamDetectBlocklistPatterns" yaml:"spamDetectBlocklistPatterns" env:"PIKO_SPAM_DETECT_BLOCKLIST"`
+	// ActiveKeyID names the key that a crypto provider registered through options uses for
+	// new encryptions. When unset, the provider uses the key from its own configuration,
+	// such as the KMS key ID it was created with.
+	ActiveKeyID *string `json:"activeKeyId" yaml:"activeKeyId" usage:"Key ID used for new encryptions by an option-registered crypto provider."`
 
 	// RateLimit sets up request rate limiting with trusted proxy support. Disabled by
 	// default to stop users from rate-limiting their own reverse proxy.
@@ -325,6 +405,10 @@ type SecurityConfig struct {
 	// DeprecatedKeyIDs lists key IDs that are still valid for decryption but should not be
 	// used for new encryption. This supports gradual key rotation.
 	DeprecatedKeyIDs []string `json:"deprecatedKeyIds" yaml:"deprecatedKeyIds" env:"PIKO_DEPRECATED_KEY_IDS"`
+
+	// SpamDetectBlocklistPatterns is a list of regex patterns for the built-in blocklist
+	// rule.
+	SpamDetectBlocklistPatterns []string `json:"spamDetectBlocklistPatterns" yaml:"spamDetectBlocklistPatterns" env:"PIKO_SPAM_DETECT_BLOCKLIST"`
 }
 
 // AWSKMSConfig holds settings for AWS Key Management Service.

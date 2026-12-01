@@ -30,7 +30,40 @@ import (
 //
 // Returns PreparedRequest which selects a full project build.
 func NewFullBuild(entries []annotator_dto.EntryPoint, causation string) PreparedRequest {
-	return PreparedRequest{kind: RequestFull, entries: entries, all: nil, resolver: nil, causation: causation, faultTolerant: false}
+	return PreparedRequest{
+		kind:           RequestFull,
+		entries:        entries,
+		all:            nil,
+		resolver:       nil,
+		causation:      causation,
+		faultTolerant:  false,
+		componentSink:  annotator_dto.AnnotatedComponentSink{},
+		treeDemand:     nil,
+		statsSink:      nil,
+		changeSet:      nil,
+		treeRetention:  annotator_dto.TreeRetention{},
+		parseRetention: annotator_dto.ParseRetention{},
+		lifetime:       ResultKept,
+	}
+}
+
+// NewOneShotBuild requests annotation of all supplied entry points for a caller that uses
+// the result once, such as a production build, which emits each component as its
+// annotation arrives and never reads the trees again.
+//
+// The coordinator never coalesces, caches, records or publishes the result, and each
+// freshly annotated tree is released once its component's events have reached the
+// request's sink. The result keeps every other fact. Components served from earlier
+// builds keep their trees.
+//
+// Takes entries ([]annotator_dto.EntryPoint) which lists every entry point in the build.
+// Takes causation (string) which identifies the cause.
+//
+// Returns PreparedRequest which selects a used-once full project build.
+func NewOneShotBuild(entries []annotator_dto.EntryPoint, causation string) PreparedRequest {
+	request := NewFullBuild(entries, causation)
+	request.lifetime = ResultUsedOnce
+	return request
 }
 
 // NewTargetedBuild requests annotation of changed entry points using project-wide
@@ -44,7 +77,21 @@ func NewFullBuild(entries []annotator_dto.EntryPoint, causation string) Prepared
 // Returns PreparedRequest which selects a targeted build and preserves the last full
 // result.
 func NewTargetedBuild(changed, all []annotator_dto.EntryPoint, causation string) PreparedRequest {
-	return PreparedRequest{kind: RequestTargeted, entries: changed, all: all, resolver: nil, causation: causation, faultTolerant: false}
+	return PreparedRequest{
+		kind:           RequestTargeted,
+		entries:        changed,
+		all:            all,
+		resolver:       nil,
+		causation:      causation,
+		faultTolerant:  false,
+		componentSink:  annotator_dto.AnnotatedComponentSink{},
+		treeDemand:     nil,
+		statsSink:      nil,
+		changeSet:      nil,
+		treeRetention:  annotator_dto.TreeRetention{},
+		parseRetention: annotator_dto.ParseRetention{},
+		lifetime:       ResultKept,
+	}
 }
 
 // NewEditorAnalysis requests fault-tolerant analysis of the editor's module.
@@ -55,7 +102,21 @@ func NewTargetedBuild(changed, all []annotator_dto.EntryPoint, causation string)
 //
 // Returns PreparedRequest which selects full-module editor analysis.
 func NewEditorAnalysis(entries []annotator_dto.EntryPoint, resolver resolver_domain.ResolverPort, causation string) PreparedRequest {
-	return PreparedRequest{kind: RequestEditor, entries: entries, all: nil, resolver: resolver, causation: causation, faultTolerant: true}
+	return PreparedRequest{
+		kind:           RequestEditor,
+		entries:        entries,
+		all:            nil,
+		resolver:       resolver,
+		causation:      causation,
+		faultTolerant:  true,
+		componentSink:  annotator_dto.AnnotatedComponentSink{},
+		treeDemand:     nil,
+		statsSink:      nil,
+		changeSet:      nil,
+		treeRetention:  annotator_dto.TreeRetention{},
+		parseRetention: annotator_dto.ParseRetention{},
+		lifetime:       ResultKept,
+	}
 }
 
 // NewEditorTargetedAnalysis requests fault-tolerant analysis of selected editor entry
@@ -72,6 +133,9 @@ func NewEditorAnalysis(entries []annotator_dto.EntryPoint, resolver resolver_dom
 func NewEditorTargetedAnalysis(changed, all []annotator_dto.EntryPoint, resolver resolver_domain.ResolverPort, causation string) PreparedRequest {
 	return PreparedRequest{
 		kind: RequestEditorTargeted, entries: changed, all: all, resolver: resolver,
-		causation: causation, faultTolerant: true,
+		causation: causation, faultTolerant: true, componentSink: annotator_dto.AnnotatedComponentSink{}, treeDemand: nil, statsSink: nil, changeSet: nil,
+		treeRetention:  annotator_dto.TreeRetention{},
+		parseRetention: annotator_dto.ParseRetention{},
+		lifetime:       ResultKept,
 	}
 }

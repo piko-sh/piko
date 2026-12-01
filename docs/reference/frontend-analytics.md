@@ -10,11 +10,13 @@ nav:
 
 # Frontend analytics module
 
-`piko.ModuleAnalytics` is a built-in frontend module that adds Google Analytics 4 (GA4) and Google Tag Manager (GTM) integration. When enabled, the module tracks page views and routing events automatically and exposes a tracking surface to PKC and PK scripts. This page documents the configuration and emitted events.
+`piko.ModuleAnalytics` is a built-in frontend module that adds Google Analytics 4 (GA4) and Google Tag Manager (GTM) integration. When enabled, the module tracks page views and routing events automatically and sends custom events from PKC and PK scripts. This page documents the configuration and the events the module emits.
 
-For backend analytics (server-side collectors, `TrackAnalyticsEvent`, action events), see the [analytics API reference](analytics-api.md). The two surfaces are independent.
+For backend analytics, which covers server-side collectors, `TrackAnalyticsEvent` and action events, see the [analytics API reference](analytics-api.md). The two systems are independent.
 
-## Enable the module
+## Configuration example
+
+The module is enabled with `WithFrontendModule` and an `AnalyticsConfig`:
 
 ```go
 ssr := piko.New(
@@ -30,33 +32,35 @@ ssr := piko.New(
 
 ## `piko.AnalyticsConfig`
 
+The configuration struct has these fields:
+
 | Field | Type | Default | Purpose |
 |---|---|---|---|
-| `TrackingIDs` | `[]string` | `nil` | GA4 measurement IDs (for example `"G-XXXXXXXXXX"`). Multiple IDs duplicate events to each property. |
-| `GTMContainerID` | `string` | `""` | GTM container ID (for example `"GTM-XXXXXXX"`). When set, the GTM snippet loads and SPA navigation events push to `dataLayer`. |
-| `DebugMode` | `bool` | `false` | Enables console logging of every dispatched event. |
+| `TrackingIDs` | `[]string` | `nil` | GA4 measurement IDs, for example `"G-XXXXXXXXXX"`. With several IDs, each property receives a copy of every event. |
+| `GTMContainerID` | `string` | `""` | GTM container ID, for example `"GTM-XXXXXXX"`. When it is set, the GTM snippet loads and single-page navigation events go to `dataLayer`. |
+| `DebugMode` | `bool` | `false` | Logs every dispatched event to the console. |
 | `AnonymiseIP` | `bool` | `false` | Enables GA4's IP anonymisation. |
-| `DisablePageView` | `bool` | `false` | Suppresses automatic page-view tracking. |
+| `DisablePageView` | `bool` | `false` | Turns off automatic page-view tracking. |
 
-The module loads with no network traffic when neither `TrackingIDs` nor `GTMContainerID` carries a value. Both can coexist.
+When neither `TrackingIDs` nor `GTMContainerID` has a value, the module loads without making any network requests. The two fields can be set together.
 
 ## Automatic events
 
-When the module runs with per-event tracking intact, the following events fire. GA4 receives the canonical event name via `gtag('event', ...)`. GTM receives a parallel `piko_`-prefixed event via `dataLayer.push`.
+When the module is enabled, it sends the following events. GA4 receives the standard event name through `gtag('event', ...)`, and GTM receives a matching `piko_`-prefixed event through `dataLayer.push`.
 
 | GA4 event | GTM event | When it fires |
 |---|---|---|
-| `page_view` | `piko_page_view` | On initial page load and on every SPA-style navigation (when a Piko navigation occurs without a full reload). Suppressed when `DisablePageView` is true. |
-| `navigation` | `piko_navigation` | On `navigation:complete` after a successful SPA navigation. Carries `navigation_trigger` and navigation duration. |
-| `exception` | `piko_error` | On `navigation:error` when an SPA navigation fails, and on the runtime `error` hook when a client-side error reaches the catch handler. |
-| `server_action` | `piko_action` | After a server action returns a response, successful or failed. Properties include action name, success flag, and duration. |
-| `modal_view` | `piko_modal_view` | On `modal:open` when a modal becomes visible. Properties include modal ID. |
+| `page_view` | `piko_page_view` | On the first page load and on every client-side navigation that happens without a full reload. It does not fire when `DisablePageView` is true. |
+| `navigation` | `piko_navigation` | On `navigation:complete` after a successful client-side navigation. It carries `navigation_trigger` and the navigation duration. |
+| `exception` | `piko_error` | On `navigation:error` when a client-side navigation fails, and on the runtime `error` hook when a client-side error reaches the catch handler. |
+| `server_action` | `piko_action` | After a server action returns a response, whether it succeeded or failed. Its properties include the action name, a success flag and the duration. |
+| `modal_view` | `piko_modal_view` | On `modal:open` when a modal becomes visible. Its properties include the modal ID. |
 
 Custom events sent through `piko.analytics.track(name, params)` reach GA4 under `name` and GTM under `piko_<name>`.
 
 ## Manual tracking from PKC or PK scripts
 
-The module installs a global `piko.analytics` object exposing `track(name, params)`.
+`piko.analytics.track(name, params)` is always available in the core runtime. It fires the `analytics:track` hook, which this module sends to GA4 and GTM. Without the module, the call does nothing.
 
 ```typescript
 piko.analytics.track("button_clicked", {
@@ -72,11 +76,11 @@ piko.analytics.track("purchase", {
 });
 ```
 
-GA4 receives the canonical event name. GTM receives a parallel `piko_<name>` event. The [GA4 event reference](https://developers.google.com/analytics/devguides/collection/ga4/events) documents the full list of GA4 event names and parameters.
+GA4 receives the event name as given, and GTM receives a matching `piko_<name>` event. The [GA4 event reference](https://developers.google.com/analytics/devguides/collection/ga4/events) documents the full list of GA4 event names and parameters.
 
 ## Page-view suppression
 
-`DisablePageView: true` suppresses the module's automatic `page_view` and `piko_page_view` emissions. Send manual page views through `piko.analytics.track`.
+`DisablePageView: true` stops the module's automatic `page_view` and `piko_page_view` events. Page views can then be sent by hand through `piko.analytics.track`:
 
 ```typescript
 piko.analytics.track("page_view", {
@@ -87,36 +91,18 @@ piko.analytics.track("page_view", {
 
 ## Interaction with GTM
 
-When `GTMContainerID` carries a value, the module pushes events into the GTM `dataLayer` with the event name prefix `piko_`. The [Automatic events](#automatic-events) table documents the GA4-to-GTM name mapping.
+When `GTMContainerID` has a value, the module pushes events into the GTM `dataLayer` with the event name prefix `piko_`. The [Automatic events](#automatic-events) table documents the GA4-to-GTM name mapping.
 
-## Runtime diagnostics hook
-
-When a runtime lookup finds nothing, such as `piko.partials.reload` for a partial that is not on the page, a `pk.refs` name with no matching `p-ref`, or a modal selector that matches nothing, the runtime emits a `diagnostic` hook. The call itself does not throw and returns its usual value. Development builds also log a console warning.
-
-```typescript
-piko.hooks.on('diagnostic', (payload) => {
-    myMonitoring.report("piko_diagnostic", payload);
-});
-```
-
-| Field | Type | Meaning |
-|---|---|---|
-| `kind` | string | `partial-not-found`, `ref-not-found`, `modal-not-found`, `target-not-found`, `fragment-selector-not-found`, `handler-not-found` or `action-not-found`. |
-| `name` | string | The name, selector or target that was looked up. |
-| `context` | string | The partial ID when the lookup ran inside a partial, otherwise the page path. |
-| `source` | string | The API that made the lookup, such as `piko.partials.reload`, `pk.refs` or `openModal`. |
-| `timestamp` | number | Unix time in milliseconds. |
-
-Each kind and name fires at most once per page visit, up to 100 diagnostics per visit. SPA navigation starts a new visit.
+To forward the runtime's lookup failures to your own monitoring as well, use the `diagnostic` hook that the [client components reference](client-components.md#runtime-diagnostics-hook) describes.
 
 ## Privacy
 
-`AnonymiseIP` toggles GA4's IP anonymisation flag. The module performs no browser fingerprinting beyond what GA4 itself collects. The module does not implement consent gating. Cookie-consent flags (`window.gtag` consent state) remain the application's responsibility.
+`AnonymiseIP` turns GA4's IP anonymisation flag on or off. The module performs no browser fingerprinting beyond what GA4 itself collects, and it does not gate tracking on consent. Cookie-consent flags, such as the `window.gtag` consent state, remain the application's responsibility.
 
 ## See also
 
 - [Analytics API reference](analytics-api.md) for backend analytics events and collectors.
-- [About analytics](../explanation/about-analytics.md) for the frontend/backend split rationale.
-- [How to analytics](../how-to/analytics.md) for backend collector implementation.
+- [About analytics](../explanation/about-analytics.md) for why the frontend and backend systems are separate.
+- [How to wire backend analytics](../how-to/analytics.md) for backend collector implementation.
 - [Scenario 028: analytics ecommerce](../../examples/scenarios/028_analytics_ecommerce/) for a runnable example.
 - [Bootstrap options reference](bootstrap-options.md) for `WithFrontendModule`.

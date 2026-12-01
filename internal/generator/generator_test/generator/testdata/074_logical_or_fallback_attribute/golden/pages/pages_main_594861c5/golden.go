@@ -301,156 +301,93 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_10        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 42
-	staticAttrs_11        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 43
-	staticAttrs_12        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 46
-	staticAttrs_13        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 47
-	staticAttrs_2         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 26
-	staticAttrs_3         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 27
-	staticAttrs_4         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
-	staticAttrs_5         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
-	staticAttrs_6         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 34
-	staticAttrs_7         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 35
-	staticAttrs_8         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 38
-	staticAttrs_9         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 39
-	staticNode_1          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_10         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 35
-	staticNode_11         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 37
-	staticNode_11_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 37
-	staticNode_12         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 41
-	staticNode_12_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 41
-	staticNode_13         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 42
-	staticNode_14         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 43
-	staticNode_15         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 45
-	staticNode_15_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 45
-	staticNode_1_child_0  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_2_child_0  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_3          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
-	staticNode_4          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 27
-	staticNode_5          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
-	staticNode_5_child_0  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
-	staticNode_6          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 30
-	staticNode_7          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
-	staticNode_8          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 33
-	staticNode_8_child_0  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 33
-	staticNode_9          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 34
+	staticAttrs_1  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_10 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 42
+	staticAttrs_11 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 43
+	staticAttrs_12 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 46
+	staticAttrs_13 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 47
+	staticAttrs_2  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 26
+	staticAttrs_3  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 27
+	staticAttrs_4  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
+	staticAttrs_5  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
+	staticAttrs_6  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 34
+	staticAttrs_7  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 35
+	staticAttrs_8  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 38
+	staticAttrs_9  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 39
+	staticNode_1   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_10  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 35
+	staticNode_11  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 37
+	staticNode_12  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 41
+	staticNode_13  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 42
+	staticNode_14  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 43
+	staticNode_15  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 45
+	staticNode_2   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
+	staticNode_3   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
+	staticNode_4   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 27
+	staticNode_5   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
+	staticNode_6   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 30
+	staticNode_7   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
+	staticNode_8   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 33
+	staticNode_9   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 34
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Logical OR (||) vs Nullish Coalescing (??) Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Logical OR (||) vs Nullish Coalescing (??) Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "h2"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Test with empty string (the key difference)"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:1\">Test with empty string (the key difference)</h2>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "id", Value: "empty-or"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeText
-	staticNode_3.TextContent = "empty || fallback → should be &#34;or-fallback&#34;"
+	staticNode_3.PrerenderedHTML = []byte("empty || fallback → should be &quot;or-fallback&quot;")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "id", Value: "empty-coalesce"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeText
-	staticNode_4.TextContent = "empty ?? fallback → should be &#34;&#34; (empty preserved)"
+	staticNode_4.PrerenderedHTML = []byte("empty ?? fallback → should be &quot;&quot; (empty preserved)")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
-	staticNode_5.TagName = "h2"
-	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"})
-	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_0.TextContent = "Test with valid/truthy values"
-	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
+	staticNode_5.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:4\">Test with valid/truthy values</h2>")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "id", Value: "valid-or"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeText
-	staticNode_6.TextContent = "valid || fallback → should be &#34;hello&#34;"
+	staticNode_6.PrerenderedHTML = []byte("valid || fallback → should be &quot;hello&quot;")
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}, pikoruntime.HTMLAttribute{Name: "id", Value: "valid-coalesce"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeText
-	staticNode_7.TextContent = "valid ?? fallback → should be &#34;hello&#34;"
+	staticNode_7.PrerenderedHTML = []byte("valid ?? fallback → should be &quot;hello&quot;")
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
-	staticNode_8.TagName = "h2"
-	staticNode_8.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_8.Attributes = append(staticNode_8.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_8.Attributes = append(staticNode_8.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7"})
-	staticNode_8.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_8_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_8_child_0.NodeType = pikoruntime.NodeText
-	staticNode_8_child_0.TextContent = "Chained fallbacks (same types)"
-	staticNode_8.Children = append(staticNode_8.Children, staticNode_8_child_0)
+	staticNode_8.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:7\">Chained fallbacks (same types)</h2>")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:8"}, pikoruntime.HTMLAttribute{Name: "id", Value: "chain-or"}}
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeText
-	staticNode_9.TextContent = "empty || empty || fallback"
+	staticNode_9.PrerenderedHTML = []byte("empty || empty || fallback")
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:9"}, pikoruntime.HTMLAttribute{Name: "id", Value: "chain-coalesce"}}
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeText
-	staticNode_10.TextContent = "empty ?? empty ?? fallback"
+	staticNode_10.PrerenderedHTML = []byte("empty ?? empty ?? fallback")
 	staticNode_11 = &pikoruntime.TemplateNode{}
 	staticNode_11.NodeType = pikoruntime.NodeElement
-	staticNode_11.TagName = "h2"
-	staticNode_11.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_11.Attributes = append(staticNode_11.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_11.Attributes = append(staticNode_11.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:10"})
-	staticNode_11.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_11_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_11_child_0.NodeType = pikoruntime.NodeText
-	staticNode_11_child_0.TextContent = "Real-world: dynamic src fallback"
-	staticNode_11.Children = append(staticNode_11.Children, staticNode_11_child_0)
+	staticNode_11.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:10\">Real-world: dynamic src fallback</h2>")
 	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:11"}, pikoruntime.HTMLAttribute{Name: "id", Value: "img-or"}, pikoruntime.HTMLAttribute{Name: "alt", Value: "Using ||"}}
 	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:12"}, pikoruntime.HTMLAttribute{Name: "id", Value: "img-coalesce"}, pikoruntime.HTMLAttribute{Name: "alt", Value: "Using ??"}}
 	staticNode_12 = &pikoruntime.TemplateNode{}
 	staticNode_12.NodeType = pikoruntime.NodeElement
-	staticNode_12.TagName = "h2"
-	staticNode_12.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_12.Attributes = append(staticNode_12.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_12.Attributes = append(staticNode_12.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:13"})
-	staticNode_12.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_12_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_12_child_0.NodeType = pikoruntime.NodeText
-	staticNode_12_child_0.TextContent = "Mixed with ternary (both branches same type)"
-	staticNode_12.Children = append(staticNode_12.Children, staticNode_12_child_0)
+	staticNode_12.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:13\">Mixed with ternary (both branches same type)</h2>")
 	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:14"}, pikoruntime.HTMLAttribute{Name: "id", Value: "ternary-or"}}
 	staticNode_13 = &pikoruntime.TemplateNode{}
 	staticNode_13.NodeType = pikoruntime.NodeText
-	staticNode_13.TextContent = "ternary with ||"
+	staticNode_13.PrerenderedHTML = []byte("ternary with ||")
 	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:15"}, pikoruntime.HTMLAttribute{Name: "id", Value: "ternary-coalesce"}}
 	staticNode_14 = &pikoruntime.TemplateNode{}
 	staticNode_14.NodeType = pikoruntime.NodeText
-	staticNode_14.TextContent = "ternary with ??"
+	staticNode_14.PrerenderedHTML = []byte("ternary with ??")
 	staticNode_15 = &pikoruntime.TemplateNode{}
 	staticNode_15.NodeType = pikoruntime.NodeElement
-	staticNode_15.TagName = "h2"
-	staticNode_15.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_15.Attributes = append(staticNode_15.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_15.Attributes = append(staticNode_15.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:16"})
-	staticNode_15.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_15_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_15_child_0.NodeType = pikoruntime.NodeText
-	staticNode_15_child_0.TextContent = "In p-text context"
-	staticNode_15.Children = append(staticNode_15.Children, staticNode_15_child_0)
+	staticNode_15.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:16\">In p-text context</h2>")
 	staticAttrs_12 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:17"}, pikoruntime.HTMLAttribute{Name: "id", Value: "text-or"}}
 	staticAttrs_13 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:18"}, pikoruntime.HTMLAttribute{Name: "id", Value: "text-coalesce"}}
 }

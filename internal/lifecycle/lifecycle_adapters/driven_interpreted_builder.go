@@ -32,12 +32,15 @@ import (
 	"time"
 
 	"golang.org/x/sync/singleflight"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_adapters"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/wdk/clock"
@@ -85,7 +88,7 @@ type InterpretedBuildOrchestrator struct {
 	i18nService i18n_domain.Service
 
 	// cachedManifest holds the manifest from the last build for JIT compilation.
-	cachedManifest *generator_dto.Manifest
+	cachedManifest *pagecontract_dto.Manifest
 
 	// progCache maps relative paths to compiled page entries.
 	progCache map[string]*templater_adapters.PageEntry
@@ -110,7 +113,7 @@ type InterpretedBuildOrchestrator struct {
 	clock clock.Clock
 
 	// artefactByPackagePath maps Go package paths to their generated artefacts.
-	artefactByPackagePath map[string]*generator_dto.GeneratedArtefact
+	artefactByPackagePath map[string]*generator_domain.EmittedComponent
 
 	// sandboxFactory creates sandboxes for filesystem access within the orchestrator.
 	sandboxFactory safedisk.Factory
@@ -118,8 +121,8 @@ type InterpretedBuildOrchestrator struct {
 	// emission emits the artefacts of each build result.
 	emission ArtefactEmitter
 
-	// pathsConfig holds the resolved path settings for the generator.
-	pathsConfig generator_domain.GeneratorPathsConfig
+	// manifestBuilder builds manifests using the configured paths and website settings.
+	manifestBuilder *generator_domain.ManifestBuilder
 
 	// i18nDefaultLocale is the default locale for internationalisation.
 	i18nDefaultLocale string
@@ -158,12 +161,12 @@ type InterpretedBuildOrchestrator struct {
 // NewInterpretedBuildOrchestrator creates a new orchestrator for building interpreted
 // runners.
 //
-// Takes dependencies (InterpretedBuildOrchestratorDependencies) which provides all
+// Takes dependencies (*InterpretedBuildOrchestratorDependencies) which provides all
 // required dependencies for the orchestrator.
 //
 // Returns *InterpretedBuildOrchestrator which is ready for use.
 func NewInterpretedBuildOrchestrator(
-	dependencies InterpretedBuildOrchestratorDependencies,
+	dependencies *InterpretedBuildOrchestratorDependencies,
 ) *InterpretedBuildOrchestrator {
 	jitCompileTimeout := dependencies.JITCompileTimeout
 	if jitCompileTimeout <= 0 {
@@ -183,20 +186,21 @@ func NewInterpretedBuildOrchestrator(
 		interpreterPool:        dependencies.InterpreterPool,
 		interpreterProvider:    dependencies.InterpreterProvider,
 		clock:                  orchestratorClock,
-		artefactByPackagePath:  make(map[string]*generator_dto.GeneratedArtefact),
+		artefactByPackagePath:  make(map[string]*generator_domain.EmittedComponent),
 		sandboxFactory:         dependencies.SandboxFactory,
 		emission:               dependencies.Emission,
-		pathsConfig:            dependencies.PathsConfig,
-		i18nDefaultLocale:      dependencies.I18nDefaultLocale,
-		projectRoot:            dependencies.ProjectRoot,
-		moduleName:             dependencies.ModuleName,
-		jitCompileTimeout:      jitCompileTimeout,
-		freshPoolRequested:     0,
-		freshPoolBuilt:         0,
-		hostImports:            nil,
-		packageStateWarned:     sync.Map{},
-		hostImportsOnce:        sync.Once{},
-		stateLock:              sync.RWMutex{},
+		manifestBuilder: generator_domain.NewManifestBuilder(
+			dependencies.PathsConfig, dependencies.I18nDefaultLocale, dependencies.ProjectRoot, dependencies.WebsiteConfig),
+		i18nDefaultLocale:  dependencies.I18nDefaultLocale,
+		projectRoot:        dependencies.ProjectRoot,
+		moduleName:         dependencies.ModuleName,
+		jitCompileTimeout:  jitCompileTimeout,
+		freshPoolRequested: 0,
+		freshPoolBuilt:     0,
+		hostImports:        nil,
+		packageStateWarned: sync.Map{},
+		hostImportsOnce:    sync.Once{},
+		stateLock:          sync.RWMutex{},
 	}
 }
 
@@ -235,6 +239,9 @@ type InterpretedBuildOrchestratorDependencies struct {
 	// ProjectRoot specifies the root directory of the project.
 	ProjectRoot string
 
+	// WebsiteConfig supplies the locale routing settings for the interpreted manifest.
+	WebsiteConfig config.WebsiteConfig
+
 	// JITCompileTimeout bounds one JIT compilation. Zero or less uses a generous default.
 	JITCompileTimeout time.Duration
 }
@@ -249,13 +256,13 @@ type orchestratorBuildState struct {
 	progCache map[string]*templater_adapters.PageEntry
 
 	// manifest is the build manifest.
-	manifest *generator_dto.Manifest
+	manifest *pagecontract_dto.Manifest
 
 	// reverseDependenciesMap maps component paths to their dependents.
 	reverseDependenciesMap map[string][]string
 
 	// artefactByPackagePath maps package paths to generated artefacts.
-	artefactByPackagePath map[string]*generator_dto.GeneratedArtefact
+	artefactByPackagePath map[string]*generator_domain.EmittedComponent
 
 	// poolGeneration is the fresh-pool request count the build satisfied.
 	poolGeneration uint64
@@ -265,6 +272,8 @@ type orchestratorBuildState struct {
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which provides the annotated
 // project artefacts to compile.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
+// emission reuse.
 //
 // Returns templater_domain.ManifestRunnerPort which is the configured runner ready for
 // template execution.
@@ -272,23 +281,24 @@ type orchestratorBuildState struct {
 func (o *InterpretedBuildOrchestrator) BuildRunner(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
 ) (templater_domain.ManifestRunnerPort, error) {
 	ctx, span, l := log.Span(ctx, "InterpretedBuildOrchestrator.BuildRunner")
 	defer span.End()
 
-	l.Internal("[JIT-BUILD] ========== Starting Interpreted Runner Build ==========")
+	l.Internal(ctx, "[JIT-BUILD] ========== Starting Interpreted Runner Build ==========")
 
 	if o.isEmptyVirtualModule(result) {
-		l.Internal("[JIT-BUILD] No components in virtual module, creating empty runner")
+		l.Internal(ctx, "[JIT-BUILD] No components in virtual module, creating empty runner")
 		return o.createEmptyRunner(), nil
 	}
 
-	artefacts, err := o.extractArtefacts(ctx, result)
+	artefacts, err := o.extractArtefacts(ctx, result, generation)
 	if err != nil {
 		return nil, fmt.Errorf("extracting build artefacts: %w", err)
 	}
 	if len(artefacts) == 0 {
-		l.Internal("[JIT-BUILD] No valid artefacts after filtering, creating empty runner")
+		l.Internal(ctx, "[JIT-BUILD] No valid artefacts after filtering, creating empty runner")
 		return o.createEmptyRunner(), nil
 	}
 
@@ -297,14 +307,14 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 		return nil, fmt.Errorf("building manifest: %w", err)
 	}
 
-	l.Internal("[JIT-BUILD] Stage 1/2: Topologically sorting artefacts...")
+	l.Internal(ctx, "[JIT-BUILD] Stage 1/2: Topologically sorting artefacts...")
 	sortedArtefacts, err := o.topologicallySortArtefacts(artefacts)
 	if err != nil {
 		return nil, fmt.Errorf("sorting artefacts topologically: %w", err)
 	}
-	l.Internal("[JIT-BUILD] Artefacts sorted", logger_domain.Int("count", len(sortedArtefacts)))
+	l.Internal(ctx, "[JIT-BUILD] Artefacts sorted", logger_domain.Int("count", len(sortedArtefacts)))
 
-	pool, generation, err := o.interpreterPoolForBuild(ctx)
+	pool, poolGeneration, err := o.interpreterPoolForBuild(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("preparing interpreter pool: %w", err)
 	}
@@ -320,10 +330,10 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 		reverseDependenciesMap: o.buildReverseDependencyMap(sortedArtefacts),
 		artefactByPackagePath:  o.buildArtefactLookupMap(sortedArtefacts),
 		pool:                   pool,
-		poolGeneration:         generation,
+		poolGeneration:         poolGeneration,
 	})
 
-	l.Internal("[JIT-BUILD] ========== Interpreted Runner Build Complete ==========",
+	l.Internal(ctx, "[JIT-BUILD] ========== Interpreted Runner Build Complete ==========",
 		logger_domain.Int("cached_entries", len(progCache)))
 
 	return templater_adapters.NewInterpretedManifestRunner(o.i18nService, progCache, o, o.getDefaultLocale()), nil
@@ -334,6 +344,8 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which contains the annotation
 // results for changed files.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
+// emission reuse.
 //
 // Returns error when artefact extraction or manifest building fails.
 //
@@ -341,13 +353,14 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 func (o *InterpretedBuildOrchestrator) MarkDirty(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
 ) error {
 	ctx, span, l := log.Span(ctx, "InterpretedBuildOrchestrator.MarkDirty")
 	defer span.End()
 
-	l.Internal("[JIT-MARK-DIRTY] ========== Marking Components Dirty ==========")
+	l.Internal(ctx, "[JIT-MARK-DIRTY] ========== Marking Components Dirty ==========")
 
-	artefacts, err := o.extractMarkDirtyArtefacts(ctx, result)
+	artefacts, err := o.extractMarkDirtyArtefacts(ctx, result, generation)
 	if err != nil {
 		return fmt.Errorf("extracting mark-dirty artefacts: %w", err)
 	}
@@ -356,7 +369,7 @@ func (o *InterpretedBuildOrchestrator) MarkDirty(
 	}
 
 	if !resultCoversVirtualModule(result) {
-		l.Internal("[JIT-MARK-DIRTY] Result covers part of the project; merging into the cached manifest",
+		l.Internal(ctx, "[JIT-MARK-DIRTY] Result covers part of the project; merging into the cached manifest",
 			logger_domain.Int("annotated", len(result.ComponentResults)),
 			logger_domain.Int("components", len(result.VirtualModule.ComponentsByHash)))
 		return o.markArtefactsDirty(ctx, artefacts)
@@ -379,7 +392,7 @@ func (o *InterpretedBuildOrchestrator) MarkDirty(
 	directlyChanged, allDirty := o.markDirectlyChangedComponents(ctx, artefacts)
 	o.propagateDirtyFlags(ctx, directlyChanged, allDirty)
 
-	l.Internal("[JIT-MARK-DIRTY] ========== Dirty Marking Complete ==========",
+	l.Internal(ctx, "[JIT-MARK-DIRTY] ========== Dirty Marking Complete ==========",
 		logger_domain.Int("directly_changed", len(directlyChanged)),
 		logger_domain.Int("total_dirty", len(allDirty)),
 		logger_domain.Int("dirty_code_stored", len(o.dirtyCodeCache)))
@@ -511,22 +524,25 @@ func (o *InterpretedBuildOrchestrator) GetAffectedComponents(relPath string) []s
 // MarkComponentsDirty merges changed components into the cached manifest and marks them
 // for recompilation.
 //
-// The delegated update protects shared state with stateLock.
+// The orchestrator serialises updates to its cached manifest.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which contains the annotation
 // results for changed files.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
+// emission reuse.
 //
 // Returns error when artefact extraction or manifest building fails.
 func (o *InterpretedBuildOrchestrator) MarkComponentsDirty(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
 ) error {
 	ctx, span, l := log.Span(ctx, "InterpretedBuildOrchestrator.MarkComponentsDirty")
 	defer span.End()
 
-	l.Internal("[JIT-MARK-DIRTY] ========== Marking Components Dirty (targeted) ==========")
+	l.Internal(ctx, "[JIT-MARK-DIRTY] ========== Marking Components Dirty (targeted) ==========")
 
-	artefacts, err := o.extractMarkDirtyArtefacts(ctx, result)
+	artefacts, err := o.extractMarkDirtyArtefacts(ctx, result, generation)
 	if err != nil {
 		return fmt.Errorf("extracting mark-dirty artefacts: %w", err)
 	}
@@ -555,17 +571,17 @@ func (o *InterpretedBuildOrchestrator) ProactiveRecompile(ctx context.Context) e
 	o.stateLock.RUnlock()
 
 	if len(dirtyPaths) == 0 {
-		l.Trace("[JIT-PROACTIVE] No dirty components to compile")
+		l.Trace(ctx, "[JIT-PROACTIVE] No dirty components to compile")
 		return nil
 	}
 
-	l.Internal("[JIT-PROACTIVE] Starting proactive compilation",
+	l.Internal(ctx, "[JIT-PROACTIVE] Starting proactive compilation",
 		logger_domain.Int("dirty_count", len(dirtyPaths)))
 
 	var compiledCount int
 	for _, relPath := range dirtyPaths {
 		if ctx.Err() != nil {
-			l.Internal("[JIT-PROACTIVE] Context ended, stopping proactive compilation",
+			l.Internal(ctx, "[JIT-PROACTIVE] Context ended, stopping proactive compilation",
 				logger_domain.Int("compiled", compiledCount),
 				logger_domain.Int("total", len(dirtyPaths)))
 			return nil
@@ -574,7 +590,7 @@ func (o *InterpretedBuildOrchestrator) ProactiveRecompile(ctx context.Context) e
 			if ctx.Err() != nil {
 				continue
 			}
-			l.Error("[JIT-PROACTIVE] Failed to compile component",
+			l.Error(ctx, "[JIT-PROACTIVE] Failed to compile component",
 				logger_domain.String(fieldPath, relPath),
 				logger_domain.Error(err))
 			continue
@@ -582,7 +598,7 @@ func (o *InterpretedBuildOrchestrator) ProactiveRecompile(ctx context.Context) e
 		compiledCount++
 	}
 
-	l.Internal("[JIT-PROACTIVE] Proactive compilation complete",
+	l.Internal(ctx, "[JIT-PROACTIVE] Proactive compilation complete",
 		logger_domain.Int("compiled", compiledCount),
 		logger_domain.Int("total", len(dirtyPaths)))
 
@@ -621,7 +637,7 @@ func (o *InterpretedBuildOrchestrator) RemoveComponent(ctx context.Context, relP
 		}
 		artefactRelPath, err := filepath.Rel(o.projectRoot, component.Source.SourcePath)
 		if err != nil {
-			l.Error("Failed to compute relative path for removed component",
+			l.Error(ctx, "Failed to compute relative path for removed component",
 				logger_domain.String(fieldAbsolutePath, component.Source.SourcePath),
 				logger_domain.String(fieldProjectRoot, o.projectRoot),
 				logger_domain.Error(err))
@@ -638,14 +654,15 @@ func (o *InterpretedBuildOrchestrator) RemoveComponent(ctx context.Context, relP
 // markArtefactsDirty merges partial-build artefacts and marks them and their dependents
 // for recompilation.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which are the rebuilt components.
+// Takes artefacts ([]*generator_domain.EmittedComponent) which are the rebuilt
+// components.
 //
 // Returns error when the manifest cannot be built.
 //
 // Concurrency: The stateLock mutex protects the merge and dirty flags.
 func (o *InterpretedBuildOrchestrator) markArtefactsDirty(
 	ctx context.Context,
-	artefacts []*generator_dto.GeneratedArtefact,
+	artefacts []*generator_domain.EmittedComponent,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
 
@@ -667,7 +684,7 @@ func (o *InterpretedBuildOrchestrator) markArtefactsDirty(
 	directlyChanged, allDirty := o.markDirectlyChangedComponents(ctx, artefacts)
 	o.propagateDirtyFlags(ctx, directlyChanged, allDirty)
 
-	l.Internal("[JIT-MARK-DIRTY] ========== Targeted Dirty Marking Complete ==========",
+	l.Internal(ctx, "[JIT-MARK-DIRTY] ========== Targeted Dirty Marking Complete ==========",
 		logger_domain.Int("directly_changed", len(directlyChanged)),
 		logger_domain.Int("total_dirty", len(allDirty)),
 		logger_domain.Int("dirty_code_stored", len(o.dirtyCodeCache)))
@@ -711,48 +728,50 @@ func (o *InterpretedBuildOrchestrator) getDefaultLocale() string {
 // extractArtefacts emits the artefacts of a build result.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which holds the annotated build.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
+// emission reuse.
 //
-// Returns []*generator_dto.GeneratedArtefact which holds the artefacts ready for use.
+// Returns []*generator_domain.EmittedComponent which holds the artefacts ready for use.
 // Returns error when emission fails or produces no artefacts.
 func (o *InterpretedBuildOrchestrator) extractArtefacts(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
-) ([]*generator_dto.GeneratedArtefact, error) {
+	generation coordinator_dto.BuildGeneration,
+) ([]*generator_domain.EmittedComponent, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if o.emission == nil {
 		return nil, errNoEmission
 	}
-	artefacts, err := o.emission.Emit(ctx, result)
+	artefacts, err := o.emission.Emit(ctx, result, generation)
 	if err != nil {
 		return nil, fmt.Errorf("emitting artefacts to build the runner: %w", err)
 	}
 	if len(artefacts) == 0 {
 		return nil, errors.New("build result produced no artefacts")
 	}
-	l.Internal("[JIT-BUILD] Emitted artefacts for the build result", logger_domain.Int("artefact_count", len(artefacts)))
+	l.Internal(ctx, "[JIT-BUILD] Emitted artefacts for the build result", logger_domain.Int("artefact_count", len(artefacts)))
 	return artefacts, nil
 }
 
 // buildManifest creates a manifest from the given artefacts.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains the generated items
-// to include in the manifest.
+// Takes artefacts ([]*generator_domain.EmittedComponent) which contains the generated
+// items to include in the manifest.
 //
-// Returns *generator_dto.Manifest which contains the organised pages, partials, and
+// Returns *pagecontract_dto.Manifest which contains the organised pages, partials, and
 // emails.
 // Returns error when the manifest builder fails to process the artefacts.
 func (o *InterpretedBuildOrchestrator) buildManifest(
 	ctx context.Context,
-	artefacts []*generator_dto.GeneratedArtefact,
-) (*generator_dto.Manifest, error) {
+	artefacts []*generator_domain.EmittedComponent,
+) (*pagecontract_dto.Manifest, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[JIT-BUILD] Building manifest from artefacts...")
-	manifestBuilder := generator_domain.NewManifestBuilder(o.pathsConfig, o.i18nDefaultLocale, o.projectRoot)
-	manifest, err := manifestBuilder.Build(artefacts)
+	l.Internal(ctx, "[JIT-BUILD] Building manifest from artefacts...")
+	manifest, err := o.manifestBuilder.Build(artefacts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build manifest from artefacts: %w", err)
 	}
-	l.Internal("[JIT-BUILD] Manifest built",
+	l.Internal(ctx, "[JIT-BUILD] Manifest built",
 		logger_domain.Int("pages", len(manifest.Pages)),
 		logger_domain.Int("partials", len(manifest.Partials)),
 		logger_domain.Int("emails", len(manifest.Emails)))
@@ -761,25 +780,24 @@ func (o *InterpretedBuildOrchestrator) buildManifest(
 
 // buildManifestWithContext builds entries against all known artefacts.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which are the artefacts to create
-// entries for.
-// Takes contextArtefacts ([]*generator_dto.GeneratedArtefact) which are the project's
+// Takes artefacts ([]*generator_domain.EmittedComponent) which are the artefacts to
+// create entries for.
+// Takes contextArtefacts ([]*generator_domain.EmittedComponent) which are the project's
 // other known artefacts.
 //
-// Returns *generator_dto.Manifest which contains entries for artefacts only.
+// Returns *pagecontract_dto.Manifest which contains entries for artefacts only.
 // Returns error when the manifest builder fails to process the artefacts.
 func (o *InterpretedBuildOrchestrator) buildManifestWithContext(
 	ctx context.Context,
-	artefacts []*generator_dto.GeneratedArtefact,
-	contextArtefacts []*generator_dto.GeneratedArtefact,
-) (*generator_dto.Manifest, error) {
+	artefacts []*generator_domain.EmittedComponent,
+	contextArtefacts []*generator_domain.EmittedComponent,
+) (*pagecontract_dto.Manifest, error) {
 	_, l := logger_domain.From(ctx, log)
-	manifestBuilder := generator_domain.NewManifestBuilder(o.pathsConfig, o.i18nDefaultLocale, o.projectRoot)
-	manifest, err := manifestBuilder.BuildWithContext(artefacts, contextArtefacts)
+	manifest, err := o.manifestBuilder.BuildWithContext(artefacts, contextArtefacts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to build manifest from artefacts: %w", err)
 	}
-	l.Internal("[JIT-BUILD] Partial manifest built",
+	l.Internal(ctx, "[JIT-BUILD] Partial manifest built",
 		logger_domain.Int("pages", len(manifest.Pages)),
 		logger_domain.Int("partials", len(manifest.Partials)),
 		logger_domain.Int("context_artefacts", len(contextArtefacts)))
@@ -805,7 +823,7 @@ func (o *InterpretedBuildOrchestrator) interpreterPoolForBuild(ctx context.Conte
 
 	if !freshNeeded || o.interpreterProvider == nil {
 		if freshNeeded {
-			l.Warn("User Go packages changed but no interpreter provider is configured; restart to pick up the changes")
+			l.Warn(ctx, "User Go packages changed but no interpreter provider is configured; restart to pick up the changes")
 		}
 		if pool == nil {
 			return nil, 0, errNoInterpreterPool
@@ -813,7 +831,7 @@ func (o *InterpretedBuildOrchestrator) interpreterPoolForBuild(ctx context.Conte
 		return pool, requested, nil
 	}
 
-	l.Internal("[JIT-BUILD] User Go packages changed, building a fresh interpreter pool")
+	l.Internal(ctx, "[JIT-BUILD] User Go packages changed, building a fresh interpreter pool")
 	fresh := o.interpreterProvider.NewInterpreterPool()
 	if err := fresh.LoadModules(ctx); err != nil {
 		return nil, 0, fmt.Errorf("loading modules into a fresh interpreter pool: %w", err)
@@ -825,9 +843,9 @@ func (o *InterpretedBuildOrchestrator) interpreterPoolForBuild(ctx context.Conte
 // cache.
 //
 // Takes pool (templater_domain.InterpreterPoolPort) which provides the interpreter.
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which provides the artefacts
-// to compile in dependency order.
-// Takes manifest (*generator_dto.Manifest) which contains the build manifest.
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which provides the
+// artefacts to compile in dependency order.
+// Takes manifest (*pagecontract_dto.Manifest) which contains the build manifest.
 //
 // Returns map[string]*templater_adapters.PageEntry which maps relative paths to their
 // linked page entries.
@@ -836,11 +854,11 @@ func (o *InterpretedBuildOrchestrator) interpreterPoolForBuild(ctx context.Conte
 func (o *InterpretedBuildOrchestrator) interpretArtefacts(
 	ctx context.Context,
 	pool templater_domain.InterpreterPoolPort,
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
-	manifest *generator_dto.Manifest,
+	sortedArtefacts []*generator_domain.EmittedComponent,
+	manifest *pagecontract_dto.Manifest,
 ) (map[string]*templater_adapters.PageEntry, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[JIT-BUILD] Stage 2/2: Compiling all artefacts in a fresh interpreter...")
+	l.Internal(ctx, "[JIT-BUILD] Stage 2/2: Compiling all artefacts in a fresh interpreter...")
 
 	interpreter, err := getInterpreterFromPool(pool)
 	if err != nil {
@@ -854,14 +872,14 @@ func (o *InterpretedBuildOrchestrator) interpretArtefacts(
 
 	o.discoverUserPackages(ctx, packages, interpreter)
 
-	l.Internal("[JIT-BUILD] Compiling all packages in batch",
+	l.Internal(ctx, "[JIT-BUILD] Compiling all packages in batch",
 		logger_domain.Int("package_count", len(packages)))
 
 	if err := o.compileAndExecute(ctx, interpreter, packages); err != nil {
 		return nil, fmt.Errorf("batch compilation failed: %w", err)
 	}
 
-	l.Internal("[JIT-BUILD] Batch compilation complete, linking functions from registry")
+	l.Internal(ctx, "[JIT-BUILD] Batch compilation complete, linking functions from registry")
 
 	return o.linkAllArtefacts(ctx, components, manifest)
 }
@@ -894,10 +912,9 @@ func (o *InterpretedBuildOrchestrator) compileAndExecute(
 	return nil
 }
 
-// collectArtefactSources collects generated source code from all artefacts into the
-// format expected by CompileProgram.
+// collectArtefactSources groups generated source files by package for compilation.
 //
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which are the artefacts
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which are the artefacts
 // whose source code is collected.
 //
 // Returns map[string]map[string]string mapping relative package paths to
@@ -906,7 +923,7 @@ func (o *InterpretedBuildOrchestrator) compileAndExecute(
 // virtual components for later linking.
 func (o *InterpretedBuildOrchestrator) collectArtefactSources(
 	ctx context.Context,
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
+	sortedArtefacts []*generator_domain.EmittedComponent,
 ) (map[string]map[string]string, map[string]*annotator_dto.VirtualComponent) {
 	_, l := logger_domain.From(ctx, log)
 
@@ -921,7 +938,7 @@ func (o *InterpretedBuildOrchestrator) collectArtefactSources(
 
 		relativePath, err := filepath.Rel(o.projectRoot, component.Source.SourcePath)
 		if err != nil {
-			l.Error("Failed to compute relative path for batch compilation",
+			l.Error(ctx, "Failed to compute relative path for batch compilation",
 				logger_domain.String(fieldAbsolutePath, component.Source.SourcePath),
 				logger_domain.Error(err))
 			continue
@@ -964,7 +981,7 @@ func (o *InterpretedBuildOrchestrator) discoverUserPackages(
 		sandbox, sandboxErr = safedisk.NewSandbox(o.projectRoot, safedisk.ModeReadOnly)
 	}
 	if sandboxErr != nil {
-		l.Error("Failed to create sandbox for user package discovery", logger_domain.Error(sandboxErr))
+		l.Error(ctx, "Failed to create sandbox for user package discovery", logger_domain.Error(sandboxErr))
 		return
 	}
 	defer func() { _ = sandbox.Close() }()
@@ -1036,7 +1053,7 @@ func (o *InterpretedBuildOrchestrator) resolveImportedPackage(
 	}
 
 	packages[relativeDirectory] = goFiles
-	l.Internal("[JIT-BUILD] Discovered user package",
+	l.Internal(ctx, "[JIT-BUILD] Discovered user package",
 		logger_domain.String(fieldPackagePath, relativeDirectory),
 		logger_domain.Int("file_count", len(goFiles)))
 
@@ -1100,14 +1117,14 @@ func (*InterpretedBuildOrchestrator) readUserGoFiles(
 		}
 		content, readFileErr := sandbox.ReadFile(filepath.Join(relDir, e.Name()))
 		if readFileErr != nil {
-			l.Error("Failed to read user package file",
+			l.Error(ctx, "Failed to read user package file",
 				logger_domain.String(fieldPath, filepath.Join(relDir, e.Name())),
 				logger_domain.Error(readFileErr))
 			continue
 		}
 		compiled, matchErr := interpreter.CompilesFile(e.Name(), content)
 		if matchErr == nil && !compiled {
-			l.Trace("[JIT-BUILD] Skipping user package file excluded from the interpreted build",
+			l.Trace(ctx, "[JIT-BUILD] Skipping user package file excluded from the interpreted build",
 				logger_domain.String(fieldPath, filepath.Join(relDir, e.Name())))
 			continue
 		}
@@ -1121,8 +1138,8 @@ func (*InterpretedBuildOrchestrator) readUserGoFiles(
 //
 // Takes components (map[string]*annotator_dto.VirtualComponent) which maps relative paths
 // to virtual components to link.
-// Takes manifest (*generator_dto.Manifest) which provides build metadata for page entry
-// creation.
+// Takes manifest (*pagecontract_dto.Manifest) which provides build metadata for page
+// entry creation.
 //
 // Returns map[string]*templater_adapters.PageEntry which maps relative paths to their
 // fully linked page entries.
@@ -1130,7 +1147,7 @@ func (*InterpretedBuildOrchestrator) readUserGoFiles(
 func (o *InterpretedBuildOrchestrator) linkAllArtefacts(
 	ctx context.Context,
 	components map[string]*annotator_dto.VirtualComponent,
-	manifest *generator_dto.Manifest,
+	manifest *pagecontract_dto.Manifest,
 ) (map[string]*templater_adapters.PageEntry, error) {
 	progCache := make(map[string]*templater_adapters.PageEntry, len(components))
 
@@ -1160,13 +1177,13 @@ func (o *InterpretedBuildOrchestrator) linkAllArtefacts(
 // the importer under every component it could name, so a change to any of them marks it
 // dirty.
 //
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which provides the build
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which provides the build
 // artefacts in dependency order.
 //
 // Returns map[string][]string which maps each component's project-relative path to the
 // paths of the components that import it.
 func (o *InterpretedBuildOrchestrator) buildReverseDependencyMap(
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
+	sortedArtefacts []*generator_domain.EmittedComponent,
 ) map[string][]string {
 	resolver := newImportResolver(o.projectRoot, o.moduleName, slices.Values(sortedArtefacts))
 	reverseDependenciesMap := make(map[string][]string)
@@ -1193,7 +1210,7 @@ func (o *InterpretedBuildOrchestrator) buildReverseDependencyMap(
 //
 // Callers must hold stateLock.
 func (o *InterpretedBuildOrchestrator) rebuildReverseDependencyMapFromState() {
-	allArtefacts := make([]*generator_dto.GeneratedArtefact, 0, len(o.artefactByPackagePath))
+	allArtefacts := make([]*generator_domain.EmittedComponent, 0, len(o.artefactByPackagePath))
 	for _, artefact := range o.artefactByPackagePath {
 		allArtefacts = append(allArtefacts, artefact)
 	}
@@ -1202,15 +1219,15 @@ func (o *InterpretedBuildOrchestrator) rebuildReverseDependencyMapFromState() {
 
 // buildArtefactLookupMap builds a map from canonical package paths to artefacts.
 //
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which provides the artefacts
-// to index by their main component's package path.
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which provides the
+// artefacts to index by their main component's package path.
 //
-// Returns map[string]*generator_dto.GeneratedArtefact which maps canonical package paths
-// to their matching artefacts.
+// Returns map[string]*generator_domain.EmittedComponent which maps canonical package
+// paths to their matching artefacts.
 func (*InterpretedBuildOrchestrator) buildArtefactLookupMap(
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
-) map[string]*generator_dto.GeneratedArtefact {
-	artefactByPackagePath := make(map[string]*generator_dto.GeneratedArtefact)
+	sortedArtefacts []*generator_domain.EmittedComponent,
+) map[string]*generator_domain.EmittedComponent {
+	artefactByPackagePath := make(map[string]*generator_domain.EmittedComponent)
 	for _, artefact := range sortedArtefacts {
 		component, _ := generator_domain.GetMainComponent(artefact.Result)
 		if component != nil {
@@ -1237,35 +1254,37 @@ func (o *InterpretedBuildOrchestrator) updateOrchestratorState(state orchestrato
 	o.freshPoolBuilt = max(o.freshPoolBuilt, state.poolGeneration)
 }
 
-// extractMarkDirtyArtefacts emits the artefacts of a targeted build result for the
-// MarkDirty operation.
+// extractMarkDirtyArtefacts emits the artefacts of a targeted rebuild.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which holds the targeted build.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
+// emission reuse.
 //
-// Returns []*generator_dto.GeneratedArtefact which holds the artefacts, or nil if there
+// Returns []*generator_domain.EmittedComponent which holds the artefacts, or nil if there
 // are none.
 // Returns error when emission fails.
 func (o *InterpretedBuildOrchestrator) extractMarkDirtyArtefacts(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
-) ([]*generator_dto.GeneratedArtefact, error) {
+	generation coordinator_dto.BuildGeneration,
+) ([]*generator_domain.EmittedComponent, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if result.VirtualModule == nil {
-		l.Warn("[JIT-MARK-DIRTY] No artefacts to mark dirty")
+		l.Warn(ctx, "[JIT-MARK-DIRTY] No artefacts to mark dirty")
 		return nil, nil
 	}
 	if o.emission == nil {
 		return nil, errNoEmission
 	}
-	artefacts, err := o.emission.Emit(ctx, result)
+	artefacts, err := o.emission.Emit(ctx, result, generation)
 	if err != nil {
 		return nil, fmt.Errorf("emitting artefacts to mark dirty: %w", err)
 	}
 	if len(artefacts) == 0 {
-		l.Warn("[JIT-MARK-DIRTY] No artefacts to mark dirty")
+		l.Warn(ctx, "[JIT-MARK-DIRTY] No artefacts to mark dirty")
 		return nil, nil
 	}
-	l.Internal("[JIT-MARK-DIRTY] Processing artefacts", logger_domain.Int("artefact_count", len(artefacts)))
+	l.Internal(ctx, "[JIT-MARK-DIRTY] Processing artefacts", logger_domain.Int("artefact_count", len(artefacts)))
 	return artefacts, nil
 }
 
@@ -1273,9 +1292,9 @@ func (o *InterpretedBuildOrchestrator) extractMarkDirtyArtefacts(
 //
 // Callers must hold stateLock.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains the generated
+// Takes artefacts ([]*generator_domain.EmittedComponent) which contains the generated
 // artefacts to register.
-func (o *InterpretedBuildOrchestrator) updateArtefactLookup(artefacts []*generator_dto.GeneratedArtefact) {
+func (o *InterpretedBuildOrchestrator) updateArtefactLookup(artefacts []*generator_domain.EmittedComponent) {
 	for _, artefact := range artefacts {
 		component, _ := generator_domain.GetMainComponent(artefact.Result)
 		if component == nil {
@@ -1289,15 +1308,15 @@ func (o *InterpretedBuildOrchestrator) updateArtefactLookup(artefacts []*generat
 //
 // Callers must hold stateLock.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains the generated code
-// to process.
+// Takes artefacts ([]*generator_domain.EmittedComponent) which contains the generated
+// code to process.
 //
 // Returns directlyChanged (map[string]bool) which tracks paths changed directly by this
 // operation.
 // Returns allDirty (map[string]bool) which tracks all paths marked as dirty.
 func (o *InterpretedBuildOrchestrator) markDirectlyChangedComponents(
 	ctx context.Context,
-	artefacts []*generator_dto.GeneratedArtefact,
+	artefacts []*generator_domain.EmittedComponent,
 ) (directlyChanged, allDirty map[string]bool) {
 	ctx, l := logger_domain.From(ctx, log)
 	directlyChanged = make(map[string]bool)
@@ -1311,7 +1330,7 @@ func (o *InterpretedBuildOrchestrator) markDirectlyChangedComponents(
 
 		relativePath, err := filepath.Rel(o.projectRoot, component.Source.SourcePath)
 		if err != nil {
-			l.Error("Failed to compute relative path",
+			l.Error(ctx, "Failed to compute relative path",
 				logger_domain.String(fieldAbsolutePath, component.Source.SourcePath),
 				logger_domain.Error(err))
 			continue
@@ -1322,7 +1341,7 @@ func (o *InterpretedBuildOrchestrator) markDirectlyChangedComponents(
 		directlyChanged[relativePath] = true
 		allDirty[relativePath] = true
 
-		l.Trace("[JIT-MARK-DIRTY] Marked component dirty",
+		l.Trace(ctx, "[JIT-MARK-DIRTY] Marked component dirty",
 			logger_domain.String(fieldPath, relativePath),
 			logger_domain.Int("code_size", len(artefact.Content)))
 	}
@@ -1359,7 +1378,7 @@ func (o *InterpretedBuildOrchestrator) propagateDirtyFlags(
 
 			o.addDependentToDirtyCache(ctx, dependent, currentPath)
 
-			l.Trace("[JIT-MARK-DIRTY] Propagated dirty flag to dependent",
+			l.Trace(ctx, "[JIT-MARK-DIRTY] Propagated dirty flag to dependent",
 				logger_domain.String("dependent", dependent),
 				logger_domain.String("changed_partial", currentPath))
 		}
@@ -1392,7 +1411,7 @@ func (o *InterpretedBuildOrchestrator) addDependentToDirtyCache(
 
 		if artefactRelativePath == dependent {
 			o.dirtyCodeCache[dependent] = artefact.Content
-			l.Trace("[JIT-MARK-DIRTY] Added dependent to dirty cache for recompilation",
+			l.Trace(ctx, "[JIT-MARK-DIRTY] Added dependent to dirty cache for recompilation",
 				logger_domain.String("dependent", dependent),
 				logger_domain.String("changed_component", changedComponent),
 				logger_domain.Int("code_size", len(artefact.Content)))
@@ -1406,8 +1425,8 @@ func (o *InterpretedBuildOrchestrator) addDependentToDirtyCache(
 //
 // Callers must hold stateLock.
 //
-// Takes newManifest (*generator_dto.Manifest) which contains the entries to merge.
-func (o *InterpretedBuildOrchestrator) mergeManifest(newManifest *generator_dto.Manifest) {
+// Takes newManifest (*pagecontract_dto.Manifest) which contains the entries to merge.
+func (o *InterpretedBuildOrchestrator) mergeManifest(newManifest *pagecontract_dto.Manifest) {
 	if o.cachedManifest == nil {
 		o.cachedManifest = newManifest
 		return
@@ -1417,7 +1436,7 @@ func (o *InterpretedBuildOrchestrator) mergeManifest(newManifest *generator_dto.
 	maps.Copy(o.cachedManifest.Partials, newManifest.Partials)
 	maps.Copy(o.cachedManifest.Emails, newManifest.Emails)
 	if o.cachedManifest.Pdfs == nil {
-		o.cachedManifest.Pdfs = make(map[string]generator_dto.ManifestPdfEntry, len(newManifest.Pdfs))
+		o.cachedManifest.Pdfs = make(map[string]pagecontract_dto.ManifestPdfEntry, len(newManifest.Pdfs))
 	}
 	maps.Copy(o.cachedManifest.Pdfs, newManifest.Pdfs)
 	maps.Copy(o.cachedManifest.ErrorPages, newManifest.ErrorPages)

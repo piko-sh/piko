@@ -22,6 +22,10 @@ import (
 	"context"
 	"time"
 
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
+
+	"piko.sh/piko/internal/inspector/inspector_dto"
+
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
@@ -191,6 +195,34 @@ type IntrospectionCachePort interface {
 	Clear(ctx context.Context) error
 }
 
+// SourceIndexPort is a long-lived process's maintained view of its project sources, so a
+// build neither walks the project nor stats unchanged files.
+type SourceIndexPort interface {
+	// Sources returns a project root's Go sources and components relative to it.
+	//
+	// Takes baseDir (string) which is the project root.
+	//
+	// Returns sourceset_domain.ProjectSources which lists the sources.
+	// Returns error when the root cannot be indexed.
+	Sources(baseDir string) (sourceset_domain.ProjectSources, error)
+
+	// Stamp returns a file's change stamp, which changes whenever the file is reported
+	// changed, when the index vouches for the file.
+	//
+	// Takes path (string) which is the file's absolute path.
+	//
+	// Returns uint64 which is the stamp.
+	// Returns bool which is false when the file must be checked on disk instead.
+	Stamp(path string) (uint64, bool)
+
+	// Version returns a number that increases on every reported change, so a build that
+	// reads the same version before and after hashing its sources knows they reflect that
+	// version.
+	//
+	// Returns uint64 which is the current version.
+	Version() uint64
+}
+
 // FileHashCachePort caches content hashes by path, modification time and size.
 type FileHashCachePort interface {
 	// Get retrieves the cached hash for a file if its modification time and size match.
@@ -244,11 +276,15 @@ type DiagnosticOutputPort interface {
 	OutputDiagnostics(diagnostics []*ast_domain.Diagnostic, sourceContents map[string][]byte, isError bool)
 }
 
-// TypeUniverseFingerprintPort hashes external inputs to Go type resolution.
+// TypeUniverseFingerprintPort identifies the inputs outside a module's sources that
+// affect Go type resolution.
 type TypeUniverseFingerprintPort interface {
-	// TypeUniverseFingerprint returns the current digest.
+	// UniverseKey returns the module's type universe key.
 	//
-	// Returns string which is the digest.
+	// Takes baseDir (string) which is the module root.
+	// Takes moduleName (string) which is the module path.
+	//
+	// Returns inspector_dto.UniverseKey which identifies the type universe.
 	// Returns error when the inputs cannot be read.
-	TypeUniverseFingerprint(ctx context.Context) (string, error)
+	UniverseKey(ctx context.Context, baseDir string, moduleName string) (inspector_dto.UniverseKey, error)
 }

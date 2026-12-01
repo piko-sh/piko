@@ -404,7 +404,7 @@ func (c *Client) Close(ctx context.Context) error {
 	select {
 	case <-done:
 	case <-ctx.Done():
-		l.Warn("telemetry client close timed out before drain completed",
+		l.Warn(ctx, "telemetry client close timed out before drain completed",
 			logger_domain.Error(context.Cause(ctx)))
 	}
 	if c.cancel != nil {
@@ -512,7 +512,7 @@ func (*Client) warnDroppedProfiles(ctx context.Context, batch *Batch, droppedPro
 		return
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("inline profile blobs dropped to fit frame cap",
+	l.Warn(ctx, "inline profile blobs dropped to fit frame cap",
 		logger_domain.Int64("seq", batch.Seq), logger_domain.Int("profiles", droppedProfiles))
 }
 
@@ -545,7 +545,7 @@ func (c *Client) enqueue(ctx context.Context, batch *Batch) {
 func (c *Client) warnQueueFullOnce(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
 	if c.dropWarned.CompareAndSwap(false, true) {
-		l.Warn("telemetry send queue full; dropping batches (further drops counted in Dropped())")
+		l.Warn(ctx, "telemetry send queue full; dropping batches (further drops counted in Dropped())")
 	}
 }
 
@@ -555,7 +555,7 @@ func (c *Client) runFlusher(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	defer func() {
 		if r := recover(); r != nil {
-			l.Warn("telemetry flusher recovered from panic", logger_domain.Field("panic", r))
+			l.Warn(ctx, "telemetry flusher recovered from panic", logger_domain.Field("panic", r))
 		}
 	}()
 	for {
@@ -596,7 +596,7 @@ func (c *Client) runSender(ctx context.Context) {
 	defer func() {
 		defer func() {
 			if r := recover(); r != nil {
-				l.Warn("telemetry sender recovered from panic during teardown",
+				l.Warn(ctx, "telemetry sender recovered from panic during teardown",
 					logger_domain.String("panic", fmt.Sprint(r)))
 			}
 		}()
@@ -621,7 +621,7 @@ func (c *Client) deliver(ctx context.Context, session *streamSession, batch *Bat
 	defer func() {
 		if r := recover(); r != nil {
 			c.dropped.Add(events)
-			l.Warn("telemetry sender recovered from panic", logger_domain.Field("panic", r))
+			l.Warn(ctx, "telemetry sender recovered from panic", logger_domain.Field("panic", r))
 		}
 	}()
 	_, err := c.breaker.Execute(func() (struct{}, error) {
@@ -648,12 +648,13 @@ func (c *Client) sendOne(ctx context.Context, session *streamSession, batch *Bat
 	data, err := batch.Marshal()
 	if err != nil {
 		c.dropped.Add(int64(batch.EventCount()))
-		l.Warn("telemetry batch dropped before send",
+		l.Warn(ctx, "telemetry batch dropped before send",
 			logger_domain.Int64("seq", batch.Seq), logger_domain.Int(logKeyEvents, batch.EventCount()),
 			logger_domain.Error(err))
 
 		return nil
 	}
+	reportTruncatedStrings(ctx)
 	if session.stream == nil {
 		stream, err := c.clientConnection.NewStream(ctx, &serviceDesc.Streams[0], ingestFullMethod,
 			grpc.ForceCodec(Codec{}), grpc.MaxCallSendMsgSize(MaxMessageSize))
@@ -700,14 +701,14 @@ func (c *Client) reconcile(ctx context.Context, session *streamSession) {
 	if status.Code(recvErr) == codes.Unauthenticated {
 		c.rejected.Add(pending)
 		c.dropped.Add(pending)
-		l.Warn("telemetry stream rejected",
+		l.Warn(ctx, "telemetry stream rejected",
 			logger_domain.String("reason", "unauthenticated"), logger_domain.Int64(logKeyEvents, pending),
 			logger_domain.Error(recvErr))
 		return
 	}
 	if recvErr != nil && !errors.Is(recvErr, io.EOF) {
 		c.dropped.Add(pending)
-		l.Warn("telemetry stream closed before ack",
+		l.Warn(ctx, "telemetry stream closed before ack",
 			logger_domain.Int64(logKeyEvents, pending),
 			logger_domain.Error(errors.Join(recvErr, closeErr)))
 		return
@@ -715,7 +716,7 @@ func (c *Client) reconcile(ctx context.Context, session *streamSession) {
 	if !ack.OK {
 		c.rejected.Add(pending)
 		c.dropped.Add(pending)
-		l.Warn("telemetry stream rejected",
+		l.Warn(ctx, "telemetry stream rejected",
 			logger_domain.String("reason", "ack_not_ok"), logger_domain.Int64(logKeyEvents, pending),
 			logger_domain.String("message", ack.Message))
 		return
@@ -724,7 +725,7 @@ func (c *Client) reconcile(ctx context.Context, session *streamSession) {
 		shortfall := pending - ack.Events
 		c.sent.Add(ack.Events)
 		c.dropped.Add(shortfall)
-		l.Warn("telemetry ack short of streamed events",
+		l.Warn(ctx, "telemetry ack short of streamed events",
 			logger_domain.Int64("streamed", pending), logger_domain.Int64("acked", ack.Events),
 			logger_domain.Int64("dropped", shortfall))
 		return
@@ -866,5 +867,25 @@ func newBatch(config *Config) *Batch {
 		Emails:     nil,
 		SentAtMs:   0,
 		Seq:        0,
+	}
+}
+
+// reportTruncatedStrings warns once for truncated frame strings and once for truncated
+// identity fields.
+func reportTruncatedStrings(ctx context.Context) {
+	if strTruncCount.Load() > 0 {
+		strTruncWarnOnce.Do(func() {
+			_, l := logger_domain.From(ctx, log)
+			l.Warn(ctx, "telemetry string truncated to maxStringLen before encoding; "+
+				"read TruncatedStrings for the running total",
+				logger_domain.Int("max_bytes", maxStringLen))
+		})
+	}
+	if identityTruncCount.Load() > 0 {
+		warnIdentityTruncatedOnce.Do(func() {
+			_, l := logger_domain.From(ctx, log)
+			l.Warn(ctx, "telemetry identity field shortened to fit its cap; "+
+				"two emitters with a long shared prefix will report as one")
+		})
 	}
 }

@@ -40,20 +40,19 @@ func TestAstBuilder_EmitNode_Dispatch(t *testing.T) {
 	}{
 		{
 			name: "p-if directive dispatches to IfEmitter",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "div",
-				DirIf: &ast_domain.Directive{
-					Expression: &ast_domain.BooleanLiteral{
-						Value: true,
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent("bool"),
-							},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Expression: &ast_domain.BooleanLiteral{
+					Value: true,
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						ResolvedType: &ast_domain.ResolvedTypeInfo{
+							TypeExpression: cachedIdent("bool"),
 						},
 					},
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
 				},
-			},
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
+			}),
 			expectedConsumed: 1,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, consumed int, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -64,12 +63,11 @@ func TestAstBuilder_EmitNode_Dispatch(t *testing.T) {
 		},
 		{
 			name: "p-else node is skipped",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "div",
-				DirElse: &ast_domain.Directive{
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-				},
-			},
+			}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
+			}),
 			expectedConsumed: 1,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, consumed int, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -134,7 +132,6 @@ func TestAstBuilder_EmitNode_Dispatch(t *testing.T) {
 				ParentSliceExpression: parentSliceExpr,
 				Index:                 0,
 				Siblings:              []*ast_domain.TemplateNode{tc.node},
-				IsRootNode:            false,
 				PartialScopeID:        "",
 				MainComponentScope:    "",
 			})
@@ -145,37 +142,6 @@ func TestAstBuilder_EmitNode_Dispatch(t *testing.T) {
 			assert.Equal(t, tc.expectedConsumed, consumed, "Should consume expected number of nodes")
 		})
 	}
-}
-
-func TestAstBuilder_PrepareNodeForEmission(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns original node when not a partial", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.resetState()
-		em.config = EmitterConfig{IsPage: true}
-
-		node := &ast_domain.TemplateNode{
-			TagName: "div",
-		}
-
-		emitCtx := newNodeEmissionContext(nodeEmissionParams{
-			Node:                  node,
-			ParentSliceExpression: nil,
-			Index:                 0,
-			Siblings:              []*ast_domain.TemplateNode{node},
-			IsRootNode:            false,
-			PartialScopeID:        "",
-			MainComponentScope:    "",
-		})
-
-		preparedNode := em.astBuilder.prepareNodeForEmission(emitCtx)
-
-		assert.Same(t, node, preparedNode, "Should return original node for pages")
-	})
-
 }
 
 func TestAstBuilder_EmitContentTag(t *testing.T) {
@@ -202,7 +168,6 @@ func TestAstBuilder_EmitContentTag(t *testing.T) {
 		ParentSliceExpression: parentSliceExpr,
 		Index:                 0,
 		Siblings:              []*ast_domain.TemplateNode{contentNode},
-		IsRootNode:            false,
 		PartialScopeID:        "",
 		MainComponentScope:    "",
 	})

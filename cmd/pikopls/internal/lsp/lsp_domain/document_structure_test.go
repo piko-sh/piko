@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -653,7 +652,7 @@ func TestGetDocumentHighlights_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			highlights, err := tc.document.GetDocumentHighlights(context.Background(), protocol.Position{})
+			highlights, err := tc.document.GetDocumentHighlights(t.Context(), protocol.Position{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -733,7 +732,7 @@ func TestPrepareRename_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.document.PrepareRename(context.Background(), protocol.Position{})
+			result, err := tc.document.PrepareRename(t.Context(), protocol.Position{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -844,13 +843,13 @@ func TestGetSymbolReferenceAtPosition(t *testing.T) {
 			name: "returns nil when expression has no Go annotation",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "visible",
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     7,
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{
@@ -865,7 +864,7 @@ func TestGetSymbolReferenceAtPosition(t *testing.T) {
 			name: "returns nil when symbol has synthetic reference location",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "visible",
 						RelativeLocation: ast_domain.Location{},
@@ -877,7 +876,7 @@ func TestGetSymbolReferenceAtPosition(t *testing.T) {
 							},
 						},
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{
@@ -892,14 +891,14 @@ func TestGetSymbolReferenceAtPosition(t *testing.T) {
 			name: "returns nil when expression has nil Go annotation symbol",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "visible",
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     7,
 						GoAnnotations:    &ast_domain.GoGeneratorAnnotation{},
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{
@@ -914,7 +913,7 @@ func TestGetSymbolReferenceAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ref := tc.document.getSymbolReferenceAtPosition(context.Background(), tc.position)
+			ref := tc.document.getSymbolReferenceAtPosition(t.Context(), tc.position)
 			if tc.expectNil && ref != nil {
 				t.Errorf("expected nil, got %+v", ref)
 			}
@@ -953,7 +952,7 @@ func TestCollectHighlights(t *testing.T) {
 			name: "returns empty when no expressions match target",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "visible",
 						RelativeLocation: ast_domain.Location{},
@@ -968,7 +967,7 @@ func TestCollectHighlights(t *testing.T) {
 							},
 						},
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{

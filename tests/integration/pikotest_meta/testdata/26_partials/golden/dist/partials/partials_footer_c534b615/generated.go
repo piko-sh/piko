@@ -91,7 +91,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar7.NodeType = pikoruntime.NodeText
 	tempVar8 := arena.GetDirectWriter()
 	tempVar8.AppendString("Copyright ")
-	tempVar8.AppendString(strconv.FormatInt(int64(props.Year), 10))
+	tempVar8.AppendInt(int64(props.Year))
 	tempVar8.AppendString(" ")
 	tempVar8.AppendEscapeString(props.Company)
 	tempVar7.TextContentWriter = tempVar8

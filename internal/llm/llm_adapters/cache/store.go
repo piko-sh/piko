@@ -208,7 +208,7 @@ func (s *Store) Set(ctx context.Context, key string, entry *llm_dto.CacheEntry) 
 
 	stored := newStoredEntry(entry)
 	if stored.weight > s.maximumEntryBytes {
-		l.Debug("Response too large to cache",
+		l.Debug(ctx, "Response too large to cache",
 			logger_domain.Uint64("approximate_bytes", uint64(stored.weight)),
 			logger_domain.Uint64("maximum_bytes", uint64(s.maximumEntryBytes)))
 		return nil
@@ -266,7 +266,7 @@ func (s *Store) Close(ctx context.Context) error {
 func (s *Store) dropExpired(ctx context.Context, key string) {
 	if err := s.cache.Invalidate(ctx, key); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to remove expired LLM cache entry",
+		l.Warn(ctx, "Failed to remove expired LLM cache entry",
 			logger_domain.String(llm_domain.AttrKeyKey, key),
 			logger_domain.Error(err))
 	}

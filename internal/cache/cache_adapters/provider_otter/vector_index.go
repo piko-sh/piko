@@ -19,6 +19,8 @@
 package provider_otter
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sync"
@@ -142,8 +144,7 @@ func (idx *VectorIndex[K]) Remove(key K) {
 	}
 }
 
-// Search finds the nearest vectors to the query and returns them as scored hits. Results
-// are sorted by score descending (most similar first).
+// Search finds the nearest indexed vectors that meet the score threshold.
 //
 // Takes query ([]float32) which is the vector to search for.
 // Takes topK (int) which is the maximum number of results.
@@ -154,15 +155,19 @@ func (idx *VectorIndex[K]) Remove(key K) {
 // positive or nothing has been indexed yet.
 // Returns error which wraps cache_domain.ErrInvalidQueryVector, together with
 // hnsw.ErrVectorDimensionMismatch, hnsw.ErrNonFiniteVector or hnsw.ErrZeroVector, when
-// the query cannot be compared with the indexed vectors.
-func (idx *VectorIndex[K]) Search(query []float32, topK int, minScore *float32) ([]VectorHit[K], error) {
+// the query cannot be compared with the indexed vectors, or the context's cause when the
+// context ends during the search.
+func (idx *VectorIndex[K]) Search(ctx context.Context, query []float32, topK int, minScore *float32) ([]VectorHit[K], error) {
 	graph := idx.graph.Load()
 	if topK <= 0 || graph == nil {
 		return nil, nil
 	}
 
-	results, err := graph.Search(query, topK, 0)
+	results, err := graph.Search(ctx, query, topK, 0)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil && errors.Is(err, cause) {
+			return nil, fmt.Errorf("searching the vector index: %w", err)
+		}
 		return nil, fmt.Errorf("%w: %w", cache_domain.ErrInvalidQueryVector, err)
 	}
 	if len(results) == 0 {

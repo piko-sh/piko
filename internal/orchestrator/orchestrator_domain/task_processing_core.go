@@ -212,7 +212,7 @@ func (c *TaskProcessingCore) RegisterExecutor(ctx context.Context, name string, 
 	defer c.executorsMutex.Unlock()
 	c.executors[name] = executor
 	_, rl := logger_domain.From(ctx, log)
-	rl.Internal("Executor registered",
+	rl.Internal(ctx, "Executor registered",
 		logger_domain.String("executor", name))
 }
 
@@ -302,7 +302,7 @@ func (c *TaskProcessingCore) HandleExecutionResult(
 ) {
 	if execErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Task execution failed",
+		l.Warn(ctx, "Task execution failed",
 			logger_domain.Error(execErr),
 			logger_domain.Int(attributeKeyAttempt, task.Attempt))
 		c.HandleTaskFailure(ctx, task, execErr, startTime)
@@ -348,10 +348,8 @@ func (c *TaskProcessingCore) HandleTaskSuccess(ctx context.Context, task *Task, 
 		return
 	}
 
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("Task completed successfully",
-			logger_domain.Int("resultSize", len(task.Result)))
-	}
+	l.Trace(ctx, "Task completed successfully",
+		logger_domain.Int("resultSize", len(task.Result)))
 	span.SetStatus(codes.Ok, "Task completed")
 }
 
@@ -379,7 +377,7 @@ func (c *TaskProcessingCore) HandleTaskFailure(ctx context.Context, task *Task, 
 	task.IsFatal = IsFatalError(execErr)
 
 	if task.IsFatal {
-		l.Trace("Task failed with fatal error, skipping retries",
+		l.Trace(ctx, "Task failed with fatal error, skipping retries",
 			logger_domain.Error(execErr))
 		c.MarkTaskFailed(ctx, task, execErr, startTime, span)
 		return
@@ -417,10 +415,10 @@ func (c *TaskProcessingCore) MarkTaskFailed(
 	task.Status = StatusFailed
 
 	if task.IsFatal {
-		l.Trace("Task failed with fatal error",
+		l.Trace(ctx, "Task failed with fatal error",
 			logger_domain.Int("totalAttempts", task.Attempt))
 	} else {
-		l.Trace("Task failed after max retries",
+		l.Trace(ctx, "Task failed after max retries",
 			logger_domain.Int("totalAttempts", task.Attempt))
 	}
 
@@ -456,7 +454,7 @@ func (c *TaskProcessingCore) ScheduleTaskRetry(
 	task.ExecuteAt = executeAt
 	task.ScheduledExecuteAt = executeAt
 
-	l.Warn("Task failed, scheduling retry",
+	l.Warn(ctx, "Task failed, scheduling retry",
 		logger_domain.Duration("retryDelay", retryDelay),
 		logger_domain.Time("executeAt", executeAt),
 		logger_domain.Int("nextAttempt", task.Attempt+1))
@@ -529,11 +527,11 @@ func (c *TaskProcessingCore) PublishCompletionEvent(ctx context.Context, task *T
 	}
 
 	if err := c.EventBus.Publish(ctx, TopicTaskCompleted, event); err != nil {
-		l.Warn("Failed to publish task completion event",
+		l.Warn(ctx, "Failed to publish task completion event",
 			logger_domain.Error(err))
 		span.RecordError(err)
 	} else {
-		l.Trace("Task completion event published")
+		l.Trace(ctx, "Task completion event published")
 	}
 }
 
@@ -609,7 +607,7 @@ func (c *TaskProcessingCore) AbandonUnpublishedTask(ctx context.Context, task *T
 
 	if c.TaskStore != nil {
 		if err := c.transitionTask(ctx, task, StatusPending, StatusScheduled, StatusRetrying); err != nil {
-			l.Warn("Failed to record unpublished task as failed",
+			l.Warn(ctx, "Failed to record unpublished task as failed",
 				logger_domain.Error(err),
 				logger_domain.String(attributeKeyTaskID, task.ID))
 			return
@@ -628,7 +626,7 @@ func (c *TaskProcessingCore) RecordUndeliverableTask(ctx context.Context, cause 
 	ctx, l := logger_domain.From(ctx, log)
 	c.TasksFailed.Add(1)
 	TaskFailureCount.Add(ctx, 1)
-	l.Warn("Dropping task message that cannot be decoded",
+	l.Warn(ctx, "Dropping task message that cannot be decoded",
 		logger_domain.Error(errors.Join(ErrUndeliverableTask, cause)))
 }
 
@@ -796,7 +794,7 @@ func (c *TaskProcessingCore) recoverOrphans(ctx context.Context, span spanStatus
 		return nil, nil
 	}
 	if err != nil {
-		l.Warn("Failed to recover stale tasks", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to recover stale tasks", logger_domain.Error(err))
 		TaskRecoveryErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("listing orphaned tasks: %w", err)
 	}
@@ -820,7 +818,7 @@ func (c *TaskProcessingCore) recoverOrphans(ctx context.Context, span spanStatus
 	}
 
 	if recovered > 0 {
-		l.Notice("Recovered stale tasks",
+		l.Notice(ctx, "Recovered stale tasks",
 			logger_domain.Int("count", recovered),
 			logger_domain.Int("toRetry", len(retry)),
 			logger_domain.Duration("staleThreshold", c.Config.StaleTaskThreshold))
@@ -852,7 +850,7 @@ func (c *TaskProcessingCore) recoverOrphan(ctx context.Context, task *Task, now 
 
 	if err := c.transitionTask(ctx, task, StatusProcessing); err != nil {
 		if !errors.Is(err, ErrObsoleteDelivery) && !errors.Is(err, ErrTaskNotFound) {
-			l.Warn("Failed to recover stale task",
+			l.Warn(ctx, "Failed to recover stale task",
 				logger_domain.String(attributeKeyTaskID, task.ID),
 				logger_domain.Error(err))
 			TaskRecoveryErrorCount.Add(ctx, 1)

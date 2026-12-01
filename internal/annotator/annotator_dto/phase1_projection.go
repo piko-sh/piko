@@ -53,6 +53,10 @@ type Phase1Projection struct {
 	// TemplateAliases lists referenced script import aliases in sorted order.
 	TemplateAliases []string
 
+	// TemplateUseDecls lists, sorted as "alias.member", the members the virtualiser uses to
+	// keep template-only Go imports alive. The virtual file depends on them.
+	TemplateUseDecls []string
+
 	// HasCollection is true when the template carries a p-collection directive.
 	HasCollection bool
 }
@@ -73,7 +77,8 @@ func (p Phase1Projection) Equal(other Phase1Projection) bool {
 		p.ContentModulePath == other.ContentModulePath &&
 		p.RouteSourceName == other.RouteSourceName &&
 		p.RouteSourceParamName == other.RouteSourceParamName &&
-		slices.Equal(sortedAliases(p.TemplateAliases), sortedAliases(other.TemplateAliases))
+		slices.Equal(sortedAliases(p.TemplateAliases), sortedAliases(other.TemplateAliases)) &&
+		slices.Equal(sortedAliases(p.TemplateUseDecls), sortedAliases(other.TemplateUseDecls))
 }
 
 // Digest returns a stable text digest of the projection, for keys and comparison.
@@ -90,6 +95,7 @@ func (p Phase1Projection) Digest() string {
 		strconv.FormatBool(p.HasCollection), p.CollectionName, p.CollectionProvider, p.CollectionParamName,
 		p.ContentModulePath, p.RouteSourceName, p.RouteSourceParamName,
 		strings.Join(aliases, ","),
+		strings.Join(sortedAliases(p.TemplateUseDecls), ","),
 	}, "\x1f")
 }
 

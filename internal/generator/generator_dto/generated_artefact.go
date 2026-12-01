@@ -18,10 +18,6 @@
 
 package generator_dto
 
-import (
-	"piko.sh/piko/internal/annotator/annotator_dto"
-)
-
 const (
 	// AnalysisBuildConstraint is the build constraint prepended to all generated dist files.
 	// It excludes physical dist files from type-checking when the "piko_analysis" build tag
@@ -33,17 +29,9 @@ const (
 	EmbedBuildConstraint = "//go:build piko_embed && !piko_analysis\n\n"
 )
 
-// GeneratedArtefact represents the complete output of the compilation pipeline for a
-// single entry-point component. It bundles the generated Go source code with the rich
-// analysis result that produced it.
+// GeneratedArtefact holds a component's generated Go source, destination, client script
+// and emission counters.
 type GeneratedArtefact struct {
-	// Result holds the output from annotation, including style blocks and asset references
-	// used when building manifest entries.
-	Result *annotator_dto.AnnotationResult
-
-	// Component holds the source component metadata; nil if not present.
-	Component *annotator_dto.VirtualComponent
-
 	// SuggestedPath is the relative file path where this artefact should be written.
 	SuggestedPath string
 
@@ -51,6 +39,21 @@ type GeneratedArtefact struct {
 	// if the component has no client script.
 	JSArtefactID string
 
+	// OutputKey is the page output key the artefact was emitted or reused under, or empty
+	// when the generator always regenerates or the component has no key.
+	OutputKey string
+
 	// Content holds the generated Go source code as bytes.
 	Content []byte
+
+	// JSCode holds the compiled client-side JavaScript stored under JSArtefactID when the
+	// generation is published, or nil if the component has no client script.
+	JSCode []byte
+
+	// EmissionStats counts the work the emitter did for this artefact, or zero for artefacts
+	// not produced by the code emitter, including reused outputs.
+	EmissionStats EmissionStats
+
+	// ReusedOutput marks a retained generated file. Content is nil when the file is reused.
+	ReusedOutput bool
 }

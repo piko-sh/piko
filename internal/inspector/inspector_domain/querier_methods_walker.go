@@ -18,17 +18,16 @@
 
 package inspector_domain
 
-// This file specifically holds the logic for the stateful, recursive traversal of type
-// hierarchies to find methods.
-
 import (
 	"context"
 	"go/ast"
+	"strings"
 	"sync"
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 var (
@@ -47,6 +46,7 @@ var (
 					exportedMethodName: "",
 					initialPackagePath: "",
 					initialFilePath:    "",
+					canonical:          "",
 					isPointerQuery:     false,
 				}
 			},
@@ -77,6 +77,7 @@ func (p *methodSearcherPool) Get() *methodSearcher {
 			exportedMethodName: "",
 			initialPackagePath: "",
 			initialFilePath:    "",
+			canonical:          "",
 			isPointerQuery:     false,
 		}
 	}
@@ -130,6 +131,10 @@ type methodSearcher struct {
 	// initialFilePath is the path to the file where the method search began.
 	initialFilePath string
 
+	// canonical is the canonical type string of the type being searched, or empty when it
+	// has none. The searched type is then resolved from the current file.
+	canonical string
+
 	// isPointerQuery indicates whether the original query was for a pointer type.
 	isPointerQuery bool
 }
@@ -143,6 +148,7 @@ func (s *methodSearcher) reset() {
 	s.exportedMethodName = ""
 	s.initialPackagePath = ""
 	s.initialFilePath = ""
+	s.canonical = ""
 	s.isPointerQuery = false
 	s.querier = nil
 	clear(s.visited)
@@ -154,30 +160,37 @@ func (s *methodSearcher) reset() {
 // Takes currentType (ast.Expr) which is the type expression to search for methods on.
 // Takes currentPackagePath (string) which is the package path of the current type.
 // Takes currentFilePath (string) which is the file path where the type is defined.
-func (s *methodSearcher) search(currentType ast.Expr, currentPackagePath, currentFilePath string) {
+func (s *methodSearcher) search(ctx context.Context, currentType ast.Expr, currentPackagePath, currentFilePath string) {
 	if s.result != nil {
 		return
 	}
 
 	isPointer := false
+	canonical := s.canonical
 	if starExpr, ok := currentType.(*ast.StarExpr); ok {
 		currentType = starExpr.X
+		canonical = strings.TrimPrefix(canonical, "*")
 		isPointer = true
 	}
 
 	if structType, ok := currentType.(*ast.StructType); ok {
-		s.searchStructLiteral(structType, currentPackagePath, currentFilePath)
+		s.searchStructLiteral(ctx, structType, currentPackagePath, currentFilePath)
 		return
 	}
 
-	namedType, _ := s.querier.ResolveExprToNamedType(currentType, currentPackagePath, currentFilePath)
+	namedType, _, _, resolvedCanonically := s.querier.canonicalNamedType(currentType, canonical)
+	if !resolvedCanonically {
+		namedType, _ = s.querier.ResolveExprToNamedType(currentType, currentPackagePath, currentFilePath)
+	}
 	if namedType == nil {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("[SEARCH-FAIL] Could not resolve expression to a named type DTO.", logger_domain.String("typeExpr", goastutil.ASTToTypeString(currentType)))
+		ctx, l := logger_domain.From(ctx, log)
+		if l.Enabled(ctx, logger_domain.LevelTrace) {
+			l.Trace(ctx, "[SEARCH-FAIL] Could not resolve expression to a named type DTO.", logger_domain.String("typeExpr", goastutil.ASTToTypeString(currentType)))
+		}
 		return
 	}
 
-	s.findDirectOrEmbeddedMethods(namedType, currentType, isPointer)
+	s.findDirectOrEmbeddedMethods(ctx, namedType, currentType, canonical, isPointer)
 }
 
 // findDirectOrEmbeddedMethods searches for a method on the given type. It first checks
@@ -186,8 +199,9 @@ func (s *methodSearcher) search(currentType ast.Expr, currentPackagePath, curren
 // Takes namedType (*inspector_dto.Type) which is the type to search for methods on.
 // Takes originalAST (ast.Expr) which is the original AST expression for generic
 // substitution.
+// Takes canonical (string) which is the canonical type string of originalAST, or empty.
 // Takes isPointer (bool) which shows whether the receiver is a pointer type.
-func (s *methodSearcher) findDirectOrEmbeddedMethods(namedType *inspector_dto.Type, originalAST ast.Expr, isPointer bool) {
+func (s *methodSearcher) findDirectOrEmbeddedMethods(ctx context.Context, namedType *inspector_dto.Type, originalAST ast.Expr, canonical string, isPointer bool) {
 	typePackagePath := s.querier.FindPackagePathForTypeDTO(namedType)
 
 	key := visitedMethodKey{
@@ -201,14 +215,14 @@ func (s *methodSearcher) findDirectOrEmbeddedMethods(namedType *inspector_dto.Ty
 
 	sig, matchedMethod := s.findDirectMethod(namedType)
 	if sig != nil {
-		substitutedSig := applyGenericSubstitutionToSignature(sig, originalAST, namedType)
+		substitutedSig := applyGenericSubstitutionToSignature(sig, originalAST, canonical, namedType)
 		s.result = substitutedSig
 		s.resultMethod = createMethodWithSubstitutedSignature(matchedMethod, substitutedSig)
 		s.resultDefiningType = s.getOriginalDefiningType(namedType, matchedMethod)
 		return
 	}
 
-	s.searchEmbedded(namedType)
+	s.searchEmbedded(ctx, namedType)
 }
 
 // findDirectMethod searches a single type for a matching method.
@@ -250,7 +264,7 @@ func (s *methodSearcher) getOriginalDefiningType(currentType *inspector_dto.Type
 // Takes structType (*ast.StructType) which is the struct type to search.
 // Takes currentPackagePath (string) which is the package path being checked.
 // Takes currentFilePath (string) which is the file path being checked.
-func (s *methodSearcher) searchStructLiteral(structType *ast.StructType, currentPackagePath, currentFilePath string) {
+func (s *methodSearcher) searchStructLiteral(ctx context.Context, structType *ast.StructType, currentPackagePath, currentFilePath string) {
 	if structType.Fields == nil {
 		return
 	}
@@ -260,7 +274,7 @@ func (s *methodSearcher) searchStructLiteral(structType *ast.StructType, current
 			return
 		}
 		if len(field.Names) == 0 {
-			s.search(field.Type, currentPackagePath, currentFilePath)
+			s.search(ctx, field.Type, currentPackagePath, currentFilePath)
 		}
 	}
 }
@@ -269,11 +283,11 @@ func (s *methodSearcher) searchStructLiteral(structType *ast.StructType, current
 //
 // Takes namedType (*inspector_dto.Type) which is the type whose embedded fields will be
 // searched.
-func (s *methodSearcher) searchEmbedded(namedType *inspector_dto.Type) {
+func (s *methodSearcher) searchEmbedded(ctx context.Context, namedType *inspector_dto.Type) {
 	fieldDefiningPackagePath := s.querier.FindPackagePathForTypeDTO(namedType)
 	if fieldDefiningPackagePath == "" {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("[SEARCH-EMBEDDED] Could not find package path for type, cannot proceed.", logger_domain.String("type_name", namedType.Name))
+		ctx, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "[SEARCH-EMBEDDED] Could not find package path for type, cannot proceed.", logger_domain.String("type_name", namedType.Name))
 		return
 	}
 
@@ -285,34 +299,38 @@ func (s *methodSearcher) searchEmbedded(namedType *inspector_dto.Type) {
 			continue
 		}
 
-		result, defType := s.searchInEmbeddedField(field, fieldDefiningPackagePath, namedType.DefinedInFilePath)
+		fieldTypeExpr := FieldTypeExpression(field)
+		result, defType := s.searchInEmbeddedField(ctx, field, fieldTypeExpr, fieldDefiningPackagePath, namedType.DefinedInFilePath)
 		if result != nil {
 			allFoundResults = append(allFoundResults, result)
 			allFoundDefiningTypes = append(allFoundDefiningTypes, defType)
 		}
 
-		fieldTypeExpr := goastutil.TypeStringToAST(field.TypeString)
-		genericResults, genericDefTypes := s.searchInGenericArguments(fieldTypeExpr, fieldDefiningPackagePath, namedType.DefinedInFilePath)
+		genericResults, genericDefTypes := s.searchInGenericArguments(ctx, fieldTypeExpr, fieldDefiningPackagePath, namedType.DefinedInFilePath)
 		if len(genericResults) > 0 {
 			allFoundResults = append(allFoundResults, genericResults...)
 			allFoundDefiningTypes = append(allFoundDefiningTypes, genericDefTypes...)
 		}
 	}
 
-	s.result, s.resultDefiningType = s.disambiguateResults(allFoundResults, allFoundDefiningTypes)
+	s.result, s.resultDefiningType = s.disambiguateResults(ctx, allFoundResults, allFoundDefiningTypes)
 }
 
 // searchInEmbeddedField searches for a method in a single embedded field.
 //
 // Takes field (*inspector_dto.Field) which is the embedded field to search.
+// Takes fieldTypeExpr (ast.Expr) which is the field's type, parsed from its type string.
 // Takes packagePath (string) which is the package path for type lookup.
 // Takes filePath (string) which is the file path for context.
 //
 // Returns *inspector_dto.FunctionSignature which is the found method, or nil.
 // Returns *inspector_dto.Type which is the type where the method was found.
-func (s *methodSearcher) searchInEmbeddedField(field *inspector_dto.Field, packagePath, filePath string) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
-	fieldTypeExpr := goastutil.TypeStringToAST(field.TypeString)
-
+func (s *methodSearcher) searchInEmbeddedField(
+	ctx context.Context,
+	field *inspector_dto.Field,
+	fieldTypeExpr ast.Expr,
+	packagePath, filePath string,
+) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
 	branchSearcher := msPool.Get()
 	defer msPool.Put(branchSearcher)
 	branchSearcher.querier = s.querier
@@ -321,17 +339,18 @@ func (s *methodSearcher) searchInEmbeddedField(field *inspector_dto.Field, packa
 	branchSearcher.initialPackagePath = s.initialPackagePath
 	branchSearcher.initialFilePath = s.initialFilePath
 	branchSearcher.isPointerQuery = s.isPointerQuery
+	branchSearcher.canonical = field.CanonicalTypeString
 	for k := range s.visited {
 		branchSearcher.visited[k] = struct{}{}
 	}
 
-	branchSearcher.search(fieldTypeExpr, packagePath, filePath)
+	branchSearcher.search(ctx, fieldTypeExpr, packagePath, filePath)
 
 	if branchSearcher.result == nil {
 		if _, isPointer := fieldTypeExpr.(*ast.StarExpr); !isPointer {
 			originalQuery := branchSearcher.isPointerQuery
 			branchSearcher.isPointerQuery = true
-			branchSearcher.search(fieldTypeExpr, packagePath, filePath)
+			branchSearcher.search(ctx, fieldTypeExpr, packagePath, filePath)
 			branchSearcher.isPointerQuery = originalQuery
 		}
 	}
@@ -351,7 +370,7 @@ func (s *methodSearcher) searchInEmbeddedField(field *inspector_dto.Field, packa
 // in the generic arguments.
 // Returns []*inspector_dto.Type which contains the defining types for each found
 // signature.
-func (s *methodSearcher) searchInGenericArguments(fieldTypeExpr ast.Expr, packagePath, filePath string) ([]*inspector_dto.FunctionSignature, []*inspector_dto.Type) {
+func (s *methodSearcher) searchInGenericArguments(ctx context.Context, fieldTypeExpr ast.Expr, packagePath, filePath string) ([]*inspector_dto.FunctionSignature, []*inspector_dto.Type) {
 	typeArgs := extractGenericTypeArguments(fieldTypeExpr)
 	if len(typeArgs) == 0 {
 		return nil, nil
@@ -361,7 +380,7 @@ func (s *methodSearcher) searchInGenericArguments(fieldTypeExpr ast.Expr, packag
 	var foundDefiningTypes []*inspector_dto.Type
 
 	for _, argExpr := range typeArgs {
-		result, defType := s.searchSingleGenericArgument(argExpr, packagePath, filePath)
+		result, defType := s.searchSingleGenericArgument(ctx, argExpr, packagePath, filePath)
 		if result != nil {
 			foundResults = append(foundResults, result)
 			foundDefiningTypes = append(foundDefiningTypes, defType)
@@ -381,7 +400,7 @@ func (s *methodSearcher) searchInGenericArguments(fieldTypeExpr ast.Expr, packag
 // not found.
 // Returns *inspector_dto.Type which is the type that defines the method, or nil if not
 // found.
-func (s *methodSearcher) searchSingleGenericArgument(argExpr ast.Expr, packagePath, filePath string) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
+func (s *methodSearcher) searchSingleGenericArgument(ctx context.Context, argExpr ast.Expr, packagePath, filePath string) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
 	searcher := msPool.Get()
 	defer msPool.Put(searcher)
 
@@ -395,7 +414,7 @@ func (s *methodSearcher) searchSingleGenericArgument(argExpr ast.Expr, packagePa
 		searcher.visited[k] = struct{}{}
 	}
 
-	searcher.search(argExpr, packagePath, filePath)
+	searcher.search(ctx, argExpr, packagePath, filePath)
 	return searcher.result, searcher.resultDefiningType
 }
 
@@ -412,7 +431,11 @@ func (s *methodSearcher) searchSingleGenericArgument(argExpr ast.Expr, packagePa
 // results are unclear or empty.
 // Returns *inspector_dto.Type which is the defining type of the resolved method, or nil
 // when results are unclear or empty.
-func (s *methodSearcher) disambiguateResults(foundResults []*inspector_dto.FunctionSignature, foundDefiningTypes []*inspector_dto.Type) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
+func (s *methodSearcher) disambiguateResults(
+	ctx context.Context,
+	foundResults []*inspector_dto.FunctionSignature,
+	foundDefiningTypes []*inspector_dto.Type,
+) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
 	if len(foundResults) == 0 {
 		return nil, nil
 	}
@@ -420,10 +443,10 @@ func (s *methodSearcher) disambiguateResults(foundResults []*inspector_dto.Funct
 		return foundResults[0], foundDefiningTypes[0]
 	}
 
-	_, l := logger_domain.From(context.Background(), log)
+	ctx, l := logger_domain.From(ctx, log)
 	firstDefiningType := foundDefiningTypes[0]
 	if firstDefiningType == nil {
-		l.Warn("[DISAMBIGUATE] First defining type is nil, cannot proceed.")
+		l.Warn(ctx, "[DISAMBIGUATE] First defining type is nil, cannot proceed.")
 		return nil, nil
 	}
 	firstPath := s.querier.FindPackagePathForTypeDTO(firstDefiningType)
@@ -431,13 +454,13 @@ func (s *methodSearcher) disambiguateResults(foundResults []*inspector_dto.Funct
 	for i := 1; i < len(foundDefiningTypes); i++ {
 		currentDefiningType := foundDefiningTypes[i]
 		if currentDefiningType == nil {
-			l.Warn("[DISAMBIGUATE] A subsequent defining type is nil.", logger_domain.Int("index", i))
+			l.Warn(ctx, "[DISAMBIGUATE] A subsequent defining type is nil.", logger_domain.Int("index", i))
 			return nil, nil
 		}
 		currentPath := s.querier.FindPackagePathForTypeDTO(currentDefiningType)
 
 		if firstDefiningType.Name != currentDefiningType.Name || firstPath != currentPath {
-			l.Warn("[DISAMBIGUATE] AMBIGUITY DETECTED: Methods from different originating types.",
+			l.Warn(ctx, "[DISAMBIGUATE] AMBIGUITY DETECTED: Methods from different originating types.",
 				logger_domain.String("first_type", firstPath+"."+firstDefiningType.Name),
 				logger_domain.String("current_type", currentPath+"."+currentDefiningType.Name),
 			)
@@ -448,17 +471,18 @@ func (s *methodSearcher) disambiguateResults(foundResults []*inspector_dto.Funct
 	return foundResults[0], foundDefiningTypes[0]
 }
 
-// applyGenericSubstitutionToSignature applies generic type substitutions to a method
-// signature.
+// applyGenericSubstitutionToSignature replaces a receiver's type parameters in plain and
+// canonical method signatures. It drops substituted canonical strings whose shape no
+// longer matches the plain type.
 //
-// Takes sig (*inspector_dto.FunctionSignature) which is the signature to transform.
-// Takes currentType (ast.Expr) which is the concrete type with type arguments.
-// Takes namedType (*inspector_dto.Type) which provides the type parameter names.
+// Takes sig (*inspector_dto.FunctionSignature) which is the declared signature.
+// Takes currentType (ast.Expr) which is the instantiated receiver type.
+// Takes canonical (string) which is the receiver's canonical type string, or empty.
+// Takes namedType (*inspector_dto.Type) which is the generic receiver type.
 //
-// Returns *inspector_dto.FunctionSignature which is the signature with generic type
-// parameters replaced by concrete types, or the original signature if no substitution is
-// needed.
-func applyGenericSubstitutionToSignature(sig *inspector_dto.FunctionSignature, currentType ast.Expr, namedType *inspector_dto.Type) *inspector_dto.FunctionSignature {
+// Returns *inspector_dto.FunctionSignature which is the substituted signature, or sig
+// unchanged when the receiver is not an instantiation of namedType.
+func applyGenericSubstitutionToSignature(sig *inspector_dto.FunctionSignature, currentType ast.Expr, canonical string, namedType *inspector_dto.Type) *inspector_dto.FunctionSignature {
 	if sig == nil || len(namedType.TypeParams) == 0 {
 		return sig
 	}
@@ -468,44 +492,56 @@ func applyGenericSubstitutionToSignature(sig *inspector_dto.FunctionSignature, c
 		return sig
 	}
 
-	substLocalMap := make(map[string]ast.Expr)
+	substLocalMap := make(map[string]ast.Expr, len(namedType.TypeParams))
 	for i, paramName := range namedType.TypeParams {
 		substLocalMap[paramName] = typeArgs[i]
 	}
+	canonicalArguments := canonicalArgumentsFor(nil, namedType, canonical)
 
-	newSig := &inspector_dto.FunctionSignature{
-		Params:               make([]string, len(sig.Params)),
-		Results:              make([]string, len(sig.Results)),
+	params := SubstituteTypeStrings(sig.Params, substLocalMap)
+	results := SubstituteTypeStrings(sig.Results, substLocalMap)
+	return &inspector_dto.FunctionSignature{
+		Params:               params,
+		Results:              results,
+		CanonicalParams:      substituteCanonicalStrings(sig.CanonicalParams, params, canonicalArguments),
+		CanonicalResults:     substituteCanonicalStrings(sig.CanonicalResults, results, canonicalArguments),
 		ParamNames:           nil,
 		TypeParamNames:       nil,
 		TypeParamConstraints: nil,
 	}
-
-	for i, param := range sig.Params {
-		paramAST := goastutil.TypeStringToAST(param)
-		substitutedAST := applyGenericSubstitutions(paramAST, substLocalMap)
-		newSig.Params[i] = goastutil.ASTToTypeString(substitutedAST)
-	}
-	for i, result := range sig.Results {
-		resultAST := goastutil.TypeStringToAST(result)
-		substitutedAST := applyGenericSubstitutions(resultAST, substLocalMap)
-		newSig.Results[i] = goastutil.ASTToTypeString(substitutedAST)
-	}
-
-	return newSig
 }
 
-// createMethodWithSubstitutedSignature creates a copy of a method with a different
-// signature. This is used when a method belongs to a generic type that has been given
-// concrete types, so the method signature needs to show those concrete types instead of
-// type parameters.
+// substituteCanonicalStrings substitutes canonical type arguments into canonical
+// parameter or result strings, keeping them only while each still has the shape of its
+// substituted plain string.
 //
-// Takes original (*inspector_dto.Method) which is the method to copy.
-// Takes substitutedSig (*inspector_dto.FunctionSignature) which is the signature with
-// type parameters replaced by concrete types.
+// Takes canonicals ([]string) which are the declared canonical strings.
+// Takes plains ([]string) which are the substituted plain strings.
+// Takes arguments (map[string]string) which maps type parameters to canonical arguments.
 //
-// Returns *inspector_dto.Method which is a copy of the original method with the new
-// signature, or the original method if substitutedSig is nil.
+// Returns []string which holds the substituted canonical strings, or nil when they cannot
+// be built.
+func substituteCanonicalStrings(canonicals, plains []string, arguments map[string]string) []string {
+	if len(arguments) == 0 || len(canonicals) != len(plains) {
+		return nil
+	}
+	substituted := make([]string, len(canonicals))
+	for position, canonical := range canonicals {
+		substituted[position] = typefacts.SubstituteCanonical(canonical, arguments)
+		if !typefacts.SameShape(plains[position], substituted[position]) {
+			return nil
+		}
+	}
+	return substituted
+}
+
+// createMethodWithSubstitutedSignature copies a method when its signature changes.
+//
+// Takes original (*inspector_dto.Method) which supplies the method and its metadata.
+// Takes substitutedSig (*inspector_dto.FunctionSignature) which supplies the signature.
+//
+// Returns *inspector_dto.Method which is original if either input is nil or the
+// signatures match, or a shallow copy with the new signature.
 func createMethodWithSubstitutedSignature(
 	original *inspector_dto.Method,
 	substitutedSig *inspector_dto.FunctionSignature,

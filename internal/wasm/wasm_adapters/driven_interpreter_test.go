@@ -29,7 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_domain"
@@ -52,8 +52,8 @@ func (f *fakeInterpreterFactory) NewInterpreter() wasm_domain.ProgramInterpreter
 	return f.interpreter
 }
 
-func registerBuilder(packagePath string, diagnostics []*generator_dto.RuntimeDiagnostic, ast *ast_domain.TemplateAST) {
-	templater_domain.RegisterASTFunc(packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+func registerBuilder(packagePath string, diagnostics []*pagecontract_dto.RuntimeDiagnostic, ast *ast_domain.TemplateAST) {
+	templater_domain.RegisterASTFunc(packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return ast, templater_dto.InternalMetadata{}, diagnostics
 	})
 }
@@ -100,7 +100,7 @@ func TestInterpreterAdapterInterpret(t *testing.T) {
 			name:        "nil AST with diagnostics",
 			packagePath: "playground/pages/diagnostics",
 			compile: func(packagePath string) error {
-				registerBuilder(packagePath, []*generator_dto.RuntimeDiagnostic{{Message: "bad", Severity: generator_dto.Error}}, nil)
+				registerBuilder(packagePath, []*pagecontract_dto.RuntimeDiagnostic{{Message: "bad", Severity: pagecontract_dto.Error}}, nil)
 				return nil
 			},
 			wantError: "BuildAST returned nil AST",
@@ -141,13 +141,13 @@ func TestInterpreterAdapterWithoutFactory(t *testing.T) {
 func TestConvertRuntimeDiagnostics(t *testing.T) {
 	t.Parallel()
 	assert.Nil(t, convertRuntimeDiagnostics(nil))
-	converted := convertRuntimeDiagnostics([]*generator_dto.RuntimeDiagnostic{
+	converted := convertRuntimeDiagnostics([]*pagecontract_dto.RuntimeDiagnostic{
 		nil,
-		{Message: "debug", Severity: generator_dto.Debug},
-		{Message: "info", Severity: generator_dto.Info},
-		{Message: "warning", Severity: generator_dto.Warning},
-		{Message: "error", Severity: generator_dto.Error},
-		{Message: "unknown", Severity: generator_dto.Severity(99)},
+		{Message: "debug", Severity: pagecontract_dto.Debug},
+		{Message: "info", Severity: pagecontract_dto.Info},
+		{Message: "warning", Severity: pagecontract_dto.Warning},
+		{Message: "error", Severity: pagecontract_dto.Error},
+		{Message: "unknown", Severity: pagecontract_dto.Severity(99)},
 	})
 	require.Len(t, converted, 5)
 	for _, diagnostic := range converted {

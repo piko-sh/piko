@@ -105,7 +105,7 @@ func openModuleDirectorySandbox(ctx context.Context, moduleDirectory string, fac
 		return factory.Create("go-mod", moduleDirectory, safedisk.ModeReadOnly)
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Module directory lies outside the sandbox allowed paths; reading go.mod through a dedicated read-only sandbox",
+	l.Internal(ctx, "Module directory lies outside the sandbox allowed paths; reading go.mod through a dedicated read-only sandbox",
 		logger_domain.String("moduleDirectory", moduleDirectory))
 	return safedisk.NewSandbox(moduleDirectory, safedisk.ModeReadOnly)
 }
@@ -117,7 +117,7 @@ func openModuleDirectorySandbox(ctx context.Context, moduleDirectory string, fac
 func closeModuleSandbox(ctx context.Context, sandbox safedisk.Sandbox, goModPath string) {
 	if err := sandbox.Close(); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to close go.mod sandbox",
+		l.Warn(ctx, "Failed to close go.mod sandbox",
 			logger_domain.String("path", goModPath),
 			logger_domain.Error(err))
 	}

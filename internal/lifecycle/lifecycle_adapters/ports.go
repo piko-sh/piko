@@ -22,7 +22,8 @@ import (
 	"context"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_domain"
 )
 
 // ArtefactEmitter produces component artefacts for the interpreted runner.
@@ -30,8 +31,9 @@ type ArtefactEmitter interface {
 	// Emit returns the artefacts of a build result.
 	//
 	// Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
+	// Takes generation (coordinator_dto.BuildGeneration) which identifies the build.
 	//
-	// Returns []*generator_dto.GeneratedArtefact which holds the artefacts.
+	// Returns []*generator_domain.EmittedComponent which holds the artefacts.
 	// Returns error when emission fails.
-	Emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_dto.GeneratedArtefact, error)
+	Emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) ([]*generator_domain.EmittedComponent, error)
 }

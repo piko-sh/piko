@@ -72,45 +72,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
-	staticNode_1_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_1         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_1_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "h1"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Nested Actions Test"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "p"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = "This page tests deeply nested action directories."
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Nested Actions Test</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page tests deeply nested action directories.</p></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_123_action_nested_directories/dist/pages/pages_main_594861c5", BuildAST)

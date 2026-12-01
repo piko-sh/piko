@@ -217,7 +217,7 @@ func (e *RetryExecutor) waitForRetry(ctx context.Context, attempt int, err error
 		e.policy.OnRetry(attempt+1, err, backoff)
 	}
 
-	l.Debug("Retrying LLM request after error",
+	l.Debug(ctx, "Retrying LLM request after error",
 		logger_domain.Int("attempt", attempt+1),
 		logger_domain.Int("max_retries", e.policy.MaxRetries),
 		logger_domain.Duration("backoff", backoff),

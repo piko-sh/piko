@@ -1,0 +1,63 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <p class='lead "quoted" &amp; more'>static class</p>
+    <p class="lead" p-class="state.Rest">merged class</p>
+    <p p-class="state.Whole">dynamic class</p>
+    <p class="lead" p-class="{ 'active': state.On, 'hidden': !state.On }">object class</p>
+    <p p-class="`lead ${state.Rest}`">template literal class</p>
+    <p class="lead" p-class="`${state.Rest}`">merged template literal class</p>
+    <p p-style="{ 'color': state.Colour, 'background': state.Background }">two declarations</p>
+    <p p-style="{ 'color': state.Colour, 'background': state.Background, 'border': state.Border, 'margin': state.Margin }">four declarations</p>
+    <p p-style="{ 'color': state.Colour, 'background': state.Background, 'border': state.Border, 'margin': state.Margin, 'padding': state.Padding }">five declarations</p>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import "piko.sh/piko"
+
+type Response struct {
+	Rest       string
+	Whole      string
+	Colour     string
+	Background string
+	Border     string
+	Margin     string
+	Padding    string
+	On         bool
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	return Response{
+		Rest:       `"quoted" & more`,
+		Whole:      `lead "quoted" & more`,
+		Colour:     `red" onmouseover="alert(1)`,
+		Background: "blue & <green>",
+		Border:     "1px solid 'black'",
+		Margin:     "0",
+		Padding:    "2px",
+		On:         true,
+	}, piko.Metadata{}, nil
+}
+</script>

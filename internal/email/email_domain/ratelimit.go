@@ -150,13 +150,13 @@ func newProviderRateLimiter(config ProviderRateLimitConfig) *ProviderRateLimiter
 	}
 }
 
-// withRateLimit sets the rate limit settings for a provider.
+// WithRateLimit sets the rate limit settings for a provider.
 //
 // Takes callsPerSecond (float64) which sets the maximum calls allowed per second.
 // Takes burst (int) which sets the maximum burst size for short periods.
 //
 // Returns ProviderOption which applies the rate limit settings to a provider.
-func withRateLimit(callsPerSecond float64, burst int) ProviderOption {
+func WithRateLimit(callsPerSecond float64, burst int) ProviderOption {
 	return func(opts *providerOptions) {
 		opts.RateLimitConfig = ProviderRateLimitConfig{
 			CallsPerSecond: callsPerSecond,
@@ -166,10 +166,10 @@ func withRateLimit(callsPerSecond float64, burst int) ProviderOption {
 	}
 }
 
-// withUnlimitedRate turns off rate limiting for a provider.
+// WithUnlimitedRate turns off rate limiting for a provider.
 //
 // Returns ProviderOption which sets up a provider to have no rate limit.
-func withUnlimitedRate() ProviderOption {
+func WithUnlimitedRate() ProviderOption {
 	return func(opts *providerOptions) {
 		opts.RateLimitConfig = ProviderRateLimitConfig{}
 	}

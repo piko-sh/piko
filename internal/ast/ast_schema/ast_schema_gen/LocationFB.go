@@ -65,18 +65,6 @@ func (rcv *LocationFB) MutateColumn(n int32) bool {
 	return rcv._tab.MutateInt32Slot(6, n)
 }
 
-func (rcv *LocationFB) Offset() int32 {
-	o := flatbuffers.UOffsetT(rcv._tab.Offset(8))
-	if o != 0 {
-		return rcv._tab.GetInt32(o + rcv._tab.Pos)
-	}
-	return 0
-}
-
-func (rcv *LocationFB) MutateOffset(n int32) bool {
-	return rcv._tab.MutateInt32Slot(8, n)
-}
-
 func LocationFBStart(builder *flatbuffers.Builder) {
 	builder.StartObject(3)
 }
@@ -85,9 +73,6 @@ func LocationFBAddLine(builder *flatbuffers.Builder, line int32) {
 }
 func LocationFBAddColumn(builder *flatbuffers.Builder, column int32) {
 	builder.PrependInt32Slot(1, column, 0)
-}
-func LocationFBAddOffset(builder *flatbuffers.Builder, offset int32) {
-	builder.PrependInt32Slot(2, offset, 0)
 }
 func LocationFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

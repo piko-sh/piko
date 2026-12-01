@@ -268,7 +268,7 @@ func RunCommandWithIO(subcommand string, arguments []string, stdout, stderr io.W
 		}
 		defer func() { _ = conn.Close() }()
 		cc.Conn = conn
-		l.Debug("Connected to monitoring server",
+		l.Debug(ctx, "Connected to monitoring server",
 			logger.String("endpoint", opts.Endpoint))
 	}
 

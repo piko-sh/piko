@@ -10,7 +10,7 @@ nav:
 
 # How to cache action responses
 
-Implement `Cacheable` on an action when you want responses memoised by argument values and headers. Piko keys cached entries by action name, parsed arguments, and the headers you list. For the action surface see [server-actions](../../reference/server-actions.md). For the wider caching design see [about caching](../../explanation/about-caching.md).
+Implement `Cacheable` to cache responses by action name, parsed arguments and selected request headers.
 
 ## Cache responses for a fixed TTL
 
@@ -37,13 +37,11 @@ func (a ListAction) Call(input ListInput) (ListResponse, error) {
 }
 ```
 
-Each distinct value of `input.Category` and each distinct `Accept-Language` produces a separate cache entry. Make sure every variable the response depends on is a `Call` parameter. The framework exposes query parameters on `a.Request().QueryParams` but does not bind them into the arguments map, so they do not contribute to the cache key.
-
-For GET-method actions, read query strings via `a.Request().QueryParams` inside `Call`. Query values do not contribute to the cache key. See [How to override an action's HTTP method](method-override.md).
+Each distinct value of `input.Category` and each distinct `Accept-Language` produces a separate cache entry, so make sure every variable the response depends on is a `Call` parameter. Query parameters are available on `a.Request().QueryParams`, but Piko does not bind them into the arguments, so they do not change the cache key. See [How to override an action's HTTP method](method-override.md) for the current GET support.
 
 ## Disable caching on a destructive action
 
-To short-circuit the cache lookup on a mutating action that shares a base type with cacheable siblings, return a zero TTL:
+To skip the cache on a mutating action that embeds a struct which already implements `Cacheable`, return a zero TTL:
 
 ```go
 func (a DeleteAction) CacheConfig() *piko.CacheConfig {

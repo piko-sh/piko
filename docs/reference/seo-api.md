@@ -1,6 +1,6 @@
 ---
 title: SEO configuration
-description: Every field, type, template attribute, environment variable, and flag on the Piko SEO surface.
+description: Every field, type and template attribute on the Piko SEO surface.
 nav:
   sidebar:
     section: "reference"
@@ -10,16 +10,16 @@ nav:
 
 # SEO configuration
 
-You supply `piko.SEOConfig` through the `piko.WithSEO(...)` functional option, not through a YAML `seo:` block. It controls `sitemap.xml`, `robots.txt`, hreflang alternates, and per-page and per-item overrides. SEO generation is active when a caller passes `WithSEO` with a non-empty `Sitemap.Hostname`. Passing the option is itself the enable signal, so you can leave `Enabled` alone. This page enumerates every field, type, template attribute, environment variable, and flag. For task recipes see the how-to guides on [sitemap and robots.txt](../how-to/metadata-seo/sitemap-and-robots.md) and [a multilingual sitemap](../how-to/metadata-seo/multilingual-sitemap.md).
+You supply `piko.SEOConfig` through the `piko.WithSEO(...)` functional option, and Piko reads no SEO settings from files, environment variables or flags. The configuration controls `sitemap.xml`, `robots.txt`, hreflang alternates, and per-page and per-item overrides. SEO generation is active when a caller passes `WithSEO` with a non-empty `Sitemap.Hostname`. Passing the option is itself the enable signal, so `Enabled` can stay unset. This page lists every field, type and template attribute. For task recipes, see the how-to guides on [sitemap and robots.txt](../how-to/metadata-seo/sitemap-and-robots.md) and [a multilingual sitemap](../how-to/metadata-seo/multilingual-sitemap.md).
 
 ## Enabling SEO
 
-Three functional options configure the SEO surface. `WithSitemapURLProvider` and `WithRouteSource` both require `WithSEO`.
+Three functional options configure the SEO surface, and `WithSitemapURLProvider` and `WithRouteSource` both require `WithSEO`. Their signatures are as follows:
 
 ```go
-func WithSEO(seoConfig config.SEOConfig) Option
-func WithSitemapURLProvider(provider func(ctx context.Context) ([]seo_dto.SitemapURLInput, error)) Option
-func WithRouteSource(source seo_domain.RouteSource) Option
+func WithSEO(seoConfig piko.SEOConfig) piko.Option
+func WithSitemapURLProvider(provider func(ctx context.Context) ([]piko.SitemapURLInput, error)) piko.Option
+func WithRouteSource(source piko.RouteSource) piko.Option
 ```
 
 | Option | Meaning |
@@ -29,6 +29,8 @@ func WithRouteSource(source seo_domain.RouteSource) Option
 | `piko.WithRouteSource` | Registers a composable build-time `RouteSource` for a page bound to it with the `p-route-source` directive, expanding param values against the page's real route pattern so localised paths and hreflang are correct. Preferred over `WithSitemapURLProvider` for dynamic pages templated over a Go registry. Piko ignores a `nil` source. Requires `WithSEO`. |
 
 ## `SEOConfig`
+
+`SEOConfig` is the top-level value that `WithSEO` takes, and it has the following fields:
 
 ```go
 type SEOConfig struct {
@@ -45,6 +47,8 @@ type SEOConfig struct {
 | `Enabled` | `bool` | Piko sets this to `true` when it stores the configuration, because supplying `WithSEO` is the enable signal. A `bool` cannot distinguish an omitted field from an explicit `false`, so an explicit `false` here does not disable SEO. Omit `WithSEO` instead. Piko logs a notice when it enables SEO for a configuration that did not set this. |
 
 ## `SitemapConfig`
+
+`SitemapConfig` controls `sitemap.xml` generation and has the following fields:
 
 ```go
 type SitemapConfig struct {
@@ -65,18 +69,20 @@ type SitemapConfig struct {
 | Field | Type | Meaning / default |
 |---|---|---|
 | `Sitemaps` | `map[string]SitemapChunkConfig` | Named sitemap chunks for large sites. Each chunk gets its own sources, and the builder lists it in a sitemap index. |
-| `CacheMaxAgeSeconds` | `*int` | Cache-Control max-age in seconds for the served sitemap.xml, its chunks, and robots.txt. `nil` uses `600`; `0` disables caching. |
-| `Hostname` | `string` | Canonical base URL (for example `https://example.com`). Required to build full URLs; SEO is inactive when empty. |
+| `CacheMaxAgeSeconds` | `*int` | Cache-Control max-age in seconds for the served sitemap.xml, its chunks, and robots.txt. `nil` uses `600`, and `0` disables caching. |
+| `Hostname` | `string` | Canonical base URL (for example `https://example.com`). Required to build full URLs, and SEO is inactive when it is empty. |
 | `Exclude` | `[]string` | Glob patterns for routes to leave out of the sitemap. |
 | `Sources` | `[]string` | Runtime API endpoints, each returning a JSON array of [`SitemapURLInput`](#routesource-routesourcefunc-routeurl-sitemapurlinput-alternatelink). |
 | `Defaults` | `SitemapEntryDefaults` | Default values for sitemap entry fields. See [SitemapEntryDefaults](#sitemapentrydefaults). |
 | `RouteRules` | `[]SitemapRouteRule` | Per-route SEO metadata matched by glob, without editing pages. See [SitemapRouteRule](#sitemaprouterule). |
-| `MaxURLsPerSitemap` | `int` | When the URL count exceeds this value, the builder splits the sitemap and generates an index. Default `5000`; validated `min=1,max=50000`. |
-| `DiscoverImages` | `*bool` | Automatically discover and include images in the sitemap. `nil` takes the default of `true`; pass `new(false)` to omit them. It is a pointer because the defaults merge cannot tell a plain `false` apart from an unset field. |
+| `MaxURLsPerSitemap` | `int` | When the URL count exceeds this value, the builder splits the sitemap and generates an index. Default `5000`, validated `min=1,max=50000`. |
+| `DiscoverImages` | `*bool` | Automatically discover and include images in the sitemap. `nil` takes the default of `true`, and `new(false)` omits them. It is a pointer because the defaults merge cannot tell a plain `false` apart from an unset field. |
 | `IncludeAuthGatedPages` | `bool` | Include `AuthPolicy`-gated pages in the sitemap. Default `false` (excluded). |
-| `GitLastMod` | `bool` | Derive a static page's `<lastmod>` from its last git commit date instead of file mtime. Default `false`. |
+| `GitLastMod` | `bool` | Derive a static page's `<lastmod>` from its last Git commit date instead of the file modification time. Default `false`. |
 
 ### `SitemapEntryDefaults`
+
+`SitemapEntryDefaults` sets the values that sitemap entries take when nothing more specific applies:
 
 ```go
 type SitemapEntryDefaults struct {
@@ -87,10 +93,12 @@ type SitemapEntryDefaults struct {
 
 | Field | Type | Meaning / default |
 |---|---|---|
-| `ChangeFreq` | `string` | Default changefreq. Default `weekly`; validated `oneof=always hourly daily weekly monthly yearly never`. |
-| `Priority` | `float32` | Default priority for entries. Default `0.5`; validated `min=0,max=1`. |
+| `ChangeFreq` | `string` | Default changefreq. Default `weekly`, validated `oneof=always hourly daily weekly monthly yearly never`. |
+| `Priority` | `float32` | Default priority for entries. Default `0.5`, validated `min=0,max=1`. |
 
 ### `SitemapChunkConfig`
+
+`SitemapChunkConfig` describes one named sitemap chunk and has a single field:
 
 ```go
 type SitemapChunkConfig struct {
@@ -104,25 +112,29 @@ type SitemapChunkConfig struct {
 
 ## `RobotsConfig`
 
+`RobotsConfig` controls `robots.txt` generation and has the following fields:
+
 ```go
 type RobotsConfig struct {
-    CustomRules                []RobotsRuleGroup
-    NeverIndex                 bool
-    PreviewDeployment          bool
-    BlockAiBots                bool
-    BlockNonSeoBots            bool
+    CustomRules       []RobotsRuleGroup
+    NeverIndex        bool
+    PreviewDeployment bool
+    BlockAiBots       bool
+    BlockNonSeoBots   bool
 }
 ```
 
 | Field | Type | Meaning / default |
 |---|---|---|
-| `CustomRules` | `[]RobotsRuleGroup` | Custom robots.txt rules per user agent. Appended after the base and bot-blocking groups. |
-| `NeverIndex` | `bool` | This project must never appear in a search index, in any environment. A property of the project. Blocks the base group at generation and at serve time, and no deploy setting, environment variable or run mode lifts it. A `CustomRules` group that grants a named user agent `Allow: /` still applies to that agent, because a crawler obeys the most specific group that matches it. Default `false`. See [Indexing behaviour](#indexing-behaviour). |
-| `PreviewDeployment` | `bool` | This deploy is a copy of the site, not the live one. A property of the deploy. Piko reads it only when serving `robots.txt` and never writes it into an artefact. Default `false`. See [Indexing behaviour](#indexing-behaviour). |
-| `BlockAiBots` | `bool` | Block known AI crawler bots (the `seo_dto.AIBots` list). Default `false`. See [AI and non-SEO bot lists](#ai-and-non-seo-bot-lists). |
-| `BlockNonSeoBots` | `bool` | Block known non-SEO web scrapers (the `seo_dto.NonSEOBots` list). Default `false`. See [AI and non-SEO bot lists](#ai-and-non-seo-bot-lists). |
+| `CustomRules` | `[]RobotsRuleGroup` | Custom robots.txt rules per user agent, appended after the base and bot-blocking groups. |
+| `NeverIndex` | `bool` | Marks the project as one that must never appear in a search index, in any environment. It is a property of the project. Blocks the base group at generation and at serve time, and no deploy setting, environment variable or run mode lifts it. A `CustomRules` group that grants a named user agent `Allow: /` still applies to that agent, because a crawler obeys the most specific group that matches it. Default `false`. See [Indexing behaviour](#indexing-behaviour). |
+| `PreviewDeployment` | `bool` | Marks the deploy as a copy of the site rather than the live one. It is a property of the deploy. Piko reads it only when serving `robots.txt` and never writes it into an artefact. Default `false`. See [Indexing behaviour](#indexing-behaviour). |
+| `BlockAiBots` | `bool` | Block known AI crawler bots (the built-in AI bot list). Default `false`. See [AI and non-SEO bot lists](#ai-and-non-seo-bot-lists). |
+| `BlockNonSeoBots` | `bool` | Block known non-SEO web scrapers (the built-in non-SEO bot list). Default `false`. See [AI and non-SEO bot lists](#ai-and-non-seo-bot-lists). |
 
 ### `RobotsRuleGroup`
+
+`RobotsRuleGroup` holds one group of `robots.txt` rules and has the following fields:
 
 ```go
 type RobotsRuleGroup struct {
@@ -134,13 +146,13 @@ type RobotsRuleGroup struct {
 
 | Field | Type | Meaning / default |
 |---|---|---|
-| `UserAgents` | `[]string` | User agent names this group applies to. Use `"*"` for all bots. Validated `required,min=1`. |
+| `UserAgents` | `[]string` | User agent names this group applies to, where `"*"` matches all bots. Validated `required,min=1`. |
 | `Disallow` | `[]string` | URL path patterns these user agents cannot crawl. |
 | `Allow` | `[]string` | URL path patterns these user agents may crawl, overriding more general `Disallow` rules. |
 
 ### Indexing behaviour
 
-Indexability is two independent questions. `NeverIndex` answers "is this project ever meant to be public?", a fixed property of the software. `PreviewDeployment` answers "is this deploy the live one?", a property that varies between deploys of the same build.
+`NeverIndex` and `PreviewDeployment` are independent settings, and the run signal also affects the result. The following table shows the `robots.txt` that the build generates and the one that the server sends for each combination:
 
 | `NeverIndex` | `PreviewDeployment` | run signal | Generated artefact | Served |
 |---|---|---|---|---|
@@ -149,27 +161,27 @@ Indexability is two independent questions. `NeverIndex` answers "is this project
 | `false` | `false` | none (generate mode) or `prod` | `Allow: /` | as generated |
 | `false` | any | `dev` / `dev-i` | `Disallow: /` | `Disallow: /` |
 
-Serving only ever tightens. It can add a block but never remove one, so a build that already baked a block stays blocked whatever the deploy declares.
+The following rules apply to every combination:
 
-Piko logs every case, including the permissive one, so the build output states the indexing posture instead of leaving you to assume it.
+- Serving can add a block but never removes one, so a build that already contains a block stays blocked whatever the deploy declares.
+- Piko logs the indexing outcome in every case, including the permissive one.
+- `PreviewDeployment` never appears in the generated artefact.
+- Only a run mode supplies a production signal, with `WithProductionMode(true)` for `prod` and `false` for `dev` and `dev-i`. The generate modes (`all`, `manifest`, `assets`, `sql`) supply none, and with no signal the SEO service assumes production.
+- In production, the server serves the built `robots.txt` unchanged from the registry. The `dev` and `dev-i` daemons regenerate it on every rebuild and always write a blocking file.
+- Both `NeverIndex` and `PreviewDeployment` also set `X-Robots-Tag: noindex, nofollow` on every response, because a `Disallow` does not remove a URL that is already in an index.
+- `BlockAiBots` and `BlockNonSeoBots` are independent of the settings above. When either is `true`, Piko appends an extra group with `Disallow: /` for its fixed user-agent list.
 
-`PreviewDeployment` is deliberately absent from the generated artefact. Baking it in would produce a block that no later deploy of that artefact could lift, which defeats the purpose of promoting one build through environments.
-
-Only a run mode supplies a production signal: `WithProductionMode(true)` for `prod`, `false` for `dev` and `dev-i`. The generate modes (`all`, `manifest`, `assets`, `sql`) supply none, because a generate mode says what to build, not where the result lands. With no signal the SEO service assumes production, so an unwired path fails open instead of de-indexing a live site.
-
-The build writes `robots.txt`, and in production the server then serves it unchanged from the registry, because the production daemon wires no coordinator. The `dev` and `dev-i` daemons do regenerate it on every rebuild, and those rebuilds always write a blocking file so a development run cannot leave a permissive one behind.
-
-A `Disallow` asks a crawler not to fetch a URL. It does not remove a URL already in the index, and a crawler you have blocked never reads a `noindex` directive in the body. Both `NeverIndex` and `PreviewDeployment` therefore also set `X-Robots-Tag: noindex, nofollow` on every response, which is what actually keeps a site out of an index.
-
-`BlockAiBots` and `BlockNonSeoBots` are independent of all the above. Each, when true, appends an extra group with `Disallow: /` targeting its fixed user-agent list.
+[About indexability](../explanation/about-indexability.md) discusses why Piko splits the decision this way and why it does not infer it from the build mode.
 
 ### AI and non-SEO bot lists
 
-`BlockAiBots` blocks the `seo_dto.AIBots` list: `GPTBot`, `ChatGPT-User`, `ClaudeBot`, `anthropic-ai`, `Applebot-Extended`, `Bytespider`, `CCBot`, `cohere-ai`, `Diffbot`, `FacebookBot`, `Google-Extended`, `ImagesiftBot`, `PerplexityBot`, `OmigiliBot`, `Omigili`.
+`BlockAiBots` blocks the built-in AI bot list, which holds the following user agents: `GPTBot`, `ChatGPT-User`, `ClaudeBot`, `anthropic-ai`, `Applebot-Extended`, `Bytespider`, `CCBot`, `cohere-ai`, `Diffbot`, `FacebookBot`, `Google-Extended`, `ImagesiftBot`, `PerplexityBot`, `OmigiliBot`, `Omigili`.
 
-`BlockNonSeoBots` blocks the `seo_dto.NonSEOBots` list: `AhrefsBot`, `SemrushBot`, `DotBot`, `Baiduspider`, `Nuclei`, `WikiDo`, `Riddler`, `PetalBot`, `Zoominfobot`, `Go-http-client`, `Node/simplecrawler`, `CazoodleBot`, `dotbot/1.0`, `Gigabot`, `Barkrowler`, `BLEXBot`, `magpie-crawler`.
+`BlockNonSeoBots` blocks the built-in non-SEO bot list, which holds the following user agents: `AhrefsBot`, `SemrushBot`, `DotBot`, `Baiduspider`, `Nuclei`, `WikiDo`, `Riddler`, `PetalBot`, `Zoominfobot`, `Go-http-client`, `Node/simplecrawler`, `CazoodleBot`, `dotbot/1.0`, `Gigabot`, `Barkrowler`, `BLEXBot`, `magpie-crawler`.
 
 ## `SitemapRouteRule`
+
+A `SitemapRouteRule` sets SEO metadata for every route that matches its glob pattern, without editing the pages. It has the following fields:
 
 ```go
 type SitemapRouteRule struct {
@@ -184,18 +196,16 @@ type SitemapRouteRule struct {
 | Field | Type | Meaning / default |
 |---|---|---|
 | `Pattern` | `string` | Glob matched against the route pattern. Uses the same matcher as `Sitemap.Exclude`. |
-| `Priority` | `*float32` | Overrides priority for matching routes; `nil` inherits. Validated `min=0,max=1`. |
-| `ChangeFreq` | `string` | Overrides changefreq for matching routes; empty inherits. Validated `oneof=always hourly daily weekly monthly yearly never`. |
+| `Priority` | `*float32` | Overrides priority for matching routes, and `nil` inherits. Validated `min=0,max=1`. |
+| `ChangeFreq` | `string` | Overrides changefreq for matching routes, and empty inherits. Validated `oneof=always hourly daily weekly monthly yearly never`. |
 | `Robots` | `string` | Robots rule for matching routes. When it contains `"noindex"`, the builder drops the routes from the sitemap. |
 | `Exclude` | `bool` | When `true`, removes matching routes from the sitemap entirely. |
 
-The builder evaluates rules first-match-wins against the route pattern. Glob semantics use `filepath.Match`, plus a trailing `**` that matches every route sharing the preceding prefix, so `Pattern` values such as `/`, `/blog/**`, and `/*/search/*` match as expected. The overall precedence for priority and changefreq is:
+The builder evaluates the rules against the route pattern, and the first match wins. Glob matching uses `filepath.Match`, plus a trailing `**` that matches every route sharing the preceding prefix, so `Pattern` values such as `/`, `/blog/**` and `/*/search/*` match as expected. Priority and changefreq resolve in the following order:
 
 1. Page declaration (a per-page override on `PageSEOMetadata`, from a `p-*` template attribute or collection-item frontmatter).
 2. Matching route rule.
 3. Configured `Sitemap.Defaults`.
-
-The resolved order runs page declaration, then route rule, then defaults.
 
 ## `RouteSource`, `RouteSourceFunc`, `RouteURL`, `SitemapURLInput`, `AlternateLink`
 
@@ -229,9 +239,9 @@ type RouteURL struct {
 }
 ```
 
-`RouteContext` fields work as follows. `SourceName` is the `p-route-source` value that bound the source to the page. `RoutePattern` is the brace-retaining route pattern (for example `/services{locationslug}/kubernetes`). `ParamName` is the dynamic segment the source enumerates (for example `locationslug`). `DefaultLocale`, `Strategy`, and `Locales` carry the i18n configuration. `RouteContext` exposes the method `Expand(paramValue, locale string) string`. `Expand` applies the strategy, substitutes the param value, and percent-encodes each path segment so the emitted URL matches the served route.
+The `RouteContext` fields carry the binding and the i18n settings. `SourceName` is the `p-route-source` value that bound the source to the page. `RoutePattern` is the brace-retaining route pattern (for example `/services{locationslug}/kubernetes`). `ParamName` is the dynamic segment the source enumerates (for example `locationslug`). `DefaultLocale`, `Strategy`, and `Locales` carry the i18n configuration. `RouteContext` also has the method `Expand(paramValue, locale string) string`, which applies the strategy, substitutes the param value, and percent-encodes each path segment so the emitted URL matches the served route.
 
-`RouteURL` fields work as follows. `ParamValue` substitutes into the pattern's `{param}` (for example `-jersey`). An empty `Locales` falls back to `RouteContext.Locales`. When a source populates `Alternates`, the builder uses it verbatim instead of automatic cross-linking. `SEO` carries the per-URL lastmod, changefreq, priority, images, videos, and news.
+The `RouteURL` fields describe one enumerated URL. `ParamValue` substitutes into the pattern's `{param}` (for example `-jersey`). An empty `Locales` falls back to `RouteContext.Locales`. When a source populates `Alternates`, the builder uses it verbatim instead of automatic cross-linking. `SEO` carries the per-URL lastmod, changefreq, priority, images, videos, and news.
 
 ```go
 type SitemapURLInput struct {
@@ -247,7 +257,7 @@ type SitemapURLInput struct {
 }
 ```
 
-`SitemapURLInput` is the JSON input shape for both `Sources` endpoints and `WithSitemapURLProvider`. The builder normalises `LastMod` to `YYYY-MM-DD` on ingest. `ImageEntries` takes precedence over `Images`, and `Priority` is `0.0` to `1.0`.
+`SitemapURLInput` is the input shape for both `Sources` endpoints, which return it as JSON, and `WithSitemapURLProvider`. The builder normalises `LastMod` to `YYYY-MM-DD` on ingest. `ImageEntries` takes precedence over `Images`, and `Priority` is `0.0` to `1.0`.
 
 ```go
 type AlternateLink struct {
@@ -259,7 +269,7 @@ type AlternateLink struct {
 
 `AlternateLink` is one hreflang alternate link for a sitemap URL. `Rel` must be `"alternate"`. `Hreflang` is a language code (for example `en`, `en-GB`, `fr`, `es-MX`), and `Href` is the absolute alternate URL.
 
-A representative `RouteSource` contribution using the `RouteSourceFunc` adapter:
+The following example registers a `RouteSource` through the `RouteSourceFunc` adapter:
 
 ```go
 piko.WithRouteSource(piko.RouteSourceFunc{
@@ -282,29 +292,31 @@ piko.WithRouteSource(piko.RouteSourceFunc{
 
 ### Per-source caps and skip conditions
 
+The builder limits and filters the URLs it collects according to the following rules:
+
 - The builder caps a build-time `WithSitemapURLProvider` contribution at `100000` URLs, then truncates and logs the excess.
 - The builder caps all build-time `RouteSource`s combined at `100000` URLs, counted after per-locale fan-out. On reaching the cap, enumeration stops, and the builder truncates to the cap and logs the event.
 - The builder skips a `RouteURL` whose `ParamValue` is `""`, `.`, or `..`.
 - The builder skips and logs a page declaring `p-route-source` without a `p-param` (empty param name).
 - The builder skips and logs a page naming an unregistered source.
 - The builder excludes a page from the sitemap when it matches `Sitemap.Exclude`, is auth-gated without `IncludeAuthGatedPages`, has a `Robots` value containing `"noindex"` (from `PageSEOMetadata` or a matching route rule), or matches a route rule with `Exclude: true`.
-- The builder additionally filters discovered pages by an indexability check. It drops any route still containing a `{` placeholder, or any segment starting with `!` (such as `/!404` or `/!error`). The builder deliberately does not apply this brace and bang filter to route-source pages.
+- The builder additionally filters discovered pages by an indexability check. It drops any route still containing a `{` placeholder, or any segment starting with `!` (such as `/!404` or `/!error`). The builder does not apply this brace and bang filter to route-source pages.
 - The builder deduplicates URLs by `Location`, with discovered URLs winning over provider, dynamic, and route-source URLs, then sorts by `Location`.
 
 ## Per-page and per-item overrides
 
-Two override surfaces feed `seo_dto.PageSEOMetadata`: `<template>`-tag attributes on a page component, and reserved frontmatter keys on a collection item. For recipes see the [sitemap and robots.txt](../how-to/metadata-seo/sitemap-and-robots.md) and [multilingual sitemap](../how-to/metadata-seo/multilingual-sitemap.md) how-tos. This section is the field-list home.
+Two override surfaces feed the per-page `PageSEOMetadata` record, namely `<template>`-tag attributes on a page component and reserved frontmatter keys on a collection item. For recipes, see the [sitemap and robots.txt](../how-to/metadata-seo/sitemap-and-robots.md) and [multilingual sitemap](../how-to/metadata-seo/multilingual-sitemap.md) how-tos. This section lists every field.
 
 ### Template attributes
 
-These are attributes on the page's `<template>` tag.
+The following attributes go on the page's `<template>` tag:
 
 | Attribute | Value | Effect |
 |---|---|---|
 | `p-route-source` | source name | Binds the page to a build-time `RouteSource` that enumerates its dynamic URLs. |
-| `p-param` | segment name | Names the dynamic route segment the bound `RouteSource` enumerates (for example `locationslug`). No default for route-source binding. |
+| `p-param` | segment name | Names the dynamic route segment the bound `RouteSource` enumerates (for example `locationslug`). It has no default for route-source binding. |
 | `p-noindex` | presence-only | Keeps the page out of the sitemap and marks it noindex. |
-| `p-sitemap-priority` | `0.0`-`1.0` string | Overrides the sitemap priority. |
+| `p-sitemap-priority` | string from `0.0` to `1.0` | Overrides the sitemap priority. |
 | `p-sitemap-changefreq` | changefreq string | Overrides the sitemap changefreq. |
 | `p-canonical` | URL | Sets an explicit canonical URL for the page. |
 
@@ -319,6 +331,8 @@ A page binds to a `RouteSource` by declaring `p-route-source` and `p-param` on i
 ```
 
 ### PageSEOMetadata
+
+`PageSEOMetadata` is the record that both override surfaces fill in, and it has the following fields:
 
 ```go
 type PageSEOMetadata struct {
@@ -336,21 +350,21 @@ type PageSEOMetadata struct {
 
 | Field | Type | Meaning / default |
 |---|---|---|
-| `LastModified` | `*time.Time` | Last-changed date; `nil` falls back to file modification time. |
-| `Priority` | `*float32` | Sitemap priority override; `nil` inherits route rule or default. |
+| `LastModified` | `*time.Time` | Last-changed date, where `nil` falls back to the file modification time. |
+| `Priority` | `*float32` | Sitemap priority override, where `nil` inherits the route rule or default. |
 | `News` | `*NewsInputEntry` | Optional news sitemap entry. |
-| `RobotsRule` | `string` | Robots meta value; a value containing `"noindex"` drops the page from the sitemap. |
-| `ChangeFrequency` | `string` | Changefreq override; empty inherits route rule or default. |
-| `Canonical` | `string` | Explicit canonical URL; empty lets the framework derive one. |
+| `RobotsRule` | `string` | Robots meta value. A value containing `"noindex"` drops the page from the sitemap. |
+| `ChangeFrequency` | `string` | Changefreq override, where empty inherits the route rule or default. |
+| `Canonical` | `string` | Explicit canonical URL, where empty lets the framework derive one. |
 | `SupportedLocales` | `[]string` | Language codes for hreflang alternates. |
 | `ImageURLs` | `[]string` | Image URLs for the image sitemap extension. |
 | `Videos` | `[]VideoInputEntry` | Video sitemap entries. |
 
-`NewsInputEntry` fields (all `string`): `PublicationName`, `PublicationLanguage`, `PublicationDate`, `Title`.
+`NewsInputEntry` has four `string` fields, `PublicationName`, `PublicationLanguage`, `PublicationDate` and `Title`.
 
 ### Collection-item frontmatter keys
 
-For a collection item (one markdown file), the following keys under the item's `page` frontmatter map onto `PageSEOMetadata`. Basic overrides:
+For a collection item (one Markdown file), keys under the item's `page` frontmatter map onto `PageSEOMetadata`. The following keys set the basic overrides:
 
 | Key | Type | Effect |
 |---|---|---|
@@ -359,7 +373,7 @@ For a collection item (one markdown file), the following keys under the item's `
 | `canonical` | string | Sets `Canonical`. |
 | `priority` | number or numeric string | Sets `Priority`. The builder rejects non-finite values. |
 
-Rich-media overrides (flat scalar keys). The builder emits a video entry only when both `sitemapVideoTitle` and `sitemapVideoThumbnail` are present. It emits a news entry only when both `sitemapNewsPublication` and `sitemapNewsDate` are present:
+The following flat scalar keys set rich-media overrides. The builder emits a video entry only when both `sitemapVideoTitle` and `sitemapVideoThumbnail` are present, and a news entry only when both `sitemapNewsPublication` and `sitemapNewsDate` are present.
 
 | Key | Type | Effect |
 |---|---|---|
@@ -370,43 +384,17 @@ Rich-media overrides (flat scalar keys). The builder emits a video entry only wh
 | `sitemapVideoPlayer` | string | Player location. |
 | `sitemapVideoContent` | string | Content location. |
 | `sitemapVideoDate` | string | Publication date. |
-| `sitemapVideoDuration` | int | Duration in seconds, clamped to `0`-`28800`. |
+| `sitemapVideoDuration` | int | Duration in seconds, clamped to the range `0` to `28800`. |
 | `sitemapNewsPublication` | string | News publication name (required to emit a news entry). |
 | `sitemapNewsDate` | string | News date (required to emit a news entry). |
 | `sitemapNewsLanguage` | string | News publication language. |
 | `sitemapNewsTitle` | string | News article title. |
 
-The builder derives an item's last-modified from the standard `UpdatedAt` then `PublishedAt` metadata keys.
+The builder derives an item's last-modified date from the standard `UpdatedAt` metadata key, falling back to `PublishedAt`.
 
 ### Multi-locale opt-in
 
-A page opts into locale routing by declaring a `SupportedLocales()` function in its `<script type="application/x-go">` block. The sitemap builder then enrols the page in the full configured locale set (from `piko.WithWebsiteConfig(...)` `I18n.Locales`), not the literal list it returns. For a page with more than one locale, the sitemap builder emits one self-referential `<xhtml:link rel="alternate">` per locale. It also emits one `hreflang="x-default"` pointing at the default-locale variant. A single-locale page emits no alternates. i18n strategies are `prefix`, `prefix_except_default`, `query-only` (default), and `disabled`.
-
-## Environment variables and flags
-
-> **Piko itself reads no environment variables or flags for `SEOConfig`.** The configuration reaches the framework only through `piko.WithSEO(...)`, which never passes through the configuration loader, so Piko consults none of the names below at runtime. They are metadata for a host application that chooses to run its own environment or flag pass over the struct. To vary SEO settings per environment, read the variable in your own code and pass the result to `piko.WithSEO`.
->
-> The `default` column is accurate. Piko applies those defaults when it stores the configuration, so a field you omit gets the documented value.
-
-Fields not listed below (`Sitemaps`, `Defaults` as a whole, `RouteRules`, `CustomRules`, and every `SitemapRouteRule` and `RobotsRuleGroup` field) are YAML/JSON only.
-
-| Environment variable | Flag | Default | Field |
-|---|---|---|---|
-| `PIKO_SEO_ENABLED` | `seoEnabled` | `true` | `SEOConfig.Enabled` |
-| `PIKO_SEO_SITEMAP_CACHE_MAX_AGE` | `sitemapCacheMaxAge` | `600` | `SitemapConfig.CacheMaxAgeSeconds` |
-| `PIKO_SEO_SITEMAP_HOSTNAME` | `sitemapHostname` | (none) | `SitemapConfig.Hostname` |
-| `PIKO_SEO_SITEMAP_EXCLUDE` | `sitemapExclude` | (none) | `SitemapConfig.Exclude` |
-| `PIKO_SEO_SITEMAP_SOURCES` | `sitemapSources` | (none) | `SitemapConfig.Sources` |
-| `PIKO_SEO_SITEMAP_MAX_URLS` | `sitemapMaxUrls` | `5000` | `SitemapConfig.MaxURLsPerSitemap` |
-| `PIKO_SEO_SITEMAP_DISCOVER_IMAGES` | `sitemapDiscoverImages` | `true` | `SitemapConfig.DiscoverImages` |
-| `PIKO_SEO_SITEMAP_INCLUDE_AUTH_GATED` | `sitemapIncludeAuthGated` | `false` | `SitemapConfig.IncludeAuthGatedPages` |
-| `PIKO_SEO_SITEMAP_GIT_LASTMOD` | `sitemapGitLastMod` | `false` | `SitemapConfig.GitLastMod` |
-| `PIKO_SEO_SITEMAP_DEFAULT_CHANGEFREQ` | `sitemapDefaultChangeFreq` | `weekly` | `SitemapEntryDefaults.ChangeFreq` |
-| `PIKO_SEO_SITEMAP_DEFAULT_PRIORITY` | `sitemapDefaultPriority` | `0.5` | `SitemapEntryDefaults.Priority` |
-| `PIKO_SEO_ROBOTS_BLOCK_AI_BOTS` | `robotsBlockAiBots` | `false` | `RobotsConfig.BlockAiBots` |
-| `PIKO_SEO_ROBOTS_BLOCK_NON_SEO_BOTS` | `robotsBlockNonSeoBots` | `false` | `RobotsConfig.BlockNonSeoBots` |
-| (none) | `robotsNeverIndex` | `false` | `RobotsConfig.NeverIndex` |
-| (none) | `robotsPreviewDeployment` | `false` | `RobotsConfig.PreviewDeployment` |
+A page opts into locale routing by declaring a `SupportedLocales()` function in its `<script type="application/x-go">` block. The sitemap builder then enrols the page in the full configured locale set (from `piko.WithWebsiteConfig(...)` `I18n.Locales`), not the literal list it returns. For a page with more than one locale, the sitemap builder emits one self-referential `<xhtml:link rel="alternate">` per locale, plus one `hreflang="x-default"` pointing at the default-locale variant. A single-locale page emits no alternates. The i18n strategies are `prefix`, `prefix_except_default`, `query-only` (default), and `disabled`.
 
 ## See also
 
@@ -415,5 +403,6 @@ Fields not listed below (`Sitemaps`, `Defaults` as a whole, `RouteRules`, `Custo
 - [i18n page opt-in how-to](../how-to/routing/i18n-page-opt-in.md).
 - [Metadata fields reference](metadata-fields.md) for the per-page `<title>` and `<meta>` surface.
 - [i18n API reference](i18n-api.md) for the i18n strategy and locale configuration.
+- [About indexability](../explanation/about-indexability.md) for the reasoning behind `NeverIndex` and `PreviewDeployment`.
 
-**Used in.** Any project supplying `piko.WithSEO(...)` to generate `sitemap.xml` and `robots.txt`.
+**Used in**: any project supplying `piko.WithSEO(...)` to generate `sitemap.xml` and `robots.txt`.

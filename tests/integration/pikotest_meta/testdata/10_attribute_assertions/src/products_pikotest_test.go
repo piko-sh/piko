@@ -23,7 +23,7 @@ import (
 
 	"piko.sh/piko"
 
-	products "testcase_10_attribute_assertions/pages/pages_products_30fa6c9e"
+	products "testcase_10_attribute_assertions/dist/pages/pages_products_b86a96d7"
 )
 
 func TestAttributeAssertions_HasAttribute(t *testing.T) {

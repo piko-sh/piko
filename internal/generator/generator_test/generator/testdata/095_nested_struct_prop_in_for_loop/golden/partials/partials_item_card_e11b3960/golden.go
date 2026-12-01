@@ -121,7 +121,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar15 := arena.GetNode()
 	tempVar15.NodeType = pikoruntime.NodeText
 	tempVar16 := arena.GetDirectWriter()
-	tempVar16.AppendString(strconv.FormatInt(int64(props.Item.Price), 10))
+	tempVar16.AppendInt(int64(props.Item.Price))
 	tempVar15.TextContentWriter = tempVar16
 	tempVar13.Children = append(tempVar13.Children, tempVar15)
 	tempVar11.Children = append(tempVar11.Children, tempVar13)
@@ -174,7 +174,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar29 := arena.GetNode()
 	tempVar29.NodeType = pikoruntime.NodeText
 	tempVar30 := arena.GetDirectWriter()
-	tempVar30.AppendString(strconv.FormatInt(int64(props.Item.RoomSetup.Bedrooms), 10))
+	tempVar30.AppendInt(int64(props.Item.RoomSetup.Bedrooms))
 	tempVar30.AppendString(" beds")
 	tempVar29.TextContentWriter = tempVar30
 	tempVar27.Children = append(tempVar27.Children, tempVar29)
@@ -190,7 +190,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar33 := arena.GetNode()
 	tempVar33.NodeType = pikoruntime.NodeText
 	tempVar34 := arena.GetDirectWriter()
-	tempVar34.AppendString(strconv.FormatInt(int64(props.Item.RoomSetup.Bathrooms), 10))
+	tempVar34.AppendInt(int64(props.Item.RoomSetup.Bathrooms))
 	tempVar34.AppendString(" baths")
 	tempVar33.TextContentWriter = tempVar34
 	tempVar31.Children = append(tempVar31.Children, tempVar33)
@@ -206,7 +206,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar37 := arena.GetNode()
 	tempVar37.NodeType = pikoruntime.NodeText
 	tempVar38 := arena.GetDirectWriter()
-	tempVar38.AppendString(strconv.FormatInt(int64(props.Item.RoomSetup.Parking), 10))
+	tempVar38.AppendInt(int64(props.Item.RoomSetup.Parking))
 	tempVar38.AppendString(" parking")
 	tempVar37.TextContentWriter = tempVar38
 	tempVar35.Children = append(tempVar35.Children, tempVar37)

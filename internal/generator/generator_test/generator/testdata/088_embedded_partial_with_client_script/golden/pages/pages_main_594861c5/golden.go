@@ -101,88 +101,37 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: partials/action-button.pk, LINE: 22
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_2_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_3         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_3_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_4         *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 23
-	staticNode_4_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 23
-	staticNode_5         *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 24
-	staticNode_5_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 24
-	staticNode_6         *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 27
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/action-button.pk, LINE: 22
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
+	staticNode_4  *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 23
+	staticNode_5  *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 24
+	staticNode_6  *pikoruntime.TemplateNode   // SOURCE: partials/action-button.pk, LINE: 27
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Embedded Partial with Client Script Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Embedded Partial with Client Script Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "p"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "This page tests that p-on:click handlers in embedded partials work correctly."
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page tests that p-on:click handlers in embedded partials work correctly.</p>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "p"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0.TextContent = "When a partial is embedded (not rendered as fragment), its client script must be available."
-	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
+	staticNode_3.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:2\">When a partial is embedded (not rendered as fragment), its client script must be available.</p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "action-button"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "action-button-wrapper"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "p"
-	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0"})
-	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0.TextContent = "Click the button to trigger the client-side handler:"
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
+	staticNode_4.PrerenderedHTML = []byte("<p partial=\"partials_action_button_e1fd1a8a\" p-key=\"r.0:3:0\">Click the button to trigger the client-side handler:</p>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
-	staticNode_5.TagName = "button"
-	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "action-btn"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoicGVyZm9ybUFjdGlvbiIsImEiOltdfQ"})
-	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_0.TextContent = " Perform Action "
-	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
+	staticNode_5.PrerenderedHTML = []byte("<button partial=\"partials_action_button_e1fd1a8a\" p-key=\"r.0:3:1\" class=\"action-btn\" p-on:click=\"eyJmIjoicGVyZm9ybUFjdGlvbiIsImEiOltdfQ\"> Perform Action </button>")
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
-	staticNode_6.TagName = "div"
-	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"})
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:2"})
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "result"})
+	staticNode_6.PrerenderedHTML = []byte("<div partial=\"partials_action_button_e1fd1a8a\" p-key=\"r.0:3:2\" class=\"result\"></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_088_embedded_partial_with_client_script/dist/pages/pages_main_594861c5", BuildAST)

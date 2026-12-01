@@ -106,7 +106,7 @@ func (ds *daemonService) runDaemonMain(ctx context.Context) error {
 	ctx, span, l := log.Span(ctx, "runDaemonMain")
 	defer span.End()
 
-	l.Internal("Daemon main process starting...")
+	l.Internal(ctx, "Daemon main process starting...")
 
 	servers := ds.startHTTPServers(ctx)
 
@@ -221,7 +221,7 @@ func (*daemonService) launchAuxiliary(
 
 		if err := goroutine.SafeCall(ctx, component, run); err != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Error("Auxiliary server stopped; the application continues to serve without it",
+			l.Error(ctx, "Auxiliary server stopped; the application continues to serve without it",
 				logger_domain.String(logger_domain.FieldStrComponent, component),
 				logger_domain.Error(err),
 			)
@@ -322,7 +322,7 @@ func (ds *daemonService) waitForShutdown(
 	ctx, l := logger_domain.From(ctx, log)
 	select {
 	case <-ctx.Done():
-		l.Internal("Shutdown signal received (context cancelled or OS signal).")
+		l.Internal(ctx, "Shutdown signal received (context cancelled or OS signal).")
 		span.SetStatus(codes.Ok, "Shutdown signal received")
 
 		return nil
@@ -334,7 +334,7 @@ func (ds *daemonService) waitForShutdown(
 		return ds.handleServersStopped(ctx, span, servers)
 
 	case <-ds.stopChan:
-		l.Internal("Stop() called, initiating shutdown.")
+		l.Internal(ctx, "Stop() called, initiating shutdown.")
 		span.SetStatus(codes.Ok, "Stop called")
 
 		return nil
@@ -359,7 +359,7 @@ func (ds *daemonService) handleServersStopped(
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("All servers stopped.")
+	l.Internal(ctx, "All servers stopped.")
 	span.SetStatus(codes.Ok, "Servers stopped")
 
 	return nil
@@ -378,7 +378,7 @@ func (*daemonService) handleServerError(ctx context.Context, span trace.Span, er
 		return nil
 	}
 
-	l.Error("HTTP server stopped unexpectedly", logger_domain.Error(err))
+	l.Error(ctx, "HTTP server stopped unexpectedly", logger_domain.Error(err))
 	span.RecordError(err)
 	span.SetStatus(codes.Error, "HTTP server stopped unexpectedly")
 	return fmt.Errorf("HTTP server stopped unexpectedly: %w", err)
@@ -399,7 +399,7 @@ func (ds *daemonService) startServer(ctx context.Context, handler http.Handler) 
 	}
 	initialPort, err := strconv.Atoi(ds.daemonConfig.NetworkPort)
 	if err != nil {
-		l.Error("Invalid initial port in configuration", logger_domain.Error(err), logger_domain.String(keyPort, ds.daemonConfig.NetworkPort))
+		l.Error(ctx, "Invalid initial port in configuration", logger_domain.Error(err), logger_domain.String(keyPort, ds.daemonConfig.NetworkPort))
 		return fmt.Errorf("invalid port in config: %w", err)
 	}
 
@@ -417,11 +417,11 @@ func (ds *daemonService) startServer(ctx context.Context, handler http.Handler) 
 func (*daemonService) logServerStartupConfig(ctx context.Context, initialPort int, autoNextPort bool) {
 	ctx, l := logger_domain.From(ctx, log)
 	if autoNextPort {
-		l.Internal("Starting HTTP server with auto-port selection",
+		l.Internal(ctx, "Starting HTTP server with auto-port selection",
 			logger_domain.Int("initial_port", initialPort),
 			logger_domain.Int("max_retries", maxPortRetries))
 	} else {
-		l.Internal("Starting HTTP server on fixed port", logger_domain.Int(keyPort, initialPort))
+		l.Internal(ctx, "Starting HTTP server on fixed port", logger_domain.Int(keyPort, initialPort))
 	}
 }
 
@@ -441,11 +441,11 @@ func (ds *daemonService) tryStartOnPort(ctx context.Context, span trace.Span, ha
 		addr := net.JoinHostPort(normaliseBindAddress(ds.daemonConfig.NetworkBindAddress), strconv.Itoa(currentPort))
 
 		if i > 0 {
-			l.Notice("HTTP server using alternative port",
+			l.Notice(ctx, "HTTP server using alternative port",
 				logger_domain.Int(keyPort, currentPort),
 				logger_domain.String(keyAddress, addr))
 		} else {
-			l.Internal("Binding HTTP server to port",
+			l.Internal(ctx, "Binding HTTP server to port",
 				logger_domain.Int(keyPort, currentPort),
 				logger_domain.String(keyAddress, addr))
 		}
@@ -477,7 +477,7 @@ func (ds *daemonService) handleServerListenResult(ctx context.Context, span trac
 	labels := serverKindLabels[kind]
 
 	if listenErr == nil || errors.Is(listenErr, http.ErrServerClosed) {
-		l.Internal(labels.name+" shut down gracefully.", logger_domain.String(keyAddress, addr))
+		l.Internal(ctx, labels.name+" shut down gracefully.", logger_domain.String(keyAddress, addr))
 		span.SetStatus(codes.Ok, labels.shutdownOK)
 		return nil
 	}
@@ -486,7 +486,7 @@ func (ds *daemonService) handleServerListenResult(ctx context.Context, span trac
 		return ds.handleServerPortInUse(ctx, span, listenErr, addr, autoNextPort, attempt, kind)
 	}
 
-	l.Error("Failed to start "+labels.name+" with an unexpected error",
+	l.Error(ctx, "Failed to start "+labels.name+" with an unexpected error",
 		logger_domain.String(keyAddress, addr),
 		logger_domain.Error(listenErr))
 	span.RecordError(listenErr)
@@ -528,7 +528,7 @@ func (*daemonService) handleServerPortInUse(ctx context.Context, span trace.Span
 
 	if !autoNextPort {
 		holder := portHolderOf(addr)
-		l.Error(labels.name+" port is already in use and AutoNextPort is disabled.",
+		l.Error(ctx, labels.name+" port is already in use and AutoNextPort is disabled.",
 			logger_domain.String(keyAddress, addr),
 			logger_domain.String("holder", holder),
 			logger_domain.Error(listenErr))
@@ -543,7 +543,7 @@ func (*daemonService) handleServerPortInUse(ctx context.Context, span trace.Span
 			labels.name, addr, heldBy, listenErr)
 	}
 
-	l.Warn(labels.name+" port in use, trying next available port...",
+	l.Warn(ctx, labels.name+" port in use, trying next available port...",
 		logger_domain.String(keyAddress, addr),
 		logger_domain.Int("attempt", attempt+1))
 	span.AddEvent(labels.eventName, trace.WithAttributes(attribute.String(keyAddress, addr)))
@@ -559,7 +559,7 @@ func (*daemonService) handleServerPortInUse(ctx context.Context, span trace.Span
 func (*daemonService) reportNoPortAvailable(ctx context.Context, span trace.Span, initialPort int) error {
 	ctx, l := logger_domain.From(ctx, log)
 	finalErr := fmt.Errorf("could not find an available port after %d retries, starting from %d", maxPortRetries, initialPort)
-	l.Error(finalErr.Error())
+	l.Error(ctx, finalErr.Error())
 	span.RecordError(finalErr)
 	span.SetStatus(codes.Error, "No available port found")
 	return finalErr
@@ -600,12 +600,12 @@ func (ds *daemonService) startHealthServer(ctx context.Context) error {
 func (*daemonService) logHealthServerStartupConfig(ctx context.Context, bindAddr string, initialPort int, autoNextPort bool) {
 	ctx, l := logger_domain.From(ctx, log)
 	if autoNextPort {
-		l.Internal("Starting health check server with auto-port selection",
+		l.Internal(ctx, "Starting health check server with auto-port selection",
 			logger_domain.String(keyBindAddress, bindAddr),
 			logger_domain.Int("initial_port", initialPort),
 			logger_domain.Int("max_retries", maxPortRetries))
 	} else {
-		l.Internal("Starting health check server on fixed port",
+		l.Internal(ctx, "Starting health check server on fixed port",
 			logger_domain.String(keyBindAddress, bindAddr),
 			logger_domain.Int(keyPort, initialPort))
 	}
@@ -629,13 +629,13 @@ func (ds *daemonService) tryStartHealthServerOnPort(ctx context.Context, span tr
 		addr := net.JoinHostPort(bindAddr, strconv.Itoa(currentPort))
 
 		if i > 0 {
-			l.Notice("Health check server using alternative port",
+			l.Notice(ctx, "Health check server using alternative port",
 				logger_domain.Int(keyPort, currentPort),
 				logger_domain.String(keyAddress, addr),
 				logger_domain.String("live_path", livePath),
 				logger_domain.String("ready_path", readyPath))
 		} else {
-			l.Internal("Binding health check server to port",
+			l.Internal(ctx, "Binding health check server to port",
 				logger_domain.Int(keyPort, currentPort),
 				logger_domain.String(keyAddress, addr),
 				logger_domain.String("live_path", livePath),
@@ -663,7 +663,7 @@ func (ds *daemonService) tryStartHealthServerOnPort(ctx context.Context, span tr
 func (*daemonService) reportNoHealthPortAvailable(ctx context.Context, span trace.Span, initialPort int) error {
 	ctx, l := logger_domain.From(ctx, log)
 	finalErr := fmt.Errorf("could not find an available port for health server after %d retries, starting from %d", maxPortRetries, initialPort)
-	l.Error(finalErr.Error())
+	l.Error(ctx, finalErr.Error())
 	span.RecordError(finalErr)
 	span.SetStatus(codes.Error, "No available health server port found")
 	return finalErr
@@ -676,7 +676,7 @@ func (ds *daemonService) shutdown(ctx context.Context) error {
 	ctx, span, l := log.Span(ctx, "shutdown")
 	defer span.End()
 
-	l.Internal("Daemon shutting down servers.")
+	l.Internal(ctx, "Daemon shutting down servers.")
 
 	ds.signalDrain(ctx)
 	ds.waitDrainDelay(ctx, span)
@@ -694,7 +694,7 @@ func (ds *daemonService) shutdown(ctx context.Context) error {
 		return fmt.Errorf("shutting down health server: %w", healthErr)
 	}
 
-	l.Internal("Daemon runner services shut down cleanly.")
+	l.Internal(ctx, "Daemon runner services shut down cleanly.")
 	span.SetStatus(codes.Ok, "Daemon runner services shut down cleanly")
 	return nil
 }
@@ -705,7 +705,7 @@ func (ds *daemonService) signalDrain(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
 	if ds.drainSignaller != nil {
 		ds.drainSignaller.SignalDrain()
-		l.Internal("Drain signal sent, readiness probes now return unhealthy.")
+		l.Internal(ctx, "Drain signal sent, readiness probes now return unhealthy.")
 	}
 }
 
@@ -720,7 +720,7 @@ func (ds *daemonService) waitDrainDelay(ctx context.Context, span trace.Span) {
 		return
 	}
 
-	l.Internal("Waiting for shutdown drain delay...",
+	l.Internal(ctx, "Waiting for shutdown drain delay...",
 		logger_domain.Duration("delay", delay))
 	span.AddEvent("DrainDelayStarted", trace.WithAttributes(
 		attribute.String("delay", delay.String())))
@@ -731,7 +731,7 @@ func (ds *daemonService) waitDrainDelay(ctx context.Context, span trace.Span) {
 
 	<-drainCtx.Done()
 
-	l.Internal("Shutdown drain delay completed.")
+	l.Internal(ctx, "Shutdown drain delay completed.")
 	span.AddEvent("DrainDelayCompleted")
 }
 
@@ -746,7 +746,7 @@ func (ds *daemonService) shutdownMainServer(ctx context.Context, span trace.Span
 		return nil
 	}
 	if err := ds.serverAdapter.Shutdown(ctx); err != nil {
-		l.Error("Error shutting down main server", logger_domain.Error(err))
+		l.Error(ctx, "Error shutting down main server", logger_domain.Error(err))
 		span.RecordError(err)
 		return fmt.Errorf("shutting down main server: %w", err)
 	}
@@ -764,7 +764,7 @@ func (ds *daemonService) shutdownHealthServer(ctx context.Context, span trace.Sp
 		return nil
 	}
 	if err := ds.healthServer.Shutdown(ctx); err != nil {
-		l.Error("Error shutting down health server", logger_domain.Error(err))
+		l.Error(ctx, "Error shutting down health server", logger_domain.Error(err))
 		span.RecordError(err)
 		return fmt.Errorf("shutting down health server: %w", err)
 	}
@@ -791,7 +791,7 @@ func (ds *daemonService) startTLSRedirectServer(ctx context.Context) error {
 	httpsPort := ds.daemonConfig.NetworkPort
 	addr := net.JoinHostPort("", port)
 
-	l.Internal("Starting TLS redirect server",
+	l.Internal(ctx, "Starting TLS redirect server",
 		logger_domain.String(keyPort, port),
 		logger_domain.String("https_port", httpsPort),
 	)
@@ -827,7 +827,7 @@ func (ds *daemonService) shutdownTLSRedirectServer(ctx context.Context, span tra
 	}
 	if err := ds.tlsRedirectServer.Shutdown(ctx); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Error shutting down TLS redirect server", logger_domain.Error(err))
+		l.Error(ctx, "Error shutting down TLS redirect server", logger_domain.Error(err))
 		span.RecordError(err)
 	}
 }

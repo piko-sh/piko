@@ -1,0 +1,3 @@
+module testcase_71_canonical_aliased_interface_implementation
+
+go 1.25.1

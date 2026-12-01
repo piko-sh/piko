@@ -24,6 +24,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/analytics/analytics_dto"
 	"piko.sh/piko/wdk/maths"
 )
@@ -61,7 +63,8 @@ func (m *mockCollector) collected() []analytics_dto.Event {
 
 func TestService_SingleCollector(t *testing.T) {
 	mc := newMockCollector("test")
-	svc := NewService([]Collector{mc})
+	svc, err := NewService([]Collector{mc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	ev := analytics_dto.AcquireEvent()
@@ -88,7 +91,8 @@ func TestService_SingleCollector(t *testing.T) {
 func TestService_MultipleCollectors(t *testing.T) {
 	mc1 := newMockCollector("alpha")
 	mc2 := newMockCollector("beta")
-	svc := NewService([]Collector{mc1, mc2})
+	svc, err := NewService([]Collector{mc1, mc2})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	ev := analytics_dto.AcquireEvent()
@@ -116,7 +120,8 @@ func TestService_MultipleCollectors(t *testing.T) {
 
 func TestService_DropsEventsWhenChannelFull(t *testing.T) {
 	mc := newMockCollector("slow")
-	svc := NewService([]Collector{mc}, WithChannelBufferSize(1))
+	svc, err := NewService([]Collector{mc}, WithChannelBufferSize(1))
+	require.NoError(t, err)
 
 	for range 5 {
 		ev := analytics_dto.AcquireEvent()
@@ -137,7 +142,8 @@ func TestService_DropsEventsWhenChannelFull(t *testing.T) {
 
 func TestService_TrackAfterClose(t *testing.T) {
 	mc := newMockCollector("closed")
-	svc := NewService([]Collector{mc})
+	svc, err := NewService([]Collector{mc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 	if err := svc.Close(context.Background()); err != nil {
 		t.Fatalf("Close returned error: %v", err)
@@ -157,7 +163,8 @@ func TestService_TrackAfterClose(t *testing.T) {
 
 func TestService_CloseWithTimeout(t *testing.T) {
 	mc := newMockCollector("timeout")
-	svc := NewService([]Collector{mc})
+	svc, err := NewService([]Collector{mc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
@@ -169,7 +176,8 @@ func TestService_CloseWithTimeout(t *testing.T) {
 }
 
 func TestService_ZeroCollectors(t *testing.T) {
-	svc := NewService(nil)
+	svc, err := NewService(nil)
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	ev := analytics_dto.AcquireEvent()
@@ -229,7 +237,8 @@ func Test_acquireEventCopy(t *testing.T) {
 
 func TestService_ConcurrentTrack(t *testing.T) {
 	mc := newMockCollector("concurrent")
-	svc := NewService([]Collector{mc}, WithChannelBufferSize(defaultChannelBufferSize))
+	svc, err := NewService([]Collector{mc}, WithChannelBufferSize(defaultChannelBufferSize))
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	const goroutineCount = 100
@@ -274,4 +283,36 @@ func Test_acquireEventCopy_NilRevenue(t *testing.T) {
 
 	analytics_dto.ReleaseEvent(src)
 	analytics_dto.ReleaseEvent(cp)
+}
+
+func TestNewService_RejectsOptionsThatAreNotPositive(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		wantErr error
+		name    string
+		options []ServiceOption
+	}{
+		{name: "the defaults are accepted", options: nil, wantErr: nil},
+		{name: "a positive buffer size and worker count are accepted", options: []ServiceOption{WithChannelBufferSize(8), WithWorkerCount(2)}, wantErr: nil},
+		{name: "a zero channel buffer size is rejected", options: []ServiceOption{WithChannelBufferSize(0)}, wantErr: ErrNonPositiveChannelBufferSize},
+		{name: "a negative channel buffer size is rejected", options: []ServiceOption{WithChannelBufferSize(-1)}, wantErr: ErrNonPositiveChannelBufferSize},
+		{name: "a zero worker count is rejected", options: []ServiceOption{WithWorkerCount(0)}, wantErr: ErrNonPositiveWorkerCount},
+		{name: "a negative worker count is rejected", options: []ServiceOption{WithWorkerCount(-3)}, wantErr: ErrNonPositiveWorkerCount},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			service, err := NewService([]Collector{newMockCollector("mock")}, tc.options...)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, service)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, service.Close(t.Context()))
+		})
+	}
 }

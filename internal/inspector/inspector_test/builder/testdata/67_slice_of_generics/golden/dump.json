@@ -13,6 +13,8 @@
           "defined_in_file_path": "67_slice_of_generics/src/main.go",
           "type_string": "main.Box[T]",
           "underlying_type_string": "struct{Content T}",
+          "canonical_type_string": "testcase_67_slice_of_generics.Box[T]",
+          "canonical_underlying_type_string": "struct{Content T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_67_slice_of_generics",
@@ -21,6 +23,7 @@
               "declaring_type_name": "Box",
               "name": "Content",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -43,6 +46,8 @@
           "defined_in_file_path": "67_slice_of_generics/src/main.go",
           "type_string": "main.GenericResponse[T]",
           "underlying_type_string": "struct{Items []T}",
+          "canonical_type_string": "testcase_67_slice_of_generics.GenericResponse[T]",
+          "canonical_underlying_type_string": "struct{Items []T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_67_slice_of_generics",
@@ -51,6 +56,7 @@
               "declaring_type_name": "GenericResponse",
               "name": "Items",
               "type_string": "[]T",
+              "canonical_type_string": "[]T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -73,6 +79,8 @@
           "defined_in_file_path": "67_slice_of_generics/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Boxes []main.Box[string]; Stores []models.Store[int]}",
+          "canonical_type_string": "testcase_67_slice_of_generics.Response",
+          "canonical_underlying_type_string": "struct{Boxes []testcase_67_slice_of_generics.Box[string]; Stores []testcase_67_slice_of_generics/models.Store[int]}",
           "fields": [
             {
               "definition_file_path": "67_slice_of_generics/src/main.go",
@@ -82,11 +90,13 @@
               "declaring_type_name": "Response",
               "name": "Boxes",
               "type_string": "[]main.Box[string]",
+              "canonical_type_string": "[]testcase_67_slice_of_generics.Box[string]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "main.Box[string]",
+                  "canonical_type_string": "testcase_67_slice_of_generics.Box[string]",
                   "role": "element",
                   "underlying_type_string": "struct{Content string}",
                   "pkg_path": "testcase_67_slice_of_generics",
@@ -94,6 +104,7 @@
                     {
                       "type": "generic_arg",
                       "type_string": "string",
+                      "canonical_type_string": "string",
                       "role": "generic_arg_0",
                       "underlying_type_string": "string",
                       "pkg_path": "",
@@ -124,11 +135,13 @@
               "declaring_type_name": "Response",
               "name": "Stores",
               "type_string": "[]models.Store[int]",
+              "canonical_type_string": "[]testcase_67_slice_of_generics/models.Store[int]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "models.Store[int]",
+                  "canonical_type_string": "testcase_67_slice_of_generics/models.Store[int]",
                   "role": "element",
                   "underlying_type_string": "struct{Value int}",
                   "pkg_path": "testcase_67_slice_of_generics/models",
@@ -136,6 +149,7 @@
                     {
                       "type": "generic_arg",
                       "type_string": "int",
+                      "canonical_type_string": "int",
                       "role": "generic_arg_0",
                       "underlying_type_string": "int",
                       "pkg_path": "",
@@ -182,6 +196,8 @@
           "defined_in_file_path": "67_slice_of_generics/src/models/store.go",
           "type_string": "models.Store[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_67_slice_of_generics/models.Store[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_67_slice_of_generics/models",
@@ -190,6 +206,7 @@
               "declaring_type_name": "Store",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,

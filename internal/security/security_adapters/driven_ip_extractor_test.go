@@ -198,7 +198,7 @@ func TestTrustedProxyIPExtractor_ResolvesTheClientIP(t *testing.T) {
 			extractor, err := NewTrustedProxyIPExtractor(tc.trustedProxies, tc.cloudflareEnabled)
 			require.NoError(t, err)
 
-			r := httptest.NewRequest("GET", "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 			r.RemoteAddr = tc.remoteAddr
 			for key, value := range tc.headers {
 				r.Header.Set(key, value)
@@ -264,7 +264,7 @@ func TestTrustedProxyIPExtractor_ResolvesProxyTrust(t *testing.T) {
 			extractor, err := NewTrustedProxyIPExtractor(tc.trustedProxies, false)
 			require.NoError(t, err)
 
-			r := httptest.NewRequest("GET", "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 			r.RemoteAddr = net.JoinHostPort(tc.ip, "12345")
 
 			_, result := extractor.ResolveClient(r)

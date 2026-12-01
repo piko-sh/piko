@@ -14,6 +14,8 @@
           "defined_in_file_path": "66_function_type_with_third_party_package_param/src/main.go",
           "type_string": "main.Dialer",
           "underlying_type_string": "struct{Control func(network string, address string, c syscall.RawConn) error; Cannon func(network string, address string) error; Handler main.MethodHandler}",
+          "canonical_type_string": "testcase_66_function_type_with_third_party_package_param.Dialer",
+          "canonical_underlying_type_string": "struct{Control func(network string, address string, c syscall.RawConn) error; Cannon func(network string, address string) error; Handler testcase_66_function_type_with_third_party_package_param.MethodHandler}",
           "fields": [
             {
               "definition_file_path": "66_function_type_with_third_party_package_param/src/main.go",
@@ -23,11 +25,13 @@
               "declaring_type_name": "Dialer",
               "name": "Control",
               "type_string": "func(network string, address string, c syscall.RawConn) error",
+              "canonical_type_string": "func(network string, address string, c syscall.RawConn) error",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "param",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "param_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -39,6 +43,7 @@
                 {
                   "type": "param",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "param_1",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -50,6 +55,7 @@
                 {
                   "type": "param",
                   "type_string": "syscall.RawConn",
+                  "canonical_type_string": "syscall.RawConn",
                   "role": "param_2",
                   "underlying_type_string": "interface{Control(f func(fd uintptr)) error; Read(f func(fd uintptr) bool) error; Write(f func(fd uintptr) bool) error}",
                   "pkg_path": "syscall",
@@ -60,6 +66,7 @@
                 {
                   "type": "result",
                   "type_string": "error",
+                  "canonical_type_string": "error",
                   "role": "result_0",
                   "underlying_type_string": "interface{Error() string}",
                   "pkg_path": "",
@@ -84,11 +91,13 @@
               "declaring_type_name": "Dialer",
               "name": "Cannon",
               "type_string": "func(network string, address string) error",
+              "canonical_type_string": "func(network string, address string) error",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "param",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "param_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -100,6 +109,7 @@
                 {
                   "type": "param",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "param_1",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -111,6 +121,7 @@
                 {
                   "type": "result",
                   "type_string": "error",
+                  "canonical_type_string": "error",
                   "role": "result_0",
                   "underlying_type_string": "interface{Error() string}",
                   "pkg_path": "",
@@ -135,11 +146,13 @@
               "declaring_type_name": "Dialer",
               "name": "Handler",
               "type_string": "main.MethodHandler",
+              "canonical_type_string": "testcase_66_function_type_with_third_party_package_param.MethodHandler",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "param",
                   "type_string": "any",
+                  "canonical_type_string": "any",
                   "role": "param_0",
                   "underlying_type_string": "interface{}",
                   "pkg_path": "",
@@ -152,6 +165,7 @@
                 {
                   "type": "param",
                   "type_string": "context.Context",
+                  "canonical_type_string": "context.Context",
                   "role": "param_1",
                   "underlying_type_string": "interface{Deadline() (time.Time, bool); Done() \u003c-chan struct{}; Err() error; Value(key any) any}",
                   "pkg_path": "context",
@@ -162,6 +176,7 @@
                 {
                   "type": "param",
                   "type_string": "func(any) error",
+                  "canonical_type_string": "func(any) error",
                   "role": "param_2",
                   "underlying_type_string": "func(any) error",
                   "pkg_path": "",
@@ -169,6 +184,7 @@
                     {
                       "type": "param",
                       "type_string": "any",
+                      "canonical_type_string": "any",
                       "role": "param_0",
                       "underlying_type_string": "interface{}",
                       "pkg_path": "",
@@ -181,6 +197,7 @@
                     {
                       "type": "result",
                       "type_string": "error",
+                      "canonical_type_string": "error",
                       "role": "result_0",
                       "underlying_type_string": "interface{Error() string}",
                       "pkg_path": "",
@@ -198,6 +215,7 @@
                 {
                   "type": "param",
                   "type_string": "syscall.RawConn",
+                  "canonical_type_string": "syscall.RawConn",
                   "role": "param_3",
                   "underlying_type_string": "interface{Control(f func(fd uintptr)) error; Read(f func(fd uintptr) bool) error; Write(f func(fd uintptr) bool) error}",
                   "pkg_path": "syscall",
@@ -208,6 +226,7 @@
                 {
                   "type": "result",
                   "type_string": "any",
+                  "canonical_type_string": "any",
                   "role": "result_0",
                   "underlying_type_string": "interface{}",
                   "pkg_path": "",
@@ -220,6 +239,7 @@
                 {
                   "type": "result",
                   "type_string": "error",
+                  "canonical_type_string": "error",
                   "role": "result_1",
                   "underlying_type_string": "interface{Error() string}",
                   "pkg_path": "",
@@ -250,6 +270,8 @@
           "defined_in_file_path": "66_function_type_with_third_party_package_param/src/main.go",
           "type_string": "main.MethodHandler",
           "underlying_type_string": "func(srv any, ctx context.Context, dec func(any) error, c syscall.RawConn) (any, error)",
+          "canonical_type_string": "testcase_66_function_type_with_third_party_package_param.MethodHandler",
+          "canonical_underlying_type_string": "func(srv any, ctx context.Context, dec func(any) error, c syscall.RawConn) (any, error)",
           "fields": null,
           "methods": [],
           "type_params": [],
@@ -269,6 +291,9 @@
             "params": null,
             "results": [
               "syscall.RawConn"
+            ],
+            "canonical_results": [
+              "syscall.RawConn"
             ]
           },
           "definition_line": 32,
@@ -282,6 +307,9 @@
           "signature": {
             "params": null,
             "results": [
+              "func(c syscall.RawConn)"
+            ],
+            "canonical_results": [
               "func(c syscall.RawConn)"
             ]
           },

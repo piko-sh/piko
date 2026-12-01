@@ -129,6 +129,30 @@ bench-orchestrator-escape: ## Report heap escapes in the orchestrator hot path
 bench-orchestrator-gate: ## Fail on a regression in an orchestrator comparison (CSV=benchstat.csv, default: last compare)
 	@$(HACK_DIR)/bench/orchestrator.sh gate $(CSV)
 
+.PHONY: bench-lsp
+bench-lsp: ## Record a pikopls benchmark (PIKOPLS selects a prebuilt binary)
+	@$(HACK_DIR)/bench/lsp.sh baseline $(PIKOPLS)
+
+.PHONY: bench-lsp-compare
+bench-lsp-compare: ## Compare two result files or pikopls binaries (BASE and HEAD)
+	@$(HACK_DIR)/bench/lsp.sh compare $(BASE) $(HEAD)
+
+.PHONY: bench-lsp-smoke
+bench-lsp-smoke: ## Run short editor sessions on the small and medium projects
+	@$(HACK_DIR)/bench/lsp.sh smoke $(PIKOPLS)
+
+.PHONY: bench-lsp-profile
+bench-lsp-profile: ## Profile a session (SESSION=typing_burst, PROJECT=medium)
+	@$(HACK_DIR)/bench/lsp.sh profile $(or $(SESSION),typing_burst) $(or $(PROJECT),medium) $(PIKOPLS)
+
+.PHONY: bench-lsp-soak
+bench-lsp-soak: ## Measure RSS growth during edits (LSP_BENCH_SOAK_DURATION=30m)
+	@$(HACK_DIR)/bench/lsp.sh soak $(PIKOPLS)
+
+.PHONY: bench-lsp-bounded
+bench-lsp-bounded: ## Compare memory use with and without GOMEMLIMIT (LIMIT=256MiB)
+	@$(HACK_DIR)/bench/lsp.sh bounded $(or $(LIMIT),256MiB) $(PIKOPLS)
+
 .PHONY: soak-orchestrator
 soak-orchestrator: ## Soak the orchestrator under steady load (SOAK_DURATION=5m per store)
 	@PIKO_ORCHESTRATOR_SOAK=1 PIKO_ORCHESTRATOR_SOAK_DURATION=$(or $(SOAK_DURATION),5m) \
@@ -210,7 +234,7 @@ verify-all: ## Run all verification checks
 ##@ Analysis
 
 .PHONY: cloc
-CLOC_OPTS := --vcs=git --quiet --exclude-dir=testdata,examples,ast_schema_gen,collection_schema_gen,generator_schema_gen,i18n_schema_gen,inspector_schema_gen,registry_schema_gen,search_schema_gen
+CLOC_OPTS := --vcs=git --quiet --exclude-dir=testdata,examples,ast_schema_gen,collection_schema_gen,pagecontract_schema_gen,i18n_schema_gen,inspector_schema_gen,registry_schema_gen,search_schema_gen
 
 cloc: ## Count lines of code
 	@echo "=== Source ==="

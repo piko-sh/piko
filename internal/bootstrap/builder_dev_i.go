@@ -27,12 +27,10 @@ import (
 	"sync"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_adapters"
 	"piko.sh/piko/internal/daemon/daemon_domain"
-	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/lifecycle/lifecycle_adapters"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
@@ -66,9 +64,6 @@ type interpretedDaemonBuilder struct {
 
 	// renderRegistry holds the registry used to flush data loaders.
 	renderRegistry render_domain.RegistryPort
-
-	// generatorService provides content generation capabilities.
-	generatorService generator_domain.GeneratorService
 
 	// coordinatorService manages project builds and caching for interpreted mode.
 	coordinatorService coordinator_domain.CoordinatorService
@@ -122,7 +117,8 @@ type interpretedDaemonBuilder struct {
 // Returns error when service setup, template building, or the initial build fails.
 func (b *interpretedDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonService, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Assembling daemon for INTERPRETED DEVELOPMENT mode (Alpha)...")
+	l.Internal(ctx, "Assembling daemon for INTERPRETED DEVELOPMENT mode (Alpha)...")
+	b.c.useDevelopmentTypeBuilds()
 
 	if err := b.resolveServices(ctx); err != nil {
 		return nil, fmt.Errorf("resolving interpreted mode services: %w", err)
@@ -137,7 +133,7 @@ func (b *interpretedDaemonBuilder) build(ctx context.Context) (daemon_domain.Dae
 		return nil, err
 	}
 
-	l.Internal("Performing initial asset seeding and processing...")
+	l.Internal(ctx, "Performing initial asset seeding and processing...")
 	result, err := buildService.RunBuild(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("initial asset seeding and processing failed: %w", err)
@@ -148,7 +144,7 @@ func (b *interpretedDaemonBuilder) build(ctx context.Context) (daemon_domain.Dae
 	if result.HasFailures() {
 		return nil, fmt.Errorf("initial asset seeding failed: %w: %s", lifecycle_domain.ErrBuildHasFailures, result.FailureSummary())
 	}
-	l.Internal("Initial asset pipeline complete.")
+	l.Internal(ctx, "Initial asset pipeline complete.")
 
 	if err := b.buildTemplaterAndRunner(); err != nil {
 		return nil, fmt.Errorf("building templater and runner for interpreted mode: %w", err)
@@ -261,27 +257,29 @@ func (b *interpretedDaemonBuilder) resolveCoreServices() error {
 	return nil
 }
 
-// setupCoordinatorOverrides selects the daemon's annotator and in-memory file hash cache.
+// setupCoordinatorOverrides configures the daemon's annotator and source index.
 //
 // Returns error when the interpreted annotator service cannot be created.
 func (b *interpretedDaemonBuilder) setupCoordinatorOverrides() error {
 	if err := b.createInterpretedAnnotatorService(); err != nil {
 		return fmt.Errorf("failed to create interpreted annotator service: %w", err)
 	}
-	b.c.coordinatorFileHashCacheOverride = coordinator_adapters.NewMemoryFileHashCache()
+	b.c.UseSourceIndex()
 	return nil
 }
 
-// resolveGeneratorAndCoordinator fetches the generator and coordinator services from the
-// container.
+// resolveGeneratorAndCoordinator initialises the generator and obtains the coordinator
+// for interpreted builds.
 //
-// Returns error when either service cannot be fetched from the container.
+// Generator setup creates the dist package placeholder and reports configuration errors
+// before startup.
+//
+// Returns error when either service cannot be created or fetched from the container.
 func (b *interpretedDaemonBuilder) resolveGeneratorAndCoordinator() error {
-	var err error
-	b.generatorService, err = b.c.GetGeneratorService()
-	if err != nil {
+	if _, err := b.c.GetGeneratorService(); err != nil {
 		return fmt.Errorf("failed to get generator service for interpreted mode: %w", err)
 	}
+	var err error
 	b.coordinatorService, err = b.c.GetCoordinatorService()
 	if err != nil {
 		return fmt.Errorf("failed to get coordinator service for interpreted mode: %w", err)
@@ -337,7 +335,7 @@ func (b *interpretedDaemonBuilder) createInterpretedAnnotatorService() error {
 	if err != nil {
 		return fmt.Errorf("creating annotator service instance: %w", err)
 	}
-	b.c.annotatorServiceOverride = annotatorService
+	b.c.annotatorServiceOverride, b.c.annotatorComponentFacts = annotatorService, annotatorService
 	return nil
 }
 
@@ -348,9 +346,9 @@ func (b *interpretedDaemonBuilder) prepareProviders(ctx context.Context) {
 	b.interpreterPool = b.dependencies.InterpreterPool
 
 	if b.interpreterPool == nil {
-		l.Warn("No interpreter pool provided; interpreted mode may not function correctly")
+		l.Warn(ctx, "No interpreter pool provided; interpreted mode may not function correctly")
 	} else {
-		l.Internal("Interpreter pool configured from provider")
+		l.Internal(ctx, "Interpreter pool configured from provider")
 	}
 }
 
@@ -371,13 +369,18 @@ func (b *interpretedDaemonBuilder) buildTemplaterAndRunner() error {
 	}
 
 	moduleName := b.resolver.GetModuleName()
+	emission, err := b.c.newInterpretedEmission(b.resolver.GetBaseDir(), moduleName)
+	if err != nil {
+		return fmt.Errorf("creating interpreted emission: %w", err)
+	}
 	b.buildOrchestrator = lifecycle_adapters.NewInterpretedBuildOrchestrator(
-		lifecycle_adapters.InterpretedBuildOrchestratorDependencies{
+		&lifecycle_adapters.InterpretedBuildOrchestratorDependencies{
 			InterpreterPool:     b.interpreterPool,
-			Emission:            b.c.newInterpretedEmission(b.resolver.GetBaseDir(), moduleName),
+			Emission:            emission,
 			InterpreterProvider: b.dependencies.InterpreterProvider,
 			Clock:               nil,
 			I18nService:         b.i18nService,
+			WebsiteConfig:       b.c.websiteConfig,
 			PathsConfig:         NewGeneratorPathsConfig(&b.c.serverConfig),
 			I18nDefaultLocale:   defaultLocale,
 			ModuleName:          moduleName,
@@ -561,9 +564,11 @@ func (b *interpretedDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon
 		return nil, fmt.Errorf("getting sandbox factory for interpreted mode watcher: %w", err)
 	}
 
-	return buildDaemonWithWatcher(ctx, "interpreted mode", factory, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
+	replaceClosure := b.c.devReplaceClosureWatch()
+	buildDependencies := func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
 		return b.buildInterpretedDaemonDependencies(ctx, fsWatcher)
-	})
+	}
+	return buildDaemonWithWatcher(ctx, "interpreted mode", factory, b.c.sourceIndex, replaceClosure, buildDependencies)
 }
 
 // buildInterpretedDaemonDependencies creates the daemon service dependencies' struct.
@@ -578,7 +583,7 @@ func (b *interpretedDaemonBuilder) buildInterpretedDaemonDependencies(ctx contex
 	_, l := logger_domain.From(ctx, log)
 	seoService, err := b.c.GetSEOService()
 	if err != nil {
-		l.Internal("Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
+		l.Internal(ctx, "Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
 		seoService = nil
 	}
 
@@ -654,11 +659,11 @@ func (b *interpretedDaemonBuilder) setupTLSServerAdapter(ctx context.Context, da
 func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
 	appCtx := b.c.GetAppContext()
-	l.Internal("Performing BLOCKING initial build via coordinator...")
+	l.Internal(ctx, "Performing BLOCKING initial build via coordinator...")
 	b.publisher = b.newGenerationPublisher()
 
 	if appCtx.Err() != nil {
-		l.Internal("Initial build cancelled; application is shutting down.")
+		l.Internal(ctx, "Initial build cancelled; application is shutting down.")
 		return appCtx.Err()
 	}
 
@@ -667,8 +672,8 @@ func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) erro
 		return fmt.Errorf("discovering entry points: %w", err)
 	}
 	if len(entryPoints) == 0 {
-		l.Warn("No entry points found. Server will start with no routes.")
-		l.Internal("Service is now READY (no pages).")
+		l.Warn(ctx, "No entry points found. Server will start with no routes.")
+		l.Internal(ctx, "Service is now READY (no pages).")
 		return nil
 	}
 
@@ -681,7 +686,7 @@ func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) erro
 		return fmt.Errorf("publishing the initial build: %w", err)
 	}
 	b.runner = b.publisher.Runner()
-	l.Internal("Service is now READY.")
+	l.Internal(ctx, "Service is now READY.")
 	return nil
 }
 
@@ -693,7 +698,7 @@ func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) erro
 // Concurrency: Protects entry point updates with the builder mutex.
 func (b *interpretedDaemonBuilder) discoverAndStoreEntryPoints(ctx context.Context) ([]annotator_dto.EntryPoint, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Discovering entry points...")
+	l.Internal(ctx, "Discovering entry points...")
 	entryPoints, err := b.c.discoverDevServerEntryPoints(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover entry points: %w", err)
@@ -701,7 +706,7 @@ func (b *interpretedDaemonBuilder) discoverAndStoreEntryPoints(ctx context.Conte
 	b.mu.Lock()
 	b.entryPoints = entryPoints
 	b.mu.Unlock()
-	l.Internal("Entry points discovered", logger_domain.Int("count", len(entryPoints)))
+	l.Internal(ctx, "Entry points discovered", logger_domain.Int("count", len(entryPoints)))
 	return entryPoints, nil
 }
 
@@ -715,12 +720,12 @@ func (b *interpretedDaemonBuilder) discoverAndStoreEntryPoints(ctx context.Conte
 // Returns error when the coordinator build fails.
 func (b *interpretedDaemonBuilder) executeBuild(ctx context.Context, entryPoints []annotator_dto.EntryPoint) (coordinator_dto.BuildOutcome, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Requesting build from coordinator...")
+	l.Internal(ctx, "Requesting build from coordinator...")
 	outcome, err := b.coordinatorService.GetOrBuildGeneration(ctx, coordinator_dto.NewFullBuild(entryPoints, "dev-i-initial-build"))
 	if err != nil {
 		return coordinator_dto.BuildOutcome{}, fmt.Errorf("initial build failed: %w", err)
 	}
-	l.Internal("Coordinator build completed successfully")
+	l.Internal(ctx, "Coordinator build completed successfully")
 	return outcome, nil
 }
 

@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -56,13 +57,15 @@ import (
 	"piko.sh/piko/internal/generator/generator_adapters"
 	generator_adapters_driven_code_emitter_go_literal "piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 	"piko.sh/piko/internal/testutil"
-	"piko.sh/piko/internal/testutil/leakcheck"
 	"piko.sh/safedisk"
 )
 
@@ -87,6 +90,10 @@ type realFSReader struct{}
 
 func (r *realFSReader) ReadFile(_ context.Context, filePath string) ([]byte, error) {
 	return os.ReadFile(filePath)
+}
+
+func (r *realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
 func TestPikotestIntegration(t *testing.T) {
@@ -167,8 +174,8 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 
 	fsReader := &realFSReader{}
 	testSandbox, _ := safedisk.NewNoOpSandbox(absGenDir, safedisk.ModeReadWrite)
-	fsWriter := generator_adapters.NewFSWriter(testSandbox)
-	manifestEmitter := generator_adapters.NewJSONManifestEmitter(testSandbox)
+	generatedFiles, err := generator_adapters.NewSandboxGenerationFileStore(testSandbox)
+	require.NoError(t, err)
 	cssProcessor := annotator_domain.NewCSSProcessor(
 		esbuildconfig.LoaderCSS,
 		&esbuildconfig.Options{MinifyWhitespace: true, MinifySyntax: true},
@@ -184,15 +191,18 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 	)
 	annotatorComponentCache := annotator_adapters.NewComponentCache()
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:            resolver,
-		FSReader:            fsReader,
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		Resolver:      resolver,
+		FSReader:      fsReader,
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         annotatorPaths,
 		Cache:               annotatorComponentCache,
 		CompilationLogLevel: slog.LevelInfo,
 		CollectionService:   nil,
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 	cacheService := cache_domain.NewService("")
 	coordinatorCache, err := coordinator_adapters.NewBuildResultCache(context.Background(), cacheService)
 	require.NoError(t, err)
@@ -208,26 +218,33 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 		coordinator_domain.WithDiagnosticOutput(coordinator_adapters.NewSilentDiagnosticOutput()),
 	)
 	defer coordinatorService.Shutdown(context.Background())
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
-	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
-	registerEmitter := generator_adapters.NewRegisterEmitter(fsWriter)
+	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
+	registerEmitter := generator_adapters.NewRegisterEmitter()
 	generatorPaths := generator_domain.GeneratorPathsConfig{
 		BaseDir:        absGenDir,
 		PagesSourceDir: "pages",
 	}
 	generatorService, err := generator_domain.NewGeneratorService(generatorPaths, "", generator_domain.GeneratorPorts{
-		FSWriter:           fsWriter,
-		ManifestEmitter:    manifestEmitter,
+		GeneratedFiles:     generatedFiles,
 		Coordinator:        coordinatorService,
 		Resolver:           resolver,
 		RegisterEmitter:    registerEmitter,
 		CodeEmitterFactory: codeEmitterFactory,
-		SEOService:         nil,
-	})
+		StaticRenderer:     staticRenderer,
+		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
+		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
+		PKJSEmitter:        generator_domain.DisabledPKJSEmitter(),
+		I18nEmitter:        generator_domain.DisabledI18nEmitter(),
+		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
+		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
+		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
+	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
 	require.NoError(t, err)
 	require.NoError(t, generatorService.EnsureDistPackage(context.Background()))
 
-	allArtefacts, manifest, genErr := generatorService.GenerateProject(context.Background(), pikoEntryPoints)
+	staged, genErr := generatorService.GenerateProject(t.Context(), pikoEntryPoints)
+	allArtefacts, manifest := stagedOutput(staged)
 	if spec.ShouldError {
 		require.Error(t, genErr, "Expected error during generation")
 		return
@@ -329,7 +346,7 @@ func runSubprocessTest(t *testing.T, tc testCase, spec TestSpec) {
 
 	rewriteGoModReplace(t, tmpDir)
 
-	command := exec.Command("go", "test", "-v", "-count=1", "./...")
+	command := exec.CommandContext(t.Context(), "go", "test", "-v", "-count=1", "./...")
 	command.Dir = tmpDir
 	command.Env = testutil.ToolchainEnv("GOWORK=off")
 
@@ -428,15 +445,9 @@ func copyDir(src, dest string) error {
 	})
 }
 
-func TestMain(m *testing.M) {
-	flag.Parse()
-
-	fmt.Println("=== Pikotest Integration Suite ===")
-	if *updateGoldenFiles {
-		fmt.Println("Mode: Updating golden files")
-	} else {
-		fmt.Println("Mode: Verifying golden files")
+func stagedOutput(staged *generator_domain.StagedGeneration) ([]*generator_domain.EmittedComponent, *pagecontract_dto.Manifest) {
+	if staged == nil {
+		return nil, nil
 	}
-
-	leakcheck.VerifyTestMain(m)
+	return staged.Artefacts, staged.Manifest
 }

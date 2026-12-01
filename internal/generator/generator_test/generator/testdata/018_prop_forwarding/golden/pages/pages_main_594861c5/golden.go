@@ -140,51 +140,29 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: partials/outer.pk, LINE: 22
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: partials/inner.pk, LINE: 22
-	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: partials/inner.pk, LINE: 23
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: partials/outer.pk, LINE: 23
-	staticNode_2_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/outer.pk, LINE: 23
-	staticNode_3         *pikoruntime.TemplateNode   // SOURCE: partials/inner.pk, LINE: 24
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/outer.pk, LINE: 22
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/inner.pk, LINE: 22
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: partials/inner.pk, LINE: 23
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: partials/outer.pk, LINE: 23
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: partials/inner.pk, LINE: 24
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Prop Forwarding Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Prop Forwarding Test</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_outer_796b96dd"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "outer"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "outer-wrapper"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "p"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_outer_796b96dd"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "This is a wrapper component."
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<p partial=\"partials_outer_796b96dd\" p-key=\"r.0:1:0\">This is a wrapper component.</p>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "inner"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "inner-component"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "input"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
+	staticNode_3.PrerenderedHTML = []byte("<input partial=\"partials_inner_8c3dbfdd\" p-key=\"r.0:1:1:1\" type=\"text\" />")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_018_prop_forwarding/dist/pages/pages_main_594861c5", BuildAST)

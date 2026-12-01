@@ -89,17 +89,17 @@ func (c *Container) GetCaptchaService() (captcha_domain.CaptchaServicePort, erro
 func (c *Container) createDefaultCaptchaService() {
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Creating default CaptchaService...")
+	l.Internal(ctx, "Creating default CaptchaService...")
 
 	providerName, baseProvider, err := c.selectCaptchaProvider(ctx)
 	if err != nil {
 		c.captchaErr = err
-		l.Error("Failed to create captcha provider", logger_domain.Error(c.captchaErr))
+		l.Error(ctx, "Failed to create captcha provider", logger_domain.Error(c.captchaErr))
 		return
 	}
 
 	if providerName == "disabled" {
-		l.Internal("Captcha not configured; captcha service disabled.")
+		l.Internal(ctx, "Captcha not configured; captcha service disabled.")
 		c.captchaService = captcha_domain.NewDisabledCaptchaService()
 		return
 	}
@@ -107,12 +107,12 @@ func (c *Container) createDefaultCaptchaService() {
 	captchaService, err := c.buildCaptchaService(ctx, providerName, baseProvider)
 	if err != nil {
 		c.captchaErr = err
-		l.Error("Failed to create captcha service", logger_domain.Error(c.captchaErr))
+		l.Error(ctx, "Failed to create captcha service", logger_domain.Error(c.captchaErr))
 		return
 	}
 	c.captchaService = captchaService
 
-	l.Internal("Captcha service created",
+	l.Internal(ctx, "Captcha service created",
 		logger_domain.String("provider", providerName))
 }
 
@@ -125,7 +125,7 @@ func (c *Container) createDefaultCaptchaService() {
 func (c *Container) selectCaptchaProvider(ctx context.Context) (providerName string, provider captcha_domain.CaptchaProvider, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if len(c.captchaProviders) > 0 {
-		l.Internal("Using captcha provider registered via options")
+		l.Internal(ctx, "Using captcha provider registered via options")
 
 		if c.captchaDefaultProvider != "" {
 			providerName = c.captchaDefaultProvider
@@ -135,7 +135,7 @@ func (c *Container) selectCaptchaProvider(ctx context.Context) (providerName str
 			}
 		} else {
 			if len(c.captchaProviders) > 1 {
-				l.Warn("Multiple captcha providers registered without an explicit default; selection is non-deterministic. Use piko.WithDefaultCaptchaProvider() to set one.")
+				l.Warn(ctx, "Multiple captcha providers registered without an explicit default; selection is non-deterministic. Use piko.WithDefaultCaptchaProvider() to set one.")
 			}
 			for name, captchaProvider := range c.captchaProviders {
 				providerName, provider = name, captchaProvider
@@ -143,12 +143,12 @@ func (c *Container) selectCaptchaProvider(ctx context.Context) (providerName str
 			}
 		}
 
-		l.Internal("Captcha provider selected from options",
+		l.Internal(ctx, "Captcha provider selected from options",
 			logger_domain.String("provider", providerName))
 		return providerName, provider, nil
 	}
 
-	l.Internal("No captcha providers registered via options; creating from config")
+	l.Internal(ctx, "No captcha providers registered via options; creating from config")
 	return c.createCaptchaProviderFromConfig(ctx)
 }
 
@@ -167,7 +167,7 @@ func (c *Container) createCaptchaProviderFromConfig(ctx context.Context) (provid
 		return "disabled", nil, nil
 	}
 
-	l.Internal("Creating captcha provider", logger_domain.String("provider", providerType))
+	l.Internal(ctx, "Creating captcha provider", logger_domain.String("provider", providerType))
 
 	switch providerType {
 	case "hmac_challenge":
@@ -195,7 +195,7 @@ func (c *Container) createCaptchaProviderFromConfig(ctx context.Context) (provid
 // Returns captcha_domain.CaptchaProvider which provides HMAC-based verification.
 // Returns error when the provider cannot be created.
 func (c *Container) createHMACChallengeProvider() (providerName string, provider captcha_domain.CaptchaProvider, err error) {
-	secret := resolveCaptchaSecret(deref(c.serverConfig.Security.CaptchaSecretKey, ""))
+	secret := resolveCaptchaSecret(c.GetAppContext(), deref(c.serverConfig.Security.CaptchaSecretKey, ""))
 
 	provider, err = hmac_challenge.NewProvider(hmac_challenge.Config{
 		Secret: secret,
@@ -257,7 +257,7 @@ func (c *Container) buildCaptchaService(
 		serviceOptions = append(serviceOptions,
 			captcha_domain.WithRateLimiter(rateLimitServiceAdapter{rateLimitSvc}))
 	} else {
-		l.Warn("Rate limit service unavailable for captcha, operating without rate limiting")
+		l.Warn(ctx, "Rate limit service unavailable for captcha, operating without rate limiting")
 	}
 
 	serviceOptions = append(serviceOptions,

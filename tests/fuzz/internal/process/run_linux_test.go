@@ -134,5 +134,5 @@ func processGone(pid int) bool {
 }
 
 func TestKillGroupIgnoresUnstartedCommand(t *testing.T) {
-	require.NoError(t, killGroup(exec.Command("true")))
+	require.NoError(t, killGroup(exec.CommandContext(t.Context(), "true")))
 }

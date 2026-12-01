@@ -613,11 +613,11 @@ func (f *fileScan) nodeAttributes(node, parent *ast_domain.TemplateNode) []strin
 			note(name, directives[directiveIndex].Arg)
 		}
 	}
-	for name := range node.TimelineDirectives {
+	for name := range node.TimelineDirectives() {
 		note(directiveTimeline, name)
 	}
-	for index := range node.DynamicAttributes {
-		note(directiveBind, node.DynamicAttributes[index].Name)
+	for index := range node.DynamicAttributes() {
+		note(directiveBind, node.DynamicAttributes()[index].Name)
 	}
 	slices.Sort(attributes)
 	return attributes
@@ -780,10 +780,10 @@ func scopedOutputOracle(node *ast_domain.TemplateNode, name string, output *case
 	}
 	switch name {
 	case directiveContext:
-		return node.DirContext != nil && node.DirContext.RawExpression == singleQuote+scope+singleQuote
+		return node.GetDirective(ast_domain.DirectiveContext) != nil && node.GetDirective(ast_domain.DirectiveContext).RawExpression == singleQuote+scope+singleQuote
 	case directiveKey:
 		return attr(node, "data-fuzz-check-key") == trueState && attr(node, attributeOutput) == output.ID &&
-			node.DirKey != nil && node.DirKey.RawExpression == singleQuote+key+singleQuote
+			node.GetDirective(ast_domain.DirectiveKey) != nil && node.GetDirective(ast_domain.DirectiveKey).RawExpression == singleQuote+key+singleQuote
 	}
 	return false
 }
@@ -797,7 +797,7 @@ func scopedOutputOracle(node *ast_domain.TemplateNode, name string, output *case
 //
 // Returns bool which reports whether the directive has a matching independent check.
 func slotOracle(fuzzCase *casefile.Case, file string, node *ast_domain.TemplateNode, name string) bool {
-	if name != "p-slot" || node.DirSlot == nil || node.DirSlot.RawExpression != "caption" || attr(node, attributeOutput) != "caption" ||
+	if name != "p-slot" || node.GetDirective(ast_domain.DirectiveSlot) == nil || node.GetDirective(ast_domain.DirectiveSlot).RawExpression != "caption" || attr(node, attributeOutput) != "caption" ||
 		!strings.Contains(fuzzCase.Files["partials/graph/frame.pk"], `<piko:slot name="caption">`) {
 		return false
 	}
@@ -1140,7 +1140,7 @@ func markExtendedControl(node *ast_domain.TemplateNode, id string, controls map[
 	case "extra-toggle":
 		controls[casefile.HideMemo], controls[casefile.ShowRefocus] = node.HasDirective(ast_domain.DirectiveOn), node.HasDirective(ast_domain.DirectiveOn)
 	case "extra-timeline":
-		controls[casefile.SeekTimeline] = node.TimelineDirectives[hideMemoKey] != nil && node.HasDirective(ast_domain.DirectiveRef)
+		controls[casefile.SeekTimeline] = node.TimelineDirectives()[hideMemoKey] != nil && node.HasDirective(ast_domain.DirectiveRef)
 	}
 }
 

@@ -92,7 +92,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar5.NodeType = pikoruntime.NodeText
 	tempVar6 := arena.GetDirectWriter()
 	tempVar6.AppendString("Total cost: $")
-	tempVar6.AppendString(strconv.FormatFloat(pageData.Price*float64(pageData.Quantity), 'f', -1, 64))
+	tempVar6.AppendFloat(pageData.Price * float64(pageData.Quantity))
 	tempVar5.TextContentWriter = tempVar6
 	tempVar3.Children = append(tempVar3.Children, tempVar5)
 	tempVar1.Children = append(tempVar1.Children, tempVar3)

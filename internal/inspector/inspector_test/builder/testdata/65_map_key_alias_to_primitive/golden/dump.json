@@ -11,6 +11,8 @@
           "defined_in_file_path": "65_map_key_alias_to_primitive/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Scores map[uint64]int}",
+          "canonical_type_string": "testcase_65_map_key_alias_to_primitive.Response",
+          "canonical_underlying_type_string": "struct{Scores map[uint64]int}",
           "fields": [
             {
               "definition_file_path": "65_map_key_alias_to_primitive/src/main.go",
@@ -20,11 +22,13 @@
               "declaring_type_name": "Response",
               "name": "Scores",
               "type_string": "map[main.UserID]int",
+              "canonical_type_string": "map[testcase_65_map_key_alias_to_primitive.UserID]int",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "main.UserID",
+                  "canonical_type_string": "testcase_65_map_key_alias_to_primitive.UserID",
                   "role": "key",
                   "underlying_type_string": "uint64",
                   "pkg_path": "",
@@ -37,6 +41,7 @@
                 {
                   "type": "value",
                   "type_string": "int",
+                  "canonical_type_string": "int",
                   "role": "value",
                   "underlying_type_string": "int",
                   "pkg_path": "",
@@ -67,6 +72,8 @@
           "defined_in_file_path": "65_map_key_alias_to_primitive/src/main.go",
           "type_string": "uint64",
           "underlying_type_string": "uint64",
+          "canonical_type_string": "uint64",
+          "canonical_underlying_type_string": "uint64",
           "fields": [],
           "methods": [],
           "type_params": null,

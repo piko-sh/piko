@@ -21,6 +21,7 @@ package compiler_adapters
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -43,6 +44,14 @@ func (r *inMemoryFSReader) ReadFile(_ context.Context, path string) ([]byte, err
 		return content, nil
 	}
 	return nil, fmt.Errorf("file not found: %s", path)
+}
+
+func (r *inMemoryFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := r.files[filePath]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, content), nil
 }
 
 func newTestCSSPreProcessor(files map[string][]byte) compiler_domain.CSSPreProcessorPort {
@@ -68,7 +77,7 @@ func newTestCSSPreProcessor(files map[string][]byte) compiler_domain.CSSPreProce
 func TestCSSPreProcessor_InlineImports(t *testing.T) {
 	t.Run("passes through CSS without imports", func(t *testing.T) {
 		pp := newTestCSSPreProcessor(nil)
-		result, err := pp.InlineImports(context.Background(), ".foo { color: red; }", "/test/style.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		result, err := pp.InlineImports(context.Background(), ".foo { color: red; }", "/test/style.css", ast_domain.Location{Line: 1, Column: 1})
 		require.NoError(t, err)
 		assert.Contains(t, result, "color")
 		assert.Contains(t, result, "red")
@@ -79,7 +88,7 @@ func TestCSSPreProcessor_InlineImports(t *testing.T) {
 			"/test/base.css": []byte(".base { font-size: 16px; }"),
 		}
 		pp := newTestCSSPreProcessor(files)
-		result, err := pp.InlineImports(context.Background(), `@import "./base.css";`, "/test/component.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		result, err := pp.InlineImports(context.Background(), `@import "./base.css";`, "/test/component.css", ast_domain.Location{Line: 1, Column: 1})
 		require.NoError(t, err)
 		assert.Contains(t, result, "font-size")
 		assert.NotContains(t, result, "@import")
@@ -91,7 +100,7 @@ func TestCSSPreProcessor_InlineImports(t *testing.T) {
 			"/test/base.css":  []byte(`.base { margin: 0; }`),
 		}
 		pp := newTestCSSPreProcessor(files)
-		result, err := pp.InlineImports(context.Background(), `@import "./theme.css";`, "/test/component.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		result, err := pp.InlineImports(context.Background(), `@import "./theme.css";`, "/test/component.css", ast_domain.Location{Line: 1, Column: 1})
 		require.NoError(t, err)
 		assert.Contains(t, result, "margin")
 		assert.Contains(t, result, "color")
@@ -100,7 +109,7 @@ func TestCSSPreProcessor_InlineImports(t *testing.T) {
 
 	t.Run("returns error for missing import file", func(t *testing.T) {
 		pp := newTestCSSPreProcessor(nil)
-		_, err := pp.InlineImports(context.Background(), `@import "./missing.css";`, "/test/component.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		_, err := pp.InlineImports(context.Background(), `@import "./missing.css";`, "/test/component.css", ast_domain.Location{Line: 1, Column: 1})
 		require.Error(t, err)
 	})
 }
@@ -153,7 +162,7 @@ func TestCSSPreProcessor_MissingImportErrorNamesPositionAndPath(t *testing.T) {
 		context.Background(),
 		css,
 		"/test/component.css",
-		ast_domain.Location{Line: 12, Column: 3, Offset: 0},
+		ast_domain.Location{Line: 12, Column: 3},
 	)
 
 	require.Error(t, err)
@@ -174,7 +183,7 @@ func TestCSSPreProcessor_ReportsEveryFailingImport(t *testing.T) {
 		context.Background(),
 		css,
 		"/test/component.css",
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		ast_domain.Location{Line: 1, Column: 1},
 	)
 
 	require.Error(t, err)

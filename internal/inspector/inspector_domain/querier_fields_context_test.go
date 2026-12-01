@@ -33,6 +33,7 @@ type mockFieldFinder struct {
 }
 
 func (m *mockFieldFinder) findFieldInfoSingleSegment(
+	_ context.Context,
 	baseType goast.Expr,
 	fieldName string,
 	importerPackagePath, importerFilePath string,

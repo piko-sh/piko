@@ -64,8 +64,8 @@ const (
 	// logKeyShouldDelete is the log key that shows whether a blob should be deleted.
 	logKeyShouldDelete = "shouldDelete"
 
-	// logKeySource is the key used to mark source artefacts in variant metadata.
-	logKeySource = "source"
+	// sourceVariantID identifies an artefact's source variant and is its type tag.
+	sourceVariantID = "source"
 
 	// errMessageStorageBackendNotFound is the error message used when a storage backend ID
 	// is not found in the configured blob stores.
@@ -149,7 +149,7 @@ func (wc *writeCounter) Write(p []byte) (int, error) {
 func (s *registryService) publishEvent(ctx context.Context, eventType orchestrator_domain.EventType, artefactID string) {
 	ctx, l := logger_domain.From(ctx, log)
 	if s.eventBus == nil {
-		l.Warn("Event bus is nil, skipping event publication")
+		l.Warn(ctx, "Event bus is nil, skipping event publication")
 		return
 	}
 
@@ -241,7 +241,7 @@ func (s *registryService) sendEvent(ctx context.Context, eventType orchestrator_
 	putEventPayload(payload)
 
 	if err != nil {
-		l.ReportError(span, err, "Failed to publish artefact event; it stays owed")
+		l.ReportError(ctx, span, err, "Failed to publish artefact event; it stays owed")
 		return err
 	}
 	span.SetStatus(codes.Ok, "Successfully published event")
@@ -308,18 +308,18 @@ func (s *registryService) resolveVariantsForUpsert(
 ) ([]registry_dto.Variant, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if input.sourceData != nil {
-		l.Trace("Source data provided, processing blob update")
+		l.Trace(ctx, "Source data provided, processing blob update")
 		return s.processBlobUpdate(ctx, store, input.sourceData, input.sourcePath,
 			input.storageBackendID, isNewArtefact, existingArtefact)
 	}
 
-	l.Trace("No source data provided, performing metadata-only update")
+	l.Trace(ctx, "No source data provided, performing metadata-only update")
 	if isNewArtefact {
-		l.Trace("Metadata-only update for a new artefact; creating a placeholder record")
+		l.Trace(ctx, "Metadata-only update for a new artefact; creating a placeholder record")
 		return []registry_dto.Variant{}, nil
 	}
 
-	l.Trace("Preserving existing variants for metadata-only update",
+	l.Trace(ctx, "Preserving existing variants for metadata-only update",
 		logger_domain.Int("variantCount", len(existingArtefact.ActualVariants)))
 	return existingArtefact.ActualVariants, nil
 }
@@ -361,7 +361,7 @@ func (s *registryService) UpsertArtefact(
 	}()
 
 	if err := validateUpsertInput(artefactID, sourcePath); err != nil {
-		l.ReportError(span, err, "Invalid input")
+		l.ReportError(ctx, span, err, "Invalid input")
 		registryServiceUpsertArtefactErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("validating upsert input for %q: %w", artefactID, err)
 	}
@@ -369,7 +369,7 @@ func (s *registryService) UpsertArtefact(
 	existingArtefact, err := s.getArtefactForUpsert(ctx, artefactID)
 	isNewArtefact := errors.Is(err, ErrArtefactNotFound)
 	if err != nil && !isNewArtefact {
-		l.ReportError(span, err, "Failed to get existing artefact")
+		l.ReportError(ctx, span, err, "Failed to get existing artefact")
 		registryServiceUpsertArtefactErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("failed to get existing artefact '%s': %w", artefactID, err)
 	}
@@ -379,7 +379,7 @@ func (s *registryService) UpsertArtefact(
 	}
 
 	if !isNewArtefact && sourceData == nil && profilesMatch(existingArtefact.DesiredProfiles, desiredProfiles) {
-		l.Trace("Skipping upsert, artefact unchanged",
+		l.Trace(ctx, "Skipping upsert, artefact unchanged",
 			logger_domain.Int("profileCount", len(desiredProfiles)))
 		registryServiceUpsertArtefactSkippedCount.Add(ctx, 1)
 		return existingArtefact, nil
@@ -549,11 +549,11 @@ func (*registryService) incrementBlobRefCount(
 
 	newRefCount, err := store.IncrementBlobRefCount(ctx, blobRef)
 	if err != nil {
-		l.Error("Failed to increment blob ref count",
+		l.Error(ctx, "Failed to increment blob ref count",
 			logger_domain.Error(err), logger_domain.String(logKeyStorageKey, upload.finalKey))
 		return fmt.Errorf("failed to increment blob ref count for %s: %w", upload.finalKey, err)
 	}
-	l.Trace("Incremented blob ref count",
+	l.Trace(ctx, "Incremented blob ref count",
 		logger_domain.String(logKeyStorageKey, upload.finalKey),
 		logger_domain.Int(logKeyNewRefCount, newRefCount))
 	registryServiceBlobRefCountIncrementCount.Add(ctx, 1)
@@ -579,14 +579,14 @@ func (*registryService) decrementOldBlobRefCount(
 	}
 	newRefCount, shouldDelete, err := store.DecrementBlobRefCount(ctx, oldStorageKey)
 	if errors.Is(err, ErrBlobReferenceNotFound) {
-		l.Trace("Old blob reference not found, skipping decrement",
+		l.Trace(ctx, "Old blob reference not found, skipping decrement",
 			logger_domain.String(logKeyOldStorageKey, oldStorageKey))
 		return nil
 	}
 	if err != nil {
 		return fmt.Errorf("decrementing old blob ref count for %q: %w", oldStorageKey, err)
 	}
-	l.Trace("Decremented old blob ref count",
+	l.Trace(ctx, "Decremented old blob ref count",
 		logger_domain.String(logKeyOldStorageKey, oldStorageKey),
 		logger_domain.Int(logKeyNewRefCount, newRefCount),
 		logger_domain.Bool(logKeyShouldDelete, shouldDelete))
@@ -620,24 +620,24 @@ func (s *registryService) processBlobUpdate(
 ) ([]registry_dto.Variant, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	mimeType := detectMimeType(sourcePath)
-	l.Trace("Detected MIME type for asset",
+	l.Trace(ctx, "Detected MIME type for asset",
 		logger_domain.String("sourcePath", sourcePath), logger_domain.String("mimeType", mimeType))
 
 	blobStore, err := s.GetBlobStore(storageBackendID)
 	if err != nil {
-		l.Error("Failed to get blob store", logger_domain.Error(err))
+		l.Error(ctx, "Failed to get blob store", logger_domain.Error(err))
 		return nil, fmt.Errorf("getting blob store %q: %w", storageBackendID, err)
 	}
 
 	upload, err := uploadTempBlob(ctx, blobStore, sourceData, sourcePath, mimeType)
 	if err != nil {
-		l.Error("Failed to upload temp blob", logger_domain.Error(err))
+		l.Error(ctx, "Failed to upload temp blob", logger_domain.Error(err))
 		return nil, fmt.Errorf("uploading temp blob for %q: %w", sourcePath, err)
 	}
 
 	oldStorageKey := getOldSourceStorageKey(existingArtefact, isNewArtefact)
 	if oldStorageKey == upload.finalKey {
-		l.Trace("Source content unchanged (hash is identical), skipping blob update.",
+		l.Trace(ctx, "Source content unchanged (hash is identical), skipping blob update.",
 			logger_domain.String(logKeyStorageKey, upload.finalKey))
 		if !upload.reused {
 			_ = blobStore.Delete(ctx, upload.tempKey)
@@ -647,14 +647,14 @@ func (s *registryService) processBlobUpdate(
 
 	if !upload.reused {
 		if err := finaliseBlobStorage(ctx, blobStore, upload.tempKey, upload.finalKey); err != nil {
-			l.Error("Failed to finalise blob storage", logger_domain.Error(err))
+			l.Error(ctx, "Failed to finalise blob storage", logger_domain.Error(err))
 			_ = blobStore.Delete(ctx, upload.tempKey)
 			return nil, fmt.Errorf("finalising blob storage for %q: %w", sourcePath, err)
 		}
 	}
 
 	if err := s.incrementBlobRefCount(ctx, store, upload, storageBackendID); err != nil {
-		l.Error("Failed to increment blob ref count", logger_domain.Error(err))
+		l.Error(ctx, "Failed to increment blob ref count", logger_domain.Error(err))
 		return nil, fmt.Errorf("failed to register blob in ref count table: %w", err)
 	}
 	if err := s.decrementOldBlobRefCount(ctx, store, oldStorageKey, upload.finalKey); err != nil {
@@ -725,11 +725,11 @@ func incrementVariantRefCounts(
 
 	newRefCount, err := store.IncrementBlobRefCount(ctx, blobRef)
 	if err != nil {
-		l.Error("Failed to increment blob ref count for new variant",
+		l.Error(ctx, "Failed to increment blob ref count for new variant",
 			logger_domain.Error(err), logger_domain.String(logKeyStorageKey, variant.StorageKey))
 		return fmt.Errorf("failed to increment blob ref count for variant: %w", err)
 	}
-	l.Trace("Incremented blob ref count for new variant",
+	l.Trace(ctx, "Incremented blob ref count for new variant",
 		logger_domain.String(logKeyStorageKey, variant.StorageKey),
 		logger_domain.Int(logKeyNewRefCount, newRefCount))
 	registryServiceBlobRefCountIncrementCount.Add(ctx, 1)
@@ -781,12 +781,12 @@ func incrementChunkRefCounts(
 
 		chunkRefCount, err := store.IncrementBlobRefCount(ctx, chunkBlobRef)
 		if err != nil {
-			l.Error("Failed to increment blob ref count for chunk",
+			l.Error(ctx, "Failed to increment blob ref count for chunk",
 				logger_domain.Error(err), logger_domain.String(logKeyChunkID, chunk.ChunkID),
 				logger_domain.String(logKeyStorageKey, chunk.StorageKey))
 			return fmt.Errorf("failed to increment blob ref count for chunk %s: %w", chunk.ChunkID, err)
 		}
-		l.Trace("Incremented blob ref count for chunk",
+		l.Trace(ctx, "Incremented blob ref count for chunk",
 			logger_domain.String(logKeyChunkID, chunk.ChunkID),
 			logger_domain.String(logKeyStorageKey, chunk.StorageKey),
 			logger_domain.Int(logKeyNewRefCount, chunkRefCount))
@@ -854,7 +854,7 @@ func (*registryService) decrementMainBlobRefCount(
 
 	newRefCount, shouldDelete, err := store.DecrementBlobRefCount(ctx, info.oldStorageKey)
 	if errors.Is(err, ErrBlobReferenceNotFound) {
-		l.Trace("Old blob reference not found, skipping decrement",
+		l.Trace(ctx, "Old blob reference not found, skipping decrement",
 			logger_domain.String(logKeyOldStorageKey, info.oldStorageKey))
 		return nil, nil
 	}
@@ -862,14 +862,14 @@ func (*registryService) decrementMainBlobRefCount(
 		return nil, fmt.Errorf("decrementing main blob ref count for %q: %w", info.oldStorageKey, err)
 	}
 
-	l.Trace("Decremented old blob ref count",
+	l.Trace(ctx, "Decremented old blob ref count",
 		logger_domain.String(logKeyOldStorageKey, info.oldStorageKey),
 		logger_domain.Int(logKeyNewRefCount, newRefCount),
 		logger_domain.Bool(logKeyShouldDelete, shouldDelete))
 	registryServiceBlobRefCountDecrementCount.Add(ctx, 1)
 
 	if shouldDelete {
-		l.Trace("Old variant blob no longer referenced, marking for GC",
+		l.Trace(ctx, "Old variant blob no longer referenced, marking for GC",
 			logger_domain.String(logKeyStorageKey, info.oldStorageKey))
 		return []registry_dto.GCHint{{BackendID: info.backendID, StorageKey: info.oldStorageKey}}, nil
 	}
@@ -896,14 +896,14 @@ func decrementOldChunkRefCounts(
 		return nil, nil
 	}
 
-	l.Trace("Decrementing blob ref counts for old variant chunks", logger_domain.Int("chunkCount", len(oldChunks)))
+	l.Trace(ctx, "Decrementing blob ref counts for old variant chunks", logger_domain.Int("chunkCount", len(oldChunks)))
 	var hints []registry_dto.GCHint
 
 	for i := range oldChunks {
 		chunk := &oldChunks[i]
 		chunkRefCount, shouldDelete, err := store.DecrementBlobRefCount(ctx, chunk.StorageKey)
 		if errors.Is(err, ErrBlobReferenceNotFound) {
-			l.Trace("Old chunk blob reference not found, skipping decrement",
+			l.Trace(ctx, "Old chunk blob reference not found, skipping decrement",
 				logger_domain.String(logKeyChunkID, chunk.ChunkID),
 				logger_domain.String(logKeyStorageKey, chunk.StorageKey))
 			continue
@@ -912,7 +912,7 @@ func decrementOldChunkRefCounts(
 			return hints, fmt.Errorf("decrementing chunk %q ref count: %w", chunk.ChunkID, err)
 		}
 
-		l.Trace("Decremented old chunk blob ref count",
+		l.Trace(ctx, "Decremented old chunk blob ref count",
 			logger_domain.String(logKeyChunkID, chunk.ChunkID),
 			logger_domain.String(logKeyStorageKey, chunk.StorageKey),
 			logger_domain.Int(logKeyNewRefCount, chunkRefCount),
@@ -920,7 +920,7 @@ func decrementOldChunkRefCounts(
 		registryServiceBlobRefCountDecrementCount.Add(ctx, 1)
 
 		if shouldDelete {
-			l.Trace("Old chunk blob no longer referenced, marking for GC",
+			l.Trace(ctx, "Old chunk blob no longer referenced, marking for GC",
 				logger_domain.String(logKeyChunkID, chunk.ChunkID),
 				logger_domain.String(logKeyStorageKey, chunk.StorageKey))
 			hints = append(hints, registry_dto.GCHint{BackendID: chunk.StorageBackendID, StorageKey: chunk.StorageKey})
@@ -1010,12 +1010,12 @@ func (s *registryService) AddVariant(
 		return nil
 	})
 	if err != nil {
-		l.ReportError(span, err, "Failed to add variant")
+		l.ReportError(ctx, span, err, "Failed to add variant")
 		registryServiceAddVariantErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("adding variant to %q: %w", artefactID, err)
 	}
 
-	l.Trace("Variant added successfully", logger_domain.Int("totalVariants", variantCount))
+	l.Trace(ctx, "Variant added successfully", logger_domain.Int("totalVariants", variantCount))
 	s.publishEvent(ctx, EventArtefactUpdated, artefact.ID)
 	return artefact, nil
 }
@@ -1088,7 +1088,7 @@ func collectVariantGCHints(
 		v := &variants[i]
 		newRefCount, shouldDelete, err := store.DecrementBlobRefCount(ctx, v.StorageKey)
 		if errors.Is(err, ErrBlobReferenceNotFound) {
-			l.Trace("Blob reference not found, skipping decrement",
+			l.Trace(ctx, "Blob reference not found, skipping decrement",
 				logger_domain.String(logKeyVariantID, v.VariantID),
 				logger_domain.String(logKeyStorageKey, v.StorageKey))
 			continue
@@ -1097,7 +1097,7 @@ func collectVariantGCHints(
 			return hints, fmt.Errorf("decrementing blob ref count for variant %q: %w", v.VariantID, err)
 		}
 
-		l.Trace("Decremented blob ref count",
+		l.Trace(ctx, "Decremented blob ref count",
 			logger_domain.String(logKeyVariantID, v.VariantID),
 			logger_domain.String(logKeyStorageKey, v.StorageKey),
 			logger_domain.Int(logKeyNewRefCount, newRefCount),
@@ -1105,7 +1105,7 @@ func collectVariantGCHints(
 		registryServiceBlobRefCountDecrementCount.Add(ctx, 1)
 
 		if shouldDelete {
-			l.Trace("Blob no longer referenced, marking for GC",
+			l.Trace(ctx, "Blob no longer referenced, marking for GC",
 				logger_domain.String(logKeyStorageKey, v.StorageKey))
 			hints = append(hints, registry_dto.GCHint{BackendID: v.StorageBackendID, StorageKey: v.StorageKey})
 		}
@@ -1181,10 +1181,10 @@ func (s *registryService) DeleteArtefact(ctx context.Context, artefactID string)
 	artefact, err := s.metaStore.GetArtefact(ctx, artefactID)
 	if err != nil {
 		if errors.Is(err, ErrArtefactNotFound) {
-			l.Trace("Artefact not found, nothing to delete", logger_domain.String(logKeyArtefactID, artefactID))
+			l.Trace(ctx, "Artefact not found, nothing to delete", logger_domain.String(logKeyArtefactID, artefactID))
 			return nil
 		}
-		l.ReportError(span, err, "Failed to get artefact")
+		l.ReportError(ctx, span, err, "Failed to get artefact")
 		registryServiceDeleteArtefactErrorCount.Add(ctx, 1)
 		return fmt.Errorf("getting artefact %q for deletion: %w", artefactID, err)
 	}
@@ -1197,12 +1197,12 @@ func (s *registryService) DeleteArtefact(ctx context.Context, artefactID string)
 		return s.persistArtefactDeletion(ctx, transactionStore, artefactID, gcHints)
 	})
 	if err != nil {
-		l.ReportError(span, err, "Failed to delete artefact")
+		l.ReportError(ctx, span, err, "Failed to delete artefact")
 		registryServiceDeleteArtefactErrorCount.Add(ctx, 1)
 		return fmt.Errorf("deleting artefact %q: %w", artefactID, err)
 	}
 
-	l.Trace("Artefact deleted successfully", logger_domain.Int("variantCount", len(artefact.ActualVariants)))
+	l.Trace(ctx, "Artefact deleted successfully", logger_domain.Int("variantCount", len(artefact.ActualVariants)))
 	s.publishEvent(ctx, EventArtefactDeleted, artefactID)
 	return nil
 }
@@ -1363,7 +1363,7 @@ func (s *registryService) stampBuildProvenance(variant *registry_dto.Variant) {
 // Returns the input fingerprint, or an empty string when the inputs are not resolvable
 // (no matching profile or no source), leaving the fingerprint unset.
 func variantInputFingerprint(artefact *registry_dto.ArtefactMeta, variant *registry_dto.Variant) string {
-	if variant.VariantID == logKeySource {
+	if variant.VariantID == sourceVariantID {
 		return variant.ContentHash
 	}
 	profile, ok := artefact.GetProfile(variant.VariantID)
@@ -1372,7 +1372,7 @@ func variantInputFingerprint(artefact *registry_dto.ArtefactMeta, variant *regis
 	}
 	var sourceContentHash string
 	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].VariantID == logKeySource {
+		if artefact.ActualVariants[i].VariantID == sourceVariantID {
 			sourceContentHash = artefact.ActualVariants[i].ContentHash
 			break
 		}
@@ -1392,7 +1392,7 @@ func variantInputFingerprint(artefact *registry_dto.ArtefactMeta, variant *regis
 // Returns registry_dto.Variant which is the new source variant ready for use.
 func buildSourceVariant(upload *blobUploadResult, storageBackendID string, origin registry_dto.VariantOrigin) registry_dto.Variant {
 	var tags registry_dto.Tags
-	tags.Set(registry_dto.TagType, logKeySource)
+	tags.Set(registry_dto.TagType, sourceVariantID)
 	tags.Set(registry_dto.TagHash, upload.hash)
 	if upload.hash != "" {
 		tags.Set(registry_dto.TagEtag, `"`+upload.hash+`"`)
@@ -1401,7 +1401,7 @@ func buildSourceVariant(upload *blobUploadResult, storageBackendID string, origi
 	return registry_dto.Variant{
 		CreatedAt:        time.Now().UTC(),
 		MetadataTags:     tags,
-		VariantID:        logKeySource,
+		VariantID:        sourceVariantID,
 		StorageBackendID: storageBackendID,
 		StorageKey:       upload.finalKey,
 		MimeType:         upload.mimeType,
@@ -1445,7 +1445,7 @@ func applyVariantInvalidation(
 			continue
 		}
 		if _, isInvalidated := invalidatedIDs[oldVariant.VariantID]; isInvalidated {
-			l.Trace("Marking variant as STALE", logger_domain.String(logKeyVariantID, oldVariant.VariantID))
+			l.Trace(ctx, "Marking variant as STALE", logger_domain.String(logKeyVariantID, oldVariant.VariantID))
 			oldVariant.Status = registry_dto.VariantStatusStale
 			invalidatedCount++
 		}
@@ -1454,7 +1454,7 @@ func applyVariantInvalidation(
 
 	if invalidatedCount > 0 {
 		registryServiceVariantInvalidationCount.Add(ctx, invalidatedCount)
-		l.Trace("Cascading invalidation complete", logger_domain.Int64("invalidatedCount", invalidatedCount))
+		l.Trace(ctx, "Cascading invalidation complete", logger_domain.Int64("invalidatedCount", invalidatedCount))
 	}
 	return finalVariants
 }
@@ -1500,7 +1500,7 @@ func prepareVariantList(
 	for i := range existingVariants {
 		v := &existingVariants[i]
 		if v.VariantID == newVariant.VariantID {
-			l.Trace("Found existing variant with same ID, will replace it",
+			l.Trace(ctx, "Found existing variant with same ID, will replace it",
 				logger_domain.String("existingStorageKey", v.StorageKey),
 				logger_domain.String("newStorageKey", newVariant.StorageKey))
 			info.found = true

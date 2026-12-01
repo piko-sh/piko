@@ -85,7 +85,7 @@ func ClearAllHandlers() {
 	defer globalState.mux.Unlock()
 
 	if err := shutdownCurrentState(context.Background()); err != nil {
-		log.Warn("Failed to shutdown current state during ClearAllHandlers", logger_domain.Error(err))
+		log.Warn(context.Background(), "Failed to shutdown current state during ClearAllHandlers", logger_domain.Error(err))
 	}
 	globalState.destinationHandlers = []slog.Handler{}
 	globalState.activeClosers = []io.Closer{}
@@ -107,7 +107,7 @@ func AddHandler(handler slog.Handler, closer io.Closer) {
 
 	if globalState.isDefaultHandlerActive {
 		if err := shutdownCurrentState(context.Background()); err != nil {
-			log.Warn("Failed to shutdown current state during AddHandler", logger_domain.Error(err))
+			log.Warn(context.Background(), "Failed to shutdown current state during AddHandler", logger_domain.Error(err))
 		}
 		globalState.destinationHandlers = []slog.Handler{}
 		globalState.activeClosers = []io.Closer{}
@@ -204,7 +204,7 @@ func HasExplicitHandlers() bool {
 // Takes minLevel (slog.Level) which sets the minimum log level for notifications.
 func EnableNotificationPort(name, typeName string, notificationPort logger_domain.NotificationPort, minLevel slog.Level) {
 	log := logger_domain.GetLogger("logger")
-	log.Info("Enabling notifications",
+	log.Info(context.Background(), "Enabling notifications",
 		slog.String("name", name),
 		slog.String("type", typeName),
 		slog.String("minLevel", minLevel.String()),
@@ -216,7 +216,7 @@ func EnableNotificationPort(name, typeName string, notificationPort logger_domai
 
 	AddWrapper(wrapperFactory)
 
-	log.Info("Notifications enabled",
+	log.Info(context.Background(), "Notifications enabled",
 		slog.String("type", typeName))
 }
 
@@ -295,7 +295,7 @@ func joinShutdownErrors(allErrors []error) error {
 // doResetState resets the global logger state to its default configuration.
 func doResetState() {
 	if err := shutdownCurrentState(context.Background()); err != nil {
-		log.Warn("Failed to shutdown current state during doResetState", logger_domain.Error(err))
+		log.Warn(context.Background(), "Failed to shutdown current state during doResetState", logger_domain.Error(err))
 	}
 
 	levelVar := new(slog.LevelVar)

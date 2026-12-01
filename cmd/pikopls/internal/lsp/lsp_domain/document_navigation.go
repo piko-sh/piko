@@ -22,49 +22,42 @@ import (
 	"context"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safeconv"
 )
 
-// GetDefinition finds the definition location for the symbol at the given position. It
-// uses both the AnalysisMap and the GoGeneratorAnnotation.
-//
-// It handles multiple types of definitions:
-//   - PK-specific: event handlers, partials, refs (via GetPKDefinition)
-//   - Local variables and expressions (via Symbol.ReferenceLocation)
-//   - Partial component invocations (via PartialInvocationInfo and VirtualModule)
-//   - Go type definitions (via TypeInspector.FindTypeByName)
+// GetDefinition locates the Piko or Go declaration of the symbol at the cursor.
 //
 // Takes position (protocol.Position) which specifies the cursor position to look up.
 //
-// Returns []protocol.Location which contains the definition locations found.
-// Returns error when the lookup fails.
+// Returns []protocol.Location which is empty when no definition is found.
+// Returns error which is always nil.
 func (d *document) GetDefinition(ctx context.Context, position protocol.Position) ([]protocol.Location, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("GetDefinition triggered", logger_domain.String("uri", d.URI.Filename()))
+	l.Debug(ctx, "GetDefinition triggered", logger_domain.String("uri", d.URI.Filename()))
 
 	if pkLocs, err := d.GetPKDefinition(ctx, position); err == nil && pkLocs != nil {
-		l.Debug("GetDefinition: Resolved via PK-specific handler")
+		l.Debug(ctx, "GetDefinition: Resolved via PK-specific handler")
 		return pkLocs, nil
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
-		l.Debug("GetDefinition: No annotated AST available.")
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
+		l.Debug(ctx, "GetDefinition: No annotated AST available.")
 		return nil, nil
 	}
 
-	findResult := findExpressionAtPositionWithContext(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	findResult := findExpressionAtPositionWithContext(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	targetExpr := findResult.bestMatch
 	if targetExpr == nil {
-		l.Debug("GetDefinition: No expression found at the cursor position.")
+		l.Debug(ctx, "GetDefinition: No expression found at the cursor position.")
 		return nil, nil
 	}
 
-	l.Debug("GetDefinition: Found target expression",
+	l.Debug(ctx, "GetDefinition: Found target expression",
 		logger_domain.String("expr", targetExpr.String()),
 		logger_domain.Int("targetRange.Start.Line", int(findResult.bestRange.Start.Line)),
 		logger_domain.Int("targetRange.Start.Character", int(findResult.bestRange.Start.Character)),
@@ -78,7 +71,7 @@ func (d *document) GetDefinition(ctx context.Context, position protocol.Position
 
 	ann := targetExpr.GetGoAnnotation()
 	if ann == nil {
-		l.Debug("GetDefinition: Expression found, but it has no Go annotation.", logger_domain.String("expr", targetExpr.String()))
+		l.Debug(ctx, "GetDefinition: Expression found, but it has no Go annotation.", logger_domain.String("expr", targetExpr.String()))
 		return nil, nil
 	}
 
@@ -117,12 +110,12 @@ func (d *document) tryStateDefinition(ctx context.Context, targetExpr ast_domain
 		return nil
 	}
 
-	l.Trace("GetDefinition: Special case for 'state' identifier, finding Render return type")
+	l.Trace(ctx, "GetDefinition: Special case for 'state' identifier, finding Render return type")
 	if stateLocation := d.findStateTypeDefinition(ctx); stateLocation != nil {
 		return []protocol.Location{*stateLocation}
 	}
 
-	l.Trace("GetDefinition: Could not resolve state type, continuing with normal flow")
+	l.Trace(ctx, "GetDefinition: Could not resolve state type, continuing with normal flow")
 	return nil
 }
 
@@ -143,7 +136,7 @@ func (d *document) tryLocalFunctionDefinition(ctx context.Context, targetExpr as
 
 	location := d.findLocalSymbolDefinition(ctx, identifier.Name)
 	if location != nil {
-		l.Debug("GetDefinition: Found as local function definition",
+		l.Debug(ctx, "GetDefinition: Found as local function definition",
 			logger_domain.String("functionName", identifier.Name))
 		return []protocol.Location{*location}
 	}
@@ -197,17 +190,17 @@ func (d *document) tryExternalFunctionDefinition(
 	return nil
 }
 
-// tryMethodDefinition attempts to find a method definition for a MemberExpr.
+// tryMethodDefinition finds the method declared for a member expression.
 //
 // Takes memberExpr (*ast_domain.MemberExpression) which is the member expression.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides package context.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides package context.
 //
 // Returns []protocol.Location which contains the method definition location, or nil if
 // not found.
 func (d *document) tryMethodDefinition(
 	ctx context.Context,
 	memberExpr *ast_domain.MemberExpression,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 ) []protocol.Location {
 	_, l := logger_domain.From(ctx, log)
 
@@ -221,39 +214,35 @@ func (d *document) tryMethodDefinition(
 		return nil
 	}
 
-	methodInfo := d.TypeInspector.FindMethodInfo(
+	methodInfo := d.TypeInspector.FindMethodInfoCanonical(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
+		baseAnn.ResolvedType.CanonicalTypeString,
 		methodName,
 		analysisCtx.CurrentGoFullPackagePath,
 		analysisCtx.CurrentGoSourcePath,
 	)
 
 	if methodInfo == nil || methodInfo.DefinitionFilePath == "" || methodInfo.DefinitionLine == 0 {
-		l.Trace("tryMethodDefinition: Method not found or no location",
+		l.Trace(ctx, "tryMethodDefinition: Method not found or no location",
 			logger_domain.String("methodName", methodName))
 		return nil
 	}
 
-	l.Debug("tryMethodDefinition: Found method definition",
+	l.Debug(ctx, "tryMethodDefinition: Found method definition",
 		logger_domain.String("methodName", methodName),
 		logger_domain.String("filePath", methodInfo.DefinitionFilePath),
 		logger_domain.Int("line", methodInfo.DefinitionLine))
 
-	return []protocol.Location{
-		d.buildSymbolLocation(
-			methodInfo.DefinitionFilePath,
-			methodInfo.DefinitionLine,
-			methodInfo.DefinitionColumn,
-			methodInfo.Name,
-		),
-	}
+	path, line, column := d.unmapVirtualPosition(ctx, methodInfo.DefinitionFilePath, methodInfo.DefinitionLine, methodInfo.DefinitionColumn)
+	return []protocol.Location{d.buildSymbolLocation(path, line, column, methodInfo.Name)}
 }
 
-// tryPackageFunctionDefinition tries to find a function definition at the package level.
+// tryPackageFunctionDefinition finds the declaration of a package-level function.
 //
 // Takes targetExpr (ast_domain.Expression) which is the expression to check.
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which provides package context.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides caller context.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides caller context.
 //
 // Returns []protocol.Location which contains the function definition location, or nil if
 // not found.
@@ -261,7 +250,7 @@ func (d *document) tryPackageFunctionDefinition(
 	ctx context.Context,
 	targetExpr ast_domain.Expression,
 	ann *ast_domain.GoGeneratorAnnotation,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 ) []protocol.Location {
 	_, l := logger_domain.From(ctx, log)
 
@@ -283,25 +272,19 @@ func (d *document) tryPackageFunctionDefinition(
 	)
 
 	if funcInfo == nil || funcInfo.DefinitionFilePath == "" || funcInfo.DefinitionLine == 0 {
-		l.Trace("tryPackageFunctionDefinition: Function not found or no location",
+		l.Trace(ctx, "tryPackageFunctionDefinition: Function not found or no location",
 			logger_domain.String("functionName", functionName),
 			logger_domain.String("pkgAlias", ann.ResolvedType.PackageAlias))
 		return nil
 	}
 
-	l.Debug("tryPackageFunctionDefinition: Found function definition",
+	l.Debug(ctx, "tryPackageFunctionDefinition: Found function definition",
 		logger_domain.String("functionName", functionName),
 		logger_domain.String("filePath", funcInfo.DefinitionFilePath),
 		logger_domain.Int("line", funcInfo.DefinitionLine))
 
-	return []protocol.Location{
-		d.buildSymbolLocation(
-			funcInfo.DefinitionFilePath,
-			funcInfo.DefinitionLine,
-			funcInfo.DefinitionColumn,
-			funcInfo.Name,
-		),
-	}
+	path, line, column := d.unmapVirtualPosition(ctx, funcInfo.DefinitionFilePath, funcInfo.DefinitionLine, funcInfo.DefinitionColumn)
+	return []protocol.Location{d.buildSymbolLocation(path, line, column, funcInfo.Name)}
 }
 
 // tryPartialDefinition tries to find the source location of a partial component.
@@ -319,13 +302,13 @@ func (d *document) tryPartialDefinition(ctx context.Context, ann *ast_domain.GoG
 	}
 
 	pInfo := ann.PartialInfo
-	vc, ok := d.AnnotationResult.VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
+	vc, ok := d.annotation().VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
 	if !ok {
-		l.Warn("GetDefinition: Could not find virtual component for partial.", logger_domain.String("hash", pInfo.PartialPackageName))
+		l.Warn(ctx, "GetDefinition: Could not find virtual component for partial.", logger_domain.String("hash", pInfo.PartialPackageName))
 		return nil
 	}
 
-	l.Debug("GetDefinition: Resolved as a partial definition.", logger_domain.String("path", vc.Source.SourcePath))
+	l.Debug(ctx, "GetDefinition: Resolved as a partial definition.", logger_domain.String("path", vc.Source.SourcePath))
 	return []protocol.Location{{URI: documentURIForPath(vc.Source.SourcePath), Range: protocol.Range{}}}
 }
 
@@ -348,11 +331,11 @@ func (d *document) trySymbolDefinition(ctx context.Context, ann *ast_domain.GoGe
 	defLocation := ann.Symbol.DeclarationLocation
 	definitionPath, definitionLine, definitionColumn := d.symbolDeclarationPosition(ctx, ann)
 
-	l.Debug("GetDefinition: Resolved as a symbol definition.",
+	l.Debug(ctx, "GetDefinition: Resolved as a symbol definition.",
 		logger_domain.String("symbol", ann.Symbol.Name),
 		logger_domain.String("path", definitionPath),
-		logger_domain.Int("defLocation.Line", defLocation.Line),
-		logger_domain.Int("defLocation.Column", defLocation.Column),
+		logger_domain.Int("defLocation.Line", int(defLocation.Line)),
+		logger_domain.Int("defLocation.Column", int(defLocation.Column)),
 		logger_domain.Int("finalLine", definitionLine),
 		logger_domain.Int("finalColumn", definitionColumn),
 	)
@@ -361,7 +344,7 @@ func (d *document) trySymbolDefinition(ctx context.Context, ann *ast_domain.GoGe
 		if localLocation := d.tryLocalSymbolDefinition(ctx, ann.Symbol.Name); localLocation != nil {
 			return localLocation
 		}
-		l.Debug("GetDefinition: Symbol not found locally, falling through to type definition.",
+		l.Debug(ctx, "GetDefinition: Symbol not found locally, falling through to type definition.",
 			logger_domain.String("symbol", ann.Symbol.Name),
 		)
 		return nil
@@ -383,14 +366,14 @@ func (d *document) symbolDeclarationPosition(
 ) (path string, line, column int) {
 	declaration := ann.Symbol.DeclarationLocation
 	if ann.GeneratedSourcePath == nil || *ann.GeneratedSourcePath == "" {
-		return d.unmapVirtualPosition(ctx, *ann.OriginalSourcePath, declaration.Line, declaration.Column)
+		return d.unmapVirtualPosition(ctx, *ann.OriginalSourcePath, int(declaration.Line), int(declaration.Column))
 	}
 
 	declaringFile := *ann.GeneratedSourcePath
 	if sourcePath, found := d.componentSourcePathForVirtualFile(declaringFile); found {
-		return sourcePath, declaration.Line, declaration.Column
+		return sourcePath, int(declaration.Line), int(declaration.Column)
 	}
-	return declaringFile, declaration.Line, declaration.Column
+	return declaringFile, int(declaration.Line), int(declaration.Column)
 }
 
 // componentSourcePathForVirtualFile finds the .pk file that produced a generated Go file.
@@ -400,10 +383,10 @@ func (d *document) symbolDeclarationPosition(
 // Returns string which is the component's .pk source path.
 // Returns bool which is true when a component produced the file.
 func (d *document) componentSourcePathForVirtualFile(virtualPath string) (string, bool) {
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return "", false
 	}
-	for _, component := range d.AnnotationResult.VirtualModule.ComponentsByHash {
+	for _, component := range d.annotation().VirtualModule.ComponentsByHash {
 		if component.VirtualGoFilePath != virtualPath || component.Source == nil {
 			continue
 		}
@@ -421,15 +404,15 @@ func (d *document) componentSourcePathForVirtualFile(virtualPath string) (string
 func (d *document) tryLocalSymbolDefinition(ctx context.Context, symbolName string) []protocol.Location {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Trace("GetDefinition: Definition is in current .pk file, searching original script",
+	l.Trace(ctx, "GetDefinition: Definition is in current .pk file, searching original script",
 		logger_domain.String("symbolName", symbolName))
 
 	if localLocation := d.findLocalSymbolDefinition(ctx, symbolName); localLocation != nil {
-		l.Trace("GetDefinition: Found in local .pk script!")
+		l.Trace(ctx, "GetDefinition: Found in local .pk script!")
 		return []protocol.Location{*localLocation}
 	}
 
-	l.Trace("GetDefinition: Not found in local script, using inspector position (may be inaccurate)")
+	l.Trace(ctx, "GetDefinition: Not found in local script, using inspector position (may be inaccurate)")
 	return nil
 }
 
@@ -466,12 +449,12 @@ func (*document) logFallbackToType(ctx context.Context, ann *ast_domain.GoGenera
 	_, l := logger_domain.From(ctx, log)
 
 	if ann.Symbol != nil {
-		l.Trace("GetDefinition: Symbol has synthetic/missing location, falling back to type definition.",
+		l.Trace(ctx, "GetDefinition: Symbol has synthetic/missing location, falling back to type definition.",
 			logger_domain.String("symbol", ann.Symbol.Name),
 			logger_domain.Bool("isSynthetic", ann.Symbol.ReferenceLocation.IsSynthetic()),
 		)
 	} else {
-		l.Trace("GetDefinition: No symbol found, falling back to type definition.")
+		l.Trace(ctx, "GetDefinition: No symbol found, falling back to type definition.")
 	}
 }
 
@@ -486,7 +469,7 @@ func (*document) logFallbackToType(ctx context.Context, ann *ast_domain.GoGenera
 func (d *document) GetTypeDefinition(ctx context.Context, position protocol.Position) ([]protocol.Location, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("GetTypeDefinition: Starting...",
+	l.Debug(ctx, "GetTypeDefinition: Starting...",
 		logger_domain.Int("line", int(position.Line)),
 		logger_domain.Int("char", int(position.Character)))
 
@@ -505,30 +488,30 @@ func (d *document) GetTypeDefinition(ctx context.Context, position protocol.Posi
 //
 // Returns *inspector_dto.Type which contains the resolved type definition, or nil if the
 // type cannot be resolved.
-// Returns *annotator_domain.AnalysisContext which provides the analysis context at the
-// position, or nil if unavailable.
-func (d *document) resolveTypeInfoAtPosition(ctx context.Context, position protocol.Position) (*inspector_dto.Type, *annotator_domain.AnalysisContext) {
+// Returns *annotator_dto.EditorScope which provides the analysis context at the position,
+// or nil if unavailable.
+func (d *document) resolveTypeInfoAtPosition(ctx context.Context, position protocol.Position) (*inspector_dto.Type, *annotator_dto.EditorScope) {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
-		l.Debug("GetTypeDefinition: No annotation result or AST")
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
+		l.Debug(ctx, "GetTypeDefinition: No annotation result or AST")
 		return nil, nil
 	}
 
-	targetExpr, _ := findExpressionAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetExpr, _ := findExpressionAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetExpr == nil {
-		l.Debug("GetTypeDefinition: No expression found at position")
+		l.Debug(ctx, "GetTypeDefinition: No expression found at position")
 		return nil, nil
 	}
 
 	ann := targetExpr.GetGoAnnotation()
 	if ann == nil || ann.ResolvedType == nil || ann.ResolvedType.TypeExpression == nil {
-		l.Debug("GetTypeDefinition: Expression has no type annotation")
+		l.Debug(ctx, "GetTypeDefinition: Expression has no type annotation")
 		return nil, nil
 	}
 
 	if d.TypeInspector == nil {
-		l.Warn("GetTypeDefinition: No TypeInspector available")
+		l.Warn(ctx, "GetTypeDefinition: No TypeInspector available")
 		return nil, nil
 	}
 
@@ -537,18 +520,21 @@ func (d *document) resolveTypeInfoAtPosition(ctx context.Context, position proto
 		return nil, nil
 	}
 
-	typeInfo, _ := d.TypeInspector.ResolveExprToNamedType(
-		ann.ResolvedType.TypeExpression,
-		analysisCtx.CurrentGoFullPackagePath,
-		analysisCtx.CurrentGoSourcePath,
-	)
+	typeInfo := lookupTypeByCanonicalIdentity(d.TypeInspector, ann.ResolvedType)
+	if typeInfo == nil {
+		typeInfo, _ = d.TypeInspector.ResolveExprToNamedType(
+			ann.ResolvedType.TypeExpression,
+			analysisCtx.CurrentGoFullPackagePath,
+			analysisCtx.CurrentGoSourcePath,
+		)
+	}
 
 	if typeInfo == nil {
-		typeInfo = resolveTypeViaCanonicalPath(d.TypeInspector, ann.ResolvedType)
+		typeInfo = lookupTypeByCanonicalPath(d.TypeInspector, ann.ResolvedType)
 	}
 
 	if typeInfo == nil || typeInfo.DefinedInFilePath == "" || typeInfo.DefinitionLine == 0 {
-		l.Trace("GetTypeDefinition: Could not resolve type definition location")
+		l.Trace(ctx, "GetTypeDefinition: Could not resolve type definition location")
 		return nil, nil
 	}
 
@@ -559,20 +545,14 @@ func (d *document) resolveTypeInfoAtPosition(ctx context.Context, position proto
 //
 // Takes position (protocol.Position) which specifies the position to look up.
 //
-// Returns *annotator_domain.AnalysisContext which contains the analysis data for the node
-// at the given position, or nil if no node or context exists.
-func (d *document) getAnalysisContextAtPosition(ctx context.Context, position protocol.Position) *annotator_domain.AnalysisContext {
+// Returns *annotator_dto.EditorScope which contains the analysis data for the node at the
+// given position, or nil if no node or context exists.
+func (d *document) getAnalysisContextAtPosition(ctx context.Context, position protocol.Position) *annotator_dto.EditorScope {
 	_, l := logger_domain.From(ctx, log)
 
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
-	if targetNode == nil || d.AnalysisMap == nil {
-		l.Debug("GetTypeDefinition: No target node or analysis map")
-		return nil
-	}
-
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil {
-		l.Debug("GetTypeDefinition: No analysis context for node")
+	analysisCtx, exists := d.scopeAt(findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename()))
+	if !exists {
+		l.Debug(ctx, "GetTypeDefinition: No analysis context at the position")
 		return nil
 	}
 
@@ -587,7 +567,7 @@ func (d *document) getAnalysisContextAtPosition(ctx context.Context, position pr
 // Returns []protocol.Location which contains the type definition location, preferring
 // local .pk script definitions when available.
 // Returns error which is always nil.
-func (d *document) buildTypeDefinitionLocation(ctx context.Context, typeInfo *inspector_dto.Type, _ *annotator_domain.AnalysisContext) ([]protocol.Location, error) {
+func (d *document) buildTypeDefinitionLocation(ctx context.Context, typeInfo *inspector_dto.Type, _ *annotator_dto.EditorScope) ([]protocol.Location, error) {
 	_, l := logger_domain.From(ctx, log)
 
 	unmappedPath, unmappedLine, unmappedColumn := d.unmapVirtualPosition(ctx,
@@ -598,7 +578,7 @@ func (d *document) buildTypeDefinitionLocation(ctx context.Context, typeInfo *in
 
 	if unmappedPath == d.URI.Filename() {
 		if localLocation := d.findLocalSymbolDefinition(ctx, typeInfo.Name); localLocation != nil {
-			l.Trace("GetTypeDefinition: Found in local .pk script!")
+			l.Trace(ctx, "GetTypeDefinition: Found in local .pk script!")
 			return []protocol.Location{*localLocation}, nil
 		}
 	}
@@ -635,11 +615,11 @@ func (d *document) GetReferences(ctx context.Context, position protocol.Position
 		return pkRefs, nil
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return []protocol.Location{}, nil
 	}
 
-	targetExpr, _ := findExpressionAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetExpr, _ := findExpressionAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetExpr == nil {
 		return []protocol.Location{}, nil
 	}
@@ -743,7 +723,7 @@ func (rc *referenceCollector) matchesTarget(defLocation ast_domain.Location, sou
 // Returns []protocol.Location which contains all found references, or an empty slice if
 // the document has no annotation result.
 func (d *document) findReferencesToSymbol(targetDefinitionLocation ast_domain.Location, targetSourcePath string) []protocol.Location {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return []protocol.Location{}
 	}
 
@@ -751,11 +731,11 @@ func (d *document) findReferencesToSymbol(targetDefinitionLocation ast_domain.Lo
 		targetDefinitionLocation: targetDefinitionLocation,
 		targetSourcePath:         targetSourcePath,
 		documentURI:              d.URI,
-		expressionRangeMap:       buildExpressionRangeMap(d.AnnotationResult.AnnotatedAST, d.URI.Filename()),
+		expressionRangeMap:       buildExpressionRangeMap(d.annotation().AnnotatedAST, d.URI.Filename()),
 		locations:                []protocol.Location{},
 	}
 
-	d.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+	d.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
 		ast_domain.WalkNodeExpressions(node, collector.checkExpression)
 		return true
 	})
@@ -763,16 +743,9 @@ func (d *document) findReferencesToSymbol(targetDefinitionLocation ast_domain.Lo
 	return collector.locations
 }
 
-// unmapVirtualPosition converts a virtual Go file position back to the original .pk file
-// position.
-//
-// This is necessary because the type inspector analyses extracted script blocks that use
-// virtual file paths, but the LSP needs to return positions in the actual .pk source
-// files.
-//
-// For regular .go files, it returns the input unchanged. For virtual Go files from .pk
-// components, it finds the corresponding VirtualComponent, retrieves the original .pk
-// SourcePath, and adjusts the line number by adding the ScriptStartLocation offset.
+// unmapVirtualPosition maps a declaration in a virtual Go file to its current position in
+// the .pk source, accounting for edits since type inspection. Unmapped positions pass
+// through unchanged.
 //
 // Takes virtualPath (string) which is the file path to convert.
 // Takes line (int) which is the line number in the virtual file.
@@ -788,11 +761,11 @@ func (d *document) unmapVirtualPosition(ctx context.Context, virtualPath string,
 	realLine = line
 	realColumn = column
 
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return realPath, realLine, realColumn
 	}
 
-	for _, component := range d.AnnotationResult.VirtualModule.ComponentsByHash {
+	for _, component := range d.annotation().VirtualModule.ComponentsByHash {
 		if component.VirtualGoFilePath == virtualPath {
 			if component.Source == nil || component.Source.Script == nil {
 				return realPath, realLine, realColumn
@@ -801,15 +774,13 @@ func (d *document) unmapVirtualPosition(ctx context.Context, virtualPath string,
 			scriptStart := component.Source.Script.ScriptStartLocation
 
 			realPath = component.Source.SourcePath
-			realLine = scriptStart.Line + line - 1
+			realLine, realColumn = component.SourcePosition(d.annotation().VirtualModule.RelocateDeclaration(virtualPath, line, column))
 
-			realColumn = column
-
-			l.Trace("unmapVirtualPosition: MAPPED virtual to real .pk position",
+			l.Trace(ctx, "unmapVirtualPosition: MAPPED virtual to real .pk position",
 				logger_domain.String("virtualPath", virtualPath),
 				logger_domain.String("realPath", realPath),
-				logger_domain.Int("scriptStartLine", scriptStart.Line),
-				logger_domain.Int("scriptStartColumn", scriptStart.Column),
+				logger_domain.Int("scriptStartLine", int(scriptStart.Line)),
+				logger_domain.Int("scriptStartColumn", int(scriptStart.Column)),
 				logger_domain.Int("inputVirtualLine", line),
 				logger_domain.Int("inputVirtualColumn", column),
 				logger_domain.Int("outputRealLine", realLine),
@@ -820,7 +791,7 @@ func (d *document) unmapVirtualPosition(ctx context.Context, virtualPath string,
 		}
 	}
 
-	l.Debug("unmapVirtualPosition: No virtual component match, using path as-is",
+	l.Debug(ctx, "unmapVirtualPosition: No virtual component match, using path as-is",
 		logger_domain.String("path", virtualPath))
 	return realPath, realLine, realColumn
 }

@@ -20,55 +20,13 @@ package generator_domain
 
 import (
 	"context"
-	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 )
-
-func TestCalculateWorkerCount(t *testing.T) {
-	t.Parallel()
-
-	cpuCount := runtime.NumCPU()
-
-	tests := []struct {
-		name           string
-		componentCount int
-		want           int
-	}{
-		{
-			name:           "zero components returns 1",
-			componentCount: 0,
-			want:           1,
-		},
-		{
-			name:           "one component returns 1",
-			componentCount: 1,
-			want:           1,
-		},
-		{
-			name:           "two components returns min of 2 and cpu count",
-			componentCount: 2,
-			want:           min(2, cpuCount),
-		},
-		{
-			name:           "exceeding CPU count caps at CPU count",
-			componentCount: cpuCount + 100,
-			want:           cpuCount,
-		},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := calculateWorkerCount(tc.componentCount)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
 
 func TestIsCollectionTemplate(t *testing.T) {
 	t.Parallel()
@@ -408,7 +366,7 @@ func TestConvertVirtualInstances(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := generator_dto.ConvertVirtualInstances(tc.input)
+			result := convertVirtualInstances(tc.input)
 			if tc.want == -1 {
 				assert.Nil(t, result)
 				return

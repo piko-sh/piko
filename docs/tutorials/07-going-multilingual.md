@@ -4,25 +4,25 @@ description: Add English and French to the blog from tutorial 04. Locale files, 
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "learning-path"
     order: 70
 ---
 
 # Going multilingual
 
-In this tutorial we will add French to the blog from [Shipping a real site](04-shipping-a-real-site.md). Visitors will reach `/about` in English and `/fr/about` in French, with localised navigation, metadata, and post bodies.
+In this tutorial we add French to the blog from [Shipping a real site](04-shipping-a-real-site.md). Visitors reach `/about` in English and `/fr/about` in French, with localised navigation, metadata and post bodies.
 
 <p align="center">
   <img src="../diagrams/tutorial-07-preview.svg"
-       alt="Preview of the finished bilingual site: two browser windows side by side. The left shows example.com/about in English with an EN badge, an English heading, and English body copy. The right shows example.com/fr/about in French with an FR badge, a French heading, and translated body. Each window has a language switcher pointing to the other locale."
+       alt="Preview of the finished bilingual site: two browser windows side by side. The left shows example.com/about in English with an EN badge, an English heading and English body copy. The right shows example.com/fr/about in French with an FR badge, a French heading and translated body. Each window has a language switcher pointing to the other locale."
        width="500"/>
 </p>
 
-You should have completed [Shipping a real site](04-shipping-a-real-site.md) first. The querier and testing tutorials are not prerequisites.
+Before starting, complete [Shipping a real site](04-shipping-a-real-site.md), because this tutorial translates that blog. The querier and testing tutorials are not prerequisites.
 
 ## Step 1: Create global locale files
 
-Create `locales/en.json` at the project root:
+Strings that appear on every page, such as the navigation labels, live in one JSON file per locale. Create `locales/en.json` at the project root:
 
 ```json
 {
@@ -47,7 +47,7 @@ Create `locales/en.json` at the project root:
 }
 ```
 
-And `locales/fr.json`:
+Then create `locales/fr.json`:
 
 ```json
 {
@@ -74,28 +74,29 @@ And `locales/fr.json`:
 
 Nested JSON keys flatten to dot notation at runtime, so `nav.home` becomes the lookup key.
 
-## Step 2: Declare the locales in `func main`
+## Step 2: Declare the locales
 
-Add `WithWebsiteConfig` to the call to `piko.New(...)` in `cmd/main/main.go`:
+Piko needs to know which locales the site supports, and both the server and the generator read that from the website configuration. Add a `Name` and an `I18n` block to the existing `WithWebsiteConfig` call in `baseOptions()` in `internal/piko.go`, keeping the fonts the wizard wrote:
 
 ```go
-ssr := piko.New(
-    piko.WithWebsiteConfig(piko.WebsiteConfig{
-        Name: "MyBlog",
-        I18n: piko.I18nConfig{
-            DefaultLocale: "en",
-            Strategy:      "prefix_except_default",
-            Locales:       []string{"en", "fr"},
-        },
-    }),
-)
+piko.WithWebsiteConfig(piko.WebsiteConfig{
+    Name: "MyBlog",
+    Fonts: []piko.FontDefinition{
+        // keep the fonts the wizard wrote
+    },
+    I18n: piko.I18nConfig{
+        DefaultLocale: "en",
+        Strategy:      "prefix_except_default",
+        Locales:       []string{"en", "fr"},
+    },
+}),
 ```
 
-`Strategy: "prefix_except_default"` maps `/about` to English and `/fr/about` to French. For the other strategies see [how to i18n routing strategy](../how-to/i18n/routing-strategy.md).
+`Strategy: "prefix_except_default"` maps `/about` to English and `/fr/about` to French. For the other strategies, see [how to choose an i18n routing strategy](../how-to/i18n/routing-strategy.md).
 
 ## Step 3: Translate the layout
 
-Update `partials/layout.pk`. Replace hardcoded strings with `T()` calls and let `<piko:a>` rewrite hrefs against the current locale:
+The layout holds most of the shared text, so we translate it first. Replace the `<template>` and the Go `<script>` in `partials/layout.pk` with the following, and keep its `<style>` block. The new version calls `T()` instead of using fixed strings, and `<piko:a>` rewrites each link for the current locale:
 
 ```piko
 <template>
@@ -133,22 +134,24 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </script>
 ```
 
-The renderer auto-injects `<!DOCTYPE html>`, `<html lang="...">`, `<head>` (with `<title>` and `<meta name="description">` populated from the page's `Metadata`), and `<body>`. Setting `Metadata.Language` from `r.Locale()` makes the `<html lang>` attribute switch with the request locale. Layouts only contain the body markup. Never write the document wrappers by hand.
+The layout no longer takes props, so remove the `:server.company_name`, `:server.current_page`, `:server.page_title` and `:server.page_description` attributes from the `<piko:partial is="layout">` tags in the pages you built in earlier tutorials, including the scaffolded `pages/index.pk` and `pages/!404.pk`. Otherwise each build warns about unknown props.
 
-Reload `/about` and `/fr/about`. The nav labels and footer text change.
+The renderer adds `<!DOCTYPE html>`, `<html lang="...">`, `<head>` and `<body>` for you, and fills `<title>` and `<meta name="description">` from the page's `Metadata`. Setting `Metadata.Language` from `r.Locale()` makes the `<html lang>` attribute follow the request locale. Layouts contain only the body markup, so never write the document wrappers by hand.
 
-For the `T` helper and the `piko:a` href rewriting see [i18n API reference](../reference/i18n-api.md).
+Reload `/about` and `/fr/about`, and the navigation labels and footer text change.
+
+For the `T` helper and the `piko:a` link rewriting, see the [i18n API reference](../reference/i18n-api.md).
 
 ## Step 4: Translate a page from inline i18n
 
-Page-scoped strings live inline. Two helpers reach the translation stores from different angles:
+Strings that belong to one page live inline in that page's `<i18n>` block. Two helpers read the translations, and they differ in where they look:
 
 - `T(key)` (template) and `r.T(key)` (Go) walk the global locale files first, then the page's inline `<i18n>` block, and fall back to the literal key. Use `T` for site-wide labels that may also have a page-level override.
-- `LT(key)` (template) and `r.LT(key)` (Go) consult only the page's inline `<i18n>` block. Use `LT` for page-only copy that has no business in `locales/*.json`.
+- `LT(key)` (template) and `r.LT(key)` (Go) consult only the page's inline `<i18n>` block. Use `LT` for text that belongs to one page and has no place in `locales/*.json`.
 
-Both return a `*Translation` builder. See the [i18n API reference](../reference/i18n-api.md) for the full surface.
+Both return a `*Translation` builder. See the [i18n API reference](../reference/i18n-api.md) for every method.
 
-Update `pages/about.pk`:
+Replace the contents of `pages/about.pk` with:
 
 ```piko
 <template>
@@ -199,13 +202,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </i18n>
 ```
 
-Reload `/about` and `/fr/about`. The heading, intro, body, and tab title all switch languages.
+Reload `/about` and `/fr/about`, and the heading, intro, body and tab title all switch languages.
 
-For `T`, `LT`, `r.T(...)`, `r.LT(...)`, and the `*Translation` builder API see [i18n API reference](../reference/i18n-api.md).
+For `T`, `LT`, `r.T(...)`, `r.LT(...)` and the `*Translation` builder API, see the [i18n API reference](../reference/i18n-api.md).
 
 ## Step 5: Translate strings with variables
 
-Add a welcome line with two variables. In `locales/en.json`:
+Some strings contain values that change, such as a name or a number. We add a welcome line with two variables to the about page. Add this key to the top-level object in `locales/en.json`:
 
 ```json
 {
@@ -213,7 +216,7 @@ Add a welcome line with two variables. In `locales/en.json`:
 }
 ```
 
-In `locales/fr.json`:
+Add the French version to the top-level object in `locales/fr.json`:
 
 ```json
 {
@@ -221,7 +224,23 @@ In `locales/fr.json`:
 }
 ```
 
-Bind variables on the `*Translation` builder:
+The about page needs values to fill in, so add two fields to the `Response` in `pages/about.pk` and return them from `Render`:
+
+```go
+type Response struct {
+    Username     string
+    MessageCount int
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+    return Response{Username: "Alice", MessageCount: 3}, piko.Metadata{
+        Title:       r.LT("title").String(),
+        Description: r.LT("description").String(),
+    }, nil
+}
+```
+
+Then add the welcome line below the body paragraph in the about page's template, binding the variables on the `*Translation` builder:
 
 ```piko
 <p>
@@ -231,9 +250,9 @@ Bind variables on the `*Translation` builder:
 </p>
 ```
 
-For the full setter list (`StringVar`, `IntVar`, `FloatVar`, `DecimalVar`, `MoneyVar`, `BigIntVar`, `TimeVar`, `DateTimeVar`) see [how to bind typed variables to translations](../how-to/i18n/variable-binding.md).
+Reload `/about` to see "Welcome back, Alice. You have 3 new messages." For the full setter list (`StringVar`, `IntVar`, `FloatVar`, `DecimalVar`, `MoneyVar`, `BigIntVar`, `TimeVar`, `DateTimeVar`) see [how to bind typed variables to translations](../how-to/i18n/variable-binding.md).
 
-For pluralisation, declare pipe-separated forms and call `.Count(n)`:
+For pluralisation, add a key with pipe-separated forms to each locale file and call `.Count(n)` on it:
 
 ```json
 {
@@ -245,11 +264,11 @@ For pluralisation, declare pipe-separated forms and call `.Count(n)`:
 <p>{{ T("messages").Count(state.MessageCount) }}</p>
 ```
 
-`Count` selects the right plural variant using Common Locale Data Repository (CLDR) rules. For per-language ordering see [how to pluralise translations](../how-to/i18n/pluralisation.md).
+`Count` selects the right plural variant using Common Locale Data Repository (CLDR) rules. In English and French three forms read as zero, one and other, so a count of `0` shows "no new messages", `1` shows "one new message", and `5` shows "5 new messages". For the order of the forms in each language, see [how to pluralise translations](../how-to/i18n/pluralisation.md).
 
 ## Step 6: Localise the blog post content
 
-Restructure `content/blog/` per locale:
+Each post needs a copy in each language, so move the posts in `content/blog/` into one folder per locale:
 
 ```
 content/
@@ -262,9 +281,9 @@ content/
       deployment.md
 ```
 
-Each file keeps the same frontmatter. The filename becomes the slug in both languages.
+Keep the same `slug` in both files so their URLs match after the locale prefix.
 
-The `pages/blog/{slug}.pk` template stays unchanged from tutorial 04:
+The `pages/blog/{slug}.pk` template stays as it was in tutorial 04:
 
 ```piko
 <template p-collection="blog" p-provider="markdown">
@@ -274,15 +293,15 @@ The `pages/blog/{slug}.pk` template stays unchanged from tutorial 04:
 </template>
 ```
 
-The post page sets `Metadata.Title`, `Metadata.Description`, and `Metadata.Language` from its own `Render`. The layout no longer needs page-title or description props because the document `<head>` is auto-injected from the page's metadata.
+The post page already sets `Metadata.Title` and `Metadata.Description` from its own `Render`. Add `Language: r.Locale(),` to the `piko.Metadata` it returns, so that the `<html lang>` attribute follows the locale. The layout does not need title or description props, because Piko builds the document `<head>` from the page's metadata.
 
-Visit `/blog/hello-world` and `/fr/blog/hello-world`. Each serves the locale-specific post body.
+Visit `/blog/hello-world` and `/fr/blog/hello-world`, and each serves the post body in its own language.
 
-For how the markdown driver maps directories to locales see [about collections](../explanation/about-collections.md).
+For how the Markdown driver maps folders to locales, see [about collections](../explanation/about-collections.md).
 
 ## Step 7: Offer a language switcher
 
-The `<piko:a lang="...">` directive rewrites a bare path *into* the target locale. It does not rewrite a path that is already prefixed for another locale, so the layout has to compute a "neutral" path before the switcher renders. Extend the layout's `Render` to strip the active locale prefix:
+Visitors need a way to change language, so we add a switcher to the layout. The `<piko:a lang="...">` element rewrites a bare path *into* the target locale, but it does not rewrite a path that already carries another locale's prefix. The layout therefore has to work out a "neutral" path before the switcher renders. Update the layout's Go script so that `Render` strips the active locale prefix:
 
 ```go
 import (
@@ -319,46 +338,71 @@ Then add the switcher to the footer:
 </nav>
 ```
 
-`state.NeutralPath` is `/about` whether the visitor is on `/about` or `/fr/about`. The directive then prepends `/fr` for the French link under the `prefix_except_default` strategy and leaves the English link bare. A user on `/fr/about` clicks "English" and lands on `/about`. A user on `/about` clicks "Français" and lands on `/fr/about`. No JavaScript needed.
+On both `/about` and `/fr/about`, `state.NeutralPath` is `/about`. With `prefix_except_default`, the English link goes to `/about` and the French link goes to `/fr/about`. Both links work without JavaScript.
 
-For the `lang` attribute and href rewriting rules see [i18n API reference](../reference/i18n-api.md).
+For the `lang` attribute and the link rewriting rules, see the [i18n API reference](../reference/i18n-api.md).
 
 ## Step 8: Test the localisation
 
-Run the dev server and walk through the checklist:
+With the dev server running, walk through this checklist:
 
-- Visit `/`. The header reads "MyBlog", the nav reads "Home / About / Blog".
-- Visit `/fr/`. The header reads "MonBlog", the nav reads "Accueil / À propos / Blog".
+- Visit `/`. The header reads "MyBlog" and the navigation reads "Home / About / Blog".
+- Visit `/fr/`. The header reads "MonBlog" and the navigation reads "Accueil / À propos / Blog".
 - Visit `/about`. The page title in the browser tab reads "About MyBlog".
 - Visit `/fr/about`. The tab reads "À propos de MonBlog".
-- View the page source. The `<html lang>` attribute matches.
-- View the `<meta name="description">` tag. The text is locale-appropriate.
+- View the page source. The `<html lang>` attribute matches the locale.
+- Look at the `<meta name="description">` tag. The text is in the page's language.
 - Click "Français" on `/about`. You land on `/fr/about`.
-- Visit `/blog/hello-world` and `/fr/blog/hello-world`. Each serves the locale-specific post body.
+- Visit `/blog/hello-world` and `/fr/blog/hello-world`. Each serves the post body in its own language.
 
-Pikotest covers the rendering. Add a test case per locale:
+A test can check the same rendering in both languages. The test imports the Go package that the generator writes for the about page, so list `dist/pages/` to find its exact name, as you did for the partial in [tutorial 06](06-testing-what-you-built.md#step-3-write-the-first-component-test):
+
+```bash
+ls dist/pages | grep about
+# pages_about_a1b2c3d4
+```
+
+Then create `pages/about_test.go`, using the printed name as the last segment of the import:
 
 ```go
-for _, locale := range []string{"en", "fr"} {
-    t.Run(locale, func(t *testing.T) {
-        req := piko.NewTestRequest("GET", "/about").
-            WithLocale(locale).
-            Build(context.Background())
-        view := tester.Render(req, piko.NoProps{})
+package pages
 
-        switch locale {
-        case "en":
-            view.QueryAST("h1").HasText("About MyBlog")
-        case "fr":
-            view.QueryAST("h1").HasText("À propos de MonBlog")
-        }
-    })
+import (
+    "testing"
+
+    "piko.sh/piko"
+
+    about "myapp/dist/pages/pages_about_a1b2c3d4"
+)
+
+func TestAbout_Locales(t *testing.T) {
+    tester := piko.NewComponentTester(t, about.BuildAST)
+
+    for _, locale := range []string{"en", "fr"} {
+        t.Run(locale, func(t *testing.T) {
+            req := piko.NewTestRequest("GET", "/about").
+                WithLocale(locale).
+                Build(t.Context())
+            view := tester.Render(req, piko.NoProps{})
+
+            switch locale {
+            case "en":
+                view.QueryAST("h1").HasText("About MyBlog")
+            case "fr":
+                view.QueryAST("h1").HasText("À propos de MonBlog")
+            }
+        })
+    }
 }
 ```
 
+Run `go test ./pages/...`, and the test passes for both locales.
+
 ## Where to next
 
-- Reference: [i18n API reference](../reference/i18n-api.md) for the full `T`, `LT`, and `*Translation` surface, [metadata fields reference](../reference/metadata-fields.md) for `AlternateLinks`.
+When you are ready, continue with one of these:
+
+- Reference: [i18n API reference](../reference/i18n-api.md) for the full `T`, `LT` and `*Translation` API, and the [metadata fields reference](../reference/metadata-fields.md) for `AlternateLinks`.
 - Explanation: [About i18n](../explanation/about-i18n.md) for the rationale behind the runtime store and fluent builder.
-- How-to: [Choose an i18n routing strategy](../how-to/i18n/routing-strategy.md) for the three strategy options, [add another locale to an existing site](../how-to/i18n/basic-setup.md#add-another-locale-to-an-existing-site), [pluralise translations](../how-to/i18n/pluralisation.md), [bind typed variables](../how-to/i18n/variable-binding.md), [format dates and times for a locale](../how-to/i18n/date-time-formatting.md).
-- Runnable source: [`examples/scenarios/005_blog_with_layout/`](../../examples/scenarios/005_blog_with_layout/) is the closest scenario; couple it with the i18n config in this tutorial.
+- How-to: [Choose an i18n routing strategy](../how-to/i18n/routing-strategy.md) for the four strategy options, [add another locale to an existing site](../how-to/i18n/basic-setup.md#add-another-locale-to-an-existing-site), [pluralise translations](../how-to/i18n/pluralisation.md), [bind typed variables](../how-to/i18n/variable-binding.md) and [format dates and times for a locale](../how-to/i18n/date-time-formatting.md).
+- Runnable source: [`examples/scenarios/005_blog_with_layout/`](../../examples/scenarios/005_blog_with_layout/) is the closest scenario, so combine it with the i18n configuration from this tutorial.

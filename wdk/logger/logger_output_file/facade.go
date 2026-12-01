@@ -74,7 +74,7 @@ func Enable(ctx context.Context, name string, config Config) {
 		LocalTime:  false,
 	})
 	if fileError != nil {
-		log.Warn("Failed to create file output", logger_domain.Error(fileError))
+		log.Warn(ctx, "Failed to create file output", logger_domain.Error(fileError))
 		return
 	}
 
@@ -96,7 +96,7 @@ func Enable(ctx context.Context, name string, config Config) {
 	}
 
 	logger_state.AddHandler(handler, fileLogger)
-	log.Info("Added file output.",
+	log.Info(ctx, "Added file output.",
 		slog.String("name", name),
 		slog.String("path", config.Path),
 		slog.String("level", config.Level.String()),

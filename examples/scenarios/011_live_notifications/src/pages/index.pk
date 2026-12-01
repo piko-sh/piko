@@ -44,7 +44,9 @@ func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Meta
 
 <script lang="ts">
 let currentUsername = '';
+// seenMessageIds tracks messages from the current epoch. IDs restart at 1 in each epoch.
 const seenMessageIds = new Set<number>();
+let seenEpoch = '';
 
 function escapeHtml(text: string): string {
     const div = document.createElement('div');
@@ -93,12 +95,16 @@ export async function joinChat(): Promise<void> {
 
                 const msg = data as {
                     id: number;
+                    epoch: string;
                     username: string;
                     text: string;
                     time: string;
                 };
 
-                // Deduplicate on reconnect replay.
+                if (msg.epoch !== seenEpoch) {
+                    seenEpoch = msg.epoch;
+                    seenMessageIds.clear();
+                }
                 if (seenMessageIds.has(msg.id)) return;
                 seenMessageIds.add(msg.id);
 

@@ -62,11 +62,12 @@ func (r *simpleRenderer) RenderPartial(_ context.Context, params templater_domai
 // Takes params (templater_domain.RenderEmailParams) which contains the email template
 // data including metadata, AST, and styling to display.
 //
+// Returns []*email_dto.EmailAssetRequest which is always empty for this renderer.
 // Returns error when the metadata cannot be marshalled or writing fails.
-func (*simpleRenderer) RenderEmail(_ context.Context, params templater_domain.RenderEmailParams) error {
+func (*simpleRenderer) RenderEmail(_ context.Context, params templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 	snippetBytes, err := json.Marshal(params.Metadata)
 	if err != nil {
-		return fmt.Errorf("could not marshal snippet data: %w", err)
+		return nil, fmt.Errorf("could not marshal snippet data: %w", err)
 	}
 	astNodeCount := 0
 	if params.TemplateAST != nil {
@@ -80,9 +81,9 @@ func (*simpleRenderer) RenderEmail(_ context.Context, params templater_domain.Re
 		len(params.Styling),
 	)
 	if _, err = params.Writer.Write([]byte(result)); err != nil {
-		return fmt.Errorf("writing email render output: %w", err)
+		return nil, fmt.Errorf("writing email render output: %w", err)
 	}
-	return nil
+	return []*email_dto.EmailAssetRequest{}, nil
 }
 
 // CollectMetadata returns empty metadata for testing purposes.
@@ -130,13 +131,6 @@ func (*simpleRenderer) RenderASTToPlainText(
 		walk(rn)
 	}
 	return b.String(), nil
-}
-
-// GetLastEmailAssetRequests returns an empty slice for testing.
-//
-// Returns []*email_dto.EmailAssetRequest which is always empty for this mock.
-func (*simpleRenderer) GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest {
-	return []*email_dto.EmailAssetRequest{}
 }
 
 // renderDebug writes debug output about the page being rendered.

@@ -141,8 +141,16 @@ func (rcv *Variable) MutateIsConst(n bool) bool {
 	return rcv._tab.MutateBoolSlot(20, n)
 }
 
+func (rcv *Variable) CanonicalTypeString() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(22))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func VariableStart(builder *flatbuffers.Builder) {
-	builder.StartObject(9)
+	builder.StartObject(10)
 }
 func VariableAddName(builder *flatbuffers.Builder, name flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(name), 0)
@@ -173,6 +181,9 @@ func VariableAddCompositeType(builder *flatbuffers.Builder, compositeType Compos
 }
 func VariableAddIsConst(builder *flatbuffers.Builder, isConst bool) {
 	builder.PrependBoolSlot(8, isConst, false)
+}
+func VariableAddCanonicalTypeString(builder *flatbuffers.Builder, canonicalTypeString flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(9, flatbuffers.UOffsetT(canonicalTypeString), 0)
 }
 func VariableEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

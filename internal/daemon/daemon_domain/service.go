@@ -188,13 +188,13 @@ func (ds *daemonService) RunDev(parentCtx context.Context) error {
 	ctx, span, l := log.Span(parentCtx, "DaemonService.RunDev")
 	defer span.End()
 
-	l.Internal("Daemon service is starting up in Development Mode...")
+	l.Internal(ctx, "Daemon service is starting up in Development Mode...")
 	checkHostConfiguration(ctx)
 	fileEventsProcessed.Add(ctx, 1)
 
 	signalCtx, cancelSignal := ds.signalNotifier.NotifyContext(ctx)
 	defer cancelSignal()
-	l.Internal("Setting up signal handlers for graceful shutdown")
+	l.Internal(ctx, "Setting up signal handlers for graceful shutdown")
 
 	serverErrChan := ds.launchDaemonProcess(signalCtx)
 	unsubscribe := ds.subscribeToCoordinator(signalCtx)
@@ -211,7 +211,7 @@ func (ds *daemonService) RunProd(parentCtx context.Context) error {
 	ctx, span, l := log.Span(parentCtx, "DaemonService.RunProd")
 	defer span.End()
 
-	l.Internal("Daemon service is starting up in Production Mode...")
+	l.Internal(ctx, "Daemon service is starting up in Production Mode...")
 
 	checkHostConfiguration(ctx)
 
@@ -219,16 +219,16 @@ func (ds *daemonService) RunProd(parentCtx context.Context) error {
 
 	signalCtx, cancel := ds.signalNotifier.NotifyContext(ctx)
 	defer cancel()
-	l.Internal("Setting up signal handlers for graceful shutdown")
+	l.Internal(ctx, "Setting up signal handlers for graceful shutdown")
 
 	if ds.watchMode != nil {
 		*ds.watchMode = false
 	}
 
-	l.Internal("Delegating to main daemon process")
+	l.Internal(ctx, "Delegating to main daemon process")
 	err := ds.runDaemonMain(signalCtx)
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		l.ReportError(span, err, "Daemon main process failed")
+		l.ReportError(ctx, span, err, "Daemon main process failed")
 	}
 
 	if err != nil {
@@ -244,22 +244,22 @@ func (ds *daemonService) Stop(ctx context.Context) error {
 	ctx, span, l := log.Span(ctx, "DaemonService.Stop")
 	defer span.End()
 
-	l.Internal("Stop requested, initiating graceful shutdown...")
+	l.Internal(ctx, "Stop requested, initiating graceful shutdown...")
 
-	l.Internal("Closing stop channel to signal shutdown")
+	l.Internal(ctx, "Closing stop channel to signal shutdown")
 	ds.stopOnce.Do(func() {
 		close(ds.stopChan)
 	})
 
-	l.Internal("Stopping SEO artefact generation...")
+	l.Internal(ctx, "Stopping SEO artefact generation...")
 	ds.seo.stop(errSEOGenerationStopped)
 
-	l.Internal("Stopping orchestrator service")
+	l.Internal(ctx, "Stopping orchestrator service")
 	if ds.orchestratorService != nil {
 		ds.orchestratorService.Stop()
 	}
 
-	l.Internal("Delegating to shutdown process")
+	l.Internal(ctx, "Delegating to shutdown process")
 	err := ds.shutdown(ctx)
 	if err != nil {
 		span.RecordError(err)
@@ -292,15 +292,15 @@ func (ds *daemonService) launchDaemonProcess(ctx context.Context) chan error {
 	go func() {
 		defer close(serverErrChan)
 		defer goroutine.RecoverPanicToChannel(ctx, "daemon.launchDaemonProcess", serverErrChan)
-		l.Internal("Launching main daemon process in background...")
+		l.Internal(ctx, "Launching main daemon process in background...")
 		err := ds.runDaemonMain(ctx)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
-			l.Error("Daemon main process failed", logger_domain.Error(err))
+			l.Error(ctx, "Daemon main process failed", logger_domain.Error(err))
 			serverErrChan <- err
 		}
 	}()
 
-	l.Internal("HTTP server is starting...")
+	l.Internal(ctx, "HTTP server is starting...")
 	return serverErrChan
 }
 
@@ -339,7 +339,7 @@ func (ds *daemonService) awaitShutdownDev(
 		if cause != nil {
 			causeMessage = cause.Error()
 		}
-		l.Notice("Shutdown signal received, initiating graceful shutdown.",
+		l.Notice(signalCtx, "Shutdown signal received, initiating graceful shutdown.",
 			logger_domain.String("cause", causeMessage),
 		)
 		span.SetStatus(codes.Ok, "Shutdown signal received")
@@ -347,7 +347,7 @@ func (ds *daemonService) awaitShutdownDev(
 	case err := <-serverErrChan:
 
 		if err == nil && signalCtx.Err() != nil {
-			l.Notice("Shutdown signal received, initiating graceful shutdown.",
+			l.Notice(signalCtx, "Shutdown signal received, initiating graceful shutdown.",
 				logger_domain.String("cause", signalCtx.Err().Error()),
 			)
 			span.SetStatus(codes.Ok, "Shutdown signal received")
@@ -356,13 +356,13 @@ func (ds *daemonService) awaitShutdownDev(
 		if err == nil {
 			err = errors.New("server exited without error")
 		}
-		l.Error("HTTP server stopped unexpectedly", logger_domain.Error(err))
+		l.Error(signalCtx, "HTTP server stopped unexpectedly", logger_domain.Error(err))
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "HTTP server failed")
 		return fmt.Errorf("HTTP server stopped unexpectedly: %w", err)
 	}
 
-	l.Internal("Starting graceful shutdown of services...")
+	l.Internal(signalCtx, "Starting graceful shutdown of services...")
 	shutdownCtx, cancelShutdown := context.WithTimeoutCause(context.WithoutCancel(signalCtx), gracefulShutdownTimeout,
 		errors.New("graceful shutdown exceeded 10s timeout"))
 	defer cancelShutdown()
@@ -382,16 +382,16 @@ func (ds *daemonService) awaitShutdownDev(
 func (ds *daemonService) handleBuildNotifications(ctx context.Context, notifications <-chan coordinator_domain.BuildNotification) {
 	defer goroutine.RecoverPanic(ctx, "daemon.handleBuildNotifications")
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Starting to listen for build notifications from coordinator...")
+	l.Internal(ctx, "Starting to listen for build notifications from coordinator...")
 
 	for {
 		select {
 		case <-ctx.Done():
-			l.Internal("Stopping build notification listener.")
+			l.Internal(ctx, "Stopping build notification listener.")
 			return
 		case notification, ok := <-notifications:
 			if !ok {
-				l.Warn("Build notification channel was closed.")
+				l.Warn(ctx, "Build notification channel was closed.")
 				return
 			}
 			ds.processNotification(ctx, &notification)
@@ -409,15 +409,15 @@ func (ds *daemonService) handleBuildNotifications(ctx context.Context, notificat
 // result to process.
 func (ds *daemonService) processNotification(ctx context.Context, notification *coordinator_domain.BuildNotification) {
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Received new build result", logger_domain.String("causationID", notification.CausationID))
+	l.Trace(ctx, "Received new build result", logger_domain.String("causationID", notification.CausationID))
 
 	if notification.Result == nil {
-		l.Warn("Build notification contained no result")
+		l.Warn(ctx, "Build notification contained no result")
 		return
 	}
 
 	if notification.Targeted {
-		l.Trace("Skipping SEO regeneration for a targeted build; its result covers only the rebuilt components")
+		l.Trace(ctx, "Skipping SEO regeneration for a targeted build; its result covers only the rebuilt components")
 		return
 	}
 
@@ -442,15 +442,15 @@ func (ds *daemonService) processSEOArtefacts(ctx context.Context, result *annota
 // SEO regeneration.
 func (ds *daemonService) regenerateSEOArtefacts(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Regenerating SEO artefacts after build...")
+	l.Trace(ctx, "Regenerating SEO artefacts after build...")
 	projectView := seo_adapters.NewProjectViewTranslator(ds.i18nLocales).Translate(result)
 	if err := ds.seoService.GenerateArtefacts(ctx, projectView); err != nil {
 		if !errors.Is(err, context.Canceled) {
-			l.Error("Failed to regenerate SEO artefacts", logger_domain.Error(err))
+			l.Error(ctx, "Failed to regenerate SEO artefacts", logger_domain.Error(err))
 		}
 		return
 	}
-	l.Trace("SEO artefacts regenerated successfully.")
+	l.Trace(ctx, "SEO artefacts regenerated successfully.")
 }
 
 // NewService configures the daemon and its SEO worker.

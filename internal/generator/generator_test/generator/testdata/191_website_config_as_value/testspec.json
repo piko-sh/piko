@@ -1,0 +1,12 @@
+{
+  "description": "A website config passed as a value, with no config.json in the project, gives locale-prefixed route patterns.",
+  "isPage": true,
+  "websiteConfig": {
+    "name": "Value Site",
+    "i18n": {
+      "defaultLocale": "en",
+      "strategy": "prefix",
+      "locales": ["en", "fr", "de"]
+    }
+  }
+}

@@ -98,6 +98,14 @@ type FunctionSignature struct {
 	// Results holds the return type strings for the function.
 	Results []string `json:"results"`
 
+	// CanonicalParams holds each parameter type with every package qualified by its full
+	// import path, in the same order as Params.
+	CanonicalParams []string `json:"canonical_params,omitempty"`
+
+	// CanonicalResults holds each result type with every package qualified by its full
+	// import path, in the same order as Results.
+	CanonicalResults []string `json:"canonical_results,omitempty"`
+
 	// TypeParamNames holds the declared type parameter names, in declaration order.
 	TypeParamNames []string `json:"type_param_names,omitempty"`
 
@@ -223,6 +231,14 @@ type Type struct {
 	// UnderlyingTypeString is the string form of the underlying type.
 	UnderlyingTypeString string `json:"underlying_type_string"`
 
+	// CanonicalTypeString is TypeString with every package qualified by its full import path
+	// instead of the defining file's import alias.
+	CanonicalTypeString string `json:"canonical_type_string,omitempty"`
+
+	// CanonicalUnderlyingTypeString is UnderlyingTypeString with every package qualified by
+	// its full import path.
+	CanonicalUnderlyingTypeString string `json:"canonical_underlying_type_string,omitempty"`
+
 	// Fields holds the struct fields for the type; nil for non-struct types.
 	Fields []*Field `json:"fields"`
 
@@ -268,6 +284,10 @@ type Field struct {
 	// TypeString is the type of the field as a string (e.g. "int", "*Config").
 	TypeString string `json:"type_string"`
 
+	// CanonicalTypeString is TypeString with every package qualified by its full import path
+	// (e.g. "*example.org/app/config.Config").
+	CanonicalTypeString string `json:"canonical_type_string,omitempty"`
+
 	// RawTag is the raw struct tag string; empty if no tag is present.
 	RawTag string `json:"raw_tag"`
 
@@ -312,6 +332,10 @@ type CompositePart struct {
 
 	// TypeString is the full type expression as written in source code.
 	TypeString string `json:"type_string"`
+
+	// CanonicalTypeString is TypeString with every package qualified by its full import
+	// path.
+	CanonicalTypeString string `json:"canonical_type_string,omitempty"`
 
 	// Role identifies the structural role of this part (e.g. "key", "value", "elem").
 	Role string `json:"role"`
@@ -412,6 +436,10 @@ type Variable struct {
 
 	// TypeString is the type of the variable as a string.
 	TypeString string `json:"type_string"`
+
+	// CanonicalTypeString is TypeString with every package qualified by its full import
+	// path.
+	CanonicalTypeString string `json:"canonical_type_string,omitempty"`
 
 	// UnderlyingTypeString is the type after expanding type aliases.
 	UnderlyingTypeString string `json:"underlying_type_string,omitempty"`

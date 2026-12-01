@@ -1126,3 +1126,29 @@ func TestService_ChallengeRateLimitRefusesACallerWithNoKnownAddress(t *testing.T
 	assert.False(t, innerCalled)
 	assert.False(t, limiterCalled, "an empty address must not be keyed into one shared bucket")
 }
+
+func TestActionMismatch(t *testing.T) {
+	recaptcha := string(captcha_dto.ProviderTypeRecaptchaV3)
+	turnstile := string(captcha_dto.ProviderTypeTurnstile)
+
+	testCases := []struct {
+		name         string
+		reported     string
+		expected     string
+		providerType string
+		mismatch     bool
+	}{
+		{name: "recaptcha matches sanitised action name", reported: "contact_Submit", expected: "contact.Submit", providerType: recaptcha, mismatch: false},
+		{name: "recaptcha matches identical action", reported: "contact_submit", expected: "contact_submit", providerType: recaptcha, mismatch: false},
+		{name: "recaptcha rejects another action", reported: "submit", expected: "contact.Submit", providerType: recaptcha, mismatch: true},
+		{name: "recaptcha rejects an omitted action", reported: "", expected: "contact.Submit", providerType: recaptcha, mismatch: true},
+		{name: "other providers compare exactly", reported: "contact_Submit", expected: "contact.Submit", providerType: turnstile, mismatch: true},
+		{name: "other providers may omit the action", reported: "", expected: "contact.Submit", providerType: turnstile, mismatch: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.mismatch, actionMismatch(tc.reported, tc.expected, tc.providerType))
+		})
+	}
+}

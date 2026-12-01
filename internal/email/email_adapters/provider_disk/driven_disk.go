@@ -154,7 +154,7 @@ func (p *DiskProvider) Send(ctx context.Context, params *email_dto.SendParams) e
 	ctx, l := logger_domain.From(ctx, log)
 	startTime := time.Now()
 	contextLog := l.With(logger_domain.String("method", "Disk.Send"))
-	contextLog.Trace("Simulating send email, writing to .eml file",
+	contextLog.Trace(ctx, "Simulating send email, writing to .eml file",
 		logger_domain.Strings("to", params.To),
 		logger_domain.String("subject", params.Subject),
 	)
@@ -199,12 +199,12 @@ func (p *DiskProvider) SendBulk(ctx context.Context, emails []*email_dto.SendPar
 
 	ctx, l := logger_domain.From(ctx, log)
 	contextLog := l.With(logger_domain.String("method", "Disk.SendBulk"))
-	contextLog.Trace("Sending emails via disk (individual writes)", logger_domain.Int("count", len(emails)))
+	contextLog.Trace(ctx, "Sending emails via disk (individual writes)", logger_domain.Int("count", len(emails)))
 
 	var multiError *email_domain.MultiError
 	for i, email := range emails {
 		if err := p.Send(ctx, email); err != nil {
-			contextLog.ReportError(nil, err, "Failed to send email in bulk operation",
+			contextLog.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger_domain.Int("email_index", i),
 				logger_domain.String("subject", email.Subject))
 
@@ -386,7 +386,7 @@ func (p *DiskProvider) writeEmailFile(ctx context.Context, filename string, para
 		return fmt.Errorf("failed to write email file %q: %w", filename, err)
 	}
 
-	l.Trace("Email successfully written to .eml file", logger_domain.String("filename", filename))
+	l.Trace(ctx, "Email successfully written to .eml file", logger_domain.String("filename", filename))
 	return nil
 }
 

@@ -216,7 +216,7 @@ func (w *workspace) unregisterAllGoplsOverlays() []protocol.DocumentURI {
 // user next edits. The fresh child re-analyses and republishes on the next request.
 //
 // Concurrency: acquires goplsDiagnosticsMu while draining the goplsDiagnostics map.
-func (w *workspace) onGoplsChildDeath(_ string) {
+func (w *workspace) onGoplsChildDeath(ctx context.Context, _ string) {
 	w.goplsDiagnosticsMu.Lock()
 	affected := make([]protocol.DocumentURI, 0, len(w.goplsDiagnostics))
 	for uri := range w.goplsDiagnostics {
@@ -226,23 +226,32 @@ func (w *workspace) onGoplsChildDeath(_ string) {
 	w.goplsDiagnosticsMu.Unlock()
 
 	for _, uri := range affected {
-		w.republishGoplsDiagnostics(context.Background(), uri)
+		w.republishGoplsDiagnostics(ctx, uri)
 	}
 }
 
-// republishGoplsDiagnostics re-publishes the merged diagnostic set for a .pk URI after
-// its gopls diagnostics change, reusing the open document when available.
+// republishGoplsDiagnostics sends merged diagnostics after gopls updates a .pk document.
+// The notification uses the committed analysis's stamp so a newer analysis takes
+// precedence.
 //
-// Takes uri (protocol.DocumentURI) which is the .pk document to republish diagnostics
-// for.
+// Takes uri (protocol.DocumentURI) which identifies the .pk document.
+//
+// Concurrency: The workspace read lock covers the decision and submission. Delivery runs
+// after the lock is released.
 func (w *workspace) republishGoplsDiagnostics(ctx context.Context, uri protocol.DocumentURI) {
-	document, exists := w.GetDocument(uri)
-	if !exists || document.ProjectResult == nil {
+	w.mu.RLock()
+	document, exists := w.documents[uri]
+	owner, committed := w.committed[uri]
+	submitted := exists && committed && document.snapshot() != nil &&
+		w.publisher.submit(uri, publishStamp{generation: owner.gen, token: owner.token, phase: phaseFull},
+			safeconv.Int32ToUint32(w.committedVersion[uri]), w.documentDiagnostics(uri, document), false)
+	w.mu.RUnlock()
+	if !submitted {
 		return
 	}
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("republishing diagnostics with gopls results", logger_domain.String(keyURI, uri.Filename()))
-	w.publishDiagnostics(ctx, uri, document)
+	l.Trace(ctx, "republishing diagnostics with gopls results", logger_domain.String(keyURI, uri.Filename()))
+	w.publisher.flush(ctx, uri)
 }
 
 // isRewriteInducedDiagnostic reports whether a gopls message is a synthetic-overlay

@@ -86,11 +86,11 @@ func processChildNode(
 	index *int,
 	buildContext *nodeBuildContext,
 ) (js_ast.Expr, bool, error) {
-	if child.DirIf != nil {
+	if child.GetDirective(ast_domain.DirectiveIf) != nil {
 		return processConditionalChain(ctx, child, children, index, buildContext)
 	}
 
-	if child.DirElseIf != nil || child.DirElse != nil {
+	if child.GetDirective(ast_domain.DirectiveElseIf) != nil || child.GetDirective(ast_domain.DirectiveElse) != nil {
 		return js_ast.Expr{}, true, nil
 	}
 
@@ -193,7 +193,7 @@ func isInsignificantNode(node *ast_domain.TemplateNode) bool {
 //
 // Returns bool which is true if the node has an else-if or else directive.
 func isChainContinuation(node *ast_domain.TemplateNode) bool {
-	return node.DirIf == nil && (node.DirElseIf != nil || node.DirElse != nil)
+	return node.GetDirective(ast_domain.DirectiveIf) == nil && (node.GetDirective(ast_domain.DirectiveElseIf) != nil || node.GetDirective(ast_domain.DirectiveElse) != nil)
 }
 
 // buildConditionalChainAST builds a nested JavaScript ternary expression from a slice of
@@ -235,17 +235,17 @@ func buildSingleConditional(
 	node *ast_domain.TemplateNode,
 	buildContext *nodeBuildContext,
 ) (js_ast.Expr, error) {
-	if node.DirIf == nil {
+	if node.GetDirective(ast_domain.DirectiveIf) == nil {
 		return newNullLiteral(), nil
 	}
 
-	condJS, err := transformOurASTtoJSAST(node.DirIf.Expression, buildContext.events.getRegistry())
+	condJS, err := transformOurASTtoJSAST(node.GetDirective(ast_domain.DirectiveIf).Expression, buildContext.events.getRegistry())
 	if err != nil {
 		return js_ast.Expr{}, err
 	}
 
 	clone := cloneNode(node)
-	clone.DirIf = nil
+	clone.SetDirective(ast_domain.DirectiveIf, nil)
 	consequentExpr, err := buildNodeAST(ctx, clone, buildContext)
 	if err != nil {
 		return js_ast.Expr{}, err
@@ -275,9 +275,9 @@ func buildChainedConditional(
 	lastNode := chain[len(chain)-1]
 	var ternaryExpr js_ast.Expr
 
-	if lastNode.DirElse != nil {
+	if lastNode.GetDirective(ast_domain.DirectiveElse) != nil {
 		clone := cloneNode(lastNode)
-		clone.DirElse = nil
+		clone.SetDirective(ast_domain.DirectiveElse, nil)
 		elseExpr, err := buildNodeAST(ctx, clone, buildContext)
 		if err != nil {
 			return js_ast.Expr{}, err
@@ -316,10 +316,10 @@ func wrapNodeInTernary(
 ) (js_ast.Expr, error) {
 	var condDirective *ast_domain.Directive
 
-	if node.DirIf != nil {
-		condDirective = node.DirIf
-	} else if node.DirElseIf != nil {
-		condDirective = node.DirElseIf
+	if node.GetDirective(ast_domain.DirectiveIf) != nil {
+		condDirective = node.GetDirective(ast_domain.DirectiveIf)
+	} else if node.GetDirective(ast_domain.DirectiveElseIf) != nil {
+		condDirective = node.GetDirective(ast_domain.DirectiveElseIf)
 	} else {
 		return alternate, nil
 	}
@@ -330,8 +330,8 @@ func wrapNodeInTernary(
 	}
 
 	clone := cloneNode(node)
-	clone.DirIf = nil
-	clone.DirElseIf = nil
+	clone.SetDirective(ast_domain.DirectiveIf, nil)
+	clone.SetDirective(ast_domain.DirectiveElseIf, nil)
 	consequentExpr, err := buildNodeAST(ctx, clone, buildContext)
 	if err != nil {
 		return js_ast.Expr{}, err

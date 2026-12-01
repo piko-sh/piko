@@ -245,7 +245,7 @@ func (p *FSProvider) ListKeys(ctx context.Context, repository string) ([]string,
 		return nil, fmt.Errorf("walking repository %q: %w", repository, err)
 	}
 	if truncated {
-		l.Warn("ListKeys truncated at the maximum key count; some keys were omitted",
+		l.Warn(ctx, "ListKeys truncated at the maximum key count; some keys were omitted",
 			logger_domain.String("repository", repository),
 			logger_domain.Int("max_keys", maxListKeysCount))
 	}

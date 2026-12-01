@@ -154,7 +154,7 @@ func (c *fbsFileCache) Shutdown(ctx context.Context) {
 		}
 		if err := c.sandbox.Close(); err != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Failed to close AST cache sandbox", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to close AST cache sandbox", logger_domain.Error(err))
 		}
 	})
 }
@@ -188,7 +188,7 @@ func (c *fbsFileCache) Get(ctx context.Context, key string) (*ast_domain.Templat
 			span.SetStatus(codes.Error, "cache miss")
 			return nil, ast_domain.ErrCacheMiss
 		}
-		spanLog.ReportError(span, err, "failed to read cache file")
+		spanLog.ReportError(spanCtx, span, err, "failed to read cache file")
 		l2CacheMetrics.errors.Add(spanCtx, 1, metricCacheLevelL2)
 		return nil, fmt.Errorf("reading cache file for key %q: %w", key, err)
 	}
@@ -196,7 +196,7 @@ func (c *fbsFileCache) Get(ctx context.Context, key string) (*ast_domain.Templat
 	ast, err := DecodeAST(spanCtx, data)
 	if err != nil {
 		l2CacheMetrics.errors.Add(spanCtx, 1, metricCacheLevelL2)
-		spanLog.ReportError(span, err, "failed to decode corrupt cache file, deleting")
+		spanLog.ReportError(spanCtx, span, err, "failed to decode corrupt cache file, deleting")
 		c.enqueueDeletion(spanCtx, key)
 		return nil, ast_domain.ErrCacheMiss
 	}
@@ -251,7 +251,7 @@ func (c *fbsFileCache) SetWithTTL(ctx context.Context, key string, ast *ast_doma
 func (c *fbsFileCache) Delete(ctx context.Context, key string) error {
 	ctx, l := logger_domain.From(ctx, log)
 	startTime := time.Now()
-	err := l.RunInSpan(ctx, "fbs_cache.delete", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "fbs_cache.delete", func(spanCtx context.Context) error {
 		filePath := c.getFilePath(key)
 		err := c.sandbox.Remove(filePath)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -305,7 +305,7 @@ func (c *fbsFileCache) executeBackgroundDeletion(ctx context.Context, key string
 		return c.Delete(ctx, key)
 	})
 	if err != nil {
-		l.Warn("Background cache deletion failed", logger_domain.String("key", key), logger_domain.Error(err))
+		l.Warn(ctx, "Background cache deletion failed", logger_domain.String("key", key), logger_domain.Error(err))
 	}
 }
 
@@ -318,7 +318,7 @@ func (c *fbsFileCache) enqueueDeletion(ctx context.Context, key string) {
 	case c.deleteChan <- key:
 	default:
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("background deletion channel is full, dropping delete task", logger_domain.String("key", key))
+		l.Warn(ctx, "background deletion channel is full, dropping delete task", logger_domain.String("key", key))
 	}
 }
 
@@ -335,7 +335,7 @@ func (c *fbsFileCache) enqueueDeletion(ctx context.Context, key string) {
 func (c *fbsFileCache) setInternal(ctx context.Context, key string, ast *ast_domain.TemplateAST, expiresAtUnixNano *int64) error {
 	ctx, l := logger_domain.From(ctx, log)
 	startTime := time.Now()
-	err := l.RunInSpan(ctx, "fbs_cache.set", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "fbs_cache.set", func(spanCtx context.Context) error {
 		stored := *ast
 		stored.ExpiresAtUnixNano = expiresAtUnixNano
 		filePath := c.getFilePath(key)

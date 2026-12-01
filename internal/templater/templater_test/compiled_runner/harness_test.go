@@ -174,13 +174,13 @@ func runTestCase(t *testing.T, tc testCase) {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(mainGoPath, source, 0644))
 
-	tidyCmd := exec.Command("go", "mod", "tidy")
+	tidyCmd := exec.CommandContext(t.Context(), "go", "mod", "tidy")
 	tidyCmd.Dir = tempDir
 	tidyCmd.Env = testutil.ToolchainEnv("GOWORK=off")
 	tidyOutput, err := tidyCmd.CombinedOutput()
 	require.NoError(t, err, "Failed to `go mod tidy` in temp directory.\nOutput:\n%s", string(tidyOutput))
 
-	buildCmd := exec.Command("go", "build", "-o", "server", ".")
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "-o", "server", ".")
 	buildCmd.Dir = tempDir
 	buildCmd.Env = testutil.ToolchainEnv("GOWORK=off")
 	buildOutput, err := buildCmd.CombinedOutput()
@@ -189,7 +189,7 @@ func runTestCase(t *testing.T, tc testCase) {
 	port := findAvailablePort(t)
 	serverURL := fmt.Sprintf("http://localhost:%d%s", port, spec.RequestURL)
 
-	serverCmd := exec.Command("./server")
+	serverCmd := exec.CommandContext(t.Context(), "./server")
 	serverCmd.Dir = tempDir
 
 	serverCmd.Env = append(os.Environ(),
@@ -204,14 +204,14 @@ func runTestCase(t *testing.T, tc testCase) {
 
 	t.Cleanup(func() {
 		_ = serverCmd.Process.Kill()
-		_, _ = serverCmd.Process.Wait()
+		_ = serverCmd.Wait()
 	})
 
 	if err := waitForServerReady(t, port, 30*time.Second); err != nil {
 		t.Fatalf("Server did not become ready in time: %v\nServer Stdout:\n%s\nServer Stderr:\n%s", err, serverStdout.String(), serverStderr.String())
 	}
 
-	response, err := http.Get(serverURL)
+	response, err := getURL(t, serverURL)
 	if err != nil {
 		t.Fatalf("Failed to make request to test server: %v\nServer Stdout:\n%s\nServer Stderr:\n%s", err, serverStdout.String(), serverStderr.String())
 	}
@@ -241,7 +241,7 @@ func runTestCase(t *testing.T, tc testCase) {
 		baseURL := fmt.Sprintf("http://localhost:%d", port)
 		for urlPath, goldenFileName := range spec.AdditionalGoldenFiles {
 			additionalURL := baseURL + urlPath
-			additionalRes, err := http.Get(additionalURL)
+			additionalRes, err := getURL(t, additionalURL)
 			if err != nil {
 				t.Errorf("Failed to fetch additional asset %s: %v", urlPath, err)
 				continue
@@ -296,7 +296,7 @@ func assertGoldenFile(t *testing.T, goldenPath string, actualBytes []byte, msgAn
 	normExpected := normaliseVolatileValues(expectedBytes)
 
 	if !bytes.Equal(normExpected, normActual) {
-		diffCmd := exec.Command("diff", "-u", goldenPath, "-")
+		diffCmd := exec.CommandContext(t.Context(), "diff", "-u", goldenPath, "-")
 		diffCmd.Stdin = bytes.NewReader(normActual)
 		diffOutput, _ := diffCmd.CombinedOutput()
 
@@ -360,7 +360,7 @@ func waitForServerReady(t *testing.T, port int, timeout time.Duration) error {
 		case <-ctx.Done():
 			return fmt.Errorf("timed out waiting for server on port %d to become ready", port)
 		case <-ticker.C:
-			conn, err := net.DialTimeout("tcp", fmt.Sprintf("localhost:%d", port), 50*time.Millisecond)
+			conn, err := (&net.Dialer{Timeout: 50 * time.Millisecond}).DialContext(ctx, "tcp", fmt.Sprintf("localhost:%d", port))
 			if err == nil {
 				_ = conn.Close()
 				return nil
@@ -510,4 +510,13 @@ func TestHarnessFixtureImport(t *testing.T) {
 	expected, err := format.Source(bytes.ReplaceAll(mainGoSource, []byte("example.org/piko-fixture/dist"), []byte(module+"/dist")))
 	require.NoError(t, err)
 	require.Equal(t, string(expected), string(rendered))
+}
+
+func getURL(t *testing.T, target string) (*http.Response, error) {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	require.NoError(t, err)
+
+	return http.DefaultClient.Do(request)
 }

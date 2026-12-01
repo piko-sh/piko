@@ -92,7 +92,7 @@ func (r *StandardRegistry[T]) RegisterProvider(ctx context.Context, name string,
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Provider registered",
+	l.Internal(ctx, "Provider registered",
 		logger_domain.String("service", r.serviceName),
 		logger_domain.String("provider_name", name))
 
@@ -118,7 +118,7 @@ func (r *StandardRegistry[T]) SetDefaultProvider(ctx context.Context, name strin
 	r.defaultName = name
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Default provider set",
+	l.Internal(ctx, "Default provider set",
 		logger_domain.String("service", r.serviceName),
 		logger_domain.String("provider_name", name))
 

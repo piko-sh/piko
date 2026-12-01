@@ -21,20 +21,32 @@ package driven_code_emitter_go_literal
 import (
 	"context"
 	goast "go/ast"
+	"go/parser"
 	"go/token"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/pml/pml_domain"
+	"piko.sh/piko/internal/render/render_domain"
+	"piko.sh/piko/internal/render/render_dto"
+	"piko.sh/piko/internal/sfcparser"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
 func TestNewStaticEmitter(t *testing.T) {
 	em := &emitter{}
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	require.NotNil(t, se, "newStaticEmitter returned nil")
 
@@ -58,7 +70,7 @@ func TestNewStaticEmitter(t *testing.T) {
 func TestRegisterStaticNode_SimpleTextNode(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node := &ast_domain.TemplateNode{
 		NodeType:    ast_domain.NodeText,
@@ -90,18 +102,18 @@ func TestRegisterStaticNode_SimpleTextNode(t *testing.T) {
 func TestRegisterStaticNode_Deduplication(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node1 := &ast_domain.TemplateNode{
 		NodeType:    ast_domain.NodeText,
 		TextContent: "Same Content",
-		Location:    ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:    ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	node2 := &ast_domain.TemplateNode{
 		NodeType:    ast_domain.NodeText,
 		TextContent: "Same Content",
-		Location:    ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:    ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	ident1, _ := se.registerStaticNode(ctx, node1, "")
@@ -116,10 +128,60 @@ func TestRegisterStaticNode_Deduplication(t *testing.T) {
 	}
 }
 
+func TestRegisterStaticNode_LowersTheFormTheStageLeft(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name                  string
+		prerendered           []bool
+		wantDistinctVariables bool
+	}{
+		{name: "a node carrying bytes becomes a stub that writes them", prerendered: []bool{true}},
+		{name: "a node without bytes is built in the init function", prerendered: []bool{false}},
+		{name: "both forms of one subtree never share a variable", prerendered: []bool{true, false}, wantDistinctVariables: true},
+		{name: "one prerendered subtree registered twice shares its variable", prerendered: []bool{true, true}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			emitter := createTestEmitter()
+			emitter.attributePlanner = testPlanner(emitter, "")
+			staticEmitter := newStaticEmitter(emitter)
+
+			identifiers := make([]string, 0, len(testCase.prerendered))
+			for _, prerendered := range testCase.prerendered {
+				node := materialisedInScope(t, buildParitySubtree("Hello", "greeting"), "", "")
+				if prerendered {
+					node.PrerenderedHTML = []byte("<div>bytes</div>")
+				}
+				identifier, diagnostics := staticEmitter.registerStaticNode(t.Context(), node, "")
+				require.Empty(t, diagnostics)
+				identifiers = append(identifiers, identifier.Name)
+			}
+
+			interpreter := newStaticInitInterpreter(t)
+			interpreter.run(staticEmitter.initFunctionStatements)
+			for index, identifier := range identifiers {
+				bytes, prerendered := interpreter.prerenderedHTML[identifier]
+				assert.Equal(t, testCase.prerendered[index], prerendered, "registration %d", index)
+				if prerendered {
+					assert.Equal(t, "<div>bytes</div>", string(bytes))
+					assert.Empty(t, interpreter.node(identifier).TagName, "a stub carries only its node type and bytes")
+				} else {
+					assert.Equal(t, "div", interpreter.node(identifier).TagName)
+				}
+			}
+			assert.Equal(t, testCase.wantDistinctVariables, identifiers[0] != identifiers[len(identifiers)-1])
+		})
+	}
+}
+
 func TestRegisterStaticNode_DifferentNodes(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node1 := &ast_domain.TemplateNode{
 		NodeType:    ast_domain.NodeText,
@@ -148,7 +210,7 @@ func TestRegisterStaticNode_DifferentNodes(t *testing.T) {
 func TestRegisterStaticNode_ElementWithAttributes(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node := &ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
@@ -190,7 +252,7 @@ func TestRegisterStaticNode_ElementWithAttributes(t *testing.T) {
 func TestRegisterStaticNode_ElementWithChildren(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node := &ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
@@ -221,7 +283,7 @@ func TestRegisterStaticNode_ElementWithChildren(t *testing.T) {
 func TestRegisterStaticNode_WithKey(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	keyExpr := &ast_domain.StringLiteral{
 		Value:            "item-1",
@@ -237,7 +299,7 @@ func TestRegisterStaticNode_WithKey(t *testing.T) {
 		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
-	identifier, diagnostics := se.registerStaticNode(ctx, node, "")
+	identifier, diagnostics := se.registerStaticNode(ctx, materialisedFor(t, em, node), "")
 
 	require.NotNil(t, identifier, "registerStaticNode returned nil identifier")
 
@@ -272,7 +334,7 @@ func TestRegisterStaticNode_WithKey(t *testing.T) {
 func TestRegisterStaticNode_WithInvalidKey(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	keyExpr := &ast_domain.Identifier{
 		Name:             "dynamicKey",
@@ -310,7 +372,7 @@ func TestRegisterStaticNode_WithInvalidKey(t *testing.T) {
 func TestBuildDeclarations(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node1 := createMockTemplateNode(ast_domain.NodeText, "", "Text 1")
 	node2 := createMockTemplateNode(ast_domain.NodeText, "", "Text 2")
@@ -344,7 +406,7 @@ func TestBuildDeclarations(t *testing.T) {
 
 func TestBuildDeclarations_Empty(t *testing.T) {
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	declaration := se.buildDeclarations()
 
@@ -356,7 +418,7 @@ func TestBuildDeclarations_Empty(t *testing.T) {
 func TestBuildInitFunction(t *testing.T) {
 	ctx := context.Background()
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node := createMockTemplateNode(ast_domain.NodeText, "", "Test")
 	se.registerStaticNode(ctx, node, "")
@@ -381,7 +443,7 @@ func TestBuildInitFunction(t *testing.T) {
 
 func TestBuildInitFunction_Empty(t *testing.T) {
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	initFunc := se.buildInitFunction()
 
@@ -417,175 +479,9 @@ func TestIsContainerNode(t *testing.T) {
 	}
 }
 
-func TestCalculateAttributeCapacity_Static(t *testing.T) {
-	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
-
-	tests := []struct {
-		name             string
-		attributes       []ast_domain.HTMLAttribute
-		hasKey           bool
-		hasPartialInfo   bool
-		expectedCapacity int
-	}{
-		{
-			name:             "no attributes",
-			attributes:       []ast_domain.HTMLAttribute{},
-			hasKey:           false,
-			hasPartialInfo:   false,
-			expectedCapacity: 0,
-		},
-		{
-			name: "two attributes",
-			attributes: []ast_domain.HTMLAttribute{
-				{Name: "class", Value: "container"},
-				{Name: "id", Value: "main"},
-			},
-			hasKey:           false,
-			hasPartialInfo:   false,
-			expectedCapacity: 2,
-		},
-		{
-			name: "attributes with key",
-			attributes: []ast_domain.HTMLAttribute{
-				{Name: "class", Value: "container"},
-			},
-			hasKey:           true,
-			hasPartialInfo:   false,
-			expectedCapacity: 2,
-		},
-		{
-			name: "attributes with partial info",
-			attributes: []ast_domain.HTMLAttribute{
-				{Name: "class", Value: "container"},
-			},
-			hasKey:           false,
-			hasPartialInfo:   true,
-			expectedCapacity: 4,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			node := &ast_domain.TemplateNode{
-				NodeType:   ast_domain.NodeElement,
-				Attributes: tt.attributes,
-			}
-
-			var effectiveKey ast_domain.Expression
-			if tt.hasKey {
-				effectiveKey = &ast_domain.StringLiteral{Value: "key-1"}
-			}
-
-			if tt.hasPartialInfo {
-				node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "partial_hash",
-					},
-				}
-
-				em.AnnotationResult = &annotator_dto.AnnotationResult{
-					VirtualModule: &annotator_dto.VirtualModule{
-						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-							"partial_hash": {
-								IsPublic: true,
-							},
-						},
-					},
-				}
-			}
-
-			capacity := se.calculateAttributeCapacity(node, effectiveKey, "")
-
-			if capacity != tt.expectedCapacity {
-				t.Errorf("Expected capacity %d, got: %d", tt.expectedCapacity, capacity)
-			}
-		})
-	}
-}
-
-func TestHasPublicPartialInfo(t *testing.T) {
-	em := createTestEmitter()
-	em.AnnotationResult = &annotator_dto.AnnotationResult{
-		VirtualModule: &annotator_dto.VirtualModule{
-			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-				"public_partial": {
-					IsPublic: true,
-				},
-				"private_partial": {
-					IsPublic: false,
-				},
-			},
-		},
-	}
-	se := newStaticEmitter(em, "")
-
-	tests := []struct {
-		node           *ast_domain.TemplateNode
-		name           string
-		expectedResult bool
-	}{
-		{
-			name:           "no annotations",
-			node:           &ast_domain.TemplateNode{},
-			expectedResult: false,
-		},
-		{
-			name: "no partial info",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-			},
-			expectedResult: false,
-		},
-		{
-			name: "public partial",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "public_partial",
-					},
-				},
-			},
-			expectedResult: true,
-		},
-		{
-			name: "private partial",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "private_partial",
-					},
-				},
-			},
-			expectedResult: true,
-		},
-		{
-			name: "missing partial component",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "nonexistent",
-					},
-				},
-			},
-			expectedResult: false,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			result := se.hasPartialInfo(tt.node)
-
-			if result != tt.expectedResult {
-				t.Errorf("Expected %v, got: %v", tt.expectedResult, result)
-			}
-		})
-	}
-}
-
 func TestRegisterStaticVarDecl(t *testing.T) {
 	em := createTestEmitter()
-	se := newStaticEmitter(em, "")
+	se := newStaticEmitter(em)
 
 	node := &ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeText,
@@ -612,319 +508,6 @@ func TestRegisterStaticVarDecl(t *testing.T) {
 
 	if _, ok := spec.Type.(*goast.StarExpr); !ok {
 		t.Errorf("Expected pointer type, got: %T", spec.Type)
-	}
-}
-
-func TestAppendPartialInfoAttrs(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node          *ast_domain.TemplateNode
-		componentHash map[string]*annotator_dto.VirtualComponent
-		name          string
-		partialScope  string
-		wantFirstName string
-		initialAttrs  []attributeEntry
-		wantLen       int
-	}{
-		{
-			name: "public partial appends three attributes",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "pub_hash",
-					},
-				},
-			},
-			partialScope: "",
-			initialAttrs: []attributeEntry{},
-			componentHash: map[string]*annotator_dto.VirtualComponent{
-				"pub_hash": {
-					HashedName:  "hashed_abc",
-					PartialName: "my-partial",
-					PartialSrc:  "/_piko/partial/my-partial",
-					IsPublic:    true,
-				},
-			},
-			wantLen:       3,
-			wantFirstName: "partial",
-		},
-		{
-			name: "private partial appends two attributes",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "priv_hash",
-					},
-				},
-			},
-			partialScope: "",
-			initialAttrs: []attributeEntry{},
-			componentHash: map[string]*annotator_dto.VirtualComponent{
-				"priv_hash": {
-					HashedName:  "hashed_xyz",
-					PartialName: "my-private-partial",
-					PartialSrc:  "/_piko/partial/my-private-partial",
-					IsPublic:    false,
-				},
-			},
-			wantLen:       2,
-			wantFirstName: "partial",
-		},
-		{
-			name: "non-empty partialScopeID on element without partial attr appends one attribute",
-			node: &ast_domain.TemplateNode{
-				NodeType:      ast_domain.NodeElement,
-				GoAnnotations: nil,
-			},
-			partialScope:  "scope123",
-			initialAttrs:  []attributeEntry{{Name: "class", Value: "container"}},
-			componentHash: map[string]*annotator_dto.VirtualComponent{},
-			wantLen:       2,
-			wantFirstName: "class",
-		},
-		{
-			name: "element already has partial attribute returns unchanged",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				Attributes: []ast_domain.HTMLAttribute{
-					{Name: "partial", Value: "existing"},
-				},
-				GoAnnotations: nil,
-			},
-			partialScope:  "scope123",
-			initialAttrs:  []attributeEntry{{Name: "id", Value: "main"}},
-			componentHash: map[string]*annotator_dto.VirtualComponent{},
-			wantLen:       1,
-			wantFirstName: "id",
-		},
-		{
-			name: "nil annotation returns unchanged",
-			node: &ast_domain.TemplateNode{
-				NodeType:      ast_domain.NodeElement,
-				GoAnnotations: nil,
-			},
-			partialScope:  "",
-			initialAttrs:  []attributeEntry{{Name: "id", Value: "main"}},
-			componentHash: map[string]*annotator_dto.VirtualComponent{},
-			wantLen:       1,
-			wantFirstName: "id",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := createTestEmitter()
-			em.AnnotationResult = &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: tc.componentHash,
-				},
-			}
-			se := newStaticEmitter(em, "")
-
-			result := se.appendPartialInfoAttrs(tc.initialAttrs, tc.node, tc.partialScope)
-
-			require.Len(t, result, tc.wantLen)
-			if tc.wantLen > 0 {
-				assert.Equal(t, tc.wantFirstName, result[0].Name)
-			}
-		})
-	}
-}
-
-func TestAppendRefAttrs(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name         string
-		dirRef       *ast_domain.Directive
-		hashedName   string
-		initialAttrs []attributeEntry
-		wantLen      int
-	}{
-		{
-			name:         "nil DirRef returns unchanged",
-			dirRef:       nil,
-			hashedName:   "",
-			initialAttrs: []attributeEntry{{Name: "id", Value: "main"}},
-			wantLen:      1,
-		},
-		{
-			name:         "empty RawExpression returns unchanged",
-			dirRef:       &ast_domain.Directive{},
-			hashedName:   "",
-			initialAttrs: []attributeEntry{},
-			wantLen:      0,
-		},
-		{
-			name: "valid ref without HashedName appends one attribute",
-			dirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-			hashedName:   "",
-			initialAttrs: []attributeEntry{},
-			wantLen:      1,
-		},
-		{
-			name: "valid ref with HashedName appends two attributes",
-			dirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-			hashedName:   "abc123",
-			initialAttrs: []attributeEntry{},
-			wantLen:      2,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := createTestEmitter()
-			em.config.HashedName = tc.hashedName
-			se := newStaticEmitter(em, "")
-
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			node.DirRef = tc.dirRef
-
-			result := se.appendRefAttrs(tc.initialAttrs, node)
-
-			require.Len(t, result, tc.wantLen)
-
-			if tc.dirRef != nil && tc.dirRef.RawExpression != "" {
-				assert.Equal(t, "p-ref", result[len(tc.initialAttrs)].Name)
-				if tc.hashedName != "" {
-					assert.Equal(t, "data-pk-partial", result[len(tc.initialAttrs)+1].Name)
-					assert.Equal(t, tc.hashedName, result[len(tc.initialAttrs)+1].Value)
-				}
-			}
-		})
-	}
-}
-
-func TestCountStaticEventsInMap(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name   string
-		events map[string][]ast_domain.Directive
-		config EmitterConfig
-		want   int
-	}{
-		{
-			name:   "empty map returns zero",
-			events: map[string][]ast_domain.Directive{},
-			config: EmitterConfig{},
-			want:   0,
-		},
-		{
-			name: "non-static event is not counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: false,
-						Modifier:      "action",
-					},
-				},
-			},
-			config: EmitterConfig{},
-			want:   0,
-		},
-		{
-			name: "static action event is counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "action",
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			want: 1,
-		},
-		{
-			name: "static helper event is counted",
-			events: map[string][]ast_domain.Directive{
-				"submit": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "helper",
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			want: 1,
-		},
-		{
-			name: "static empty modifier without client script is not counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							OriginalSourcePath: new("no-script.pk"),
-						},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{
-					"no-script.pk": false,
-				},
-				HasClientScript: false,
-			},
-			want: 0,
-		},
-		{
-			name: "static empty modifier with client script is counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							OriginalSourcePath: new("comp.pk"),
-						},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{
-					"comp.pk": true,
-				},
-				HasClientScript: true,
-			},
-			want: 1,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := &emitter{
-				config: tc.config,
-				ctx:    NewEmitterContext(),
-			}
-			se := newStaticEmitter(em, "")
-
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			got := se.countStaticEventsInMap(tc.events, node)
-
-			assert.Equal(t, tc.want, got)
-		})
 	}
 }
 
@@ -962,70 +545,20 @@ func TestByteLit(t *testing.T) {
 	assert.Contains(t, basicLit.Value, "hello")
 }
 
-func TestGetFirstScope(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name       string
-		scopeChain string
-		expected   string
-	}{
-		{name: "empty string", scopeChain: "", expected: ""},
-		{name: "single scope", scopeChain: "abc", expected: "abc"},
-		{name: "two scopes", scopeChain: "abc definition", expected: "abc"},
-		{name: "three scopes", scopeChain: "abc definition ghi", expected: "abc"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := getFirstScope(tc.scopeChain)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
-
-func TestContainsScope(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name       string
-		scopeChain string
-		scope      string
-		expected   bool
-	}{
-		{name: "first scope matches", scopeChain: "abc definition ghi", scope: "abc", expected: true},
-		{name: "last scope matches", scopeChain: "abc definition ghi", scope: "ghi", expected: true},
-		{name: "scope not present", scopeChain: "abc definition ghi", scope: "xyz", expected: false},
-		{name: "empty chain", scopeChain: "", scope: "abc", expected: false},
-		{name: "single scope matches", scopeChain: "abc", scope: "abc", expected: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := containsScope(tc.scopeChain, tc.scope)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
-
 func TestComputeAttrHash(t *testing.T) {
 	t.Parallel()
 
 	t.Run("empty attrs returns empty string", func(t *testing.T) {
 		t.Parallel()
 
-		result := computeAttrHash([]attributeEntry{})
+		result := computeAttrHash([]optimisation.AttributeEntry{})
 		assert.Empty(t, result)
 	})
 
 	t.Run("single attr returns non-empty string", func(t *testing.T) {
 		t.Parallel()
 
-		result := computeAttrHash([]attributeEntry{
+		result := computeAttrHash([]optimisation.AttributeEntry{
 			{Name: "class", Value: "container"},
 		})
 		assert.NotEmpty(t, result)
@@ -1034,7 +567,7 @@ func TestComputeAttrHash(t *testing.T) {
 	t.Run("same attrs return same hash", func(t *testing.T) {
 		t.Parallel()
 
-		attrs := []attributeEntry{
+		attrs := []optimisation.AttributeEntry{
 			{Name: "class", Value: "container"},
 			{Name: "id", Value: "main"},
 		}
@@ -1046,10 +579,10 @@ func TestComputeAttrHash(t *testing.T) {
 	t.Run("different attrs return different hash", func(t *testing.T) {
 		t.Parallel()
 
-		attrs1 := []attributeEntry{
+		attrs1 := []optimisation.AttributeEntry{
 			{Name: "class", Value: "container"},
 		}
-		attrs2 := []attributeEntry{
+		attrs2 := []optimisation.AttributeEntry{
 			{Name: "class", Value: "wrapper"},
 		}
 		result1 := computeAttrHash(attrs1)
@@ -1058,747 +591,492 @@ func TestComputeAttrHash(t *testing.T) {
 	})
 }
 
-func TestShouldSkipDynamicAttr(t *testing.T) {
-	t.Parallel()
+const (
+	sharedHoistRenderCount = 8
+	sharedHoistRepetitions = 3
+)
 
-	testCases := []struct {
-		name          string
-		attributeName string
-		skipClass     bool
-		skipStyle     bool
-		want          bool
-	}{
-		{
-			name:          "class with skipClass true returns true",
-			attributeName: "class",
-			skipClass:     true,
-			skipStyle:     false,
-			want:          true,
+func buildSharedHoistSubtree() *ast_domain.TemplateNode {
+	return &ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "section",
+		Attributes: []ast_domain.HTMLAttribute{
+			{Name: "class", Value: "card"},
+			{Name: "title", Value: "Card & <title>"},
 		},
-		{
-			name:          "class with skipClass false returns false",
-			attributeName: "class",
-			skipClass:     false,
-			skipStyle:     false,
-			want:          false,
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{IsStatic: true, IsStructurallyStatic: true},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Heading"},
+			{
+				NodeType:   ast_domain.NodeElement,
+				TagName:    "p",
+				Attributes: []ast_domain.HTMLAttribute{{Name: "class", Value: "body"}},
+				Children: []*ast_domain.TemplateNode{
+					{NodeType: ast_domain.NodeText, TextContent: "Body text"},
+				},
+			},
+			{NodeType: ast_domain.NodeComment, TextContent: "note"},
 		},
-		{
-			name:          "style with skipStyle true returns true",
-			attributeName: "style",
-			skipClass:     false,
-			skipStyle:     true,
-			want:          true,
-		},
-		{
-			name:          "style with skipStyle false returns false",
-			attributeName: "style",
-			skipClass:     false,
-			skipStyle:     false,
-			want:          false,
-		},
-		{
-			name:          "other attr returns false regardless",
-			attributeName: "id",
-			skipClass:     true,
-			skipStyle:     true,
-			want:          false,
-		},
-		{
-			name:          "CLASS case insensitive with skipClass true returns true",
-			attributeName: "CLASS",
-			skipClass:     true,
-			skipStyle:     false,
-			want:          true,
-		},
-		{
-			name:          "STYLE case insensitive with skipStyle true returns true",
-			attributeName: "STYLE",
-			skipClass:     false,
-			skipStyle:     true,
-			want:          true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := shouldSkipDynamicAttr(tc.attributeName, tc.skipClass, tc.skipStyle)
-			assert.Equal(t, tc.want, got)
-		})
 	}
 }
 
-func TestGetEffectivePartialScopeID(t *testing.T) {
-	t.Parallel()
+func registerSharedHoistedNode(t *testing.T) *ast_domain.TemplateNode {
+	t.Helper()
+	emitter := createTestEmitter()
+	staticEmitter := newStaticEmitter(emitter)
+	identifier, diagnostics := staticEmitter.registerStaticNode(t.Context(), buildSharedHoistSubtree(), "pages_main_1234")
+	require.Empty(t, diagnostics)
 
-	testCases := []struct {
-		name               string
-		node               *ast_domain.TemplateNode
-		parentScopeID      string
-		mainComponentScope string
-		want               string
-	}{
-		{
-			name:               "nil GoAnnotations returns parentScopeID",
-			node:               &ast_domain.TemplateNode{},
-			parentScopeID:      "parent",
-			mainComponentScope: "main",
-			want:               "parent",
-		},
-		{
-			name: "nodeScope equals mainComponentScope and parentScopeID contains mainComponentScope",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalPackageAlias: new("main"),
-				},
-			},
-			parentScopeID:      "main",
-			mainComponentScope: "main",
-			want:               "main",
-		},
-		{
-			name: "nodeScope equals mainComponentScope and parentScopeID is different",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalPackageAlias: new("main"),
-				},
-			},
-			parentScopeID:      "other",
-			mainComponentScope: "main",
-			want:               "other main",
-		},
-		{
-			name: "nodeScope differs from mainComponentScope and first scope in parent equals nodeScope",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalPackageAlias: new("child"),
-				},
-			},
-			parentScopeID:      "child other",
-			mainComponentScope: "main",
-			want:               "child",
-		},
-		{
-			name: "nodeScope differs from mainComponentScope and nodeScope not in parent",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalPackageAlias: new("child"),
-				},
-			},
-			parentScopeID:      "other",
-			mainComponentScope: "main",
-			want:               "child other",
-		},
+	interpreter := newStaticInitInterpreter(t)
+	interpreter.run(staticEmitter.initFunctionStatements)
+	return interpreter.node(identifier.Name)
+}
+
+func treeSharingHoistedNode(hoisted *ast_domain.TemplateNode) *ast_domain.TemplateAST {
+	children := make([]*ast_domain.TemplateNode, 0, sharedHoistRepetitions)
+	for range sharedHoistRepetitions {
+		children = append(children, hoisted)
 	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := getEffectivePartialScopeID(tc.node, tc.parentScopeID, tc.mainComponentScope)
-			assert.Equal(t, tc.want, got)
-		})
+	return &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeElement, TagName: "main", Children: children},
+		},
 	}
 }
 
-func TestStaticDirectiveHasClientScript(t *testing.T) {
+func renderConcurrently(t *testing.T, render func() (string, error)) []string {
+	t.Helper()
+	outputs := make([]string, sharedHoistRenderCount)
+	errs := make([]error, sharedHoistRenderCount)
+	var wg sync.WaitGroup
+	for i := range sharedHoistRenderCount {
+		wg.Go(func() {
+			outputs[i], errs[i] = render()
+		})
+	}
+	wg.Wait()
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	return outputs
+}
+
+func TestHoistedNode_PageRenderingNeverMutatesASharedNode(t *testing.T) {
 	t.Parallel()
 
+	hoisted := registerSharedHoistedNode(t)
+	before := hoisted.DeepClone()
+	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+
+	outputs := renderConcurrently(t, func() (string, error) {
+		return renderer.RenderASTToString(t.Context(), render_domain.RenderASTToStringOptions{
+			Template: treeSharingHoistedNode(hoisted),
+		})
+	})
+
+	assert.Equal(t, before, hoisted.DeepClone())
+	for _, output := range outputs {
+		assert.Equal(t, outputs[0], output)
+		assert.Equal(t, sharedHoistRepetitions, strings.Count(output, "Body text"))
+	}
+}
+
+func TestHoistedNode_EmailRenderingNeverMutatesASharedNode(t *testing.T) {
+	t.Parallel()
+
+	hoisted := registerSharedHoistedNode(t)
+	before := hoisted.DeepClone()
+	renderer := render_domain.NewRenderOrchestrator(&pml_domain.MockTransformer{}, nil, nil, nil)
+
+	for range sharedHoistRenderCount {
+		var builder strings.Builder
+		_, err := renderer.RenderEmail(t.Context(), &builder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), render_domain.RenderEmailOptions{
+			Template: treeSharingHoistedNode(hoisted),
+			Metadata: &templater_dto.InternalMetadata{},
+			PageID:   "emails/welcome",
+			Styling:  ".card { color: red; } .body { margin: 0; }",
+		})
+		require.NoError(t, err)
+		assert.Equal(t, sharedHoistRepetitions, strings.Count(builder.String(), "Body text"))
+	}
+
+	assert.Equal(t, before, hoisted.DeepClone())
+}
+
+func TestStaticNodeCacheKey(t *testing.T) {
+	t.Parallel()
+
+	paragraph := func(attributes ...ast_domain.HTMLAttribute) *ast_domain.TemplateNode {
+		return &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "div",
+			Children: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeElement, TagName: "p", Attributes: attributes}},
+		}
+	}
 	testCases := []struct {
-		directive *ast_domain.Directive
-		node      *ast_domain.TemplateNode
+		left      *ast_domain.TemplateNode
+		right     *ast_domain.TemplateNode
 		name      string
-		want      bool
+		leftScope string
+		sameKey   bool
 	}{
-		{
-			name: "directive with OriginalSourcePath matching a source with client script",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("comp.pk"),
-				},
-			},
-			node: &ast_domain.TemplateNode{},
-			want: true,
-		},
-		{
-			name: "directive with OriginalSourcePath matching a source without client script",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("no-script.pk"),
-				},
-			},
-			node: &ast_domain.TemplateNode{},
-			want: false,
-		},
-		{
-			name:      "directive with no OriginalSourcePath but node has OriginalSourcePath with client script",
-			directive: &ast_domain.Directive{},
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("comp.pk"),
-				},
-			},
-			want: true,
-		},
-		{
-			name:      "no annotations on either falls back to config HasClientScript",
-			directive: &ast_domain.Directive{},
-			node:      &ast_domain.TemplateNode{},
-			want:      true,
-		},
+		{name: "equal subtrees share a key", left: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "a"}), right: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "a"}), sameKey: true},
+		{name: "a different attribute value", left: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "a"}), right: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "b"})},
+		{name: "a different attribute position", left: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "a"}), right: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "a", Location: ast_domain.Location{Line: 2, Column: 4}})},
+		{name: "a name and value split differently", left: paragraph(ast_domain.HTMLAttribute{Name: "ab", Value: "c"}), right: paragraph(ast_domain.HTMLAttribute{Name: "a", Value: "bc"})},
+		{name: "an attribute on another node of the subtree", left: paragraph(ast_domain.HTMLAttribute{Name: "id", Value: "a"}), right: &ast_domain.TemplateNode{
+			NodeType:   ast_domain.NodeElement,
+			TagName:    "div",
+			Attributes: []ast_domain.HTMLAttribute{{Name: "id", Value: "a"}},
+			Children:   []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeElement, TagName: "p"}},
+		}},
+		{name: "a different scope", left: paragraph(), right: paragraph(), leftScope: "partials_card_1111"},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			em := &emitter{
-				config: EmitterConfig{
-					SourcePathHasClientScript: map[string]bool{
-						"comp.pk":      true,
-						"no-script.pk": false,
-					},
-					HasClientScript: true,
-				},
-			}
-			se := newStaticEmitter(em, "")
+			left := staticNodeCacheKey(testCase.left, testCase.leftScope)
+			right := staticNodeCacheKey(testCase.right, "")
 
-			got := se.staticDirectiveHasClientScript(tc.directive, tc.node)
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, testCase.sameKey, left == right)
 		})
 	}
 }
 
-func TestResolveStaticEventEmission(t *testing.T) {
+func TestStaticPrerender_EscapesLikeHoistedEmission(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		name      string
-		directive *ast_domain.Directive
-		node      *ast_domain.TemplateNode
-		wantAttr  string
-		wantEmit  bool
+		name           string
+		textValue      string
+		attributeValue string
+		wantContains   []string
 	}{
 		{
-			name: "action modifier",
-			directive: &ast_domain.Directive{
-				Modifier: "action",
+			name:           "decoded entities",
+			textValue:      "<b>bold</b> & more",
+			attributeValue: `say "hi" & <wave>`,
+			wantContains: []string{
+				"&lt;b&gt;bold&lt;/b&gt; &amp; more",
+				`title="say &quot;hi&quot; &amp; &lt;wave&gt;"`,
 			},
-			node:     &ast_domain.TemplateNode{},
-			wantAttr: "p-on:click",
-			wantEmit: true,
 		},
 		{
-			name: "helper modifier",
-			directive: &ast_domain.Directive{
-				Modifier: "helper",
+			name:           "attribute breakout attempt",
+			textValue:      "</div><script>alert(1)</script>",
+			attributeValue: `x" onmouseover="alert(1)`,
+			wantContains: []string{
+				"&lt;/div&gt;&lt;script&gt;alert(1)&lt;/script&gt;",
+				`title="x&quot; onmouseover=&quot;alert(1)"`,
 			},
-			node:     &ast_domain.TemplateNode{},
-			wantAttr: "p-on:click",
-			wantEmit: true,
 		},
 		{
-			name: "empty modifier with client script",
-			directive: &ast_domain.Directive{
-				Modifier: "",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("comp.pk"),
-				},
+			name:           "single quotes and unicode",
+			textValue:      "it's café 東京 🚀",
+			attributeValue: "'quoted'",
+			wantContains: []string{
+				"it&#39;s café 東京 🚀",
+				`title="&#39;quoted&#39;"`,
 			},
-			node:     &ast_domain.TemplateNode{},
-			wantAttr: "p-on:click",
-			wantEmit: true,
-		},
-		{
-			name: "empty modifier without client script",
-			directive: &ast_domain.Directive{
-				Modifier: "",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("no-script.pk"),
-				},
-			},
-			node:     &ast_domain.TemplateNode{},
-			wantAttr: "",
-			wantEmit: false,
-		},
-		{
-			name: "unknown modifier",
-			directive: &ast_domain.Directive{
-				Modifier: "unknown",
-			},
-			node:     &ast_domain.TemplateNode{},
-			wantAttr: "",
-			wantEmit: false,
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			em := &emitter{
-				config: EmitterConfig{
-					SourcePathHasClientScript: map[string]bool{
-						"comp.pk":      true,
-						"no-script.pk": false,
-					},
-					HasClientScript: true,
-				},
-			}
-			se := newStaticEmitter(em, "")
+			renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+			hoisted := renderHoistedSubtree(t, renderer, buildParitySubtree(testCase.textValue, testCase.attributeValue))
+			prerendered := renderPrerenderedSubtree(t, renderer, buildParitySubtree(testCase.textValue, testCase.attributeValue))
 
-			gotAttr, gotEmit := se.resolveStaticEventEmission(tc.directive, "click", "p-on:", tc.node)
-			assert.Equal(t, tc.wantAttr, gotAttr)
-			assert.Equal(t, tc.wantEmit, gotEmit)
-		})
-	}
-}
-
-func TestExtractStaticArg(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		expression ast_domain.Expression
-		wantVal    any
-		name       string
-		wantType   string
-		wantOK     bool
-	}{
-		{
-			name:       "$event identifier",
-			expression: &ast_domain.Identifier{Name: "$event"},
-			wantType:   "e",
-			wantVal:    nil,
-			wantOK:     true,
-		},
-		{
-			name:       "$form identifier",
-			expression: &ast_domain.Identifier{Name: "$form"},
-			wantType:   "f",
-			wantVal:    nil,
-			wantOK:     true,
-		},
-		{
-			name:       "non-special identifier returns false",
-			expression: &ast_domain.Identifier{Name: "userId"},
-			wantOK:     false,
-		},
-		{
-			name:       "StringLiteral",
-			expression: &ast_domain.StringLiteral{Value: "hello"},
-			wantType:   argTypeStatic,
-			wantVal:    "hello",
-			wantOK:     true,
-		},
-		{
-			name:       "IntegerLiteral",
-			expression: &ast_domain.IntegerLiteral{Value: int64(42)},
-			wantType:   argTypeStatic,
-			wantVal:    int64(42),
-			wantOK:     true,
-		},
-		{
-			name:       "FloatLiteral",
-			expression: &ast_domain.FloatLiteral{Value: 3.14},
-			wantType:   argTypeStatic,
-			wantVal:    3.14,
-			wantOK:     true,
-		},
-		{
-			name:       "BooleanLiteral",
-			expression: &ast_domain.BooleanLiteral{Value: true},
-			wantType:   argTypeStatic,
-			wantVal:    true,
-			wantOK:     true,
-		},
-		{
-			name: "unsupported expression returns false",
-			expression: &ast_domain.BinaryExpression{
-				Operator: ast_domain.OpPlus,
-				Left:     &ast_domain.IntegerLiteral{Value: 1},
-				Right:    &ast_domain.IntegerLiteral{Value: 2},
-			},
-			wantOK: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			argument, ok := extractStaticArg(tc.expression)
-
-			assert.Equal(t, tc.wantOK, ok)
-
-			if !tc.wantOK {
-				return
-			}
-
-			assert.Equal(t, tc.wantType, argument.Type)
-			assert.Equal(t, tc.wantVal, argument.Value)
-		})
-	}
-}
-
-func TestExtractStaticArgs(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name     string
-		exprs    []ast_domain.Expression
-		wantArgs []templater_dto.ActionArgument
-		wantOK   bool
-	}{
-		{
-			name:     "empty arguments",
-			exprs:    []ast_domain.Expression{},
-			wantArgs: []templater_dto.ActionArgument{},
-			wantOK:   true,
-		},
-		{
-			name: "all static arguments",
-			exprs: []ast_domain.Expression{
-				&ast_domain.StringLiteral{Value: "hello"},
-				&ast_domain.IntegerLiteral{Value: int64(42)},
-				&ast_domain.BooleanLiteral{},
-			},
-			wantArgs: []templater_dto.ActionArgument{
-				{Type: argTypeStatic, Value: "hello"},
-				{Type: argTypeStatic, Value: int64(42)},
-				{Type: argTypeStatic, Value: false},
-			},
-			wantOK: true,
-		},
-		{
-			name: "one non-static makes all fail",
-			exprs: []ast_domain.Expression{
-				&ast_domain.StringLiteral{Value: "hello"},
-				&ast_domain.Identifier{Name: "dynamicVar"},
-			},
-			wantArgs: nil,
-			wantOK:   false,
-		},
-		{
-			name: "mixed types including $event",
-			exprs: []ast_domain.Expression{
-				&ast_domain.Identifier{Name: "$event"},
-				&ast_domain.FloatLiteral{Value: 1.5},
-			},
-			wantArgs: []templater_dto.ActionArgument{
-				{Type: "e"},
-				{Type: argTypeStatic, Value: 1.5},
-			},
-			wantOK: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			arguments, ok := extractStaticArgs(tc.exprs)
-
-			assert.Equal(t, tc.wantOK, ok)
-
-			if !tc.wantOK {
-				assert.Nil(t, arguments)
-				return
-			}
-
-			require.Len(t, arguments, len(tc.wantArgs))
-			for i, wantArg := range tc.wantArgs {
-				assert.Equal(t, wantArg.Type, arguments[i].Type, "argument[%d] type mismatch", i)
-				assert.Equal(t, wantArg.Value, arguments[i].Value, "argument[%d] value mismatch", i)
+			assert.Equal(t, hoisted, prerendered)
+			for _, want := range testCase.wantContains {
+				assert.Contains(t, prerendered, want)
 			}
 		})
 	}
 }
 
-func TestEncodeDirectivePayload(t *testing.T) {
+func TestStaticPrerender_LeavesSourceNodeUnchanged(t *testing.T) {
+	t.Parallel()
+
+	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	node := buildParitySubtree("<b>", `"q"`)
+	renderPrerenderedSubtree(t, renderer, node)
+
+	assert.Equal(t, "<b>", node.Children[0].TextContent)
+	assert.Equal(t, `"q"`, node.Attributes[0].Value)
+}
+
+func TestStaticPrerender_RefScopeAndKeyMatchHoistedEmission(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		directive *ast_domain.Directive
-		name      string
-		wantEmpty bool
+		name           string
+		partialScopeID string
+		componentHash  string
+		wantContains   []string
 	}{
 		{
-			name: "valid Identifier expression",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "handleClick"},
+			name:           "scoped component with a hash",
+			partialScopeID: "partial_abc",
+			componentHash:  "partial_abc",
+			wantContains: []string{
+				`<section partial="partial_abc" p-key="r.0:x" p-ref="cardx" data-pk-partial="partial_abc" class="card" title="x">`,
+				`<p partial="partial_abc" p-key="r.0:0" p-ref="intro" data-pk-partial="partial_abc" id="intro">`,
 			},
-			wantEmpty: false,
 		},
 		{
-			name: "valid CallExpr with static arguments",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.CallExpression{
-					Callee: &ast_domain.Identifier{Name: "submitForm"},
-					Args: []ast_domain.Expression{
-						&ast_domain.StringLiteral{Value: "formId"},
-					},
-				},
+			name:           "unscoped without a hash",
+			partialScopeID: "",
+			componentHash:  "",
+			wantContains: []string{
+				`<section p-key="r.0:x" p-ref="cardx" class="card" title="x">`,
 			},
-			wantEmpty: false,
-		},
-		{
-			name: "non-normalisable expression returns empty",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.BinaryExpression{
-					Operator: ast_domain.OpPlus,
-					Left:     &ast_domain.IntegerLiteral{Value: 1},
-					Right:    &ast_domain.IntegerLiteral{Value: 2},
-				},
-			},
-			wantEmpty: true,
-		},
-		{
-			name: "non-Identifier callee returns empty",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.CallExpression{
-					Callee: &ast_domain.MemberExpression{
-						Base:     &ast_domain.Identifier{Name: "obj"},
-						Property: &ast_domain.Identifier{Name: "method"},
-					},
-					Args: []ast_domain.Expression{},
-				},
-			},
-			wantEmpty: true,
-		},
-		{
-			name: "CallExpr with non-static argument returns empty",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.CallExpression{
-					Callee: &ast_domain.Identifier{Name: "doAction"},
-					Args: []ast_domain.Expression{
-						&ast_domain.Identifier{Name: "dynamicVar"},
-					},
-				},
-			},
-			wantEmpty: true,
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			result := encodeDirectivePayload(tc.directive)
+			renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+			hoisted := renderHoistedScopedSubtree(t, renderer, buildScopedParitySubtree("text", "x"), testCase.partialScopeID, testCase.componentHash)
+			prerendered := renderPrerenderedScopedSubtree(t, renderer, buildScopedParitySubtree("text", "x"), testCase.partialScopeID, testCase.componentHash)
 
-			if tc.wantEmpty {
-				assert.Empty(t, result, "Expected empty payload")
-			} else {
-				assert.NotEmpty(t, result, "Expected non-empty encoded payload")
+			assert.Equal(t, hoisted, prerendered)
+			for _, want := range testCase.wantContains {
+				assert.Contains(t, prerendered, want)
 			}
 		})
 	}
 }
 
-func TestBuildStaticEventPayload(t *testing.T) {
-	t.Parallel()
+func FuzzStaticPrerenderMatchesHoistedEmission(f *testing.F) {
+	f.Add("<b>bold</b> & more", `say "hi" & <wave>`)
+	f.Add("</div><script>alert(1)</script>", `x" onmouseover="alert(1)`)
+	f.Add("it's café 東京 🚀", "'quoted'")
+	f.Add("", "")
+	f.Add("&amp;&lt;", "\x00\xff")
 
-	testCases := []struct {
-		directive *ast_domain.Directive
-		name      string
-		wantEmpty bool
-	}{
-		{
-			name: "valid Identifier expression",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "handleClick"},
-			},
-			wantEmpty: false,
-		},
-		{
-			name: "valid CallExpr with static arguments",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.CallExpression{
-					Callee: &ast_domain.Identifier{Name: "submitForm"},
-					Args: []ast_domain.Expression{
-						&ast_domain.StringLiteral{Value: "data"},
-						&ast_domain.IntegerLiteral{Value: 10},
-					},
-				},
-			},
-			wantEmpty: false,
-		},
-		{
-			name: "non-normalisable expression returns empty",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.StringLiteral{Value: "not a function"},
-			},
-			wantEmpty: true,
-		},
-		{
-			name: "non-Identifier callee returns empty",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.CallExpression{
-					Callee: &ast_domain.MemberExpression{
-						Base:     &ast_domain.Identifier{Name: "obj"},
-						Property: &ast_domain.Identifier{Name: "method"},
-					},
-					Args: []ast_domain.Expression{},
-				},
-			},
-			wantEmpty: true,
-		},
-		{
-			name: "CallExpr with dynamic argument returns empty",
-			directive: &ast_domain.Directive{
-				Expression: &ast_domain.CallExpression{
-					Callee: &ast_domain.Identifier{Name: "doSomething"},
-					Args: []ast_domain.Expression{
-						&ast_domain.Identifier{Name: "dynamicVar"},
-					},
-				},
-			},
-			wantEmpty: true,
-		},
-	}
+	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+	f.Fuzz(func(t *testing.T, textValue string, attributeValue string) {
+		hoisted := renderHoistedSubtree(t, renderer, buildParitySubtree(textValue, attributeValue))
+		prerendered := renderPrerenderedSubtree(t, renderer, buildParitySubtree(textValue, attributeValue))
+		require.Equal(t, hoisted, prerendered)
 
-			em := createTestEmitter()
-			se := newStaticEmitter(em, "")
-
-			result := se.buildStaticEventPayload(tc.directive)
-
-			if tc.wantEmpty {
-				assert.Empty(t, result, "Expected empty payload")
-			} else {
-				assert.NotEmpty(t, result, "Expected non-empty encoded payload")
-			}
-		})
-	}
+		scopedHoisted := renderHoistedScopedSubtree(t, renderer, buildScopedParitySubtree(textValue, attributeValue), "partial_abc", "partial_abc")
+		scopedPrerendered := renderPrerenderedScopedSubtree(t, renderer, buildScopedParitySubtree(textValue, attributeValue), "partial_abc", "partial_abc")
+		require.Equal(t, scopedHoisted, scopedPrerendered)
+	})
 }
 
-func TestAppendStaticEventsFromMap(t *testing.T) {
+const (
+	minimumCorpusStaticSubtrees = 374
+	corpusComponentHash         = "partials_corpus_0a1b2c3d"
+)
+
+func TestPrerenderedBytesRenderLikeTheHoistedFormAndThePreviewAcrossTheGoldenCorpus(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
-		name      string
-		events    map[string][]ast_domain.Directive
-		config    EmitterConfig
-		wantCount int
-	}{
-		{
-			name:      "empty event map appends nothing",
-			events:    map[string][]ast_domain.Directive{},
-			config:    EmitterConfig{},
-			wantCount: 0,
-		},
-		{
-			name: "non-static event is filtered out",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: false,
-						Modifier:      "action",
-						Expression:    &ast_domain.Identifier{Name: "handleClick"},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			wantCount: 0,
-		},
-		{
-			name: "static action event with valid payload is appended",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "action",
-						Expression:    &ast_domain.Identifier{Name: "handleClick"},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			wantCount: 1,
-		},
-		{
-			name: "static event with non-emitting modifier is not appended",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "prevent",
-						Expression:    &ast_domain.Identifier{Name: "handleClick"},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			wantCount: 0,
-		},
-		{
-			name: "static helper event with valid payload is appended",
-			events: map[string][]ast_domain.Directive{
-				"submit": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "helper",
-						Expression:    &ast_domain.Identifier{Name: "handleSubmit"},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			wantCount: 1,
-		},
-		{
-			name: "multiple static events across event names are appended in sorted order",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "action",
-						Expression:    &ast_domain.Identifier{Name: "handleClick"},
-					},
-				},
-				"submit": {
-					{
-						IsStaticEvent: true,
-						Modifier:      "helper",
-						Expression:    &ast_domain.Identifier{Name: "handleSubmit"},
-					},
-				},
-			},
-			config: EmitterConfig{
-				SourcePathHasClientScript: map[string]bool{},
-				HasClientScript:           true,
-			},
-			wantCount: 2,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := &emitter{
-				config: tc.config,
-				ctx:    NewEmitterContext(),
+	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	compared, renderTime := 0, 0
+	for _, templatePath := range goldenCorpusTemplates(t) {
+		for _, root := range fullyStaticSubtrees(parseCorpusTemplate(t, templatePath)) {
+			folded := prerenderedInScope(t, renderer, annotatedAsFullyStatic(root), "", corpusComponentHash)
+			require.True(t, folded.IsHoisted, "%s: <%s> is not hoisted", templatePath, root.TagName)
+			if folded.PrerenderedHTML == nil {
+				renderTime++
+				continue
 			}
-			se := newStaticEmitter(em, "")
+			compared++
 
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			var attrs []attributeEntry
-			result := se.appendStaticEventsFromMap(attrs, tc.events, "p-on:", node)
-
-			assert.Equal(t, tc.wantCount, len(result))
-		})
+			hoisted := *folded
+			hoisted.PrerenderedHTML = nil
+			fromHoistedForm := renderHoistedForm(t, renderer, &hoisted, "", corpusComponentHash)
+			fromPreview, err := renderer.RenderStaticNode(t.Context(), previewedInScope(t, root, "", corpusComponentHash), render_dto.StaticRenderOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, fromHoistedForm, string(folded.PrerenderedHTML), "%s: <%s> prerenders differently from its hoisted form", templatePath, root.TagName)
+			assert.Equal(t, string(fromPreview), string(folded.PrerenderedHTML), "%s: <%s> renders differently in the preview", templatePath, root.TagName)
+		}
 	}
+	t.Logf("compared %d prerendered subtrees; %d more need render-time work and stay hoisted", compared, renderTime)
+	require.GreaterOrEqual(t, compared, minimumCorpusStaticSubtrees, "the corpus yielded too few prerendered subtrees to guard anything")
+}
+
+func goldenCorpusTemplates(t *testing.T) []string {
+	t.Helper()
+	root := filepath.Join("..", "..", "generator_test", "generator", "testdata")
+	var templates []string
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() && (entry.Name() == "dist" || entry.Name() == ".piko") {
+			return filepath.SkipDir
+		}
+		if !entry.IsDir() && strings.HasSuffix(path, ".pk") && strings.Contains(filepath.ToSlash(path), "/src/") {
+			templates = append(templates, path)
+		}
+		return nil
+	}))
+	require.NotEmpty(t, templates)
+	return templates
+}
+
+func parseCorpusTemplate(t *testing.T, templatePath string) *ast_domain.TemplateAST {
+	t.Helper()
+	content, err := os.ReadFile(templatePath)
+	require.NoError(t, err)
+	sfc, err := sfcparser.Parse(content)
+	if err != nil || strings.TrimSpace(sfc.Template) == "" {
+		return nil
+	}
+	tree, err := ast_domain.ParseWithOptions(t.Context(), sfc.Template, templatePath, nil, &ast_domain.ParseOptions{
+		RawMode:                false,
+		DecodeStaticAttributes: true,
+		PreserveRawText:        false,
+	})
+	if err != nil {
+		return nil
+	}
+	return tree
+}
+
+func fullyStaticSubtrees(tree *ast_domain.TemplateAST) []*ast_domain.TemplateNode {
+	if tree == nil {
+		return nil
+	}
+	var roots []*ast_domain.TemplateNode
+	var visit func(node *ast_domain.TemplateNode)
+	visit = func(node *ast_domain.TemplateNode) {
+		if node.NodeType == ast_domain.NodeElement && isFullyStatic(node) {
+			roots = append(roots, node)
+			return
+		}
+		for _, child := range node.Children {
+			visit(child)
+		}
+	}
+	for _, root := range tree.RootNodes {
+		visit(root)
+	}
+	return roots
+}
+
+func isFullyStatic(node *ast_domain.TemplateNode) bool {
+	if len(node.Directives()) > 0 || len(node.DynamicAttributes()) > 0 || len(node.RichText()) > 0 ||
+		node.GetDirective(ast_domain.DirectiveIf) != nil || node.GetDirective(ast_domain.DirectiveFor) != nil || node.GetDirective(ast_domain.DirectiveShow) != nil || node.GetDirective(ast_domain.DirectiveText) != nil || node.GetDirective(ast_domain.DirectiveHTML) != nil ||
+		len(node.OnEvents()) > 0 || len(node.CustomEvents()) > 0 ||
+		strings.Contains(node.TagName, ":") || strings.Contains(node.TagName, "-") ||
+		node.NodeType == ast_domain.NodeRawHTML {
+		return false
+	}
+	for _, child := range node.Children {
+		if !isFullyStatic(child) {
+			return false
+		}
+	}
+	return true
+}
+
+func annotatedAsFullyStatic(node *ast_domain.TemplateNode) *ast_domain.TemplateNode {
+	annotated := node.DeepClone()
+	var annotate func(*ast_domain.TemplateNode)
+	annotate = func(current *ast_domain.TemplateNode) {
+		current.GoAnnotations = &ast_domain.GoGeneratorAnnotation{IsStatic: true, IsStructurallyStatic: true, IsFullyPrerenderable: true}
+		current.SetDirective(ast_domain.DirectiveElse, nil)
+		current.SetDirective(ast_domain.DirectiveElseIf, nil)
+		for _, child := range current.Children {
+			annotate(child)
+		}
+	}
+	annotate(annotated)
+	return annotated
+}
+
+const (
+	minimumGoldenPrerenderedStubs = 503
+)
+
+func TestGoldenPrerenderedStubsRenderLikeTheirHoistedFormAcrossEveryGolden(t *testing.T) {
+	t.Parallel()
+
+	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	root := filepath.Join("..", "..", "generator_test", "generator", "testdata")
+	compared := 0
+	require.NoError(t, filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil || entry.IsDir() || entry.Name() != "golden.go" || !strings.Contains(filepath.ToSlash(path), "/golden/") {
+			return walkErr
+		}
+		stubs := initAssignments(t, path)
+		prerendered := newStaticInitInterpreter(t)
+		for _, statement := range stubs {
+			if isPrerenderedStubStatement(statement) {
+				prerendered.run([]goast.Stmt{statement})
+			}
+		}
+		if len(prerendered.prerenderedHTML) == 0 {
+			return nil
+		}
+		playground := initAssignments(t, strings.Replace(filepath.ToSlash(path), "/golden/", "/golden_playground/", 1))
+		for name, bytes := range prerendered.prerenderedHTML {
+			hoisted := newStaticInitInterpreter(t)
+			hoisted.run(statementsBuilding(playground, name))
+			rendered, err := renderer.RenderStaticNode(t.Context(), hoisted.node(name), render_dto.StaticRenderOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, string(rendered), string(bytes), "%s: %s prerenders differently from its hoisted form", path, name)
+			compared++
+		}
+		return nil
+	}))
+	t.Logf("compared %d prerendered stubs with their hoisted form", compared)
+	require.GreaterOrEqual(t, compared, minimumGoldenPrerenderedStubs, "the goldens yielded too few prerendered stubs to guard anything")
+}
+
+func initAssignments(t *testing.T, path string) []goast.Stmt {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+	require.NoError(t, err, "%s has no counterpart", path)
+	var statements []goast.Stmt
+	for _, declaration := range file.Decls {
+		function, ok := declaration.(*goast.FuncDecl)
+		if ok && function.Name.Name == "init" && function.Recv == nil {
+			statements = append(statements, function.Body.List...)
+		}
+	}
+	return statements
+}
+
+func isPrerenderedStubStatement(statement goast.Stmt) bool {
+	assignment, ok := statement.(*goast.AssignStmt)
+	if !ok || len(assignment.Lhs) != 1 {
+		return false
+	}
+	if selector, isSelector := assignment.Lhs[0].(*goast.SelectorExpr); isSelector {
+		return selector.Sel.Name == "PrerenderedHTML"
+	}
+	return false
+}
+
+func statementsBuilding(statements []goast.Stmt, name string) []goast.Stmt {
+	var building []goast.Stmt
+	for _, statement := range statements {
+		assignment, ok := statement.(*goast.AssignStmt)
+		if !ok || len(assignment.Lhs) != 1 {
+			continue
+		}
+		target := assignment.Lhs[0]
+		if selector, isSelector := target.(*goast.SelectorExpr); isSelector {
+			target = selector.X
+		}
+		identifier, isIdent := target.(*goast.Ident)
+		if isIdent && (identifier.Name == name || strings.HasPrefix(identifier.Name, name+"_")) {
+			building = append(building, statement)
+		}
+	}
+	return building
 }

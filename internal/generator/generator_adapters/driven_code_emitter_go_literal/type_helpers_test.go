@@ -29,62 +29,6 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-func TestIsBoolType(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		typeExpr goast.Expr
-		name     string
-		want     bool
-	}{
-		{
-			name:     "bool ident",
-			typeExpr: cachedIdent("bool"),
-			want:     true,
-		},
-		{
-			name:     "int ident",
-			typeExpr: cachedIdent("int"),
-			want:     false,
-		},
-		{
-			name:     "string ident",
-			typeExpr: cachedIdent("string"),
-			want:     false,
-		},
-		{
-			name:     "pointer to bool is not bool type",
-			typeExpr: &goast.StarExpr{X: cachedIdent("bool")},
-			want:     false,
-		},
-		{
-			name:     "nil type expr",
-			typeExpr: nil,
-			want:     false,
-		},
-		{
-			name:     "selector expr pkg.bool is not bool",
-			typeExpr: &goast.SelectorExpr{X: cachedIdent("pkg"), Sel: cachedIdent("bool")},
-			want:     false,
-		},
-		{
-			name:     "map type",
-			typeExpr: &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("bool")},
-			want:     false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := isBoolType(tc.typeExpr)
-
-			assert.Equal(t, tc.want, got, "isBoolType(%v) = %v, want %v", tc.typeExpr, got, tc.want)
-		})
-	}
-}
-
 func TestIsStringType(t *testing.T) {
 	t.Parallel()
 
@@ -152,7 +96,7 @@ func TestIsNillableType(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := isNillableType(tc.typeExpr)
+			got := isNillableType(&ast_domain.ResolvedTypeInfo{TypeExpression: tc.typeExpr})
 			assert.Equal(t, tc.want, got)
 		})
 	}
@@ -345,7 +289,7 @@ func TestIsNillableType_AllGoTypes(t *testing.T) {
 			for _, tc := range category.cases {
 				t.Run(tc.name, func(t *testing.T) {
 					t.Parallel()
-					got := isNillableType(tc.typeExpr)
+					got := isNillableType(&ast_domain.ResolvedTypeInfo{TypeExpression: tc.typeExpr})
 					assert.Equal(t, tc.want, got)
 				})
 			}
@@ -555,21 +499,12 @@ func TestShouldSkipEscaping_NilHandling(t *testing.T) {
 	}
 }
 
-func BenchmarkIsBoolType(b *testing.B) {
-	typeExpr := cachedIdent("bool")
-
-	b.ResetTimer()
-	for b.Loop() {
-		_ = isBoolType(typeExpr)
-	}
-}
-
 func BenchmarkIsNillableType(b *testing.B) {
 	typeExpr := &goast.StarExpr{X: cachedIdent("int")}
 
 	b.ResetTimer()
 	for b.Loop() {
-		_ = isNillableType(typeExpr)
+		_ = isNillableType(&ast_domain.ResolvedTypeInfo{TypeExpression: typeExpr})
 	}
 }
 

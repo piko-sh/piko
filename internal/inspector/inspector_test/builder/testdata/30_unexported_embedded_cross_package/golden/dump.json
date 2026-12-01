@@ -13,6 +13,8 @@
           "defined_in_file_path": "30_unexported_embedded_cross_package/src/main.go",
           "type_string": "main.Service",
           "underlying_type_string": "struct{auth.AuthProvider}",
+          "canonical_type_string": "testcase_30_unexported_embedded_cross_package.Service",
+          "canonical_underlying_type_string": "struct{testcase_30_unexported_embedded_cross_package/auth.AuthProvider}",
           "fields": [
             {
               "definition_file_path": "30_unexported_embedded_cross_package/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "Service",
               "name": "AuthProvider",
               "type_string": "auth.AuthProvider",
+              "canonical_type_string": "testcase_30_unexported_embedded_cross_package/auth.AuthProvider",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 7,
@@ -41,6 +44,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "bool"
+                ],
+                "canonical_results": [
                   "bool"
                 ]
               },
@@ -71,6 +77,8 @@
           "defined_in_file_path": "30_unexported_embedded_cross_package/src/auth/provider.go",
           "type_string": "auth.AuthProvider",
           "underlying_type_string": "struct{auth.provider}",
+          "canonical_type_string": "testcase_30_unexported_embedded_cross_package/auth.AuthProvider",
+          "canonical_underlying_type_string": "struct{testcase_30_unexported_embedded_cross_package/auth.provider}",
           "fields": [],
           "methods": [
             {
@@ -83,6 +91,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "bool"
+                ],
+                "canonical_results": [
                   "bool"
                 ]
               },

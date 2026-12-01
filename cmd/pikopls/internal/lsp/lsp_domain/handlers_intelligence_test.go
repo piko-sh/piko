@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -29,13 +28,9 @@ import (
 )
 
 func TestTypeDefinition_NilDocument_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -49,7 +44,7 @@ func TestTypeDefinition_NilDocument_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.TypeDefinition(context.Background(), params)
+	result, err := server.TypeDefinition(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -63,13 +58,9 @@ func TestTypeDefinition_NilDocument_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestReferences_WorkspaceSearchFails_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -83,7 +74,7 @@ func TestReferences_WorkspaceSearchFails_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.References(context.Background(), params)
+	result, err := server.References(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -97,13 +88,9 @@ func TestReferences_WorkspaceSearchFails_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestRename_NoReferences_ReturnsEmptyEdit(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -118,7 +105,7 @@ func TestRename_NoReferences_ReturnsEmptyEdit(t *testing.T) {
 		NewName:  "newName",
 	}
 
-	result, err := server.Rename(context.Background(), params)
+	result, err := server.Rename(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -135,13 +122,9 @@ func TestRename_NoReferences_ReturnsEmptyEdit(t *testing.T) {
 }
 
 func TestFoldingRanges_AnalysisFails_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -154,7 +137,7 @@ func TestFoldingRanges_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.FoldingRanges(context.Background(), params)
+	result, err := server.FoldingRanges(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -168,13 +151,9 @@ func TestFoldingRanges_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestSignatureHelp_NilDocument_ReturnsEmptySignatures(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -188,7 +167,7 @@ func TestSignatureHelp_NilDocument_ReturnsEmptySignatures(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.SignatureHelp(context.Background(), params)
+	result, err := server.SignatureHelp(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -202,13 +181,9 @@ func TestSignatureHelp_NilDocument_ReturnsEmptySignatures(t *testing.T) {
 }
 
 func TestDocumentHighlight_NilDocument_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -222,7 +197,7 @@ func TestDocumentHighlight_NilDocument_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.DocumentHighlight(context.Background(), params)
+	result, err := server.DocumentHighlight(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -236,13 +211,9 @@ func TestDocumentHighlight_NilDocument_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestLinkedEditingRange_NilDocument_ReturnsEmptyRanges(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -256,7 +227,7 @@ func TestLinkedEditingRange_NilDocument_ReturnsEmptyRanges(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.LinkedEditingRange(context.Background(), params)
+	result, err := server.LinkedEditingRange(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -277,7 +248,7 @@ func TestCompletionResolve_AddsDefaultDetail(t *testing.T) {
 		Detail: "",
 	}
 
-	result, err := server.CompletionResolve(context.Background(), params)
+	result, err := server.CompletionResolve(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -298,7 +269,7 @@ func TestCompletionResolve_PreservesExistingDetail(t *testing.T) {
 		Detail: "Existing detail",
 	}
 
-	result, err := server.CompletionResolve(context.Background(), params)
+	result, err := server.CompletionResolve(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -318,18 +289,16 @@ func TestDeclaration_DelegatesToDefinition(t *testing.T) {
 	docCache := NewDocumentCache()
 	docCache.Set(uri, content)
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			uri: {
 				URI:     uri,
 				Content: content,
 				dirty:   false,
 			},
-		},
-		docCache:     docCache,
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-	}
+		}
+		testWorkspace.docCache = docCache
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -341,7 +310,7 @@ func TestDeclaration_DelegatesToDefinition(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 12},
 	}
 
-	result, err := server.Declaration(context.Background(), params)
+	result, err := server.Declaration(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -360,7 +329,7 @@ func TestImplementation_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.Implementation(context.Background(), params)
+	result, err := server.Implementation(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -383,7 +352,7 @@ func TestPrepareCallHierarchy_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.PrepareCallHierarchy(context.Background(), params)
+	result, err := server.PrepareCallHierarchy(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -405,7 +374,7 @@ func TestIncomingCalls_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.IncomingCalls(context.Background(), params)
+	result, err := server.IncomingCalls(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -427,7 +396,7 @@ func TestOutgoingCalls_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.OutgoingCalls(context.Background(), params)
+	result, err := server.OutgoingCalls(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -450,7 +419,7 @@ func TestMoniker_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.Moniker(context.Background(), params)
+	result, err := server.Moniker(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)

@@ -20,6 +20,7 @@ package i18n_domain
 
 import (
 	"cmp"
+	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -107,22 +108,6 @@ func NewStore(defaultLocale string) *Store {
 	return store
 }
 
-// NewStoreFromTranslations creates a populated Store from a Translations map.
-//
-// Templates that cannot be parsed render as their literal text. Callers that need the
-// parse problems build the store with NewStore and AddAllTranslations instead.
-//
-// Takes translations (Translations) which maps locale codes to key-value translation
-// pairs.
-// Takes defaultLocale (string) which specifies the fallback locale.
-//
-// Returns *Store which is the populated store ready for use.
-func NewStoreFromTranslations(translations Translations, defaultLocale string) *Store {
-	store := NewStore(defaultLocale)
-	store.AddAllTranslations(translations)
-	return store
-}
-
 // SetDefaultLocale sets the default locale for fallback.
 //
 // Takes locale (string) which specifies the locale code to use as fallback.
@@ -142,12 +127,21 @@ func (s *Store) SetDefaultLocale(locale string) {
 
 // AddLocale adds or updates translations for a locale.
 //
-// The store retains the supplied map and entries, so callers must not modify them after
-// passing them to AddLocale.
+// The store parses expressions before publishing the supplied map and entries. Callers
+// must not modify either after the call.
 //
 // Takes locale (string) which is the locale identifier to add or update.
 // Takes entries (map[string]*Entry) which contains the translation entries.
-func (s *Store) AddLocale(locale string, entries map[string]*Entry) {
+func (s *Store) AddLocale(ctx context.Context, locale string, entries map[string]*Entry) {
+	for _, entry := range entries {
+		if entry == nil {
+			continue
+		}
+		preparseExpressions(ctx, entry.Parts)
+		for _, parts := range entry.PluralFormsParts {
+			preparseExpressions(ctx, parts)
+		}
+	}
 	s.addLocales(map[string]map[string]*Entry{locale: entries})
 }
 
@@ -161,9 +155,9 @@ func (s *Store) AddLocale(locale string, entries map[string]*Entry) {
 //
 // Returns []TemplateProblem which lists the templates that failed to parse, ordered by
 // key and plural form, or nil when every template parsed.
-func (s *Store) AddTranslations(locale string, translations map[string]string) []TemplateProblem {
-	entries, problems := parseTranslations(locale, translations)
-	s.AddLocale(locale, entries)
+func (s *Store) AddTranslations(ctx context.Context, locale string, translations map[string]string) []TemplateProblem {
+	entries, problems := parseTranslations(ctx, locale, translations)
+	s.addLocales(map[string]map[string]*Entry{locale: entries})
 	return problems
 }
 
@@ -176,12 +170,12 @@ func (s *Store) AddTranslations(locale string, translations map[string]string) [
 //
 // Returns []TemplateProblem which lists the templates that failed to parse, ordered by
 // locale, key and plural form, or nil when every template parsed.
-func (s *Store) AddAllTranslations(translations Translations) []TemplateProblem {
+func (s *Store) AddAllTranslations(ctx context.Context, translations Translations) []TemplateProblem {
 	locales := slices.Sorted(maps.Keys(translations))
 	perLocale := make([][]TemplateProblem, 0, len(locales))
 	entriesByLocale := make(map[string]map[string]*Entry, len(locales))
 	for _, locale := range locales {
-		entries, problems := parseTranslations(locale, translations[locale])
+		entries, problems := parseTranslations(ctx, locale, translations[locale])
 		entriesByLocale[locale] = entries
 		perLocale = append(perLocale, problems)
 	}
@@ -200,25 +194,42 @@ func (s *Store) AddAllTranslations(translations Translations) []TemplateProblem 
 // Returns *Entry which is the found translation entry, or nil if not found.
 // Returns bool which reports whether an entry was found.
 func (s *Store) Get(locale, key string) (*Entry, bool) {
+	entry, _, found := s.GetWithLocale(locale, key)
+	return entry, found
+}
+
+// GetWithLocale finds a translation entry like Get and also reports which locale the
+// entry was found under, so callers can apply that language's plural rules when the
+// lookup fell back to another locale.
+//
+// The returned entry is shared with the store and must not be modified.
+//
+// Takes locale (string) which specifies the preferred locale for the entry.
+// Takes key (string) which identifies the translation to retrieve.
+//
+// Returns *Entry which is the found translation entry, or nil if not found.
+// Returns string which is the locale the entry was found under, or empty if not found.
+// Returns bool which reports whether an entry was found.
+func (s *Store) GetWithLocale(locale, key string) (*Entry, string, bool) {
 	snapshot := s.snapshot.Load()
 
 	if entry := snapshot.getFromLocale(locale, key); entry != nil {
-		return entry, true
+		return entry, locale, true
 	}
 
 	for _, fallbackLocale := range snapshot.fallbackChain[locale] {
 		if entry := snapshot.getFromLocale(fallbackLocale, key); entry != nil {
-			return entry, true
+			return entry, fallbackLocale, true
 		}
 	}
 
 	if locale != snapshot.defaultLocale {
 		if entry := snapshot.getFromLocale(snapshot.defaultLocale, key); entry != nil {
-			return entry, true
+			return entry, snapshot.defaultLocale, true
 		}
 	}
 
-	return nil, false
+	return nil, "", false
 }
 
 // HasLocale returns true if the store has translations for the given locale.
@@ -364,11 +375,11 @@ var (
 //
 // Returns map[string]*Entry which maps keys to parsed entries.
 // Returns []TemplateProblem which lists the parse problems ordered by key and form.
-func parseTranslations(locale string, translations map[string]string) (map[string]*Entry, []TemplateProblem) {
+func parseTranslations(ctx context.Context, locale string, translations map[string]string) (map[string]*Entry, []TemplateProblem) {
 	entries := make(map[string]*Entry, len(translations))
 	var problems []TemplateProblem
 	for key, template := range translations {
-		entry, entryProblems := parseEntry(template)
+		entry, entryProblems := parseEntry(ctx, template)
 		entries[key] = entry
 		for _, problem := range entryProblems {
 			problem.Locale = locale
@@ -390,7 +401,7 @@ func parseTranslations(locale string, translations map[string]string) (map[strin
 // Returns *Entry which holds the parsed template parts and plural forms.
 // Returns []TemplateProblem which lists the parse failures, with the locale and key left
 // for the caller to fill in.
-func parseEntry(template string) (*Entry, []TemplateProblem) {
+func parseEntry(ctx context.Context, template string) (*Entry, []TemplateProblem) {
 	hasPlurals := HasPluralForms(template)
 
 	entry := &Entry{
@@ -404,7 +415,7 @@ func parseEntry(template string) (*Entry, []TemplateProblem) {
 	if !hasPlurals {
 		parts, messages := parseTemplateOrLiteral(template)
 		entry.Parts = parts
-		preparseExpressions(entry.Parts)
+		preparseExpressions(ctx, entry.Parts)
 		if len(messages) == 0 {
 			return entry, nil
 		}
@@ -418,7 +429,7 @@ func parseEntry(template string) (*Entry, []TemplateProblem) {
 	formsParts, problems := ParsePluralForms(entry.PluralForms)
 	entry.PluralFormsParts = formsParts
 	for _, parts := range entry.PluralFormsParts {
-		preparseExpressions(parts)
+		preparseExpressions(ctx, parts)
 	}
 	if len(entry.PluralFormsParts) > 0 {
 		entry.Parts = entry.PluralFormsParts[0]
@@ -430,10 +441,10 @@ func parseEntry(template string) (*Entry, []TemplateProblem) {
 // than at render time.
 //
 // Takes parts ([]TemplatePart) which contains the template parts to process.
-func preparseExpressions(parts []TemplatePart) {
+func preparseExpressions(ctx context.Context, parts []TemplatePart) {
 	for i := range parts {
 		if parts[i].Kind == PartExpression && parts[i].Expression == nil {
-			parts[i].Expression = getOrParseExpression(parts[i].ExprSource)
+			parts[i].Expression = getOrParseExpression(ctx, parts[i].ExprSource)
 		}
 	}
 }

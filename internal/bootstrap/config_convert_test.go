@@ -217,7 +217,7 @@ func TestNewOtelSetupConfig(t *testing.T) {
 		assert.Equal(t, "localhost:4317", oc.Endpoint)
 		assert.Equal(t, "http", oc.Protocol)
 		assert.InDelta(t, 0.05, oc.TraceSampleRate, 1e-9)
-		assert.True(t, oc.TLSInsecure)
+		assert.False(t, oc.TLSInsecure)
 		assert.Nil(t, oc.Headers)
 	})
 }
@@ -367,4 +367,28 @@ func TestNewDevelopmentDaemonConfigHonoursExplicitAutoNextPort(t *testing.T) {
 	daemonConfig = newDevelopmentDaemonConfig(&pinned)
 	assert.False(t, daemonConfig.NetworkAutoNextPort, "an explicit setting must not be overridden")
 	assert.False(t, daemonConfig.HealthAutoNextPort)
+}
+
+func TestServesHTTPSOnly(t *testing.T) {
+	testCases := []struct {
+		forceHTTPS *bool
+		tlsEnabled *bool
+		name       string
+		want       bool
+	}{
+		{name: "unset", want: false},
+		{name: "force https", forceHTTPS: new(true), want: true},
+		{name: "tls enabled without force https", tlsEnabled: new(true), want: true},
+		{name: "both disabled", forceHTTPS: new(false), tlsEnabled: new(false), want: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			sc := &ServerConfig{}
+			sc.Network.ForceHTTPS = tc.forceHTTPS
+			sc.Network.TLS.Enabled = tc.tlsEnabled
+
+			assert.Equal(t, tc.want, servesHTTPSOnly(sc))
+		})
+	}
 }

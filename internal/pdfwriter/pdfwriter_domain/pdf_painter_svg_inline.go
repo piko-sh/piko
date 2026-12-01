@@ -95,7 +95,7 @@ func writeSVGNode(ctx context.Context, sb *strings.Builder, node *ast_domain.Tem
 
 	if depth >= maxInlineSVGDepth {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Inline SVG nesting exceeds maximum depth; truncating subtree",
+		l.Warn(ctx, "Inline SVG nesting exceeds maximum depth; truncating subtree",
 			logger_domain.Int("max_depth", maxInlineSVGDepth))
 	} else {
 		for _, child := range node.Children {

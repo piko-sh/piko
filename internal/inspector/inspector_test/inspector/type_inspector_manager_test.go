@@ -78,7 +78,8 @@ func findAnyFileInPackage(t *testing.T, sources map[string][]byte, packageName s
 	return ""
 }
 
-func setupManagerForProject(t *testing.T, projectDir, moduleName string) *inspector_domain.TypeBuilder {
+func setupManagerForProject(t *testing.T, projectDir, moduleName string) *projectManager {
+	t.Helper()
 	absPath, err := filepath.Abs(projectDir)
 	require.NoError(t, err, "Failed to get absolute path for test project: %s", projectDir)
 
@@ -89,10 +90,11 @@ func setupManagerForProject(t *testing.T, projectDir, moduleName string) *inspec
 
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 
-	return inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
+	return newProjectManager(config, inspector_domain.WithProvider(provider))
 }
 
 func getSourceContentsForTest(t *testing.T, root string) map[string][]byte {
+	t.Helper()
 	sourceContents := make(map[string][]byte)
 	absRoot, err := filepath.Abs(root)
 	require.NoError(t, err)
@@ -159,7 +161,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Run("should find field pointing to internal struct", func(t *testing.T) {
 
-			fieldType := inspector.FindFieldType(responseType, "User", importerPackagePath, importerFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "User", importerPackagePath, importerFilePath)
 			require.NotNil(t, fieldType)
 
 			star, ok := fieldType.(*goast.StarExpr)
@@ -173,7 +175,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		t.Run("should find field on a nested struct from another package", func(t *testing.T) {
 			userType := &goast.SelectorExpr{X: goast.NewIdent("models"), Sel: goast.NewIdent("User")}
 
-			ageFieldType := inspector.FindFieldType(userType, "Age", importerPackagePath, importerFilePath)
+			ageFieldType := inspector.FindFieldType(t.Context(), userType, "Age", importerPackagePath, importerFilePath)
 			require.NotNil(t, ageFieldType)
 			assert.Equal(t, "int", ageFieldType.(*goast.Ident).Name)
 		})
@@ -181,7 +183,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		t.Run("should find method on a pointer receiver", func(t *testing.T) {
 			userPtrType := &goast.StarExpr{X: &goast.SelectorExpr{X: goast.NewIdent("models"), Sel: goast.NewIdent("User")}}
 
-			returnType := inspector.FindMethodReturnType(userPtrType, "GetProfileURL", importerPackagePath, importerFilePath)
+			returnType := inspector.FindMethodReturnType(t.Context(), userPtrType, "GetProfileURL", importerPackagePath, importerFilePath)
 			require.NotNil(t, returnType)
 			assert.Equal(t, "string", returnType.(*goast.Ident).Name)
 		})
@@ -204,7 +206,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		importerPackagePath := moduleName
 
 		t.Run("should resolve field with external struct type", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "RequestID", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "RequestID", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
 			require.NotNil(t, fieldType)
 
 			typeString := goastutil.ASTToTypeString(fieldType)
@@ -212,14 +214,14 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		})
 
 		t.Run("should resolve field with external interface type", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "CurrentSpan", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "CurrentSpan", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
 			require.NotNil(t, fieldType)
 			typeString := goastutil.ASTToTypeString(fieldType)
 			assert.Equal(t, "trace.Span", typeString)
 		})
 
 		t.Run("should resolve map with external type as value", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "SpanContexts", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "SpanContexts", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
 			require.NotNil(t, fieldType)
 			mapType, ok := fieldType.(*goast.MapType)
 			require.True(t, ok)
@@ -253,7 +255,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		importerPackagePath := moduleName
 
 		t.Run("should resolve name-colliding type to correct imported package", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "CurrentUser", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "CurrentUser", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
 			require.NotNil(t, fieldType)
 			selector, ok := fieldType.(*goast.SelectorExpr)
 			require.True(t, ok)
@@ -264,7 +266,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		})
 
 		t.Run("should respect aliased imports", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "Span", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "Span", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
 			require.NotNil(t, fieldType)
 			selector, ok := fieldType.(*goast.SelectorExpr)
 			require.True(t, ok)
@@ -278,7 +280,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 			loginEventType := &goast.SelectorExpr{X: goast.NewIdent("services"), Sel: goast.NewIdent("LoginEvent")}
 
 			servicesPackagePath := moduleName + "/services"
-			fieldType := inspector.FindFieldType(loginEventType, "Timestamp", servicesPackagePath, findAnyFileInPackage(t, sourceContents, "services"))
+			fieldType := inspector.FindFieldType(t.Context(), loginEventType, "Timestamp", servicesPackagePath, findAnyFileInPackage(t, sourceContents, "services"))
 			require.NotNil(t, fieldType)
 			selector, ok := fieldType.(*goast.SelectorExpr)
 			require.True(t, ok)
@@ -320,7 +322,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		importerPackagePath := absPath
 
 		responseType := goast.NewIdent("Response")
-		greetMethodReturnType := inspector.FindMethodReturnType(responseType, "Greet", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
+		greetMethodReturnType := inspector.FindMethodReturnType(t.Context(), responseType, "Greet", importerPackagePath, findMainFilePath(t, projectDir, sourceContents))
 		require.NotNil(t, greetMethodReturnType)
 		assert.Equal(t, "string", greetMethodReturnType.(*goast.Ident).Name)
 	})
@@ -341,17 +343,17 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Run("should return declared alias and then resolve to underlying primitive", func(t *testing.T) {
 
-			declaredFieldType := inspector.FindFieldType(responseType, "PrimaryID", importerPackagePath, mainFilePath)
+			declaredFieldType := inspector.FindFieldType(t.Context(), responseType, "PrimaryID", importerPackagePath, mainFilePath)
 			require.NotNil(t, declaredFieldType)
 			assert.Equal(t, "main.UserID", goastutil.ASTToTypeString(declaredFieldType), "FindFieldType should return the declared alias")
 
-			underlyingType := inspector.ResolveToUnderlyingAST(declaredFieldType, mainFilePath)
+			underlyingType := inspector.ResolveToUnderlyingAST(t.Context(), declaredFieldType, mainFilePath)
 			require.NotNil(t, underlyingType)
 			assert.Equal(t, "string", goastutil.ASTToTypeString(underlyingType), "ResolveToUnderlyingAST should resolve the alias to its primitive type")
 		})
 
 		t.Run("should resolve complex map with generic types", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "Products", importerPackagePath, mainFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "Products", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldType)
 
 			mapType, ok := fieldType.(*goast.MapType)
@@ -373,7 +375,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 					Index: &goast.SelectorExpr{X: goast.NewIdent("models"), Sel: goast.NewIdent("Metadata")},
 				},
 			}
-			returnType := inspector.FindMethodReturnType(genericType, "GetMeta", importerPackagePath, mainFilePath)
+			returnType := inspector.FindMethodReturnType(t.Context(), genericType, "GetMeta", importerPackagePath, mainFilePath)
 			require.NotNil(t, returnType)
 			assert.Equal(t, "models.Metadata", goastutil.ASTToTypeString(returnType))
 		})
@@ -394,13 +396,13 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		mainFilePath := findMainFilePath(t, projectDir, sourceContents)
 
 		t.Run("should resolve shadowed embedded field to the outer type", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(fullPostType, "ID", importerPackagePath, mainFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), fullPostType, "ID", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldType)
 			assert.Equal(t, "string", goastutil.ASTToTypeString(fieldType))
 		})
 
 		t.Run("should resolve non-shadowed embedded field", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(fullPostType, "CreatedAt", importerPackagePath, mainFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), fullPostType, "CreatedAt", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldType)
 			selector, ok := fieldType.(*goast.SelectorExpr)
 			require.True(t, ok)
@@ -411,7 +413,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		})
 
 		t.Run("should resolve promoted method from embedded struct", func(t *testing.T) {
-			returnType := inspector.FindMethodReturnType(fullPostType, "GetID", importerPackagePath, mainFilePath)
+			returnType := inspector.FindMethodReturnType(t.Context(), fullPostType, "GetID", importerPackagePath, mainFilePath)
 			require.NotNil(t, returnType)
 			assert.Equal(t, "uint64", goastutil.ASTToTypeString(returnType))
 		})
@@ -434,7 +436,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		servicesFilePath := findAnyFileInPackage(t, sourceContents, "services")
 
 		t.Run("should correctly identify a field of interface type", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "Logger", importerPackagePath, mainFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "Logger", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldType)
 			selector, ok := fieldType.(*goast.SelectorExpr)
 			require.True(t, ok)
@@ -446,13 +448,13 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Run("should find method on an interface type", func(t *testing.T) {
 			loggerInterfaceType := &goast.SelectorExpr{X: goast.NewIdent("services"), Sel: goast.NewIdent("Logger")}
-			returnType := inspector.FindMethodReturnType(loggerInterfaceType, "Log", servicesPackagePath, servicesFilePath)
+			returnType := inspector.FindMethodReturnType(t.Context(), loggerInterfaceType, "Log", servicesPackagePath, servicesFilePath)
 			require.NotNil(t, returnType)
 			assert.Equal(t, "error", returnType.(*goast.Ident).Name)
 		})
 
 		t.Run("should correctly identify a field of function type", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "Handler", importerPackagePath, mainFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "Handler", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldType)
 
 			funcType, ok := fieldType.(*goast.FuncType)
@@ -478,7 +480,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 			GOOS:       "js",
 			GOARCH:     "wasm",
 		}
-		manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)))
+		manager := newProjectManager(config, inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)))
 
 		err = manager.Build(context.Background(), sourceContents, map[string]string{})
 		require.Error(t, err, "Build should fail when no build tags match")
@@ -500,7 +502,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		mainFilePath := findMainFilePath(t, projectDir, sourceContents)
 
 		t.Run("should resolve type from a dot-imported package", func(t *testing.T) {
-			fieldType := inspector.FindFieldType(responseType, "Helper", importerPackagePath, mainFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), responseType, "Helper", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldType)
 
 			selector, ok := fieldType.(*goast.SelectorExpr)
@@ -529,7 +531,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		t.Run("should NOT find method on a new type definition", func(t *testing.T) {
 			fieldInfo := inspector.FindFieldInfo(context.Background(), responseType, "DefinedUUID", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldInfo)
-			sig := inspector.FindMethodSignature(fieldInfo.Type, "String", importerPackagePath, mainFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), fieldInfo.Type, "String", importerPackagePath, mainFilePath)
 			assert.Nil(t, sig, "A type definition (type T U) should NOT inherit methods from the underlying type U")
 		})
 
@@ -537,7 +539,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 			fieldInfo := inspector.FindFieldInfo(context.Background(), responseType, "AliasedUUID", importerPackagePath, mainFilePath)
 			require.NotNil(t, fieldInfo)
 
-			sig := inspector.FindMethodSignature(fieldInfo.Type, "String", importerPackagePath, mainFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), fieldInfo.Type, "String", importerPackagePath, mainFilePath)
 			require.NotNil(t, sig, "A type alias (type T = U) should share the exact same method set as the original type U")
 
 			require.Len(t, sig.Results, 1)
@@ -585,7 +587,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 		t.Run("should resolve method return type using its receiver's package context", func(t *testing.T) {
 			userServiceType := &goast.SelectorExpr{X: goast.NewIdent("services"), Sel: goast.NewIdent("UserService")}
 
-			returnType := inspector.FindMethodReturnType(userServiceType, "GetUser", servicesPackagePath, servicesFilePath)
+			returnType := inspector.FindMethodReturnType(t.Context(), userServiceType, "GetUser", servicesPackagePath, servicesFilePath)
 			require.NotNil(t, returnType)
 
 			star, ok := returnType.(*goast.StarExpr)
@@ -675,13 +677,13 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Log("Step 3: Resolving TransactionDto.Amount")
 
-		amountField := inspector.FindFieldInfo(context.Background(), transactionField.Type, "Amount", dtosPackagePath, dtosFilePath)
+		amountField := inspector.FindFieldInfoCanonical(t.Context(), transactionField.Type, transactionField.CanonicalTypeString, "Amount", dtosPackagePath, dtosFilePath)
 		require.NotNil(t, amountField, "Failed to find 'Amount' field. THIS IS WHERE THE BUG OCCURS.")
 		assert.Equal(t, "maths.Money", goastutil.ASTToTypeString(amountField.Type))
 
 		t.Log("Step 4: Resolving Amount.MustNumber()")
 
-		sig := inspector.FindMethodSignature(amountField.Type, "MustNumber", mathsPackagePath, dtosFilePath)
+		sig := inspector.FindMethodSignature(t.Context(), amountField.Type, "MustNumber", mathsPackagePath, dtosFilePath)
 		require.NotNil(t, sig, "Failed to find 'MustNumber' method on the final resolved type")
 		require.Len(t, sig.Results, 1, "MustNumber should have one return value")
 		assert.Equal(t, "string", sig.Results[0], "The return type of MustNumber should be string")
@@ -825,7 +827,7 @@ func TestTypeBuilder_PackageMadness(t *testing.T) {
 	})
 
 	t.Run("Scenario 10: should find promoted method from embedded, aliased type", func(t *testing.T) {
-		sig := inspector.FindMethodSignature(responseType, "Get", mainPackagePath, mainFilePath)
+		sig := inspector.FindMethodSignature(t.Context(), responseType, "Get", mainPackagePath, mainFilePath)
 		require.NotNil(t, sig, "Should find promoted 'Get' method from embedded myhttp.Client")
 		require.Len(t, sig.Results, 1)
 		assert.Equal(t, "string", sig.Results[0])
@@ -982,7 +984,7 @@ func TestTypeBuilder_UUIDCollisionNightmare(t *testing.T) {
 		fieldInfo := inspector.FindFieldInfo(context.Background(), baseResponseType, "RealGoogleUUID", mainPackagePath, mainFilePath)
 		require.NotNil(t, fieldInfo)
 
-		sig := inspector.FindMethodSignature(fieldInfo.Type, "String", mainPackagePath, mainFilePath)
+		sig := inspector.FindMethodSignature(t.Context(), fieldInfo.Type, "String", mainPackagePath, mainFilePath)
 		require.NotNil(t, sig, "Should find the .String() method on the google/uuid type")
 
 		assert.Empty(t, sig.Params)
@@ -995,7 +997,7 @@ func TestTypeBuilder_UUIDCollisionNightmare(t *testing.T) {
 		require.NotNil(t, fieldInfo)
 
 		localUUIDPackagePath := "testproject_uuid_nightmare/pkg/uuid"
-		sig := inspector.FindMethodSignature(fieldInfo.Type, "String", localUUIDPackagePath, localUUIDFilePath)
+		sig := inspector.FindMethodSignature(t.Context(), fieldInfo.Type, "String", localUUIDPackagePath, localUUIDFilePath)
 		assert.Nil(t, sig, "Should NOT find the .String() method on our local fake uuid type")
 	})
 }

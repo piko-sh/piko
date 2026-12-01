@@ -104,7 +104,7 @@ func (lmr *LocalModuleResolver) DetectLocalModule(ctx context.Context) error {
 	modFile, err := findGoMod(lmr.startDir)
 	if err != nil {
 		moduleDetectionErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to find go.mod file while searching upwards from start directory")
+		l.ReportError(ctx, span, err, "Failed to find go.mod file while searching upwards from start directory")
 		return fmt.Errorf("error finding go.mod: %w", err)
 	}
 
@@ -116,23 +116,23 @@ func (lmr *LocalModuleResolver) DetectLocalModule(ctx context.Context) error {
 		}
 		lmr.baseDir = absStartDir
 		lmr.moduleName = ""
-		l.Internal("No go.mod found, using start directory as base",
+		l.Internal(ctx, "No go.mod found, using start directory as base",
 			logger_domain.String("baseDir", lmr.baseDir))
 		return nil
 	}
 
 	lmr.baseDir = filepath.Dir(modFile)
-	l.Internal("Found go.mod file", logger_domain.String("path", modFile), logger_domain.String("baseDir", lmr.baseDir))
+	l.Internal(ctx, "Found go.mod file", logger_domain.String("path", modFile), logger_domain.String("baseDir", lmr.baseDir))
 
 	name, err := ReadModuleName(ctx, modFile, lmr.sandboxFactory)
 	if err != nil {
 		moduleDetectionErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to read module name from go.mod")
+		l.ReportError(ctx, span, err, "Failed to read module name from go.mod")
 		return fmt.Errorf("cannot parse module name from %s: %w", modFile, err)
 	}
 	lmr.moduleName = name
 
-	l.Internal("Detected local module information", logger_domain.String("moduleName", lmr.moduleName), logger_domain.String("baseDir", lmr.baseDir))
+	l.Internal(ctx, "Detected local module information", logger_domain.String("moduleName", lmr.moduleName), logger_domain.String("baseDir", lmr.baseDir))
 	return nil
 }
 
@@ -201,7 +201,7 @@ func (lmr *LocalModuleResolver) ResolvePKPath(ctx context.Context, importPath st
 	pathResolutionCount.Add(ctx, 1)
 
 	if lmr.isRemote(importPath) {
-		l.Trace("Resolving remote PK path", logger_domain.String("url", importPath))
+		l.Trace(ctx, "Resolving remote PK path", logger_domain.String("url", importPath))
 		return lmr.fetchRemotePK(ctx, importPath)
 	}
 
@@ -336,11 +336,11 @@ func (lmr *LocalModuleResolver) ResolveAssetPath(ctx context.Context, importPath
 				examplePath,
 			)
 		}
-		l.Trace("Asset path resolution failed", logger_domain.Error(err))
+		l.Trace(ctx, "Asset path resolution failed", logger_domain.Error(err))
 		return "", fmt.Errorf("resolving asset module path %q: %w", importPath, err)
 	}
 
-	l.Trace("Resolved asset path",
+	l.Trace(ctx, "Resolved asset path",
 		logger_domain.String(logKeyImportPath, importPath),
 		logger_domain.String("expandedPath", expandedPath),
 		logger_domain.String("resolvedPath", resolvedPath),
@@ -407,7 +407,7 @@ func (*LocalModuleResolver) isRemote(path string) bool {
 func (*LocalModuleResolver) fetchRemotePK(ctx context.Context, url string) (string, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	err := errors.New("remote component fetching is not yet implemented")
-	l.Error("Attempted to fetch remote PK", logger_domain.String("url", url), logger_domain.Error(err))
+	l.Error(ctx, "Attempted to fetch remote PK", logger_domain.String("url", url), logger_domain.Error(err))
 	pathResolutionErrorCount.Add(ctx, 1)
 	return "", err
 }

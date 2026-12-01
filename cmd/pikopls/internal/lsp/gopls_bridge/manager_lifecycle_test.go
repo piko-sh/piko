@@ -170,7 +170,7 @@ func TestAcquireReusesAliveChild(t *testing.T) {
 	existing := newAliveChild("/m")
 	registerChild(manager, existing)
 
-	got, err := manager.Acquire(context.Background(), "/m")
+	got, err := manager.Acquire(t.Context(), "/m")
 	assert.NoError(t, err)
 	assert.Same(t, existing, got, "an alive child is reused without respawning")
 }
@@ -186,7 +186,7 @@ func TestAcquireGuards(t *testing.T) {
 		for i := range defaultMaxGoplsChildren {
 			registerChild(manager, newAliveChild("/m"+strconv.Itoa(i)))
 		}
-		_, err := manager.Acquire(context.Background(), "/overflow")
+		_, err := manager.Acquire(t.Context(), "/overflow")
 		assert.True(t, errors.Is(err, ErrGoplsUnavailable), "a manager at the child cap degrades to piko")
 	})
 
@@ -196,7 +196,7 @@ func TestAcquireGuards(t *testing.T) {
 		manager := NewManager(ManagerConfig{})
 		forceEnabled(manager)
 		manager.recordSpawnFailure("/flaky")
-		_, err := manager.Acquire(context.Background(), "/flaky")
+		_, err := manager.Acquire(t.Context(), "/flaky")
 		assert.True(t, errors.Is(err, ErrGoplsUnavailable), "a module in spawn backoff is not retried")
 	})
 }
@@ -221,7 +221,7 @@ func TestRunReaperReclaimsIdleChildOnTick(t *testing.T) {
 		return !childRegistered(manager, "/idle")
 	}, 2*time.Second, 10*time.Millisecond, "the idle child is reclaimed when the reaper ticks")
 
-	require.NoError(t, manager.Close(context.Background()))
+	require.NoError(t, manager.Close(t.Context()))
 }
 
 func TestManagerCloseDoesNotRaceReaperStart(t *testing.T) {
@@ -239,9 +239,60 @@ func TestManagerCloseDoesNotRaceReaperStart(t *testing.T) {
 			})
 		}
 
-		_ = manager.Close(context.Background())
+		_ = manager.Close(t.Context())
 		registrars.Wait()
 	}
+}
+
+func TestManagerCloseWaitsForReaperExit(t *testing.T) {
+	t.Parallel()
+
+	manager := NewManager(ManagerConfig{})
+	forceEnabled(manager)
+	manager.mu.Lock()
+	manager.startReaperLocked()
+	reaperStopped := manager.reaperStopped
+	manager.mu.Unlock()
+
+	require.NoError(t, manager.Close(t.Context()))
+	select {
+	case <-reaperStopped:
+	default:
+		require.Fail(t, "Close returned before the reaper exited")
+	}
+}
+
+func TestAwaitSignals(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns true once every signal arrives", func(t *testing.T) {
+		t.Parallel()
+		signals := make(chan struct{}, 3)
+		for range 3 {
+			signals <- struct{}{}
+		}
+		assert.True(t, awaitSignals(t.Context(), signals, 3))
+	})
+
+	t.Run("returns true when the channel is closed", func(t *testing.T) {
+		t.Parallel()
+		signals := make(chan struct{})
+		close(signals)
+		assert.True(t, awaitSignals(t.Context(), signals, 1))
+	})
+
+	t.Run("returns true immediately for zero signals", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, awaitSignals(t.Context(), make(chan struct{}), 0))
+	})
+
+	t.Run("returns false when the context ends first", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		defer cancel()
+		signals := make(chan struct{}, 2)
+		signals <- struct{}{}
+		assert.False(t, awaitSignals(ctx, signals, 2))
+	})
 }
 
 func TestOnChildDeathNotifiesSubscribersAndEvicts(t *testing.T) {
@@ -253,10 +304,10 @@ func TestOnChildDeathNotifiesSubscribersAndEvicts(t *testing.T) {
 
 	var notified string
 	manager.Subscribe(Subscriber{
-		ChildDied: func(moduleRoot string) { notified = moduleRoot },
+		ChildDied: func(_ context.Context, moduleRoot string) { notified = moduleRoot },
 	})
 
-	manager.onChildDeath(context.Background(), "/m")
+	manager.onChildDeath(t.Context(), "/m")
 
 	assert.Equal(t, "/m", notified, "subscribers are told which module's child died")
 	assert.False(t, childRegistered(manager, "/m"), "a dead child is evicted")
@@ -286,7 +337,7 @@ func TestRegisterOrCloseClosesSurplusChild(t *testing.T) {
 	surplus.dead.Store(true)
 	close(surplus.done)
 
-	registered, err := manager.registerOrClose(context.Background(), surplus)
+	registered, err := manager.registerOrClose(t.Context(), surplus)
 
 	require.ErrorIs(t, err, ErrGoplsUnavailable)
 	assert.Nil(t, registered)

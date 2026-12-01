@@ -21,6 +21,7 @@ package typegen_adapters
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
@@ -132,8 +133,14 @@ func (*ActionMockEmitter) emitImports(b *strings.Builder, names actionTSTypeName
 			continue
 		}
 		seen[actionTSTypeKey(returnType)] = true
-		if declared, ok := names.byKey[actionTSTypeKey(returnType)]; ok {
-			responseTypes = append(responseTypes, declared)
+		reference, ok := names.typeSpecType(returnType)
+		if !ok {
+			continue
+		}
+		for _, declared := range names.declaredNamesIn(reference) {
+			if !slices.Contains(responseTypes, declared) {
+				responseTypes = append(responseTypes, declared)
+			}
 		}
 	}
 

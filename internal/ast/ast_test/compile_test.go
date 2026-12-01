@@ -76,50 +76,12 @@ func createComplexTestAST() *ast_domain.TemplateAST {
 	return &ast_domain.TemplateAST{
 		SourcePath: &sourcePath,
 		RootNodes: []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
 				Location: ast_domain.Location{Line: 1, Column: 1},
 				Attributes: []ast_domain.HTMLAttribute{
 					{Name: "id", Value: "main-container", Location: ast_domain.Location{Line: 1, Column: 6}},
-				},
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:          "class",
-						RawExpression: "`card ${theme}`",
-						Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
-							{IsLiteral: true, Literal: "card "},
-							{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "theme"}},
-						}},
-						Location: ast_domain.Location{Line: 2, Column: 5},
-					},
-				},
-				DirIf: &ast_domain.Directive{
-					Type:          ast_domain.DirectiveIf,
-					RawExpression: "user.isActive",
-					Expression:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "user"}, Property: &ast_domain.Identifier{Name: "isActive"}},
-					Location:      ast_domain.Location{Line: 3, Column: 5},
-				},
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{
-							Type:          ast_domain.DirectiveOn,
-							Arg:           "click",
-							Modifier:      "prevent",
-							RawExpression: "doSomething(event)",
-							Expression:    &ast_domain.CallExpression{Callee: &ast_domain.Identifier{Name: "doSomething"}, Args: []ast_domain.Expression{&ast_domain.Identifier{Name: "event"}}},
-							Location:      ast_domain.Location{Line: 4, Column: 5},
-						},
-					},
-				},
-				Binds: map[string]*ast_domain.Directive{
-					"prop": {
-						Type:          ast_domain.DirectiveBind,
-						Arg:           "prop",
-						RawExpression: "propValue",
-						Expression:    &ast_domain.Identifier{Name: "propValue"},
-						Location:      ast_domain.Location{Line: 5, Column: 5},
-					},
 				},
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: resolvedType, PackageAlias: "models"},
@@ -136,37 +98,69 @@ func createComplexTestAST() *ast_domain.TemplateAST {
 					DynamicAttributeOrigins: map[string]string{"class": "parent"},
 				},
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeText,
 						Location: ast_domain.Location{Line: 6, Column: 7},
-						RichText: []ast_domain.TextPart{
-							{IsLiteral: true, Literal: "Hello, "},
-							{
-								IsLiteral:     false,
-								RawExpression: "user.name",
-								Expression:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "user"}, Property: &ast_domain.Identifier{Name: "name"}},
-								Location:      ast_domain.Location{Line: 6, Column: 16},
-							},
+					}).SetRichText([]ast_domain.TextPart{
+						{IsLiteral: true, Literal: "Hello, "},
+						{
+							IsLiteral:     false,
+							RawExpression: "user.name",
+							Expression:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "user"}, Property: &ast_domain.Identifier{Name: "name"}},
+							Location:      ast_domain.Location{Line: 6, Column: 16},
 						},
-					},
-					{
+					}),
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "ul",
 						Location: ast_domain.Location{Line: 7, Column: 7},
-						DirFor: &ast_domain.Directive{
-							Type:          ast_domain.DirectiveFor,
-							RawExpression: "(i, item) in items",
-							Expression: &ast_domain.ForInExpression{
-								IndexVariable: &ast_domain.Identifier{Name: "i"},
-								ItemVariable:  &ast_domain.Identifier{Name: "item"},
-								Collection:    &ast_domain.Identifier{Name: "items"},
-							},
-							Location: ast_domain.Location{Line: 7, Column: 11},
+						Key:      &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "item"}, Property: &ast_domain.Identifier{Name: "id"}},
+					}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+						Type:          ast_domain.DirectiveFor,
+						RawExpression: "(i, item) in items",
+						Expression: &ast_domain.ForInExpression{
+							IndexVariable: &ast_domain.Identifier{Name: "i"},
+							ItemVariable:  &ast_domain.Identifier{Name: "item"},
+							Collection:    &ast_domain.Identifier{Name: "items"},
 						},
-						Key: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "item"}, Property: &ast_domain.Identifier{Name: "id"}},
+						Location: ast_domain.Location{Line: 7, Column: 11},
+					}),
+				},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:          "class",
+					RawExpression: "`card ${theme}`",
+					Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
+						{IsLiteral: true, Literal: "card "},
+						{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "theme"}},
+					}},
+					Location: ast_domain.Location{Line: 2, Column: 5},
+				},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Type:          ast_domain.DirectiveIf,
+				RawExpression: "user.isActive",
+				Expression:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "user"}, Property: &ast_domain.Identifier{Name: "isActive"}},
+				Location:      ast_domain.Location{Line: 3, Column: 5},
+			}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{
+						Type:          ast_domain.DirectiveOn,
+						Arg:           "click",
+						Modifier:      "prevent",
+						RawExpression: "doSomething(event)",
+						Expression:    &ast_domain.CallExpression{Callee: &ast_domain.Identifier{Name: "doSomething"}, Args: []ast_domain.Expression{&ast_domain.Identifier{Name: "event"}}},
+						Location:      ast_domain.Location{Line: 4, Column: 5},
 					},
 				},
-			},
+			}).SetBinds(map[string]*ast_domain.Directive{
+				"prop": {
+					Type:          ast_domain.DirectiveBind,
+					Arg:           "prop",
+					RawExpression: "propValue",
+					Expression:    &ast_domain.Identifier{Name: "propValue"},
+					Location:      ast_domain.Location{Line: 5, Column: 5},
+				},
+			}),
 		},
 		Diagnostics: []*ast_domain.Diagnostic{
 			{
@@ -214,7 +208,7 @@ func createUltraComplexTestAST() *ast_domain.TemplateAST {
 
 		RootNodes: []*ast_domain.TemplateNode{
 
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
 				Location: ast_domain.Location{Line: 2, Column: 1},
@@ -225,58 +219,6 @@ func createUltraComplexTestAST() *ast_domain.TemplateAST {
 					{Name: "disabled", Value: ""},
 
 					{Name: "data-ação", Value: "teste"},
-				},
-
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "aria-label", Expression: &ast_domain.StringLiteral{Value: "Main container"}},
-
-					{Name: "data-state", Expression: &ast_domain.TernaryExpression{
-						Condition:  expressionUserIsActive,
-						Consequent: &ast_domain.StringLiteral{Value: "active"},
-						Alternate:  &ast_domain.StringLiteral{Value: "inactive"},
-					}},
-
-					{Name: "data-dynamic-string", Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
-						{IsLiteral: true, Literal: "Outer: "},
-						{IsLiteral: false, Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
-							{IsLiteral: true, Literal: "Inner: "},
-							{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "user"}},
-						}}},
-					}}},
-				},
-
-				DirIf: &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.UnaryExpression{Operator: ast_domain.OpNot, Right: &ast_domain.Identifier{Name: "isLoading"}}},
-
-				DirShow: &ast_domain.Directive{Type: ast_domain.DirectiveShow, Expression: &ast_domain.Identifier{Name: "shouldDisplay"}},
-
-				DirClass: &ast_domain.Directive{Type: ast_domain.DirectiveClass, Expression: &ast_domain.ObjectLiteral{Pairs: map[string]ast_domain.Expression{
-					"is-active":   expressionUserIsActive,
-					"has-warning": &ast_domain.TernaryExpression{Condition: &ast_domain.Identifier{Name: "errorCount"}, Consequent: expressionTrue, Alternate: &ast_domain.BooleanLiteral{}},
-				}}},
-
-				DirStyle: &ast_domain.Directive{Type: ast_domain.DirectiveStyle, Expression: &ast_domain.ObjectLiteral{Pairs: map[string]ast_domain.Expression{
-					"color":      &ast_domain.Identifier{Name: "fontColor"},
-					"fontSize":   &ast_domain.StringLiteral{Value: "16px"},
-					"background": &ast_domain.StringLiteral{Value: "blue"},
-				}}},
-
-				Binds: map[string]*ast_domain.Directive{
-					"data-user-id": {Type: ast_domain.DirectiveBind, Arg: "data-user-id", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "user"}, Property: &ast_domain.Identifier{Name: "id"}}},
-					"title":        {Type: ast_domain.DirectiveBind, Arg: "title", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "page"}, Property: &ast_domain.Identifier{Name: "title"}}},
-				},
-
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{Type: ast_domain.DirectiveOn, Arg: "click", Expression: &ast_domain.Identifier{Name: "handleClick"}},
-						{Type: ast_domain.DirectiveOn, Arg: "click", Expression: &ast_domain.Identifier{Name: "trackClick"}},
-					},
-					"submit": {
-						{Type: ast_domain.DirectiveOn, Arg: "submit", Modifier: "prevent", Expression: &ast_domain.Identifier{Name: "handleSubmit"}},
-					},
-				},
-
-				CustomEvents: map[string][]ast_domain.Directive{
-					"custom-update": {{Type: ast_domain.DirectiveEvent, Arg: "custom-update", Expression: &ast_domain.Identifier{Name: "onCustomUpdate"}}},
 				},
 
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
@@ -310,24 +252,23 @@ func createUltraComplexTestAST() *ast_domain.TemplateAST {
 							{
 								NodeType: ast_domain.NodeElement, TagName: "div",
 								Children: []*ast_domain.TemplateNode{
-									{
+									(&ast_domain.TemplateNode{
 										NodeType: ast_domain.NodeElement, TagName: "p",
 
-										DirIf: &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.Identifier{Name: "showParagraph"}},
 										Children: []*ast_domain.TemplateNode{
 											{NodeType: ast_domain.NodeElement, TagName: "span",
 
 												Children: []*ast_domain.TemplateNode{
-													{NodeType: ast_domain.NodeText, RichText: []ast_domain.TextPart{
+													(&ast_domain.TemplateNode{NodeType: ast_domain.NodeText}).SetRichText([]ast_domain.TextPart{
 														{IsLiteral: true, Literal: "Link: "},
 														{IsLiteral: false, Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
 															{IsLiteral: true, Literal: "/users/"},
 															{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "userId"}},
 														}}},
-													}},
+													}),
 												}},
 										},
-									},
+									}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.Identifier{Name: "showParagraph"}}),
 								},
 							},
 						},
@@ -335,54 +276,79 @@ func createUltraComplexTestAST() *ast_domain.TemplateAST {
 
 					{NodeType: ast_domain.NodeComment, TextContent: " this is a comment "},
 
-					{NodeType: ast_domain.NodeElement, TagName: "section", Directives: []ast_domain.Directive{{Type: ast_domain.DirectiveIf, RawExpression: ""}}},
+					(&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "section"}).SetDirectives([]ast_domain.Directive{{Type: ast_domain.DirectiveIf, RawExpression: ""}}),
 				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "aria-label", Expression: &ast_domain.StringLiteral{Value: "Main container"}},
+
+				{Name: "data-state", Expression: &ast_domain.TernaryExpression{
+					Condition:  expressionUserIsActive,
+					Consequent: &ast_domain.StringLiteral{Value: "active"},
+					Alternate:  &ast_domain.StringLiteral{Value: "inactive"},
+				}},
+
+				{Name: "data-dynamic-string", Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
+					{IsLiteral: true, Literal: "Outer: "},
+					{IsLiteral: false, Expression: &ast_domain.TemplateLiteral{Parts: []ast_domain.TemplateLiteralPart{
+						{IsLiteral: true, Literal: "Inner: "},
+						{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "user"}},
+					}}},
+				}}},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.UnaryExpression{Operator: ast_domain.OpNot, Right: &ast_domain.Identifier{Name: "isLoading"}}}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{Type: ast_domain.DirectiveShow, Expression: &ast_domain.Identifier{Name: "shouldDisplay"}}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{Type: ast_domain.DirectiveClass, Expression: &ast_domain.ObjectLiteral{Pairs: map[string]ast_domain.Expression{
+				"is-active":   expressionUserIsActive,
+				"has-warning": &ast_domain.TernaryExpression{Condition: &ast_domain.Identifier{Name: "errorCount"}, Consequent: expressionTrue, Alternate: &ast_domain.BooleanLiteral{}},
+			}}}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{Type: ast_domain.DirectiveStyle, Expression: &ast_domain.ObjectLiteral{Pairs: map[string]ast_domain.Expression{
+				"color":      &ast_domain.Identifier{Name: "fontColor"},
+				"fontSize":   &ast_domain.StringLiteral{Value: "16px"},
+				"background": &ast_domain.StringLiteral{Value: "blue"},
+			}}}).SetBinds(map[string]*ast_domain.Directive{
+				"data-user-id": {Type: ast_domain.DirectiveBind, Arg: "data-user-id", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "user"}, Property: &ast_domain.Identifier{Name: "id"}}},
+				"title":        {Type: ast_domain.DirectiveBind, Arg: "title", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "page"}, Property: &ast_domain.Identifier{Name: "title"}}},
+			}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{Type: ast_domain.DirectiveOn, Arg: "click", Expression: &ast_domain.Identifier{Name: "handleClick"}},
+					{Type: ast_domain.DirectiveOn, Arg: "click", Expression: &ast_domain.Identifier{Name: "trackClick"}},
+				},
+				"submit": {
+					{Type: ast_domain.DirectiveOn, Arg: "submit", Modifier: "prevent", Expression: &ast_domain.Identifier{Name: "handleSubmit"}},
+				},
+			}).SetCustomEvents(map[string][]ast_domain.Directive{
+				"custom-update": {{Type: ast_domain.DirectiveEvent, Arg: "custom-update", Expression: &ast_domain.Identifier{Name: "onCustomUpdate"}}},
+			}),
 
 			{
 				NodeType: ast_domain.NodeFragment,
 				Location: ast_domain.Location{Line: 20, Column: 1},
 				Children: []*ast_domain.TemplateNode{
 
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement, TagName: "template",
-						DirFor: &ast_domain.Directive{Type: ast_domain.DirectiveFor, Expression: &ast_domain.ForInExpression{ItemVariable: &ast_domain.Identifier{Name: "item"}, Collection: &ast_domain.Identifier{Name: "items"}}},
 						Children: []*ast_domain.TemplateNode{
 							{NodeType: ast_domain.NodeElement, TagName: "h2", Children: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "Title"}}},
 							{NodeType: ast_domain.NodeElement, TagName: "p", Children: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "Content"}}},
 						},
-					},
+					}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, Expression: &ast_domain.ForInExpression{ItemVariable: &ast_domain.Identifier{Name: "item"}, Collection: &ast_domain.Identifier{Name: "items"}}}),
 
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement, TagName: "template",
-						DirIf: &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.Identifier{Name: "condition"}},
-					},
-					{
+					}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.Identifier{Name: "condition"}}),
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement, TagName: "div",
-						DirElse: &ast_domain.Directive{Type: ast_domain.DirectiveElse},
-					},
+					}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{Type: ast_domain.DirectiveElse}),
 
-					{
-						NodeType: ast_domain.NodeElement, TagName: "div", DirIf: &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.Identifier{Name: "c1"}},
-					},
-					{
-						NodeType:   ast_domain.NodeElement,
-						TagName:    "div",
-						DirElseIf:  &ast_domain.Directive{Type: ast_domain.DirectiveElseIf, Expression: &ast_domain.Identifier{Name: "c2"}},
-						DirFor:     &ast_domain.Directive{Type: ast_domain.DirectiveFor, Expression: &ast_domain.ForInExpression{ItemVariable: &ast_domain.Identifier{Name: "i"}, Collection: &ast_domain.Identifier{Name: "items"}}},
-						DirKey:     &ast_domain.Directive{Type: ast_domain.DirectiveKey, Expression: &ast_domain.Identifier{Name: "i"}},
-						DirContext: &ast_domain.Directive{Type: ast_domain.DirectiveContext, Expression: &ast_domain.StringLiteral{Value: "loop"}},
-					},
+					(&ast_domain.TemplateNode{
+						NodeType: ast_domain.NodeElement, TagName: "div",
+					}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, Expression: &ast_domain.Identifier{Name: "c1"}}),
+					(&ast_domain.TemplateNode{
+						NodeType: ast_domain.NodeElement,
+						TagName:  "div",
+					}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{Type: ast_domain.DirectiveElseIf, Expression: &ast_domain.Identifier{Name: "c2"}}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, Expression: &ast_domain.ForInExpression{ItemVariable: &ast_domain.Identifier{Name: "i"}, Collection: &ast_domain.Identifier{Name: "items"}}}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{Type: ast_domain.DirectiveKey, Expression: &ast_domain.Identifier{Name: "i"}}).SetDirective(ast_domain.DirectiveContext, &ast_domain.Directive{Type: ast_domain.DirectiveContext, Expression: &ast_domain.StringLiteral{Value: "loop"}}),
 				},
 			},
 
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement, TagName: "input",
 				Location: ast_domain.Location{Line: 30, Column: 1},
-
-				DirModel: &ast_domain.Directive{Type: ast_domain.DirectiveModel, Expression: &ast_domain.Identifier{Name: "form.value"}},
-
-				DirKey: &ast_domain.Directive{Type: ast_domain.DirectiveKey, Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "form"}, Property: &ast_domain.Identifier{Name: "id"}}},
 
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: typeExprBuiltin, PackageAlias: ""},
@@ -390,23 +356,22 @@ func createUltraComplexTestAST() *ast_domain.TemplateAST {
 
 					OriginalPackageAlias: nil,
 				},
-				DynamicAttributes: []ast_domain.DynamicAttribute{
+			}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{Type: ast_domain.DirectiveModel, Expression: &ast_domain.Identifier{Name: "form.value"}}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{Type: ast_domain.DirectiveKey, Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "form"}, Property: &ast_domain.Identifier{Name: "id"}}}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
 
-					{Name: "data-calc", Expression: &ast_domain.BinaryExpression{
-						Left:     &ast_domain.BinaryExpression{Left: &ast_domain.Identifier{Name: "a"}, Operator: ast_domain.OpMinus, Right: &ast_domain.Identifier{Name: "b"}},
-						Operator: ast_domain.OpMinus, Right: &ast_domain.Identifier{Name: "c"},
-					}},
+				{Name: "data-calc", Expression: &ast_domain.BinaryExpression{
+					Left:     &ast_domain.BinaryExpression{Left: &ast_domain.Identifier{Name: "a"}, Operator: ast_domain.OpMinus, Right: &ast_domain.Identifier{Name: "b"}},
+					Operator: ast_domain.OpMinus, Right: &ast_domain.Identifier{Name: "c"},
+				}},
 
-					{Name: "data-for", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "data"}, Property: &ast_domain.Identifier{Name: "for"}}},
-				},
-			},
+				{Name: "data-for", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "data"}, Property: &ast_domain.Identifier{Name: "for"}}},
+			}),
 
 			{NodeType: ast_domain.NodeComment, TextContent: " Final Section "},
 
-			{NodeType: ast_domain.NodeText, RichText: []ast_domain.TextPart{
+			(&ast_domain.TemplateNode{NodeType: ast_domain.NodeText}).SetRichText([]ast_domain.TextPart{
 
 				{IsLiteral: false, RawExpression: "  finalMessage  ", Expression: &ast_domain.Identifier{Name: "finalMessage"}},
-			}},
+			}),
 
 			{
 				NodeType: ast_domain.NodeElement, TagName: "textarea",
@@ -415,63 +380,57 @@ func createUltraComplexTestAST() *ast_domain.TemplateAST {
 				},
 			},
 
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement, TagName: "p",
 				Location: ast_domain.Location{Line: 40, Column: 1},
-				DirText:  &ast_domain.Directive{Type: ast_domain.DirectiveText, Expression: &ast_domain.Identifier{Name: "optionalMessage"}},
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: typeExprPointerToString, PackageAlias: ""},
 					Symbol:       &ast_domain.ResolvedSymbol{Name: "optionalMessage"},
 				},
-			},
+			}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{Type: ast_domain.DirectiveText, Expression: &ast_domain.Identifier{Name: "optionalMessage"}}),
 
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement, TagName: "span",
 				Location: ast_domain.Location{Line: 41, Column: 1},
+			}).SetDirectives([]ast_domain.Directive{
+				{
+					Type: ast_domain.DirectiveOn, Arg: "load", Expression: &ast_domain.Identifier{Name: "loadData"},
 
-				Directives: []ast_domain.Directive{
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: typeExprInterface, PackageAlias: "io"},
+						Symbol:       &ast_domain.ResolvedSymbol{Name: "dataSource"},
+
+						PartialInfo: &ast_domain.PartialInvocationInfo{},
+					},
+				},
+			}).SetOnEvents(map[string][]ast_domain.Directive{
+				"load": {
 					{
 						Type: ast_domain.DirectiveOn, Arg: "load", Expression: &ast_domain.Identifier{Name: "loadData"},
-
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: typeExprInterface, PackageAlias: "io"},
 							Symbol:       &ast_domain.ResolvedSymbol{Name: "dataSource"},
-
-							PartialInfo: &ast_domain.PartialInvocationInfo{},
+							PartialInfo:  &ast_domain.PartialInvocationInfo{},
 						},
 					},
 				},
-
-				OnEvents: map[string][]ast_domain.Directive{
-					"load": {
-						{
-							Type: ast_domain.DirectiveOn, Arg: "load", Expression: &ast_domain.Identifier{Name: "loadData"},
-							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-								ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: typeExprInterface, PackageAlias: "io"},
-								Symbol:       &ast_domain.ResolvedSymbol{Name: "dataSource"},
-								PartialInfo:  &ast_domain.PartialInvocationInfo{},
-							},
-						},
-					},
-				},
-			},
+			}),
 		},
 	}
 }
 
 func TestASTCompilation(t *testing.T) {
 
-	simpleNode := &ast_domain.TemplateNode{
+	simpleNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "p",
 		Attributes: []ast_domain.HTMLAttribute{
 			{Name: "class", Value: "simple"},
 		},
-		DirShow: &ast_domain.Directive{
-			Type:       ast_domain.DirectiveShow,
-			Expression: &ast_domain.Identifier{Name: "isVisible"},
-		},
-	}
+	}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+		Type:       ast_domain.DirectiveShow,
+		Expression: &ast_domain.Identifier{Name: "isVisible"},
+	})
 
 	testCases := []struct {
 		generator        func() string

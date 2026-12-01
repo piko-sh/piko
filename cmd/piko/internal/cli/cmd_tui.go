@@ -43,7 +43,7 @@ func runTUICmd(ctx context.Context, cc *CommandContext, _ []string) error {
 
 	tuiConfig, err := tui.LoadConfig("")
 	if err != nil {
-		l.Warn("Could not load config file, using defaults")
+		l.Warn(ctx, "Could not load config file, using defaults")
 	}
 
 	tuiOpts := []tui.Option{

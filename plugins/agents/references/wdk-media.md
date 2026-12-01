@@ -98,7 +98,6 @@ import "piko.sh/piko/wdk/media/video_provider_astiav"
 
 provider, err := video_provider_astiav.NewProvider(video_provider_astiav.Config{
     MaxConcurrentTranscodes: 4,
-    EnableHWAccel:           true,
 })
 ```
 

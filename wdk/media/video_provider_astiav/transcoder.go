@@ -64,7 +64,7 @@ func (p *Provider) runTranscode(ctx context.Context, input io.Reader, output io.
 
 	pipeline, err := p.initialiseTranscodePipeline(ctx, input, output, spec)
 	if err != nil {
-		l.ReportError(span, err, "Failed to initialise transcode pipeline")
+		l.ReportError(ctx, span, err, "Failed to initialise transcode pipeline")
 		return err
 	}
 	defer pipeline.free(ctx)
@@ -292,13 +292,13 @@ func (p *Provider) readAndDecodePackets(
 	processFrame func(*astiav.Frame) error,
 ) error {
 	_, l := logger.From(ctx, log)
-	_, span, l := l.Span(ctx, "readAndDecodePackets")
+	spanCtx, span, l := l.Span(ctx, "readAndDecodePackets")
 	defer span.End()
 
 	for {
 		select {
 		case <-ctx.Done():
-			l.Warn("Transcode loop cancelled")
+			l.Warn(spanCtx, "Transcode loop cancelled")
 			return media.ErrContextCancelled
 		default:
 		}
@@ -308,7 +308,7 @@ func (p *Provider) readAndDecodePackets(
 			if errors.Is(err, astiav.ErrEof) {
 				return nil
 			}
-			l.ReportError(span, err, "Failed to read frame")
+			l.ReportError(spanCtx, span, err, "Failed to read frame")
 			PacketErrors.Add(ctx, 1)
 			return fmt.Errorf("reading frame: %w", err)
 		}
@@ -326,7 +326,7 @@ func (p *Provider) readAndDecodePackets(
 		packet.Unref()
 
 		if err != nil {
-			l.ReportError(span, err, "Error processing packet")
+			l.ReportError(spanCtx, span, err, "Error processing packet")
 			return err
 		}
 	}
@@ -351,12 +351,12 @@ func (*Provider) createOutputFormatContext(
 
 	outputFormatContext, err := astiav.AllocOutputFormatContext(nil, spec.Format, "")
 	if err != nil {
-		l.ReportError(span, err, "Allocation failed")
+		l.ReportError(ctx, span, err, "Allocation failed")
 		return nil, fmt.Errorf("allocating output format context: %w", err)
 	}
 	if outputFormatContext == nil {
 		err := errors.New("failed to allocate output format context")
-		l.ReportError(span, err, "Allocation failed")
+		l.ReportError(ctx, span, err, "Allocation failed")
 		return nil, err
 	}
 
@@ -373,7 +373,7 @@ func (*Provider) createOutputFormatContext(
 	)
 	if err != nil {
 		outputFormatContext.Free()
-		l.ReportError(span, err, "Failed to create IO context")
+		l.ReportError(ctx, span, err, "Failed to create IO context")
 		return nil, fmt.Errorf("creating output IO context: %w", err)
 	}
 
@@ -383,13 +383,13 @@ func (*Provider) createOutputFormatContext(
 	if stream == nil {
 		outputFormatContext.Free()
 		err := errors.New("failed to create output stream")
-		l.ReportError(span, err, "Stream creation failed")
+		l.ReportError(ctx, span, err, "Stream creation failed")
 		return nil, err
 	}
 
 	if err := outputFormatContext.WriteHeader(nil); err != nil {
 		outputFormatContext.Free()
-		l.ReportError(span, err, "Failed to write header")
+		l.ReportError(ctx, span, err, "Failed to write header")
 		return nil, fmt.Errorf("writing header: %w", err)
 	}
 

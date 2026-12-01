@@ -4,17 +4,17 @@ description: Register LLM and embedding providers, run completions, stream respo
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 60
+    subsection: "services"
+    order: 130
 ---
 
 # How to use LLMs, embeddings, and RAG
 
-Piko ships a Go-level LLM service that wraps any provider implementing the `llm.ProviderPort` interface (OpenAI, Anthropic, local Ollama, custom). Embeddings follow the same pattern. Retrieval-augmented generation (RAG) pairs embeddings with a vector store for semantic search. This guide covers the common patterns. See the [LLM API reference](../reference/llm-api.md) for the full API. The tests under [`tests/integration/llm/`](https://github.com/piko-sh/piko/tree/master/tests/integration/llm) exercise the behaviour.
+Piko ships a Go LLM service that wraps any provider implementing the `llm.ProviderPort` interface, such as OpenAI, Anthropic, a local Ollama server or your own adapter. Embeddings, which turn text into vectors of numbers, follow the same pattern. Retrieval-augmented generation (RAG) pairs embeddings with a vector store so that a completion can draw on your own documents. This guide covers the common patterns, and the [LLM API reference](../reference/llm-api.md) lists the full API.
 
 ## Register an LLM provider
 
-Pass a provider instance at bootstrap. The first registered provider becomes the default unless overridden:
+Pass each provider instance to `piko.New`, and name the default with `piko.WithDefaultLLMProvider`, because Piko does not pick one for you:
 
 ```go
 import (
@@ -39,11 +39,11 @@ ssr := piko.New(
 )
 ```
 
-Use `piko.WithEmbeddingProvider(name, provider)` and `piko.WithDefaultEmbeddingProvider(name)` for the embedding side. Embedding providers can be the same adapter as the completion provider (for providers that handle both) or a separate adapter (for example, Voyage embeddings alongside an OpenAI completion provider).
+For embeddings, use `piko.WithEmbeddingProvider(name, provider)` and `piko.WithDefaultEmbeddingProvider(name)`. A provider that handles both completions and embeddings, such as OpenAI, can serve as both, or you can register a separate embedding adapter, such as Voyage alongside an Anthropic completion provider.
 
 ## Run a completion
 
-Access the service through the bootstrap-registered handle. A typical action looks like:
+Get the default service with `llm.GetDefaultService()` and send a completion request from your action:
 
 ```go
 package chat
@@ -90,11 +90,11 @@ func (a *ChatAction) Call(input ChatInput) (ChatResponse, error) {
 }
 ```
 
-`Complete(ctx, req)` targets the default provider. Use `CompleteWithProvider(ctx, "anthropic", req)` to pick a specific one, or use the fluent builder `svc.NewCompletion().System(...).User(...).Temperature(...).Do(ctx)`.
+`Complete(ctx, req)` sends the request to the default provider. To pick a specific provider, use `CompleteWithProvider(ctx, "anthropic", req)`, and to build the request step by step, use the fluent builder `svc.NewCompletion().System(...).User(...).Temperature(...).Do(ctx)`.
 
 ## Stream completions
 
-For long responses, stream tokens as they arrive:
+For long responses, call `Stream` and read each token from the event channel as it arrives:
 
 ```go
 events, err := svc.Stream(a.Ctx(), req)
@@ -114,9 +114,11 @@ for event := range events {
 }
 ```
 
-Combine with the [streaming-action pattern](actions/streaming-with-sse.md) to pipe tokens straight to the browser as they arrive.
+Combine this with the [streaming-action pattern](actions/streaming-with-sse.md) to send tokens straight to the browser as they arrive.
 
 ## Generate embeddings
+
+Call `Embed` with the text to turn into a vector, and the default embedding provider handles the request:
 
 ```go
 svc, err := llm.GetDefaultService()
@@ -136,7 +138,9 @@ vector := resp.FirstEmbedding().Vector
 
 ## Ingest documents for RAG
 
-Piko's RAG path combines an embedding provider with a vector-store port. Ingest documents through the builder, which loads, optionally transforms, splits, and embeds them in one pass:
+Piko's RAG support combines an embedding provider with a vector store, which holds the vectors and searches them by similarity. Ingestion needs a vector store, so create one with `llm.NewVectorStore(...)` and attach it with `svc.SetVectorStore(store)` before you ingest anything. The [LLM API reference](../reference/llm-api.md#vector-store-options) describes its options.
+
+Then ingest documents through the builder, which loads, optionally transforms, splits and embeds them in one pass:
 
 ```go
 svc, _ := llm.GetDefaultService()
@@ -154,15 +158,13 @@ if err := svc.NewIngest("docs").
 }
 ```
 
-`FromDirectory` reads files from disk. `FromFS` accepts any `fs.FS`, which is handy for `embed.FS`. Chain `Transform(...)` for per-document pre-processing such as frontmatter stripping or markup cleanup, and `PostSplitTransform(...)` to enrich or filter individual chunks. Piko embeds every chunk with the default embedding provider and stores it in the configured vector store under the namespace `"docs"`.
+`FromDirectory` reads files from disk, while `FromFS` accepts any `fs.FS`, such as an `embed.FS`. Chain `Transform(...)` to pre-process each document, for example to strip front matter or clean up markup, and `PostSplitTransform(...)` to enrich or filter individual chunks. Piko embeds every chunk with the default embedding provider and stores it in the vector store under the namespace `"docs"`.
 
-For one-off additions, `svc.AddText(ctx, namespace, id, content)` is a shorter path.
-
-Register a vector-store implementation at bootstrap (`svc.SetVectorStore(store)` during initial setup, or via a dedicated bootstrap option when the provider exposes one).
+For one-off additions, `svc.AddText(ctx, namespace, id, content)` is shorter.
 
 ## Retrieve and augment
 
-Embed the user's question, search the vector store, and feed the matches into a completion. The builder accepts both message helpers (`User`, `System`, `Assistant`) and retrieved context:
+To answer a question from your documents, embed the user's question, search the vector store, and feed the matches into a completion. The completion builder accepts both the message helpers `User`, `System` and `Assistant` and the retrieved context:
 
 ```go
 embedResp, err := svc.Embed(a.Ctx(), &llm.EmbeddingRequest{
@@ -188,11 +190,11 @@ resp, err := svc.NewCompletion().
     Do(a.Ctx())
 ```
 
-`WithVectorContext` injects the retrieved chunks as system context, then `User` adds the prompt. The completion sees both the user message and the most relevant passages from the `docs` namespace.
+`WithVectorContext` adds the retrieved chunks as system context, then `User` adds the prompt, so the completion sees both the user message and the most relevant passages from the `docs` namespace.
 
 ## Budgets, rate limits, and caching
 
-Piko tracks cost for every completion against the configured budget (`svc.SetBudget(scope, config)`) and rate-limits it (`svc.SetRateLimits(scope, rpm, tpm)`). `SetBudget` takes a `*llm.BudgetConfig` pointer, so reuse the same value across goroutines without copying:
+A budget caps how much a scope may spend, and a rate limit caps how many requests and tokens it may use per minute. You set them per scope with `svc.SetBudget(scope, config)` and `svc.SetRateLimits(scope, rpm, tpm)`, and Piko checks them for every completion that names that scope. Set a budget for a scope with `SetBudget`:
 
 ```go
 budget := &llm.BudgetConfig{
@@ -202,21 +204,26 @@ budget := &llm.BudgetConfig{
 svc.SetBudget("project:alpha", budget)
 ```
 
-A completion that would exceed the budget returns an error you can surface as a user-visible message:
+Name the scope on the completion builder with `BudgetScope`. A completion that would exceed the budget fails with `llm.ErrBudgetExceeded`, so check for it and show a friendly message:
 
 ```go
-status, _ := svc.GetBudgetStatus(a.Ctx(), "project:alpha")
-if status.RemainingBudget.CheckIsZero() {
-    return ChatResponse{}, piko.NewError("this feature is temporarily unavailable", errors.New("budget exhausted"))
+resp, err := svc.NewCompletion().
+    BudgetScope("project:alpha").
+    User(input.Prompt).
+    Do(a.Ctx())
+if errors.Is(err, llm.ErrBudgetExceeded) {
+    return ChatResponse{}, piko.NewError("this feature is temporarily unavailable", err)
 }
 ```
 
-Attach a cache manager to a custom service with `svc.SetCacheManager(...)` to cache identical completion requests. Cached hits do not count against the budget.
+A plain `svc.Complete(ctx, req)` call names no scope, so no budget or rate limit applies to it. To see how much a scope has left, call `svc.GetBudgetStatus(ctx, scope)`.
 
-The default service has a response cache and budget store in each process. To share cached responses and a budget across instances, register a shared remote cache provider and select it with `piko.WithLLMCacheProvider("redis")`. The in-memory response cache holds up to 256 MiB by default. Change the cap with `piko.WithLLMCacheMaxBytes`. Responses larger than 8 MiB are not cached.
+To cache identical completion requests on a custom service, attach a cache manager with `svc.SetCacheManager(...)`. Cached hits do not count against the budget.
+
+The default service keeps its response cache and budget store in each process. To share cached responses and a budget across instances, register a shared remote cache provider and select it with `piko.WithLLMCacheProvider("redis")`. The in-memory response cache holds up to 256 MiB by default, which you can change with `piko.WithLLMCacheMaxBytes`, and it never caches a response larger than 8 MiB.
 
 ## See also
 
 - [LLM API reference: response cache](../reference/llm-api.md#response-cache) for cache keys and ownership rules.
 - [Bootstrap options reference: LLM and embeddings](../reference/bootstrap-options.md#llm-and-embedding).
-- [How to streaming with SSE](actions/streaming-with-sse.md) for forwarding token streams to the browser.
+- [How to stream action responses with SSE](actions/streaming-with-sse.md) for forwarding token streams to the browser.

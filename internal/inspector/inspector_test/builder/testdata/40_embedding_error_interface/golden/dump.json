@@ -11,6 +11,8 @@
           "defined_in_file_path": "40_embedding_error_interface/src/main.go",
           "type_string": "main.MyError",
           "underlying_type_string": "struct{error; Code int}",
+          "canonical_type_string": "testcase_40_embedding_error_interface.MyError",
+          "canonical_underlying_type_string": "struct{error; Code int}",
           "fields": [
             {
               "definition_file_path": "40_embedding_error_interface/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "MyError",
               "name": "Code",
               "type_string": "int",
+              "canonical_type_string": "int",
               "raw_tag": "",
               "definition_line": 23,
               "definition_column": 2,
@@ -39,6 +42,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "string"
+                ],
+                "canonical_results": [
                   "string"
                 ]
               },

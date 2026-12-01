@@ -50,7 +50,8 @@ const (
 func (s *Server) DidChangeWatchedFiles(ctx context.Context, params *protocol.DidChangeWatchedFilesParams) error {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidChangeWatchedFiles", logger_domain.Int("changes", len(params.Changes)))
+	l.Debug(ctx, "DidChangeWatchedFiles", logger_domain.Int("changes", len(params.Changes)))
+	s.docCache.reportWatchedChanges(params.Changes)
 
 	s.mu.Lock()
 	root := s.moduleRoot
@@ -62,7 +63,7 @@ func (s *Server) DidChangeWatchedFiles(ctx context.Context, params *protocol.Did
 	}
 
 	if hasGoFileChange {
-		l.Debug("Go file changed, re-analysing all open documents")
+		l.Debug(ctx, "Go file changed, re-analysing all open documents")
 
 		s.scheduleWatchedAnalysis(s.docCache.GetAllURIs())
 		return nil
@@ -77,26 +78,33 @@ func (s *Server) DidChangeWatchedFiles(ctx context.Context, params *protocol.Did
 	return nil
 }
 
-// classifyFileChanges categorises watched file changes into Go file changes, structural
-// changes (create/delete), and non-Go changed URIs needing re-analysis.
+// classifyFileChanges groups watched events outside the build output directory. Events
+// for go.mod, go.sum and vendor/modules.txt count as Go changes regardless of event type.
 //
-// Takes root (string) which is the workspace directory used to exclude build output.
-// Takes changes ([]*protocol.FileEvent) which contains the file events to classify.
+// Takes root (string) which names the workspace directory.
+// Takes changes ([]*protocol.FileEvent) which lists the watched events.
 //
-// Returns changedURIs ([]protocol.DocumentURI) which contains changed non-Go files and
-// modified Go test files.
-// Returns hasGoFileChange (bool) which reports whether a non-test Go file was modified.
-// Returns hasStructuralChange (bool) which reports whether files were created or deleted.
+// Returns changedURIs ([]protocol.DocumentURI) which lists modified Go tests and
+// non-Go files created, modified or deleted, excluding the listed module files.
+// Returns hasGoFileChange (bool) which reports a change to a listed module file or a
+// modification to a non-test Go source file.
+// Returns hasStructuralChange (bool) which reports the creation or deletion of any
+// file other than the listed module files.
 func classifyFileChanges(ctx context.Context, root string, changes []*protocol.FileEvent) (changedURIs []protocol.DocumentURI, hasGoFileChange, hasStructuralChange bool) {
 	_, l := logger_domain.From(ctx, log)
 	for _, change := range changes {
-		l.Debug("File change", logger_domain.String(keyURI, change.URI.Filename()), logger_domain.Int("type", int(change.Type)))
+		l.Debug(ctx, "File change", logger_domain.String(keyURI, change.URI.Filename()), logger_domain.Int("type", int(change.Type)))
 
 		filename := change.URI.Filename()
 
 		if isIgnoredWatchPath(root, filename) {
-			l.Debug("Ignoring change in build output directory",
+			l.Debug(ctx, "Ignoring change in build output directory",
 				logger_domain.String(keyURI, filename))
+			continue
+		}
+
+		if isTypeUniverseFile(filename) {
+			hasGoFileChange = true
 			continue
 		}
 
@@ -117,6 +125,23 @@ func classifyFileChanges(ctx context.Context, root string, changes []*protocol.F
 		}
 	}
 	return changedURIs, hasGoFileChange, hasStructuralChange
+}
+
+// isTypeUniverseFile recognises go.mod, go.sum and vendor/modules.txt. The type loader
+// ignores go.work because it runs with GOWORK=off.
+//
+// Takes filename (string) which is the changed file path.
+//
+// Returns bool which is true for those files.
+func isTypeUniverseFile(filename string) bool {
+	slashed := filepath.ToSlash(filename)
+	switch filepath.Base(slashed) {
+	case "go.mod", "go.sum":
+		return true
+	case "modules.txt":
+		return filepath.Base(filepath.Dir(slashed)) == "vendor"
+	}
+	return false
 }
 
 // isIgnoredWatchPath reports whether a path lies inside workspace build output.
@@ -147,13 +172,13 @@ func isIgnoredWatchPath(root, filename string) bool {
 func (*Server) DidChangeWorkspaceFolders(ctx context.Context, params *protocol.DidChangeWorkspaceFoldersParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidChangeWorkspaceFolders", logger_domain.Int("added", len(params.Event.Added)), logger_domain.Int("removed", len(params.Event.Removed)))
+	l.Debug(ctx, "DidChangeWorkspaceFolders", logger_domain.Int("added", len(params.Event.Added)), logger_domain.Int("removed", len(params.Event.Removed)))
 
 	for _, added := range params.Event.Added {
-		l.Debug("Workspace folder added", logger_domain.String(keyURI, string(added.URI)))
+		l.Debug(ctx, "Workspace folder added", logger_domain.String(keyURI, string(added.URI)))
 	}
 	for _, removed := range params.Event.Removed {
-		l.Debug("Workspace folder removed", logger_domain.String(keyURI, string(removed.URI)))
+		l.Debug(ctx, "Workspace folder removed", logger_domain.String(keyURI, string(removed.URI)))
 	}
 
 	return nil
@@ -167,12 +192,12 @@ func (*Server) DidChangeWorkspaceFolders(ctx context.Context, params *protocol.D
 func (s *Server) DidChangeConfiguration(ctx context.Context, _ *protocol.DidChangeConfigurationParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidChangeConfiguration")
+	l.Debug(ctx, "DidChangeConfiguration")
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	l.Debug("Configuration updated successfully")
+	l.Debug(ctx, "Configuration updated successfully")
 	return nil
 }
 
@@ -188,7 +213,7 @@ func (s *Server) DidChangeConfiguration(ctx context.Context, _ *protocol.DidChan
 func (s *Server) ExecuteCommand(ctx context.Context, params *protocol.ExecuteCommandParams) (any, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("ExecuteCommand", logger_domain.String("command", params.Command), logger_domain.Int("arguments", len(params.Arguments)))
+	l.Debug(ctx, "ExecuteCommand", logger_domain.String("command", params.Command), logger_domain.Int("arguments", len(params.Arguments)))
 
 	switch params.Command {
 	case commandRefreshDiagnostics:
@@ -211,7 +236,7 @@ func (s *Server) ExecuteCommand(ctx context.Context, params *protocol.ExecuteCom
 func (s *Server) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolParams) ([]protocol.SymbolInformation, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Workspace Symbols", logger_domain.String("query", params.Query))
+	l.Debug(ctx, "Workspace Symbols", logger_domain.String("query", params.Query))
 
 	if params.Query == "" || len(params.Query) < minQueryLength {
 		return []protocol.SymbolInformation{}, nil
@@ -221,7 +246,7 @@ func (s *Server) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolPa
 	symbols := s.searchGoSymbols(queryLower)
 	symbols = append(symbols, s.searchPKDocuments(queryLower)...)
 
-	l.Debug("Workspace symbol search completed",
+	l.Debug(ctx, "Workspace symbol search completed",
 		logger_domain.Int("results", len(symbols)),
 		logger_domain.String("query", params.Query))
 	return symbols, nil
@@ -232,22 +257,19 @@ func (s *Server) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolPa
 // Takes queryLower (string) which is the lowercase search query to match against symbol
 // names.
 //
-// Returns []protocol.SymbolInformation which contains matching symbols converted to LSP
-// format, or nil if the TypeInspector is unavailable.
+// Returns []protocol.SymbolInformation which contains matching symbols from each module's
+// latest analysis, converted to LSP format.
 func (s *Server) searchGoSymbols(queryLower string) []protocol.SymbolInformation {
-	if s.workspace.typeInspectorManager == nil {
-		return nil
-	}
-
-	querier, ok := s.workspace.typeInspectorManager.GetQuerier()
-	if !ok || querier == nil {
+	if s.workspace.typeFacts == nil {
 		return nil
 	}
 
 	var symbols []protocol.SymbolInformation
-	for _, symbol := range querier.GetAllSymbols() {
-		if info := convertGoSymbolToLSP(symbol, queryLower); info != nil {
-			symbols = append(symbols, *info)
+	for _, facts := range s.workspace.moduleTypeFacts() {
+		for _, symbol := range s.workspace.typeFacts.WorkspaceSymbols(facts) {
+			if info := convertGoSymbolToLSP(symbol, queryLower); info != nil {
+				symbols = append(symbols, *info)
+			}
 		}
 	}
 	return symbols
@@ -285,11 +307,11 @@ func (s *Server) searchPKDocuments(queryLower string) []protocol.SymbolInformati
 func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSymbolParams) ([]any, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("DocumentSymbol", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "DocumentSymbol", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, params.TextDocument.URI)
 	if err != nil {
-		l.Error("DocumentSymbol: analysis failed", logger_domain.Error(err))
+		l.Error(ctx, "DocumentSymbol: analysis failed", logger_domain.Error(err))
 		return []any{}, nil
 	}
 
@@ -305,10 +327,10 @@ func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSy
 func (s *Server) DidCreateFiles(ctx context.Context, params *protocol.CreateFilesParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidCreateFiles", logger_domain.Int(keyFiles, len(params.Files)))
+	l.Debug(ctx, "DidCreateFiles", logger_domain.Int(keyFiles, len(params.Files)))
 
 	for _, file := range params.Files {
-		l.Debug("Created file", logger_domain.String(keyURI, string(file.URI)))
+		l.Debug(ctx, "Created file", logger_domain.String(keyURI, string(file.URI)))
 	}
 
 	if len(params.Files) > 0 {
@@ -328,37 +350,37 @@ func (s *Server) DidCreateFiles(ctx context.Context, params *protocol.CreateFile
 func (*Server) WillCreateFiles(ctx context.Context, params *protocol.CreateFilesParams) (*protocol.WorkspaceEdit, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("WillCreateFiles", logger_domain.Int(keyFiles, len(params.Files)))
+	l.Debug(ctx, "WillCreateFiles", logger_domain.Int(keyFiles, len(params.Files)))
 
 	return &protocol.WorkspaceEdit{
 		Changes: make(map[protocol.DocumentURI][]protocol.TextEdit),
 	}, nil
 }
 
-// DidRenameFiles handles notifications when files are renamed.
+// DidRenameFiles moves cached content to the new URIs and closes the old gopls overlays.
 //
 // Takes params (*protocol.RenameFilesParams) which contains the old and new URIs for each
 // renamed file.
 //
-// Returns error when the rename operation cannot be processed.
+// Returns error which is always nil.
 func (s *Server) DidRenameFiles(ctx context.Context, params *protocol.RenameFilesParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidRenameFiles", logger_domain.Int(keyFiles, len(params.Files)))
+	l.Debug(ctx, "DidRenameFiles", logger_domain.Int(keyFiles, len(params.Files)))
 
 	oldURIs := make([]protocol.DocumentURI, 0, len(params.Files))
 	for _, file := range params.Files {
-		l.Debug("Renamed file", logger_domain.String("oldURI", string(file.OldURI)), logger_domain.String("newURI", string(file.NewURI)))
+		l.Debug(ctx, "Renamed file", logger_domain.String("oldURI", string(file.OldURI)), logger_domain.String("newURI", string(file.NewURI)))
 		if content, found := s.docCache.Get(protocol.DocumentURI(file.OldURI)); found {
 			s.docCache.Delete(protocol.DocumentURI(file.OldURI))
-			s.docCache.Set(protocol.DocumentURI(file.NewURI), content)
+			s.docCache.setForConnection(s.connectionID, protocol.DocumentURI(file.NewURI), content)
 		}
 		oldURIs = append(oldURIs, protocol.DocumentURI(file.OldURI))
 	}
 
 	if len(params.Files) > 0 {
 		s.workspace.resetScopedAnalysisCache()
-		s.closeGoplsOverlaysForURIs(oldURIs)
+		s.closeGoplsOverlaysForURIs(ctx, oldURIs)
 	}
 
 	return nil
@@ -373,7 +395,7 @@ func (s *Server) DidRenameFiles(ctx context.Context, params *protocol.RenameFile
 func (*Server) WillRenameFiles(ctx context.Context, params *protocol.RenameFilesParams) (*protocol.WorkspaceEdit, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("WillRenameFiles", logger_domain.Int(keyFiles, len(params.Files)))
+	l.Debug(ctx, "WillRenameFiles", logger_domain.Int(keyFiles, len(params.Files)))
 
 	return &protocol.WorkspaceEdit{
 		Changes: make(map[protocol.DocumentURI][]protocol.TextEdit),
@@ -388,18 +410,18 @@ func (*Server) WillRenameFiles(ctx context.Context, params *protocol.RenameFiles
 func (s *Server) DidDeleteFiles(ctx context.Context, params *protocol.DeleteFilesParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidDeleteFiles", logger_domain.Int(keyFiles, len(params.Files)))
+	l.Debug(ctx, "DidDeleteFiles", logger_domain.Int(keyFiles, len(params.Files)))
 
 	deletedURIs := make([]protocol.DocumentURI, 0, len(params.Files))
 	for _, file := range params.Files {
-		l.Debug("Deleted file", logger_domain.String(keyURI, string(file.URI)))
+		l.Debug(ctx, "Deleted file", logger_domain.String(keyURI, string(file.URI)))
 		s.docCache.Delete(protocol.DocumentURI(file.URI))
 		deletedURIs = append(deletedURIs, protocol.DocumentURI(file.URI))
 	}
 
 	if len(params.Files) > 0 {
 		s.workspace.resetScopedAnalysisCache()
-		s.closeGoplsOverlaysForURIs(deletedURIs)
+		s.closeGoplsOverlaysForURIs(ctx, deletedURIs)
 	}
 
 	return nil
@@ -414,7 +436,7 @@ func (s *Server) DidDeleteFiles(ctx context.Context, params *protocol.DeleteFile
 func (*Server) WillDeleteFiles(ctx context.Context, params *protocol.DeleteFilesParams) (*protocol.WorkspaceEdit, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("WillDeleteFiles", logger_domain.Int(keyFiles, len(params.Files)))
+	l.Debug(ctx, "WillDeleteFiles", logger_domain.Int(keyFiles, len(params.Files)))
 
 	return &protocol.WorkspaceEdit{
 		Changes: make(map[protocol.DocumentURI][]protocol.TextEdit),
@@ -432,7 +454,7 @@ func (*Server) WillDeleteFiles(ctx context.Context, params *protocol.DeleteFiles
 func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionParams) ([]protocol.CodeAction, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("CodeAction", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field("range", params.Range))
+	l.Debug(ctx, "CodeAction", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field("range", params.Range))
 
 	actions := []protocol.CodeAction{}
 
@@ -460,7 +482,7 @@ func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionPara
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, params.TextDocument.URI)
 	if err != nil {
-		l.Debug("CodeAction: failed to get document", logger_domain.Error(err))
+		l.Debug(ctx, "CodeAction: failed to get document", logger_domain.Error(err))
 		document = nil
 	}
 
@@ -477,7 +499,7 @@ func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionPara
 		}
 	}
 
-	l.Debug("CodeAction generated", logger_domain.Int("actions", len(actions)))
+	l.Debug(ctx, "CodeAction generated", logger_domain.Int("actions", len(actions)))
 	return actions, nil
 }
 
@@ -490,7 +512,7 @@ func (s *Server) CodeAction(ctx context.Context, params *protocol.CodeActionPara
 func (*Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) ([]protocol.CodeLens, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("CodeLens", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "CodeLens", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	return []protocol.CodeLens{}, nil
 }
@@ -501,7 +523,7 @@ func (*Server) CodeLens(ctx context.Context, params *protocol.CodeLensParams) ([
 func (*Server) CodeLensRefresh(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("CodeLensRefresh")
+	l.Debug(ctx, "CodeLensRefresh")
 	return nil
 }
 
@@ -511,7 +533,7 @@ func (*Server) CodeLensRefresh(ctx context.Context) error {
 func (*Server) SemanticTokensRefresh(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("SemanticTokensRefresh")
+	l.Debug(ctx, "SemanticTokensRefresh")
 	return nil
 }
 
@@ -524,7 +546,7 @@ func (*Server) SemanticTokensRefresh(ctx context.Context) error {
 func (*Server) ShowDocument(ctx context.Context, params *protocol.ShowDocumentParams) (*protocol.ShowDocumentResult, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("ShowDocument", logger_domain.String(keyURI, string(params.URI)))
+	l.Debug(ctx, "ShowDocument", logger_domain.String(keyURI, string(params.URI)))
 	return &protocol.ShowDocumentResult{}, nil
 }
 
@@ -622,12 +644,12 @@ func buildSymbolLocation(filePath string, line, column int, name string) protoco
 // Returns []protocol.SymbolInformation which contains matching ID symbols, or nil if the
 // document has no annotations.
 func searchDocumentForIDs(uri protocol.DocumentURI, document *document, queryLower string) []protocol.SymbolInformation {
-	if document.AnnotationResult == nil || document.AnnotationResult.AnnotatedAST == nil {
+	if document.annotation() == nil || document.annotation().AnnotatedAST == nil {
 		return nil
 	}
 
 	var symbols []protocol.SymbolInformation
-	document.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+	document.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
 		if sym := findIDSymbolInNode(uri, node, queryLower); sym != nil {
 			symbols = append(symbols, *sym)
 		}
@@ -655,12 +677,12 @@ func findIDSymbolInNode(uri protocol.DocumentURI, node *ast_domain.TemplateNode,
 					URI: uri,
 					Range: protocol.Range{
 						Start: protocol.Position{
-							Line:      safeconv.IntToUint32(node.Location.Line - 1),
-							Character: safeconv.IntToUint32(node.Location.Column - 1),
+							Line:      safeconv.Int32ToUint32(node.Location.Line - 1),
+							Character: safeconv.Int32ToUint32(node.Location.Column - 1),
 						},
 						End: protocol.Position{
-							Line:      safeconv.IntToUint32(node.Location.Line - 1),
-							Character: safeconv.IntToUint32(node.Location.Column + len(node.TagName)),
+							Line:      safeconv.Int32ToUint32(node.Location.Line - 1),
+							Character: safeconv.IntToUint32(int(node.Location.Column) + len(node.TagName)),
 						},
 					},
 				},

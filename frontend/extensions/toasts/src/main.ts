@@ -19,42 +19,51 @@
 /// <reference path="../../../shared/types/index.d.ts" />
 
 import { waitForPiko } from '../../../shared/utils';
+import { buildToastDetail, installToasts, SHOW_TOAST_EVENT } from './toasts';
+
+/** ToastsConfig holds the toast settings supplied by the server. */
+type ToastsConfig = import('@piko/shared-types').ToastsModuleConfig;
 
 /**
- * Registers the `showToast` helper with the Piko framework.
+ * registerHelpers registers the `showToast` helper with the Piko framework.
  *
- * The helper dispatches a `pk-show-toast` custom event with the message,
- * variant (defaults to `"info"`), and duration (defaults to 5000 ms)
- * provided as positional arguments.
+ * The helper dispatches a cancelable `pk-show-toast` custom event with the message,
+ * variant (defaults to `"info"`), and optional duration in milliseconds provided as
+ * positional arguments. When no duration is given, the renderer uses the module's
+ * `defaultDuration`.
  *
  * @param pk - The Piko namespace instance.
  */
 function registerHelpers(pk: typeof window.piko): void {
     pk.registerHelper('showToast', (_triggerElement: HTMLElement, _event: Event, ...args: string[]) => {
-        const message = args[0];
-        const variant = args[1] ?? 'info';
-        const durationStr = args[2] ?? '5000';
-        const duration = parseInt(durationStr, 10);
-
-        if (!message) {
+        const detail = buildToastDetail(args);
+        if (!detail) {
             console.warn('showToast helper called without a message.');
             return;
         }
 
-        document.dispatchEvent(new CustomEvent('pk-show-toast', {
-            detail: {
-                message,
-                variant,
-                duration,
-            }
+        document.dispatchEvent(new CustomEvent(SHOW_TOAST_EVENT, {
+            detail,
+            cancelable: true,
         }));
     });
+}
 
+/**
+ * initToasts starts the toasts extension. It renders toasts using the settings from
+ * `piko.WithFrontendModule(piko.ModuleToasts, piko.ToastsConfig{...})` and registers the
+ * `showToast` helper.
+ *
+ * @param pk - The Piko namespace instance.
+ */
+function initToasts(pk: typeof window.piko): void {
+    installToasts(pk.getModuleConfig<ToastsConfig>('toasts'));
+    registerHelpers(pk);
     console.debug('[piko/toasts] Extension loaded - helpers: showToast');
 }
 
 waitForPiko('toasts')
-    .then(registerHelpers)
-    .catch((err) => console.error(err.message));
+    .then(initToasts)
+    .catch((error: unknown) => console.error(error instanceof Error ? error.message : error));
 
 export {};

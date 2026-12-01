@@ -93,7 +93,7 @@ func (i *Inspector) GetDispatcherSummaries(ctx context.Context) ([]dispatcher_do
 	if i.emailDispatcher != nil {
 		summary, err := i.getEmailSummary(ctx)
 		if err != nil {
-			l.Warn("Failed to get email dispatcher summary", logger.Error(err))
+			l.Warn(ctx, "Failed to get email dispatcher summary", logger.Error(err))
 		} else {
 			summaries = append(summaries, summary)
 		}
@@ -102,7 +102,7 @@ func (i *Inspector) GetDispatcherSummaries(ctx context.Context) ([]dispatcher_do
 	if i.notificationDispatcher != nil {
 		summary, err := i.getNotificationSummary(ctx)
 		if err != nil {
-			l.Warn("Failed to get notification dispatcher summary", logger.Error(err))
+			l.Warn(ctx, "Failed to get notification dispatcher summary", logger.Error(err))
 		} else {
 			summaries = append(summaries, summary)
 		}

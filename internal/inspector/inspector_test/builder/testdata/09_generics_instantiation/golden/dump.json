@@ -13,6 +13,8 @@
           "defined_in_file_path": "09_generics_instantiation/src/main.go",
           "type_string": "main.Container",
           "underlying_type_string": "struct{StringBox models.Box[string]; BoxOfIntBox models.Box[models.Box[int]]}",
+          "canonical_type_string": "testcase_09_generics_instantiation.Container",
+          "canonical_underlying_type_string": "struct{StringBox testcase_09_generics_instantiation/models.Box[string]; BoxOfIntBox testcase_09_generics_instantiation/models.Box[testcase_09_generics_instantiation/models.Box[int]]}",
           "fields": [
             {
               "definition_file_path": "09_generics_instantiation/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Container",
               "name": "StringBox",
               "type_string": "models.Box[string]",
+              "canonical_type_string": "testcase_09_generics_instantiation/models.Box[string]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "generic_arg_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -51,11 +55,13 @@
               "declaring_type_name": "Container",
               "name": "BoxOfIntBox",
               "type_string": "models.Box[models.Box[int]]",
+              "canonical_type_string": "testcase_09_generics_instantiation/models.Box[testcase_09_generics_instantiation/models.Box[int]]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "models.Box[int]",
+                  "canonical_type_string": "testcase_09_generics_instantiation/models.Box[int]",
                   "role": "generic_arg_0",
                   "underlying_type_string": "struct{Value int}",
                   "pkg_path": "testcase_09_generics_instantiation/models",
@@ -63,6 +69,7 @@
                     {
                       "type": "generic_arg",
                       "type_string": "int",
+                      "canonical_type_string": "int",
                       "role": "generic_arg_0",
                       "underlying_type_string": "int",
                       "pkg_path": "",
@@ -109,6 +116,8 @@
           "defined_in_file_path": "09_generics_instantiation/src/models/box.go",
           "type_string": "models.Box[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_09_generics_instantiation/models.Box[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_09_generics_instantiation/models",
@@ -117,6 +126,7 @@
               "declaring_type_name": "Box",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,

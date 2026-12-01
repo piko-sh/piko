@@ -322,7 +322,8 @@ func NewEmailDispatcher(provider EmailProviderPort, deadLetterPort DeadLetterPor
 // for retry workers. All goroutines run until Stop is called.
 func (d *EmailDispatcher) Start(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	return l.RunInSpan(ctx, "EmailDispatcher.Start", func(spanCtx context.Context, spanLog logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "EmailDispatcher.Start", func(spanCtx context.Context) error {
+		spanCtx, spanLog := logger_domain.From(spanCtx, log)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 
@@ -354,9 +355,9 @@ func (d *EmailDispatcher) Start(ctx context.Context) error {
 		}
 		if d.circuitBreaker != nil {
 			logFields = append(logFields, logger_domain.Bool(logFieldCircuitBreaker, true))
-			spanLog.Internal("Email dispatcher started with retry, dead letter queue, and circuit breaker", logFields...)
+			spanLog.Internal(spanCtx, "Email dispatcher started with retry, dead letter queue, and circuit breaker", logFields...)
 		} else {
-			spanLog.Internal("Email dispatcher started with retry and dead letter queue", logFields...)
+			spanLog.Internal(spanCtx, "Email dispatcher started with retry and dead letter queue", logFields...)
 		}
 
 		return nil
@@ -378,7 +379,8 @@ func (d *EmailDispatcher) Start(ctx context.Context) error {
 // queue before returning.
 func (d *EmailDispatcher) Stop(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	return l.RunInSpan(ctx, "EmailDispatcher.Stop", func(spanCtx context.Context, spanLog logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "EmailDispatcher.Stop", func(spanCtx context.Context) error {
+		spanCtx, spanLog := logger_domain.From(spanCtx, log)
 		d.mu.Lock()
 		defer d.mu.Unlock()
 
@@ -386,12 +388,12 @@ func (d *EmailDispatcher) Stop(ctx context.Context) error {
 			return nil
 		}
 
-		spanLog.Internal("Stopping email dispatcher")
+		spanLog.Internal(spanCtx, "Stopping email dispatcher")
 		close(d.shutdownChan)
 		d.wg.Wait()
 		d.persistRetryQueueOnShutdown(spanCtx)
 		d.isRunning = false
-		spanLog.Internal("Email dispatcher stopped")
+		spanLog.Internal(spanCtx, "Email dispatcher stopped")
 
 		dispatcherStopCount.Add(spanCtx, 1)
 		return nil
@@ -617,7 +619,7 @@ func (d *EmailDispatcher) waitForRetryEvent(ctx context.Context, timer clock.Cha
 	case <-d.shutdownChan:
 		return retryActionStop
 	case <-ctx.Done():
-		l.Internal("Context cancelled, shutting down retry producer loop")
+		l.Internal(ctx, "Context cancelled, shutting down retry producer loop")
 		return retryActionStop
 	}
 }
@@ -651,13 +653,13 @@ func (d *EmailDispatcher) retryWorker(ctx context.Context, id int) {
 	defer d.wg.Done()
 	defer goroutine.RecoverPanic(ctx, "email.retryWorker")
 	workerLog := l.With(logger_domain.Int(logFieldRetryWorkerID, id))
-	workerLog.Internal("Retry worker started")
+	workerLog.Internal(ctx, "Retry worker started")
 
 	for item := range d.retryJobsChan {
 		d.processRetryItem(ctx, item)
 	}
 
-	workerLog.Internal("Retry worker stopped")
+	workerLog.Internal(ctx, "Retry worker stopped")
 }
 
 // calculateRetrySleep works out how long to wait before the next retry is due.
@@ -727,7 +729,7 @@ func (d *EmailDispatcher) processRetryItem(ctx context.Context, item *retryItem)
 	} else {
 		d.totalSuccessful.Add(1)
 		d.totalProcessed.Add(1)
-		l.Trace("Email retry successful",
+		l.Trace(ctx, "Email retry successful",
 			logger_domain.String(logFieldRecipients, fmt.Sprintf(fmtListRecipients, emailError.Email.To)),
 			logger_domain.Int(logFieldAttempt, emailError.Attempt+1),
 		)
@@ -764,7 +766,7 @@ func (d *EmailDispatcher) handleFailedEmail(ctx context.Context, meta failureMet
 
 	if d.isRetryHeapFull() {
 		heapSize, maxSize := d.retryHeap.Len(), d.maxRetryHeapSize
-		l.ReportError(nil, sendErr, "Retry heap is full, dropping email (fail fast)",
+		l.ReportError(ctx, nil, sendErr, "Retry heap is full, dropping email (fail fast)",
 			logger_domain.String(logFieldRecipients, fmt.Sprintf(fmtListRecipients, email.To)),
 			logger_domain.String(logFieldSubject, email.Subject),
 			logger_domain.Int(logFieldAttempt, attempt),
@@ -826,7 +828,7 @@ func (d *EmailDispatcher) queueEmailForRetry(ctx context.Context, meta failureMe
 	default:
 	}
 
-	l.Trace("Email queued for retry",
+	l.Trace(ctx, "Email queued for retry",
 		logger_domain.String(logFieldRecipients, fmt.Sprintf(fmtListRecipients, meta.email.To)),
 		logger_domain.Int(logFieldAttempt, meta.attempt),
 		logger_domain.Time(logFieldNextRetry, nextRetry),
@@ -844,7 +846,7 @@ func (d *EmailDispatcher) sendToDeadLetterQueue(ctx context.Context, dlqCtx *dea
 	deadLetterCount.Add(ctx, 1)
 
 	if d.deadLetterQueue == nil || !d.retryConfig.DeadLetterQueue {
-		l.ReportError(nil, dlqCtx.originalError, "Email permanently failed after max retries (no DLQ)",
+		l.ReportError(ctx, nil, dlqCtx.originalError, "Email permanently failed after max retries (no DLQ)",
 			logger_domain.String(logFieldRecipients, fmt.Sprintf(fmtListRecipients, dlqCtx.email.To)),
 			logger_domain.String(logFieldSubject, dlqCtx.email.Subject),
 			logger_domain.Int(logFieldTotalAttempts, dlqCtx.totalAttempts),
@@ -863,7 +865,7 @@ func (d *EmailDispatcher) sendToDeadLetterQueue(ctx context.Context, dlqCtx *dea
 	}
 
 	if err := d.deadLetterQueue.Add(ctx, &entry); err != nil {
-		l.ReportError(nil, err, "Failed to add email to dead letter queue",
+		l.ReportError(ctx, nil, err, "Failed to add email to dead letter queue",
 			logger_domain.String(logFieldRecipients, fmt.Sprintf(fmtListRecipients, dlqCtx.email.To)),
 			logger_domain.String(logFieldSubject, dlqCtx.email.Subject),
 		)
@@ -898,7 +900,7 @@ func (d *EmailDispatcher) processingLoop(ctx context.Context) {
 			return
 
 		case <-ctx.Done():
-			l.Internal("Context cancelled, shutting down main processing loop")
+			l.Internal(ctx, "Context cancelled, shutting down main processing loop")
 			return
 		}
 	}
@@ -957,17 +959,17 @@ func (d *EmailDispatcher) drainQueueAndFlush(ctx context.Context, batch []*email
 // draining the queue.
 func (d *EmailDispatcher) drainQueueOnShutdown(ctx context.Context, batch []*email_dto.SendParams) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Starting final flush on shutdown...")
+	l.Internal(ctx, "Starting final flush on shutdown...")
 	batch = d.flushBatchIfNotEmpty(ctx, batch)
 
-	l.Internal("Draining email queue...", logger_domain.Int("items_in_queue", len(d.queue)))
+	l.Internal(ctx, "Draining email queue...", logger_domain.Int("items_in_queue", len(d.queue)))
 	close(d.queue)
 	for email := range d.queue {
 		batch = d.processNewEmail(ctx, batch, email)
 	}
 
 	_ = d.flushBatchIfNotEmpty(ctx, batch)
-	l.Internal("Queue draining complete.")
+	l.Internal(ctx, "Queue draining complete.")
 }
 
 // sendBatch sends a batch of emails, using bulk sending if the provider supports it.
@@ -980,15 +982,16 @@ func (d *EmailDispatcher) sendBatch(ctx context.Context, batch []*email_dto.Send
 		return
 	}
 
-	_ = l.RunInSpan(ctx, "EmailDispatcher.sendBatch", func(spanCtx context.Context, spanLog logger_domain.Logger) error {
+	_ = l.RunInSpan(ctx, "EmailDispatcher.sendBatch", func(spanCtx context.Context) error {
+		spanCtx, spanLog := logger_domain.From(spanCtx, log)
 		batchSentCount.Add(spanCtx, 1)
 		batchSizeMetric.Record(spanCtx, int64(len(batch)))
-		spanLog.Trace("Sending email batch", logger_domain.Int(logFieldBatchSize, len(batch)))
+		spanLog.Trace(spanCtx, "Sending email batch", logger_domain.Int(logFieldBatchSize, len(batch)))
 
 		start := d.clock.Now()
 		if d.provider.SupportsBulkSending() {
 			if err := d.provider.SendBulk(spanCtx, batch); err != nil {
-				spanLog.ReportError(nil, err, "Bulk send failed, falling back to individual sends",
+				spanLog.ReportError(spanCtx, nil, err, "Bulk send failed, falling back to individual sends",
 					logger_domain.Int(logFieldBatchSize, len(batch)))
 				d.sendBatchIndividually(spanCtx, batch)
 			} else {
@@ -1013,7 +1016,7 @@ func (d *EmailDispatcher) sendBatch(ctx context.Context, batch []*email_dto.Send
 // Returns error when the circuit breaker is open or sending fails.
 func (d *EmailDispatcher) sendWithCircuitBreaker(ctx context.Context, email *email_dto.SendParams) error {
 	ctx, l := logger_domain.From(ctx, log)
-	return l.RunInSpan(ctx, "EmailDispatcher.Send", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "EmailDispatcher.Send", func(spanCtx context.Context) error {
 		start := d.clock.Now()
 		var err error
 		if d.circuitBreaker != nil {
@@ -1064,7 +1067,7 @@ func (d *EmailDispatcher) sendBatchIndividually(ctx context.Context, batch []*em
 // Returns error when the stop operation fails.
 func (d *EmailDispatcher) shutdownCleanup(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Executing email dispatcher shutdown cleanup")
+	l.Internal(ctx, "Executing email dispatcher shutdown cleanup")
 
 	shutdownCtx, cancel := context.WithTimeoutCause(context.Background(), shutdownCleanupTimeout,
 		errors.New("email dispatcher shutdown exceeded 30s timeout"))
@@ -1086,10 +1089,10 @@ func (d *EmailDispatcher) persistRetryQueueOnShutdown(ctx context.Context) {
 		return
 	}
 
-	l.Internal("Persisting retry queue to dead-letter queue on shutdown", logger_domain.Int(logFieldItems, d.retryHeap.Len()))
+	l.Internal(ctx, "Persisting retry queue to dead-letter queue on shutdown", logger_domain.Int(logFieldItems, d.retryHeap.Len()))
 	for d.retryHeap.Len() > 0 {
 		if ctx.Err() != nil {
-			l.Warn("Shutdown timeout reached, abandoning remaining retry items",
+			l.Warn(ctx, "Shutdown timeout reached, abandoning remaining retry items",
 				logger_domain.Int("remaining", d.retryHeap.Len()))
 			return
 		}

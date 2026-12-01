@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -136,7 +135,7 @@ func TestIsDuplicateDiagnostic(t *testing.T) {
 		{
 			name: "second occurrence returns true",
 			setupSeen: map[string]struct{}{
-				"undefined variable:10:5:3": {},
+				"\x1fundefined variable\x1f10:5:3": {},
 			},
 			diagnostic: &ast_domain.Diagnostic{
 				Message:  "undefined variable",
@@ -148,7 +147,7 @@ func TestIsDuplicateDiagnostic(t *testing.T) {
 		{
 			name: "different message is not a duplicate",
 			setupSeen: map[string]struct{}{
-				"undefined variable:10:5:3": {},
+				"\x1fundefined variable\x1f10:5:3": {},
 			},
 			diagnostic: &ast_domain.Diagnostic{
 				Message:  "type mismatch",
@@ -207,7 +206,7 @@ func TestShouldIncludeDiagnostic(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := shouldIncludeDiagnostic(context.Background(), tc.diagnostic, tc.absPath)
+			got := shouldIncludeDiagnostic(t.Context(), tc.diagnostic, tc.absPath)
 			if got != tc.want {
 				t.Errorf("shouldIncludeDiagnostic() = %v, want %v", got, tc.want)
 			}
@@ -612,7 +611,7 @@ func TestConvertDiagnosticsToLSP(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := convertDiagnosticsToLSP(context.Background(), tc.input, tc.absPath)
+			got := convertDiagnosticsToLSP(t.Context(), tc.input, tc.absPath)
 
 			if len(got) != tc.wantLen {
 				t.Fatalf("len(result) = %d, want %d", len(got), tc.wantLen)
@@ -623,4 +622,15 @@ func TestConvertDiagnosticsToLSP(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConvertDiagnosticsToLSPKeepsADiagnosticSharedWithAnotherFile(t *testing.T) {
+	location := ast_domain.Location{Line: 3, Column: 5}
+	other := &ast_domain.Diagnostic{Message: "undefined: x", Location: location, Severity: ast_domain.Error, SourcePath: "/project/pages/other.pk"}
+	own := &ast_domain.Diagnostic{Message: "undefined: x", Location: location, Severity: ast_domain.Error, SourcePath: "/project/pages/index.pk"}
+	duplicate := &ast_domain.Diagnostic{Message: "undefined: x", Location: location, Severity: ast_domain.Error, SourcePath: "/project/pages/index.pk"}
+
+	converted := convertDiagnosticsToLSP(t.Context(), []*ast_domain.Diagnostic{other, own, duplicate}, "/project/pages/index.pk")
+
+	require.Len(t, converted, 1, "the other file's diagnostic must not suppress this file's, and true duplicates still collapse")
 }

@@ -10,7 +10,7 @@ nav:
 
 # How to build for production
 
-This guide walks through building a Piko application for production. Steps cover compiling assets, building the server binary, choosing a run mode, and handing off to a process manager. See the [CLI reference](../../reference/cli.md) for every `piko` subcommand and the [bootstrap options reference](../../reference/bootstrap-options.md) for every `With*` option.
+This guide walks through building a Piko application for production, from compiling the assets and building the server binary to choosing a run mode and handing the binary to a process manager.
 
 ## Project layout
 
@@ -29,26 +29,28 @@ my-app/
 └── partials/
 ```
 
-`cmd/generator/main.go` produces the template and asset manifests. `cmd/main/main.go` is the HTTP server.
+`cmd/generator/main.go` produces the template and asset manifests, and `cmd/main/main.go` runs the HTTP server.
 
 ## The short version
+
+One command generates the assets and builds the binary:
 
 ```bash
 piko build
 ```
 
-`piko build` runs the generator, then compiles a **self-contained** binary to `bin/app`: the compiled manifest, pages, collections, asset blobs, storage, and the registry snapshot are embedded (via the `piko_embed` build tag), so the binary serves with no `dist/` or `.piko/` beside it. Pass `--no-embed` for a binary that reads both from disk instead. The steps below describe what happens under the hood and the manual equivalents.
+`piko build` runs the generator and then compiles a **self-contained** binary to `bin/app`. The `piko_embed` build tag embeds the compiled manifest, pages, collections, asset blobs, storage and registry snapshot, so the binary serves with no `dist/` or `.piko/` beside it. Pass `--no-embed` if you want a binary that reads both from disk instead. The steps below describe what `piko build` does and how to run each step by hand.
 
 ## Step 1: Generate assets
 
-Build and run the generator first. The generator compiles every `.pk` template, processes assets, emits a manifest the server reads at startup, and emits the embedded runtime payload (`dist/embed/` plus `dist/embed_gen.go`).
+Build and run the generator first. It compiles every `.pk` template, processes the assets, writes the manifest that the server reads at startup and writes the embedded runtime payload (`dist/embed/` plus `dist/embed_gen.go`).
 
 ```bash
 go build -o bin/generator cmd/generator/main.go
 bin/generator all
 ```
 
-`all` invokes `piko.GenerateModeAll`, which covers template compilation, SQL-querier generation, and asset processing. Other modes are available if you need finer control:
+`all` runs `piko.GenerateModeAll`, which covers template compilation, SQL querier generation and asset processing. If you need finer control, run one of the other modes instead:
 
 | Command | Mode constant | Effect |
 |---|---|---|
@@ -69,14 +71,17 @@ CGO_ENABLED=0 go build \
   ./cmd/main
 ```
 
-- `-tags piko_embed` compiles the generated embedded runtime payload into the binary, making it self-contained. Omit the tag for a binary that serves `dist/` and `.piko/` from disk. Always regenerate (step 1) before a tagged build so the payload matches the sources.
-- `CGO_ENABLED=0` produces a static binary with no C dependencies. Use this unless you are linking a CGO-only SQLite driver.
-- `-ldflags="-s -w"` strips debug symbols and DWARF information for a smaller binary.
-- Development builds (`go run ./cmd/main dev`, `go test`) never carry the payload: the generated file is excluded without the tag, and even a tagged binary run in dev mode serves from files.
+Each flag has a specific job:
+
+- `-tags piko_embed` compiles the generated runtime payload into the binary, which makes it self-contained. Omit the tag for a binary that serves `dist/` and `.piko/` from disk. Always regenerate (step 1) before a tagged build so that the payload matches the sources.
+- `CGO_ENABLED=0` produces a static binary with no C dependencies. Use it unless you are linking a SQLite driver that needs CGO.
+- `-ldflags="-s -w"` strips debug symbols and DWARF information to make the binary smaller.
+
+Development builds (`go run ./cmd/main dev`, `go test`) never carry the payload, because the generated file is excluded without the tag, and even a tagged binary run in dev mode serves from files.
 
 ## Step 3: Configure the application
 
-Configure the framework in `func main` with `With*` options. Branch on a build flag, environment variable, or the run-mode argument if you need different settings between environments.
+Configure the framework with `With*` options when you call `piko.New`. If you need different settings in different environments, branch on a build flag, an environment variable or the run-mode argument:
 
 ```go
 ssr := piko.New(
@@ -86,15 +91,19 @@ ssr := piko.New(
 )
 ```
 
-The first command-line argument to `ssr.Run` carries the run mode (`dev`, `prod`) and controls watch mode automatically. Use `piko.WithWatchMode(...)` if you need to override that default.
+`WithForceHTTPS(true)` redirects plain HTTP requests to HTTPS. Behind a TLS-terminating proxy, the proxy must send `X-Forwarded-Proto: https` (or `Forwarded: proto=https`), otherwise every request redirects. Also pass the proxy's address range to `piko.WithTrustedProxies(...)`, for example `piko.WithTrustedProxies("10.0.0.0/8")`. Piko then honours those headers only on connections from the proxy, so a client that reaches the server directly cannot claim https to avoid the redirect. Without trusted proxies, Piko honours the headers from any connection.
+
+The run mode (`dev` or `prod`) that you pass to `ssr.Run` also turns watch mode on or off. Use `piko.WithWatchMode(...)` if you need to override that default.
 
 ## Step 4: Run the binary
 
-Piko applications accept the run mode as the first command-line argument:
+Piko applications take the run mode as the first command-line argument, so start the binary in production mode like this:
 
 ```bash
 ./bin/app prod
 ```
+
+Each run mode has a matching constant in the `piko` package:
 
 | Run mode | Constant | Behaviour |
 |---|---|---|
@@ -102,7 +111,7 @@ Piko applications accept the run mode as the first command-line argument:
 | `dev-i` | `piko.RunModeDevInterpreted` | Development only. Pipit compiles generated Go to bytecode without rebuilding the server for template edits. |
 | `prod` | `piko.RunModeProd` | Compiled templates, AST caching, production HTTP stack. |
 
-The scaffolded `cmd/main/main.go` reads the argument and passes it to `ssr.Run`:
+A minimal `cmd/main/main.go` reads the argument and passes it to `ssr.Run`:
 
 ```go
 package main
@@ -129,13 +138,13 @@ func main() {
 }
 ```
 
-The example above is the minimal shape. The wizard-generated scaffold goes one step further and constructs the SSR via `internal.NewServer(command)`, a thin project-local wrapper under `internal/piko.go` that holds the shared option set. Both `cmd/main` and `cmd/generator` configure the framework the same way. If you scaffold with `piko new`, edit `internal/piko.go` to adjust framework options instead of scattering `piko.With*` calls across each binary.
+A project scaffolded with `piko new` goes one step further and builds the server with `internal.NewServer(command)`, a small wrapper in `internal/piko.go` that holds the shared option set. Because `cmd/main` and `cmd/generator` both use it, they configure the framework the same way, so edit `internal/piko.go` to change framework options rather than adding `piko.With*` calls to each binary.
 
 Switch `AddPrettyOutput()` to `AddJSONOutput()` for structured logs in production.
 
 ## Step 5: Expose the health probe
 
-Piko runs two HTTP servers. One serves the application on port 8080 (default), the other serves the health probe on port 9090 (default). The default bind address for the health probe is `127.0.0.1`, which keeps it off the public network. Expose it to the orchestrator by binding to all interfaces:
+Piko runs two HTTP servers. One serves the application on port 8080 by default, and the other serves the health probe on port 9090. The health probe binds to `127.0.0.1` by default, which keeps it off the public network, so expose it to the orchestrator by binding it to all interfaces:
 
 ```go
 ssr := piko.New(
@@ -151,9 +160,11 @@ ssr := piko.New(
 
 ## Step 6: Wire up a process manager
 
-Piko does not supervise itself. Use a process manager that restarts the binary on crash.
+Piko does not supervise itself, so run it under a process manager that restarts the binary when it crashes.
 
 ### systemd
+
+Save this unit as `/etc/systemd/system/myapp.service` so that systemd restarts the binary when it exits with an error:
 
 ```ini
 [Unit]
@@ -173,7 +184,7 @@ WantedBy=multi-user.target
 
 ### Docker
 
-A multi-stage Dockerfile:
+A multi-stage Dockerfile builds the binary in a Go image and copies only the result into a small runtime image:
 
 ```dockerfile
 # Build stage
@@ -200,15 +211,15 @@ COPY --from=build /app/bin/app /app/app
 CMD ["/app/app", "prod"]
 ```
 
-The `distroless/static:nonroot` base image keeps the container small and runs as a non-root user by default. Because the binary is self-contained (the `piko_embed` tag embeds the manifest, pages, collections, blobs, storage, and the registry snapshot), the runtime stage copies nothing else and runs with a read-only root filesystem out of the box. If your project serves raw static files from a top-level `assets/` directory (favicons, images), copy that with `--chown=nonroot:nonroot`.
+The `distroless/static:nonroot` base image keeps the container small and runs as a non-root user by default. Because the `piko_embed` tag embeds the manifest, pages, collections, blobs, storage and registry snapshot, the runtime stage copies nothing else and runs with a read-only root filesystem out of the box. If your project serves raw static files such as favicons or images from a top-level `assets/` directory, copy that directory too with `--chown=nonroot:nonroot`.
 
-For a **file-based image** instead, build without the tag and copy `dist/` and `.piko/` with `--chown=nonroot:nonroot`: the default runtime opens read-write sandboxes under `.piko` at boot (blob storage, upload tmp, the AST cache, and the WAL persistence for the in-memory registry), the build stage runs as root with restrictive modes, and a read-only `.piko` mount fails at the WAL open. Prune the regenerable `.piko/cache`, `.piko/logs`, and `.piko/tmp` in the build stage first.
+For a **file-based image**, build without the tag and copy `dist/` and `.piko/` with `--chown=nonroot:nonroot`. The ownership matters because the default runtime opens read-write sandboxes under `.piko` at boot (blob storage, temporary upload files, the AST cache and the registry's write-ahead log), while the build stage runs as root with restrictive modes. A `.piko` that the runtime user cannot write, or a read-only `.piko` mount, therefore fails when the log opens. Prune the regenerable `.piko/cache`, `.piko/logs` and `.piko/tmp` in the build stage first.
 
-Whichever image you build, anything written inside the container at runtime is ephemeral and lost on restart or rollout. Send runtime writes to a configured backend instead: register `storage_provider_s3` (or another external provider) for the bytes and a shared Postgres registry for the metadata. A shared backend also lets two releases run side by side during a canary or rolling deploy; see [how to canary and rolling deploys](canary-and-rolling-deploys.md) for that flow.
+Whichever image you build, anything written inside the container at runtime is lost on restart or rollout. Send runtime writes to a configured backend instead, registering `storage_provider_s3` (or another external provider) for the bytes and a shared Postgres registry for the metadata. A shared backend also lets two releases run side by side during a canary or rolling deploy, as [how to run canary and rolling deploys](canary-and-rolling-deploys.md) describes.
 
 ### Kubernetes
 
-A minimal deployment manifest:
+A minimal Deployment manifest runs three replicas and points the kubelet's probes at the health port:
 
 ```yaml
 apiVersion: apps/v1
@@ -252,37 +263,37 @@ spec:
 
 ## Production checklist
 
-Before the first deploy:
+Before the first deploy, work through this list:
 
-- HTTPS: terminate TLS directly with `piko.WithTLS(...)` (see [TLS how-to](tls.md)) or front with a reverse proxy.
-- Security headers: on by default, tunable through `piko.WithSecurityHeaders(...)`.
-- CSRF: on by default for actions.
-- Secrets: loaded into your `func main` from any source (env vars, secret manager, mounted files) and passed to the relevant `With*` option (see [secrets how-to](../secrets.md) and [secrets resolvers](secrets-resolvers.md)).
-- Rate limiting: configure `piko.WithRateLimit(...)` if exposed to the public internet.
-- Assets: run the generator before building the binary.
-- Logging: swap to JSON in production (`logger.AddJSONOutput()`).
-- Health probe: accessible to the orchestrator with `piko.WithHealthBindAddress("0.0.0.0")`.
-- Metrics: `/metrics` on the health probe server when `piko.WithHealthMetricsEnabled(true)`.
-- Process manager: configured to restart on failure.
+- **HTTPS.** Terminate TLS directly with `piko.WithTLS(...)`, as the [TLS how-to](tls.md) shows, or put a reverse proxy in front.
+- **Security headers.** These are on by default, and you can tune them with `piko.WithSecurityHeaders(...)`.
+- **CSRF.** Protection is on by default for actions.
+- **Secrets.** Load them in `func main` from any source (environment variables, a secret manager, mounted files) and pass them to the matching `With*` option, as the [secrets how-to](../secrets.md) and [secrets resolvers](secrets-resolvers.md) guides show.
+- **Rate limiting.** Configure `piko.WithRateLimit(...)` if the site is exposed to the public internet.
+- **Assets.** Run the generator before building the binary.
+- **Logging.** Switch to JSON output in production with `logger.AddJSONOutput()`.
+- **Health probe.** Make it reachable by the orchestrator with `piko.WithHealthBindAddress("0.0.0.0")`.
+- **Metrics.** Enable `/metrics` on the health probe server with `piko.WithHealthMetricsEnabled(true)`.
+- **Process manager.** Configure it to restart the binary on failure.
 
-## Scaling
+## Prepare to run more than one instance
 
-Piko applications are stateless when sessions, file uploads, caches, and rate-limit counters all live in external stores. For horizontal scaling:
+Before you add replicas, move every piece of per-instance state into an external store, because any instance may serve any request:
 
-- Sessions: back by Redis, Valkey, or the database via the cache service.
-- Uploads: use `storage_provider_s3`, `storage_provider_gcs`, or another external provider.
-- Cache: use `cache_provider_redis`, `cache_provider_valkey`, or multilevel.
-- Rate limiter: use a Redis backend so counters survive instance restarts and replicas share the same state.
+- Back sessions with Redis, Valkey or the database through the cache service.
+- Store uploads with `storage_provider_s3`, `storage_provider_gcs` or another external provider.
+- Use `cache_provider_redis`, `cache_provider_valkey` or a multilevel cache.
+- Give the rate limiter a Redis backend, so that its counters survive restarts and every replica shares them.
 
-For vertical scaling inside one instance, tune `GOMAXPROCS`, database connection pools (`piko.WithPostgresMaxConns`, `piko.WithPostgresMinConns`), and the HTTP request timeout (`piko.WithRequestTimeout`).
+To get more out of a single instance instead, tune `GOMAXPROCS`, the database connection pool (`piko.WithPostgresMaxConns`, `piko.WithPostgresMinConns`) and the HTTP request timeout (`piko.WithRequestTimeout`).
 
 ## See also
 
-- [Configuration philosophy](../../explanation/about-configuration.md).
-- [How to TLS](tls.md).
-- [How to monitoring](monitoring.md).
-- [How to canary and rolling deploys](canary-and-rolling-deploys.md).
-- [How to troubleshooting deployment](troubleshooting.md).
+- [About configuration](../../explanation/about-configuration.md).
+- [How to terminate TLS directly](tls.md).
+- [How to set up production logging, metrics and alerts](monitoring.md).
+- [How to run canary and rolling deploys](canary-and-rolling-deploys.md).
+- [How to troubleshoot a deployment](troubleshooting.md).
 - [About single-binary deployment](../../explanation/about-single-binary-deployment.md).
 - [CLI reference](../../reference/cli.md).
 - [Bootstrap options reference](../../reference/bootstrap-options.md).

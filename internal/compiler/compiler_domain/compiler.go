@@ -192,7 +192,7 @@ func (cc *sfcCompilationContext) recordCompilationMetrics(ctx context.Context, s
 	compilationDuration := time.Since(startTime)
 	SFCCompilationDuration.Record(ctx, float64(compilationDuration.Milliseconds()))
 
-	l.Trace("SFC compilation completed",
+	l.Trace(ctx, "SFC compilation completed",
 		logger_domain.String(propTagName, cc.tagName),
 		logger_domain.Int64("durationMs", compilationDuration.Milliseconds()),
 		logger_domain.Int("jsSize", len(artefact.Files[artefact.BaseJSPath])),
@@ -225,9 +225,8 @@ func (cc *sfcCompilationContext) extractScriptAndStyles() {
 		}
 		if stylesBuilder.Len() == 0 {
 			cc.stylesLocation = ast_domain.Location{
-				Line:   style.ContentLocation.Line,
-				Column: style.ContentLocation.Column,
-				Offset: 0,
+				Line:   safeconv.IntToInt32(style.ContentLocation.Line),
+				Column: safeconv.IntToInt32(style.ContentLocation.Column),
 			}
 			lineInBuffer = style.ContentLocation.Line
 		} else if padding := style.ContentLocation.Line - lineInBuffer; padding > 0 {
@@ -288,12 +287,12 @@ func (cc *sfcCompilationContext) extractTimeline(ctx context.Context) {
 	if len(cc.sfcParseResult.Timelines) == 1 && !hasMedia {
 		jsonStr, err := ParseTimeline(cc.sfcParseResult.Timelines[0].Content)
 		if err != nil {
-			l.Warn("Failed to parse piko:timeline block",
+			l.Warn(ctx, "Failed to parse piko:timeline block",
 				logger_domain.String(logKeyError, err.Error()))
 			return
 		}
 		cc.timelineJSON = jsonStr
-		l.Trace("Parsed piko:timeline block",
+		l.Trace(ctx, "Parsed piko:timeline block",
 			logger_domain.String("timelineJSON", jsonStr))
 		return
 	}
@@ -302,7 +301,7 @@ func (cc *sfcCompilationContext) extractTimeline(ctx context.Context) {
 	for _, tb := range cc.sfcParseResult.Timelines {
 		actionsJSON, err := ParseTimeline(tb.Content)
 		if err != nil {
-			l.Warn("Failed to parse piko:timeline block",
+			l.Warn(ctx, "Failed to parse piko:timeline block",
 				logger_domain.String(logKeyError, err.Error()))
 			return
 		}
@@ -316,7 +315,7 @@ func (cc *sfcCompilationContext) extractTimeline(ctx context.Context) {
 		parts = append(parts, `{"media":`+mediaJSON+`,"actions":`+actionsJSON+`}`)
 	}
 	cc.timelineJSON = "[" + strings.Join(parts, ",") + "]"
-	l.Trace("Parsed piko:timeline blocks",
+	l.Trace(ctx, "Parsed piko:timeline blocks",
 		logger_domain.String("timelineJSON", cc.timelineJSON))
 }
 
@@ -428,10 +427,10 @@ func (cc *sfcCompilationContext) extractMetadata(ctx context.Context) {
 	cc.metadata, err = extractor.ExtractMetadata()
 
 	if err != nil {
-		l.Warn("Metadata extraction issue", logger_domain.String(logKeyError, err.Error()))
+		l.Warn(ctx, "Metadata extraction issue", logger_domain.String(logKeyError, err.Error()))
 		cc.metadata = NewComponentMetadata()
 	} else {
-		l.Trace("Metadata extracted successfully",
+		l.Trace(ctx, "Metadata extracted successfully",
 			logger_domain.Int("propertyCount", len(cc.metadata.StateProperties)),
 			logger_domain.Int("methodCount", len(cc.metadata.Methods)),
 		)
@@ -450,7 +449,7 @@ func (cc *sfcCompilationContext) transformReactiveState(ctx context.Context) {
 	ASTTransformationDuration.Record(ctx, float64(time.Since(transformStartTime).Milliseconds()))
 
 	if err != nil {
-		l.Warn("ReactiveStateTransform issue", logger_domain.String(logKeyError, err.Error()))
+		l.Warn(ctx, "ReactiveStateTransform issue", logger_domain.String(logKeyError, err.Error()))
 		ASTTransformationErrorCount.Add(ctx, 1)
 	}
 
@@ -479,7 +478,7 @@ func (cc *sfcCompilationContext) processTemplate(ctx context.Context) error {
 		PreserveRawText:        false,
 	})
 	if tErr != nil {
-		l.Warn("AST parse error for template", logger_domain.String(logKeyError, tErr.Error()))
+		l.Warn(ctx, "AST parse error for template", logger_domain.String(logKeyError, tErr.Error()))
 	}
 
 	if tAST != nil {
@@ -489,7 +488,7 @@ func (cc *sfcCompilationContext) processTemplate(ctx context.Context) error {
 
 	if tAST != nil && ast_domain.HasErrors(tAST.Diagnostics) {
 		formattedErrors := ast_domain.FormatDiagnostics(cc.tagName, cc.sfcParseResult.Template, tAST.Diagnostics)
-		l.Error("Found syntax errors in client component template:\n" + formattedErrors)
+		l.Error(ctx, "Found syntax errors in client component template:\n"+formattedErrors)
 		return fmt.Errorf("template for '%s' contains syntax errors", cc.tagName)
 	}
 
@@ -516,7 +515,7 @@ func (cc *sfcCompilationContext) buildScaffoldHTML(ctx context.Context, tAST *as
 	scaffoldBuilder := NewScaffoldBuilder(scaffoldConfig)
 	cc.scaffoldHTML, scaffoldErr = scaffoldBuilder.BuildStaticScaffold(ctx, tAST, cc.stylesDefault)
 	if scaffoldErr != nil {
-		l.Warn("Could not generate static scaffold for component, SSR may flicker.",
+		l.Warn(ctx, "Could not generate static scaffold for component, SSR may flicker.",
 			logger_domain.String(propTagName, cc.tagName),
 			logger_domain.String(logKeyError, scaffoldErr.Error()))
 		cc.scaffoldHTML = "<slot></slot>"
@@ -575,7 +574,7 @@ func (cc *sfcCompilationContext) insertStaticCSS(ctx context.Context) error {
 // Returns error when a user import cannot be hoisted exactly as written.
 func (cc *sfcCompilationContext) finaliseAST(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Rewriting AST")
+	l.Trace(ctx, "Rewriting AST")
 	RewriteAST(ctx, cc.jsAST, cc.reactiveTransformResult.InstanceProperties)
 
 	if cc.tagName != "" {
@@ -584,7 +583,7 @@ func (cc *sfcCompilationContext) finaliseAST(ctx context.Context) error {
 
 	jsimport.RewriteImportRecords(cc.jsAST.ImportRecords, cc.moduleName)
 
-	l.Trace("Prepending preamble to AST")
+	l.Trace(ctx, "Prepending preamble to AST")
 	dependencies, err := prependPreambleToAST(ctx, cc.jsAST, cc.scriptCode, cc.enabledBehaviours, cc.moduleName, cc.registry)
 	if err != nil {
 		return fmt.Errorf("hoisting imports in %s: %w", cc.tagName, err)
@@ -592,7 +591,7 @@ func (cc *sfcCompilationContext) finaliseAST(ctx context.Context) error {
 	cc.jsDependencies = dependencies
 
 	if len(cc.jsDependencies) > 0 {
-		l.Trace("Collected JS dependencies", logger_domain.Int("count", len(cc.jsDependencies)))
+		l.Trace(ctx, "Collected JS dependencies", logger_domain.Int("count", len(cc.jsDependencies)))
 	}
 	return nil
 }
@@ -601,7 +600,7 @@ func (cc *sfcCompilationContext) finaliseAST(ctx context.Context) error {
 // AST, linking the component's tag name to its class.
 func (cc *sfcCompilationContext) addCustomElementsDefine(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Adding customElements.define statement",
+	l.Trace(ctx, "Adding customElements.define statement",
 		logger_domain.String(propTagName, cc.tagName),
 		logger_domain.String(propClassName, cc.className))
 
@@ -728,7 +727,7 @@ func compileSFC(ctx context.Context, sourceID string, rawSFC []byte, moduleName 
 
 	SFCCompilationCount.Add(ctx, 1)
 	startTime := time.Now()
-	l.Trace("Starting SFC compilation")
+	l.Trace(ctx, "Starting SFC compilation")
 
 	cc := &sfcCompilationContext{}
 	cc.registry = NewRegistryContext()
@@ -741,7 +740,7 @@ func compileSFC(ctx context.Context, sourceID string, rawSFC []byte, moduleName 
 	var err error
 	cc.sfcParseResult, err = sfcparser.Parse(rawSFC)
 	if err != nil {
-		l.ReportError(span, err, "SFC parsing failed")
+		l.ReportError(ctx, span, err, "SFC parsing failed")
 		SFCCompilationErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("sfcparser failed: %w", err)
 	}
@@ -754,7 +753,7 @@ func compileSFC(ctx context.Context, sourceID string, rawSFC []byte, moduleName 
 
 	artefact, err := cc.buildArtefact(ccCtx)
 	if err != nil {
-		l.ReportError(span, err, "printing compiled component failed")
+		l.ReportError(ctx, span, err, "printing compiled component failed")
 		SFCCompilationErrorCount.Add(ctx, 1)
 		return nil, err
 	}
@@ -775,24 +774,24 @@ func (cc *sfcCompilationContext) runCompilationStages(ctx context.Context, span 
 
 	cc.extractScriptAndStyles()
 	if err := cc.preProcessStyles(ctx); err != nil {
-		l.ReportError(span, err, "style pre-processing failed")
+		l.ReportError(ctx, span, err, "style pre-processing failed")
 		return ctx, err
 	}
 	cc.extractTimeline(ctx)
 
 	ctx, err := cc.setupNamingAndContext(ctx, span)
 	if err != nil {
-		l.ReportError(span, err, "naming validation failed")
+		l.ReportError(ctx, span, err, "naming validation failed")
 		return ctx, err
 	}
 
 	if err := cc.processJavaScript(ctx); err != nil {
-		l.Trace("JavaScript processing failed", logger_domain.Error(err))
+		l.Trace(ctx, "JavaScript processing failed", logger_domain.Error(err))
 		return ctx, fmt.Errorf("processing javascript: %w", err)
 	}
 
 	if err := cc.injectTimelineData(ctx); err != nil {
-		l.ReportError(span, err, "timeline injection failed")
+		l.ReportError(ctx, span, err, "timeline injection failed")
 		return ctx, fmt.Errorf("injecting timeline: %w", err)
 	}
 
@@ -801,12 +800,12 @@ func (cc *sfcCompilationContext) runCompilationStages(ctx context.Context, span 
 	}
 
 	if err := cc.insertStaticCSS(ctx); err != nil {
-		l.ReportError(span, err, "static CSS insertion failed")
+		l.ReportError(ctx, span, err, "static CSS insertion failed")
 		return ctx, err
 	}
 
 	if err := cc.finaliseAST(ctx); err != nil {
-		l.ReportError(span, err, "finalising script failed")
+		l.ReportError(ctx, span, err, "finalising script failed")
 		return ctx, fmt.Errorf("finalising script: %w", err)
 	}
 
@@ -825,13 +824,13 @@ func ensurePPElementClass(ctx context.Context, tree *js_ast.AST, className strin
 	if findClassDeclarationByName(tree, className) != nil {
 		return
 	}
-	l.Trace("No existing class with name, creating default",
+	l.Trace(ctx, "No existing class with name, creating default",
 		logger_domain.String(propClassName, className))
 
 	snippet := fmt.Sprintf(`class %s extends PPElement {}`, className)
 	classStmt, parseErr := parseSnippetAsStatement(snippet)
 	if parseErr != nil {
-		l.Error("Failed to parse fallback class snippet",
+		l.Error(ctx, "Failed to parse fallback class snippet",
 			logger_domain.String(logKeyError, parseErr.Error()),
 			logger_domain.String("snippet", snippet))
 		return
@@ -869,7 +868,7 @@ func insertMethodIntoClass(
 	targetClass := findClassDeclarationByName(fullAst, className)
 	if targetClass == nil {
 		err := fmt.Errorf("target class %q not found for method insertion", className)
-		l.ReportError(span, err, "Target class not found")
+		l.ReportError(ctx, span, err, "Target class not found")
 		return fmt.Errorf("inserting method into class: %w", err)
 	}
 
@@ -879,7 +878,7 @@ func insertMethodIntoClass(
 		Kind:       js_ast.PropertyMethod,
 	}
 	targetClass.Properties = append(targetClass.Properties, methodProp)
-	l.Trace("Successfully inserted method into class", logger_domain.String(propClassName, className))
+	l.Trace(ctx, "Successfully inserted method into class", logger_domain.String(propClassName, className))
 	return nil
 }
 
@@ -992,7 +991,7 @@ func buildImportStatementsFromSource(ctx context.Context, tree *js_ast.AST, sour
 
 		statement, recordIndex, err := rebuildImportStatement(ctx, tree, sourceCode, locator, record)
 		if errors.Is(err, errStatementElided) {
-			l.Trace("Dropped type-only import", logger_domain.String("path", record.Path.Text))
+			l.Trace(ctx, "Dropped type-only import", logger_domain.String("path", record.Path.Text))
 			continue
 		}
 		if err != nil {
@@ -1100,7 +1099,7 @@ func resolveStatementImportPath(
 	}
 
 	recordSlot.Path.Text = transformedPath
-	l.Trace("Transformed import path",
+	l.Trace(ctx, "Transformed import path",
 		logger_domain.String("original", originalPath),
 		logger_domain.String("transformed", transformedPath))
 
@@ -1348,7 +1347,7 @@ func printAST(ctx context.Context, tree *js_ast.AST, instanceProps []string, reg
 	}
 
 	statements := getStmtsFromAST(tree)
-	l.Trace("printAST called",
+	l.Trace(ctx, "printAST called",
 		logger_domain.Int("parts", len(tree.Parts)),
 		logger_domain.Int("statements", len(statements)),
 		logger_domain.Int("symbols", len(tree.Symbols)))

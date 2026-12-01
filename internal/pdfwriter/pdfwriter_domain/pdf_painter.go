@@ -610,7 +610,7 @@ func logCompressionFallbacks(ctx context.Context, writer *PdfDocumentWriter) {
 		return
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Some PDF streams could not be compressed and were written uncompressed",
+	l.Warn(ctx, "Some PDF streams could not be compressed and were written uncompressed",
 		logger_domain.Int("uncompressed_stream_count", fallbacks))
 }
 
@@ -738,7 +738,7 @@ func (painter *PdfPainter) enableTaggedPDF() {
 // Takes config (*PdfAConfig) which specifies the PDF/A conformance level and settings.
 func (painter *PdfPainter) setPdfA(config *PdfAConfig) {
 	painter.pdfaConfig = config
-	if config != nil && config.Level == PdfA2A {
+	if config != nil && config.requiresTagging() {
 		if painter.structTree == nil {
 			painter.enableTaggedPDF()
 		}
@@ -877,7 +877,7 @@ func (painter *PdfPainter) writeFontResources(ctx context.Context, writer *PdfDo
 		entries := painter.fontEmbedder.WriteObjects(writer)
 		if unmappedGlyphs := painter.fontEmbedder.UnmappedGlyphCount(); unmappedGlyphs > 0 {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Some drawn glyphs have no Unicode mapping and will not be extractable",
+			l.Warn(ctx, "Some drawn glyphs have no Unicode mapping and will not be extractable",
 				logger_domain.Int("unmapped_glyph_count", unmappedGlyphs))
 		}
 		if entries != "" {

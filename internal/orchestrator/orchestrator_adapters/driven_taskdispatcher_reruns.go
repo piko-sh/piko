@@ -174,7 +174,7 @@ func (d *watermillTaskDispatcher) coalesceRerun(
 	case recorded:
 		orchestrator_domain.TaskRerunRequestedCount.Add(ctx, 1)
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Key in use, rerun recorded until its task settles",
+		l.Trace(ctx, "Key in use, rerun recorded until its task settles",
 			logger_domain.String(payloadKeyDeduplicationKey, task.DeduplicationKey))
 		return rejection
 	}
@@ -203,7 +203,7 @@ func (d *watermillTaskDispatcher) coalesceRerunInMemory(
 	key := task.DeduplicationKey
 	req := &rerunRequest{task: newRerunTask(task), required: required}
 	if !d.reruns.request(key, req) {
-		l.Warn("Pending rerun limit reached, dropping rerun request",
+		l.Warn(ctx, "Pending rerun limit reached, dropping rerun request",
 			logger_domain.String(payloadKeyDeduplicationKey, key),
 			logger_domain.Int("limit", d.Config.EffectiveMaxPendingReruns()))
 		orchestrator_domain.TaskRerunDroppedCount.Add(ctx, 1)
@@ -214,7 +214,7 @@ func (d *watermillTaskDispatcher) coalesceRerunInMemory(
 	retryErr := d.dispatch(ctx, task, required, mode)
 	switch {
 	case errors.Is(retryErr, orchestrator_domain.ErrDuplicateTask):
-		l.Trace("Key in use, rerun pending until its task settles",
+		l.Trace(ctx, "Key in use, rerun pending until its task settles",
 			logger_domain.String(payloadKeyDeduplicationKey, key))
 		return rejection
 	case retryErr == nil, errors.Is(retryErr, orchestrator_domain.ErrTaskNotRequired):
@@ -280,17 +280,17 @@ func (d *watermillTaskDispatcher) onTaskSettled(ctx context.Context, settled *or
 
 	switch {
 	case err == nil:
-		l.Trace("Dispatched pending rerun",
+		l.Trace(ctx, "Dispatched pending rerun",
 			logger_domain.String(payloadKeyDeduplicationKey, key),
 			logger_domain.String(attributeKeyTaskID, req.task.ID))
 	case errors.Is(err, orchestrator_domain.ErrTaskNotRequired):
-		l.Trace("Pending rerun no longer required",
+		l.Trace(ctx, "Pending rerun no longer required",
 			logger_domain.String(payloadKeyDeduplicationKey, key))
 	case errors.Is(err, orchestrator_domain.ErrDuplicateTask):
-		l.Trace("Pending rerun kept until the key's new task settles",
+		l.Trace(ctx, "Pending rerun kept until the key's new task settles",
 			logger_domain.String(payloadKeyDeduplicationKey, key))
 	default:
-		l.Warn("Failed to dispatch pending rerun",
+		l.Warn(ctx, "Failed to dispatch pending rerun",
 			logger_domain.String(payloadKeyDeduplicationKey, key),
 			logger_domain.Error(err))
 	}

@@ -21,6 +21,7 @@ package lsp_domain
 import (
 	"context"
 	"go/ast"
+	"log/slog"
 	"strings"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -46,41 +47,50 @@ func (d *document) resolveExpressionFromText(ctx context.Context, expressionText
 		return nil
 	}
 
-	l.Trace("resolveExpressionFromText: Starting text-based resolution",
+	l.Trace(ctx, "resolveExpressionFromText: Starting text-based resolution",
 		logger_domain.String("expression", expressionText))
 
 	segments := strings.Split(expressionText, ".")
 
 	currentType := d.resolveFirstSegment(ctx, segments[0], position)
 	if currentType == nil {
-		l.Debug("resolveExpressionFromText: Could not resolve first segment",
+		l.Debug(ctx, "resolveExpressionFromText: Could not resolve first segment",
 			logger_domain.String(keySegment, segments[0]))
 		return nil
 	}
 
-	l.Trace("resolveExpressionFromText: Resolved first segment",
-		logger_domain.String(keySegment, segments[0]),
-		logger_domain.String("type", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+	tracing := l.Enabled(ctx, logger_domain.LevelTrace)
+	if tracing {
+		l.Trace(ctx, "resolveExpressionFromText: Resolved first segment",
+			logger_domain.String(keySegment, segments[0]),
+			logger_domain.String("type", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+	}
 
 	for i := 1; i < len(segments); i++ {
 		fieldName := segments[i]
 
 		fieldType := d.resolveFieldOnType(ctx, currentType, fieldName)
 		if fieldType == nil {
-			l.Trace("resolveExpressionFromText: Could not resolve segment as field",
-				logger_domain.String(keySegment, fieldName),
-				logger_domain.String("onType", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+			if tracing {
+				l.Trace(ctx, "resolveExpressionFromText: Could not resolve segment as field",
+					logger_domain.String(keySegment, fieldName),
+					logger_domain.String("onType", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+			}
 			return nil
 		}
 
 		currentType = fieldType
-		l.Trace("resolveExpressionFromText: Resolved segment",
-			logger_domain.String(keySegment, fieldName),
-			logger_domain.String("type", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+		if tracing {
+			l.Trace(ctx, "resolveExpressionFromText: Resolved segment",
+				logger_domain.String(keySegment, fieldName),
+				logger_domain.String("type", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+		}
 	}
 
-	l.Trace("resolveExpressionFromText: Successfully resolved complete expression",
-		logger_domain.String("finalType", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+	if tracing {
+		l.Trace(ctx, "resolveExpressionFromText: Successfully resolved complete expression",
+			logger_domain.String("finalType", goastutil.ASTToTypeString(currentType.TypeExpression, currentType.PackageAlias)))
+	}
 
 	return currentType
 }
@@ -115,11 +125,11 @@ func (d *document) resolveFirstSegment(ctx context.Context, identifier string, p
 // Returns *ast_domain.ResolvedTypeInfo which contains the resolved type, or nil if the
 // identifier cannot be found.
 func (d *document) resolveIdentifierFromScope(ctx context.Context, identifier string, position protocol.Position) *ast_domain.ResolvedTypeInfo {
-	if d.AnalysisMap == nil || d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if !d.hasScopes() || d.annotation().AnnotatedAST == nil {
 		return nil
 	}
 
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil {
 		return d.resolveIdentifierFromFallbackContext(ctx, identifier)
 	}
@@ -127,8 +137,8 @@ func (d *document) resolveIdentifierFromScope(ctx context.Context, identifier st
 	return d.resolveIdentifierFromNode(ctx, identifier, targetNode)
 }
 
-// resolveIdentifierFromFallbackContext searches all analysis contexts for an identifier.
-// Used when the target node cannot be found at the cursor position.
+// resolveIdentifierFromFallbackContext searches for a name when no cursor node is
+// available, starting with the document's own component.
 //
 // Takes identifier (string) which is the name to search for across contexts.
 //
@@ -137,14 +147,13 @@ func (d *document) resolveIdentifierFromScope(ctx context.Context, identifier st
 func (d *document) resolveIdentifierFromFallbackContext(ctx context.Context, identifier string) *ast_domain.ResolvedTypeInfo {
 	_, l := logger_domain.From(ctx, log)
 
-	for _, actx := range d.AnalysisMap {
-		if actx == nil || actx.Symbols == nil {
+	for _, scope := range d.fallbackScopes() {
+		if scope.analysis.Symbols == nil {
 			continue
 		}
-
-		symbol, found := actx.Symbols.Find(identifier)
+		symbol, found := scope.analysis.Symbols.Find(identifier)
 		if found && symbol.TypeInfo != nil {
-			l.Debug("resolveIdentifierFromScope: Found symbol in fallback context",
+			l.Debug(ctx, "resolveIdentifierFromScope: Found symbol in fallback context",
 				logger_domain.String("identifier", identifier))
 			return symbol.TypeInfo
 		}
@@ -163,21 +172,23 @@ func (d *document) resolveIdentifierFromFallbackContext(ctx context.Context, ide
 func (d *document) resolveIdentifierFromNode(ctx context.Context, identifier string, targetNode *ast_domain.TemplateNode) *ast_domain.ResolvedTypeInfo {
 	_, l := logger_domain.From(ctx, log)
 
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil || analysisCtx.Symbols == nil {
+	analysisCtx, exists := d.scopeAt(targetNode)
+	if !exists {
 		return nil
 	}
 
 	symbol, found := analysisCtx.Symbols.Find(identifier)
 	if !found || symbol.TypeInfo == nil {
-		l.Debug("resolveIdentifierFromScope: Symbol not found in scope",
+		l.Debug(ctx, "resolveIdentifierFromScope: Symbol not found in scope",
 			logger_domain.String("identifier", identifier))
 		return nil
 	}
 
-	l.Debug("resolveIdentifierFromScope: Successfully resolved symbol",
-		logger_domain.String("identifier", identifier),
-		logger_domain.String("type", goastutil.ASTToTypeString(symbol.TypeInfo.TypeExpression, symbol.TypeInfo.PackageAlias)))
+	if l.Enabled(ctx, slog.LevelDebug) {
+		l.Debug(ctx, "resolveIdentifierFromScope: Successfully resolved symbol",
+			logger_domain.String("identifier", identifier),
+			logger_domain.String("type", goastutil.ASTToTypeString(symbol.TypeInfo.TypeExpression, symbol.TypeInfo.PackageAlias)))
+	}
 
 	return symbol.TypeInfo
 }
@@ -235,21 +246,19 @@ func (d *document) resolveFieldOnType(ctx context.Context, baseType *ast_domain.
 	}
 
 	var packagePath, filePath string
-	for _, ctx := range d.AnalysisMap {
-		if ctx != nil {
-			packagePath = ctx.CurrentGoFullPackagePath
-			filePath = ctx.CurrentGoSourcePath
-			break
-		}
+	if scope := d.ownPackageScope(); scope != nil {
+		packagePath = scope.CurrentGoFullPackagePath
+		filePath = scope.CurrentGoSourcePath
 	}
 
 	if packagePath == "" {
 		return nil
 	}
 
-	fieldInfo := d.TypeInspector.FindFieldInfo(
+	fieldInfo := d.TypeInspector.FindFieldInfoCanonical(
 		ctx,
 		baseType.TypeExpression,
+		baseType.CanonicalTypeString,
 		fieldName,
 		packagePath,
 		filePath,
@@ -263,6 +272,7 @@ func (d *document) resolveFieldOnType(ctx context.Context, baseType *ast_domain.
 		TypeExpression:          fieldInfo.Type,
 		PackageAlias:            fieldInfo.PackageAlias,
 		CanonicalPackagePath:    fieldInfo.CanonicalPackagePath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",

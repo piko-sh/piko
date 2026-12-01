@@ -103,7 +103,7 @@ func (m *MultiLevelAdapter[K, V]) GetIfPresent(ctx context.Context, key K) (V, b
 	ctx, l := logger_domain.From(ctx, log)
 
 	if cacheValue, ok, err := m.l1Provider.GetIfPresent(ctx, key); err != nil {
-		l.Warn("L1 GetIfPresent failed, falling through to L2",
+		l.Warn(ctx, "L1 GetIfPresent failed, falling through to L2",
 			logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 			logger_domain.Error(err))
 	} else if ok {
@@ -127,7 +127,7 @@ func (m *MultiLevelAdapter[K, V]) Get(ctx context.Context, key K, loader cache_d
 	ctx, l := logger_domain.From(ctx, log)
 
 	if cacheValue, ok, err := m.l1Provider.GetIfPresent(ctx, key); err != nil {
-		l.Warn("L1 GetIfPresent failed during Get, falling through to L2",
+		l.Warn(ctx, "L1 GetIfPresent failed during Get, falling through to L2",
 			logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 			logger_domain.Error(err))
 	} else if ok {
@@ -200,7 +200,7 @@ func (m *MultiLevelAdapter[K, V]) backfillL1(ctx context.Context, entry cache_dt
 		err = m.l1Provider.SetWithTTL(ctx, entry.Key, entry.Value, remaining)
 	}
 	if err != nil {
-		l.Warn("Failed to back-populate L1 from L2",
+		l.Warn(ctx, "Failed to back-populate L1 from L2",
 			logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, entry.Key)),
 			logger_domain.Error(err))
 	}
@@ -238,7 +238,7 @@ func (m *MultiLevelAdapter[K, V]) asyncWriteToL2(ctx context.Context, key K, val
 		if err != nil && !errors.Is(err, gobreaker.ErrOpenState) {
 			l2ErrorsTotal.Add(backgroundCtx, 1)
 			_, l := logger_domain.From(backgroundCtx, log)
-			l.Warn("Failed to write back to L2 after load",
+			l.Warn(backgroundCtx, "Failed to write back to L2 after load",
 				logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 				logger_domain.Error(err))
 		}
@@ -283,7 +283,7 @@ func (m *MultiLevelAdapter[K, V]) Set(ctx context.Context, key K, value V, tags 
 
 	if err != nil && !errors.Is(err, gobreaker.ErrOpenState) {
 		l2ErrorsTotal.Add(ctx, 1)
-		l.Error("Failed to write to L2 cache, value not set in L1 for consistency",
+		l.Error(ctx, "Failed to write to L2 cache, value not set in L1 for consistency",
 			logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 			logger_domain.Error(err))
 	}
@@ -446,7 +446,7 @@ func (m *MultiLevelAdapter[K, V]) computeOnLevels(
 	if err != nil {
 		if !errors.Is(err, gobreaker.ErrOpenState) {
 			l2ErrorsTotal.Add(ctx, 1)
-			l.Warn("L2 compute failed, computing on L1 alone",
+			l.Warn(ctx, "L2 compute failed, computing on L1 alone",
 				logger_domain.String("operation", operation),
 				logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 				logger_domain.Error(err))
@@ -455,7 +455,7 @@ func (m *MultiLevelAdapter[K, V]) computeOnLevels(
 	}
 
 	if invalidateErr := m.l1Provider.Invalidate(ctx, key); invalidateErr != nil {
-		l.Warn("Failed to drop the L1 copy after an L2 compute; L1 may serve the old value until it expires",
+		l.Warn(ctx, "Failed to drop the L1 copy after an L2 compute; L1 may serve the old value until it expires",
 			logger_domain.String("operation", operation),
 			logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 			logger_domain.Error(invalidateErr))
@@ -508,7 +508,7 @@ func (m *MultiLevelAdapter[K, V]) bulkGetFromL1(ctx context.Context, keys []K, r
 	for _, key := range keys {
 		cacheValue, ok, err := m.l1Provider.GetIfPresent(ctx, key)
 		if err != nil {
-			l.Warn("L1 GetIfPresent failed during BulkGet",
+			l.Warn(ctx, "L1 GetIfPresent failed during BulkGet",
 				logger_domain.String(fieldKey, fmt.Sprintf(fmtVerb, key)),
 				logger_domain.Error(err))
 			misses = append(misses, key)
@@ -579,7 +579,7 @@ func (*MultiLevelAdapter[K, V]) handleL2Error(ctx context.Context, err error, mi
 
 	if !errors.Is(err, gobreaker.ErrOpenState) {
 		l2ErrorsTotal.Add(ctx, 1)
-		l.Warn("L2 cache unavailable during BulkGet",
+		l.Warn(ctx, "L2 cache unavailable during BulkGet",
 			logger_domain.Int("l1_miss_count", missCount),
 			logger_domain.Error(err))
 	}
@@ -677,7 +677,7 @@ func (m *MultiLevelAdapter[K, V]) storeLoadedValues(ctx context.Context, values 
 		if err != nil && !errors.Is(err, gobreaker.ErrOpenState) {
 			l2ErrorsTotal.Add(backgroundCtx, 1)
 			_, l := logger_domain.From(backgroundCtx, log)
-			l.Warn("Failed to write loaded values to L2 cache",
+			l.Warn(backgroundCtx, "Failed to write loaded values to L2 cache",
 				logger_domain.Int("value_count", len(vals)),
 				logger_domain.Error(err))
 		}
@@ -746,7 +746,7 @@ func (m *MultiLevelAdapter[K, V]) InvalidateAll(ctx context.Context) error {
 	})
 	if err != nil && !errors.Is(err, gobreaker.ErrOpenState) {
 		l2ErrorsTotal.Add(ctx, 1)
-		l.Warn("Failed to InvalidateAll on L2 cache", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to InvalidateAll on L2 cache", logger_domain.Error(err))
 	}
 
 	return m.l1Provider.InvalidateAll(ctx)

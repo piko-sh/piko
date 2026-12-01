@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"math"
 	"testing"
 
@@ -106,13 +105,9 @@ func TestHandleInlayHint(t *testing.T) {
 		{
 			name: "document not found returns empty slice",
 			server: &Server{
-				workspace: &workspace{
-					documents:    make(map[protocol.DocumentURI]*document),
-					docCache:     NewDocumentCache(),
-					cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-					analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-					client:       &mockClient{},
-				},
+				workspace: newTestWorkspace(func(testWorkspace *workspace) {
+					testWorkspace.client = &mockClient{}
+				}),
 			},
 			params: InlayHintParams{
 				TextDocument: protocol.TextDocumentIdentifier{
@@ -133,7 +128,7 @@ func TestHandleInlayHint(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.server.handleInlayHint(context.Background(), tc.params)
+			result, err := tc.server.handleInlayHint(t.Context(), tc.params)
 
 			if err != nil {
 				t.Errorf("expected no error, got %v", err)
@@ -171,13 +166,9 @@ func TestHandlePrepareTypeHierarchy(t *testing.T) {
 		{
 			name: "document not found returns empty slice",
 			server: &Server{
-				workspace: &workspace{
-					documents:    make(map[protocol.DocumentURI]*document),
-					docCache:     NewDocumentCache(),
-					cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-					analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-					client:       &mockClient{},
-				},
+				workspace: newTestWorkspace(func(testWorkspace *workspace) {
+					testWorkspace.client = &mockClient{}
+				}),
 			},
 			params: TypeHierarchyPrepareParams{
 				TextDocumentPositionParams: protocol.TextDocumentPositionParams{
@@ -197,7 +188,7 @@ func TestHandlePrepareTypeHierarchy(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.server.handlePrepareTypeHierarchy(context.Background(), tc.params)
+			result, err := tc.server.handlePrepareTypeHierarchy(t.Context(), tc.params)
 
 			if err != nil {
 				t.Errorf("expected no error, got %v", err)
@@ -234,13 +225,9 @@ func TestHandleTypeHierarchySupertypes(t *testing.T) {
 		{
 			name: "document not found returns empty slice",
 			server: &Server{
-				workspace: &workspace{
-					documents:    make(map[protocol.DocumentURI]*document),
-					docCache:     NewDocumentCache(),
-					cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-					analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-					client:       &mockClient{},
-				},
+				workspace: newTestWorkspace(func(testWorkspace *workspace) {
+					testWorkspace.client = &mockClient{}
+				}),
 			},
 			params: TypeHierarchySupertypesParams{
 				Item: TypeHierarchyItem{
@@ -254,7 +241,7 @@ func TestHandleTypeHierarchySupertypes(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.server.handleTypeHierarchySupertypes(context.Background(), tc.params)
+			result, err := tc.server.handleTypeHierarchySupertypes(t.Context(), tc.params)
 
 			if err != nil {
 				t.Errorf("expected no error, got %v", err)
@@ -291,13 +278,9 @@ func TestHandleTypeHierarchySubtypes(t *testing.T) {
 		{
 			name: "document not found returns empty slice",
 			server: &Server{
-				workspace: &workspace{
-					documents:    make(map[protocol.DocumentURI]*document),
-					docCache:     NewDocumentCache(),
-					cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-					analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-					client:       &mockClient{},
-				},
+				workspace: newTestWorkspace(func(testWorkspace *workspace) {
+					testWorkspace.client = &mockClient{}
+				}),
 			},
 			params: TypeHierarchySubtypesParams{
 				Item: TypeHierarchyItem{
@@ -311,7 +294,7 @@ func TestHandleTypeHierarchySubtypes(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.server.handleTypeHierarchySubtypes(context.Background(), tc.params)
+			result, err := tc.server.handleTypeHierarchySubtypes(t.Context(), tc.params)
 
 			if err != nil {
 				t.Errorf("expected no error, got %v", err)

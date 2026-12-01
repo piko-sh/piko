@@ -264,18 +264,15 @@ func WithEnv(key, value string) HarnessOption {
 	}
 }
 
-// WithServerCommand sets a custom command to start the server. This replaces the default
-// "go run ./cmd/server" command.
+// WithServerCommand sets the command that starts the test server.
 //
-// Takes arguments (...string) which specifies the command and its arguments.
+// By default the harness uses a server binary in the project root when present.
+// Otherwise it runs go run ./cmd/main, or go run ./cmd/server when only that package
+// exists.
 //
-// Returns HarnessOption which configures the harness to use the custom command.
+// Takes arguments (...string) which give the command followed by its arguments.
 //
-// Example: browser.NewHarness(
-//
-//	browser.WithServerCommand("go", "run", "./cmd/testserver"),
-//
-// )
+// Returns HarnessOption which sets the server command.
 func WithServerCommand(arguments ...string) HarnessOption {
 	return func(o *harnessOptions) {
 		o.serverCommand = arguments

@@ -18,8 +18,8 @@
 
 import { defineConfig } from 'vite';
 import terser from '@rollup/plugin-terser';
-import etagPlugin from '../../core/vite-plugin-etag';
-import sriPlugin from '../../core/vite-plugin-sri';
+import etagPlugin from '../../core/vite-plugin-etag.ts';
+import sriPlugin from '../../core/vite-plugin-sri.ts';
 import { compression } from 'vite-plugin-compression2';
 import * as path from 'node:path';
 
@@ -55,7 +55,7 @@ const MANGLE_OPTIONS = {
 export default defineConfig({
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src')
+      '@': path.resolve(import.meta.dirname, 'src')
     }
   },
 
@@ -124,17 +124,19 @@ export default defineConfig({
       fileName: (format) => `ppframework.components.${format}.js`
     },
 
-    rollupOptions: {
+    rolldownOptions: {
       external: [],
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.components.es.js',
+          comments: { jsdoc: false },
           plugins: [],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.components.min.es.js',
+          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,

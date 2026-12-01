@@ -4,13 +4,13 @@ description: Register an image or video provider, declare reusable variants, and
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 50
+    subsection: "services"
+    order: 95
 ---
 
 # How to configure asset transformations
 
-Piko transforms images and videos through pluggable providers. Piko ships libvips (`wdk/media/image_provider_vips`) and astiav (`wdk/media/video_provider_astiav`) implementations, plus mock providers for tests. A project registers one or more providers, optionally declares predefined variants, and references them from the `<piko:img>` and `<piko:video>` tags in templates. See the [bootstrap options reference](../reference/bootstrap-options.md) for the full option surface.
+Piko transforms images and videos through pluggable providers. It ships a libvips image provider (`wdk/media/image_provider_vips`) and an astiav video provider (`wdk/media/video_provider_astiav`), plus mock providers for tests. A project registers one or more providers, can declare reusable variants, and then references them from the `<piko:img>` and `<piko:video>` tags in templates.
 
 ## Register an image provider
 
@@ -18,6 +18,8 @@ Use the `media.Image()` builder to compose the image configuration. The builder 
 
 ```go
 import (
+    "log"
+
     "piko.sh/piko"
     "piko.sh/piko/wdk/media"
     "piko.sh/piko/wdk/media/image_provider_vips"
@@ -42,11 +44,11 @@ ssr := piko.New(
 )
 ```
 
-The `vips` build tag (`go build -tags vips`) gates the libvips provider, which links against the system `libvips` library. For a pure-Go alternative use `image_provider_imaging`. For tests, `image_provider_mock` returns deterministic output without performing any work.
+The libvips provider links against the system `libvips` library, so it only compiles when you build with the `vips` tag (`go build -tags vips`). If you want a pure-Go alternative, use `image_provider_imaging` instead, and in tests use `image_provider_mock`, which returns deterministic output without doing any work.
 
 ## Declare reusable variants
 
-A variant is a named `TransformationSpec`. The builder produces specs you can register up front and reference by name from template tags.
+A variant is a named `TransformationSpec`, which describes one set of transformations such as a size, format and quality. The builder produces specs that you register up front, so runtime callers of the media service can ask for them by name:
 
 ```go
 imageConfig, err := media.Image().
@@ -67,9 +69,9 @@ imageConfig, err := media.Image().
     Build()
 ```
 
-`media.Variant()` exposes `Size`, `MaxWidth`, `MaxHeight`, `Format`, `Quality`, `Fit`/`Cover`/`Contain`/`Fill`/`Inside`/`Outside`, `Background`, `AspectRatio`, and modifier helpers (`Blur`, `Greyscale`). See `wdk/media/facade.go` for the full list.
+Besides size, format and quality, `media.Variant()` also offers fit modes, a background colour, an aspect ratio and modifiers such as `Blur` and `Greyscale`. The [media API reference](../reference/media-api.md) lists every method.
 
-For sensible defaults plus Piko's predefined variants (`thumb_100`, `thumb_200`, `thumb_400`, `preview_800`, `lqip`), call `FromDefaults()`:
+If you want sensible defaults plus Piko's predefined variants (`thumb_100`, `thumb_200`, `thumb_400`, `preview_800`, `lqip`), call `FromDefaults()`:
 
 ```go
 imageConfig, _ := media.Image().
@@ -80,30 +82,32 @@ imageConfig, _ := media.Image().
 
 ## Use an image in a template
 
-Declare the profile in `piko.config.json` (or the wizard YAML) under `assets.image.profiles`. The `profile=` attribute on `<piko:img>` resolves against this map at compile time. `media.Image().WithVariant(...)` registrations are for runtime callers of the media service, not for the `profile=` attribute.
+Templates refer to image profiles rather than to the variants above, because the `profile=` attribute on `<piko:img>` resolves against the profiles at compile time, while `media.Image().WithVariant(...)` registrations serve only runtime callers of the media service. Declare each profile in Go with `piko.WithAssets`:
 
-```json
-{
-  "assets": {
-    "image": {
-      "profiles": {
-        "thumb": [
-          {
-            "capability": "image-transform",
-            "params": {
-              "width": "200",
-              "height": "200",
-              "format": "webp",
-              "quality": "80",
-              "fit": "cover"
-            }
-          }
-        ]
-      }
-    }
-  }
-}
+```go
+ssr := piko.New(
+    piko.WithAssets(piko.AssetsConfig{
+        Image: piko.ImageAssetsConfig{
+            Profiles: map[string][]piko.AssetTransformationStep{
+                "thumb": {
+                    {
+                        Capability: "image-transform",
+                        Params: map[string]string{
+                            "width":   "200",
+                            "height":  "200",
+                            "format":  "webp",
+                            "quality": "80",
+                            "fit":     "cover",
+                        },
+                    },
+                },
+            },
+        },
+    }),
+)
 ```
+
+Then name the profile on the tag:
 
 ```piko
 <template>
@@ -111,11 +115,11 @@ Declare the profile in `piko.config.json` (or the wizard YAML) under `assets.ima
 </template>
 ```
 
-See [about configuration](../explanation/about-configuration.md) for the config layering and [bootstrap options reference](../reference/bootstrap-options.md) for the runtime media API.
+The [bootstrap options reference](../reference/bootstrap-options.md) describes `WithAssets` and the runtime media API.
 
 ### Responsive images
 
-Add `densities` (with `width`) or `sizes` to make the compiler emit a `srcset`. Densities may be separated by spaces, commas or both (`"x1 x2"` or `"x1, x2"`). `sizes` takes viewport widths, optionally prefixed with a breakpoint from `assets.image.screens`. When an image has `sizes` but no `densities`, `assets.image.defaultDensities` applies.
+To make the compiler emit a `srcset`, add `densities` (together with `width`) or `sizes` to the tag. You can separate densities with spaces, commas or both (`"x1 x2"` or `"x1, x2"`). `sizes` takes viewport widths, and each one can carry a prefix naming a breakpoint from the `Screens` map in `piko.ImageAssetsConfig`. When an image has `sizes` but no `densities`, Piko uses the `DefaultDensities` from the same configuration:
 
 ```piko
 <template>
@@ -128,7 +132,7 @@ Add `densities` (with `width`) or `sizes` to make the compiler emit a `srcset`. 
 
 ## Serve videos
 
-Register a video transcoder the same way through `WithVideoProvider`:
+Videos follow the same pattern, so register a video transcoder through `WithVideoProvider`:
 
 ```go
 import (
@@ -146,7 +150,7 @@ ssr := piko.New(
 )
 ```
 
-Astiav links against the system FFmpeg libraries behind a build tag. Reference videos from templates using `<piko:video>`:
+The astiav provider links against the system FFmpeg libraries, so it only compiles when you build with `go build -tags ffmpeg`. Once it is registered, reference videos from templates with `<piko:video>`:
 
 ```piko
 <template>
@@ -156,7 +160,9 @@ Astiav links against the system FFmpeg libraries behind a build tag. Reference v
 
 ## See also
 
-- [Bootstrap options reference](../reference/bootstrap-options.md) for `WithImage`, `WithImageProvider`, `WithVideoProvider`, and related options.
-- `wdk/media/facade.go` for the full image and variant builder API.
+The following pages and packages cover media in more depth:
+
+- [Bootstrap options reference](../reference/bootstrap-options.md) for `WithImage`, `WithImageProvider`, `WithVideoProvider`, `WithAssets` and related options.
+- [Media API reference](../reference/media-api.md) for the full image and variant builder API.
 - `wdk/media/image_provider_vips`, `image_provider_imaging`, `image_provider_mock` for shipped image providers.
 - `wdk/media/video_provider_astiav`, `video_provider_mock` for shipped video providers.

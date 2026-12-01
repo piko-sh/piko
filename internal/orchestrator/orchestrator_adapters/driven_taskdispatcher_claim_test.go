@@ -66,7 +66,7 @@ func Test_taskPayload_JSONWireRoundTrip(t *testing.T) {
 	var decoded orchestrator_domain.Event
 	require.NoError(t, json.Unmarshal(raw, &decoded))
 
-	restored, err := d.taskFromPayload(decoded.Payload)
+	restored, err := d.taskFromPayload(t.Context(), decoded.Payload)
 	require.NoError(t, err)
 	assert.Equal(t, original.ID, restored.ID)
 	assert.Equal(t, original.Attempt, restored.Attempt, "the attempt survives the JSON wire format")

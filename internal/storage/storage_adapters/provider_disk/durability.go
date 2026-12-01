@@ -52,7 +52,7 @@ func (d *DiskProvider) Flush(_ context.Context) error {
 		return fmt.Errorf("opening the storage directory to sync it: %w", err)
 	}
 	defer func() { _ = root.Close() }()
-	if err := syncFilesystem(root.Fd()); err != nil {
+	if err := d.filesystemSyncer(root.Fd()); err != nil {
 		return fmt.Errorf("syncing the storage filesystem: %w", err)
 	}
 	return nil

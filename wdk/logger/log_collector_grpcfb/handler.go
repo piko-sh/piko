@@ -246,7 +246,7 @@ func recoverHandlePanic(ctx context.Context, recovered any) {
 	defer reportingPanic.Store(false)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("log_collector_grpcfb recovered from panic in Handle",
+	l.Warn(ctx, "log_collector_grpcfb recovered from panic in Handle",
 		logger_domain.String("panic", fmt.Sprint(recovered)),
 		logger_domain.String("stack", string(debug.Stack())),
 	)
@@ -686,7 +686,7 @@ func (h *Handler) warnRateLimited(ctx context.Context) {
 	rate, burst := h.limiter.settings()
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("log_collector_grpcfb is shedding non-error records; the rate limit is saturated",
+	l.Warn(ctx, "log_collector_grpcfb is shedding non-error records; the rate limit is saturated",
 		logger_domain.Float64("records_per_second", rate),
 		logger_domain.Float64("burst", burst),
 	)

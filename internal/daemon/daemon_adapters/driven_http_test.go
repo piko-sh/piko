@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -37,62 +38,42 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/security/security_dto"
 )
 
-func TestBuildAllowedOrigins_EmptyPublicDomain_ReturnsNil(t *testing.T) {
+func TestBuildAllowedOrigins(t *testing.T) {
 	t.Parallel()
 
-	config := &daemon_domain.RouterConfig{}
-
-	result := buildAllowedOrigins(config)
-
-	assert.Nil(t, result)
-}
-
-func TestBuildAllowedOrigins_WithPublicDomain_ForceHTTPS(t *testing.T) {
-	t.Parallel()
-
-	config := &daemon_domain.RouterConfig{
-		PublicDomain: "example.com",
-		ForceHTTPS:   true,
+	testCases := []struct {
+		name        string
+		config      daemon_domain.RouterConfig
+		want        []string
+		wantWarning bool
+	}{
+		{name: "no public domain rejects cross-origin requests and warns", config: daemon_domain.RouterConfig{}, want: nil, wantWarning: true},
+		{name: "forced HTTPS allows only the HTTPS origin", config: daemon_domain.RouterConfig{PublicDomain: "example.com", ForceHTTPS: true}, want: []string{"https://example.com"}},
+		{name: "without forced HTTPS both schemes are allowed", config: daemon_domain.RouterConfig{PublicDomain: "example.com"}, want: []string{"https://example.com", "http://example.com"}},
+		{name: "a subdomain is kept whole", config: daemon_domain.RouterConfig{PublicDomain: "app.example.com", ForceHTTPS: true}, want: []string{"https://app.example.com"}},
 	}
 
-	result := buildAllowedOrigins(config)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 
-	require.Len(t, result, 1)
-	assert.Equal(t, "https://example.com", result[0])
-}
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
 
-func TestBuildAllowedOrigins_WithPublicDomain_NoForceHTTPS(t *testing.T) {
-	t.Parallel()
-
-	config := &daemon_domain.RouterConfig{
-		PublicDomain: "example.com",
-		ForceHTTPS:   false,
+			assert.Equal(t, tc.want, buildAllowedOrigins(ctx, &tc.config))
+			if tc.wantWarning {
+				assert.Contains(t, buffer.String(), "PublicDomain is not configured")
+				return
+			}
+			assert.Empty(t, buffer.String())
+		})
 	}
-
-	result := buildAllowedOrigins(config)
-
-	require.Len(t, result, 2)
-	assert.Equal(t, "https://example.com", result[0])
-	assert.Equal(t, "http://example.com", result[1])
-}
-
-func TestBuildAllowedOrigins_SubdomainDomain(t *testing.T) {
-	t.Parallel()
-
-	config := &daemon_domain.RouterConfig{
-		PublicDomain: "app.example.com",
-		ForceHTTPS:   true,
-	}
-
-	result := buildAllowedOrigins(config)
-
-	require.Len(t, result, 1)
-	assert.Equal(t, "https://app.example.com", result[0])
 }
 
 func TestFindChunkByID_Found(t *testing.T) {
@@ -530,7 +511,7 @@ func TestSelectStaticVariant_PreferMinified(t *testing.T) {
 		},
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	config := staticArtefactConfig{
 		preferredType:  "minified",
 		useCompression: false,
@@ -550,7 +531,7 @@ func TestSelectStaticVariant_FallsBackToSourceExtra(t *testing.T) {
 		},
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	config := staticArtefactConfig{}
 
 	result := selectStaticVariant(request, artefact, config)
@@ -572,7 +553,7 @@ func TestSelectStaticVariant_CompressedVariantPreferred(t *testing.T) {
 		},
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip")
 	config := staticArtefactConfig{
 		preferredType:  "",
@@ -720,7 +701,7 @@ func TestServeArtefact_ContentAddressedURLIsImmutableInProduction(t *testing.T) 
 	router := chi.NewRouter()
 	router.Get("/_piko/assets/*", builder.serveArtefact(registry, daemon_domain.OnDemandVariantGenerator(nil), false))
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/assets/"+storageKey, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+storageKey, nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -733,7 +714,7 @@ func TestServeArtefact_ContentAddressedURLIsImmutableInProduction(t *testing.T) 
 	etag := recorder.Header().Get(headerETag)
 	require.NotEmpty(t, etag)
 
-	conditional := httptest.NewRequest(http.MethodGet, "/_piko/assets/"+storageKey, nil)
+	conditional := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+storageKey, nil)
 	conditional.Header.Set(headerIfNoneMatch, etag)
 	conditionalRecorder := httptest.NewRecorder()
 	router.ServeHTTP(conditionalRecorder, conditional)
@@ -754,7 +735,7 @@ func TestServeArtefact_ContentAddressedURLRevalidatesInDevelopment(t *testing.T)
 	router := chi.NewRouter()
 	router.Get("/_piko/assets/*", builder.serveArtefact(registry, daemon_domain.OnDemandVariantGenerator(nil), true))
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/assets/"+storageKey, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+storageKey, nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -799,7 +780,7 @@ func TestServeArtefact_CacheControlAndVaryHeaders(t *testing.T) {
 			registry := staticByIDRegistry(tc.artefactID, tc.mimeType, `"etag-1"`, "body-"+tc.artefactID)
 			handler := mountProdAssetHandler(t, registry)
 
-			request := httptest.NewRequest(http.MethodGet, "/_piko/assets/"+tc.artefactID, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+tc.artefactID, nil)
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
 
@@ -818,7 +799,7 @@ func TestServeArtefact_NotModifiedCarriesCacheHeaders(t *testing.T) {
 	registry := staticByIDRegistry(artefactID, "application/javascript", `"etag-1"`, "actions-body")
 	handler := mountProdAssetHandler(t, registry)
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/assets/"+artefactID, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+artefactID, nil)
 	request.Header.Set("If-None-Match", `"etag-1"`)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
@@ -857,7 +838,7 @@ func TestServeJITResult_WritesContent(t *testing.T) {
 
 	m := &CacheMiddleware{}
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	result := &jitResult{
 		Content:    []byte("<html>test</html>"),
@@ -881,7 +862,7 @@ func TestServeJITResult_ETagMatch_Returns304(t *testing.T) {
 
 	m := &CacheMiddleware{}
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("If-None-Match", `"jit-abc123"`)
 
 	result := &jitResult{
@@ -902,7 +883,7 @@ func TestServeJITResult_NoETagMatch_Returns200(t *testing.T) {
 
 	m := &CacheMiddleware{}
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("If-None-Match", `"different-etag"`)
 
 	result := &jitResult{
@@ -922,7 +903,7 @@ func TestServeJITResult_NoIfNoneMatch_Returns200(t *testing.T) {
 
 	m := &CacheMiddleware{}
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	result := &jitResult{
 		Content:    []byte("fresh content"),
@@ -988,7 +969,7 @@ func TestServeFromCache_EmptyETagNoConditional_Returns200(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	m.serveFromCache(recorder, request, artefact, 0)
 
@@ -1014,7 +995,7 @@ func TestServeFromCache_ContentHashConditional_Returns304(t *testing.T) {
 	}
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("If-None-Match", `"abc123"`)
 
 	m.serveFromCache(recorder, request, artefact, 0)
@@ -1027,7 +1008,7 @@ func TestHandleNonCacheableStream_NoCompression_PassesThrough(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	nextCalled := false
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1046,7 +1027,7 @@ func TestHandleNonCacheableStream_BrotliCompression(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br")
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1064,7 +1045,7 @@ func TestHandleNonCacheableStream_GzipCompression(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "gzip")
 
 	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1245,7 +1226,7 @@ func mountStaticRoutes(t *testing.T, routerConfig *daemon_domain.RouterConfig, r
 	builder := &HTTPRouterBuilder{}
 	t.Cleanup(builder.Close)
 	router := chi.NewRouter()
-	builder.setupBaseMiddleware(router, routerConfig, security_dto.CSPRuntimeConfig{})
+	require.NoError(t, builder.setupBaseMiddleware(router, routerConfig, security_dto.CSPRuntimeConfig{}))
 	builder.setupStaticRoutes(router, routerConfig, registry, nil, nil)
 	return router
 }
@@ -1896,4 +1877,64 @@ func versionSegmentFor(fileName string) string {
 		return daemon_frontend.CoreRuntimeBuildDevelopment.RuntimeVersion()
 	}
 	return daemon_frontend.RuntimeVersion()
+}
+
+func TestSetupBaseMiddleware_ForceHTTPSRedirectsToPublicDomain(t *testing.T) {
+	t.Parallel()
+
+	router := chi.NewRouter()
+	builder := &HTTPRouterBuilder{}
+	require.NoError(t, builder.setupBaseMiddleware(router, &daemon_domain.RouterConfig{
+		ForceHTTPS:      true,
+		PublicDomain:    "example.com",
+		RobotsTxtBlock:  []byte("User-agent: *\nDisallow: /\n"),
+		SecurityHeaders: security_dto.SecurityHeadersValues{Enabled: true},
+	}, security_dto.CSPRuntimeConfig{}))
+	router.Get("/page", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://evil.test/page", nil)
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusMovedPermanently, recorder.Code)
+	assert.Equal(t, "https://example.com/page", recorder.Header().Get("Location"))
+}
+
+func TestSetupBaseMiddleware_RejectsInvalidRedirectSettings(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name   string
+		config daemon_domain.RouterConfig
+	}{
+		{
+			name: "invalid trusted proxy",
+			config: daemon_domain.RouterConfig{
+				ForceHTTPS: true,
+				RateLimit:  security_dto.RateLimitValues{TrustedProxies: []string{"not-a-cidr"}},
+			},
+		},
+		{
+			name:   "invalid public domain",
+			config: daemon_domain.RouterConfig{ForceHTTPS: true, PublicDomain: "https://example.com"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			builder := &HTTPRouterBuilder{}
+			err := builder.setupBaseMiddleware(chi.NewRouter(), &tc.config, security_dto.CSPRuntimeConfig{})
+			assert.Error(t, err)
+		})
+	}
+}
+
+func TestSetupBaseMiddleware_InvalidPublicDomainIgnoredWithoutForceHTTPS(t *testing.T) {
+	t.Parallel()
+
+	builder := &HTTPRouterBuilder{}
+	err := builder.setupBaseMiddleware(chi.NewRouter(), &daemon_domain.RouterConfig{PublicDomain: "https://example.com"}, security_dto.CSPRuntimeConfig{})
+	assert.NoError(t, err)
 }

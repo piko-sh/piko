@@ -24,10 +24,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 type discardHandler struct{}
@@ -44,6 +48,109 @@ type trackingCloser struct {
 func (c *trackingCloser) Close() error {
 	c.closed = true
 	return nil
+}
+
+var (
+	_ slog.Handler = (*discardHandler)(nil)
+	_ io.Closer    = (*trackingCloser)(nil)
+)
+
+type wrappingRoundTripper struct {
+	next http.RoundTripper
+}
+
+func (w wrappingRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
+	return w.next.RoundTrip(request)
+}
+
+type receivedRecord struct {
+	attrs   map[string]string
+	message string
+	level   slog.Level
+}
+
+type receivedRecords struct {
+	records []receivedRecord
+	mu      sync.Mutex
+}
+
+func (r *receivedRecords) add(record slog.Record, handlerAttrs []slog.Attr) {
+	attrs := make(map[string]string, len(handlerAttrs)+record.NumAttrs())
+	for _, attribute := range handlerAttrs {
+		attrs[attribute.Key] = attribute.Value.String()
+	}
+	record.Attrs(func(attribute slog.Attr) bool {
+		attrs[attribute.Key] = attribute.Value.String()
+		return true
+	})
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.records = append(r.records, receivedRecord{attrs: attrs, message: record.Message, level: record.Level})
+}
+
+func (r *receivedRecords) messages() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	messages := make([]string, 0, len(r.records))
+	for _, record := range r.records {
+		messages = append(messages, record.message)
+	}
+	return messages
+}
+
+func (r *receivedRecords) find(t *testing.T, message string) receivedRecord {
+	t.Helper()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, record := range r.records {
+		if record.message == message {
+			return record
+		}
+	}
+	require.Failf(t, "record not received", "no record with message %q", message)
+	return receivedRecord{}
+}
+
+type userHandler struct {
+	received *receivedRecords
+	attrs    []slog.Attr
+	minimum  slog.Level
+}
+
+func (h *userHandler) Enabled(_ context.Context, level slog.Level) bool { return level >= h.minimum }
+
+func (h *userHandler) Handle(_ context.Context, record slog.Record) error {
+	h.received.add(record, h.attrs)
+	return nil
+}
+
+func (h *userHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &userHandler{received: h.received, attrs: slices.Concat(h.attrs, attrs), minimum: h.minimum}
+}
+
+func (h *userHandler) WithGroup(string) slog.Handler { return h }
+
+type observingWrapper struct {
+	next     slog.Handler
+	observed *receivedRecords
+}
+
+func (w *observingWrapper) Enabled(ctx context.Context, level slog.Level) bool {
+	return w.next.Enabled(ctx, level)
+}
+
+func (w *observingWrapper) Handle(ctx context.Context, record slog.Record) error {
+	w.observed.add(record, nil)
+	return w.next.Handle(ctx, record)
+}
+
+func (w *observingWrapper) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &observingWrapper{next: w.next.WithAttrs(attrs), observed: w.observed}
+}
+
+func (w *observingWrapper) WithGroup(name string) slog.Handler {
+	return &observingWrapper{next: w.next.WithGroup(name), observed: w.observed}
 }
 
 func resetTestState(t *testing.T) {
@@ -232,19 +339,6 @@ func TestGetSentryInitOnce(t *testing.T) {
 	assert.Same(t, once, once2)
 }
 
-var (
-	_ slog.Handler = (*discardHandler)(nil)
-	_ io.Closer    = (*trackingCloser)(nil)
-)
-
-type wrappingRoundTripper struct {
-	next http.RoundTripper
-}
-
-func (w wrappingRoundTripper) RoundTrip(request *http.Request) (*http.Response, error) {
-	return w.next.RoundTrip(request)
-}
-
 func TestCloneBaseTransport(t *testing.T) {
 	t.Parallel()
 
@@ -271,7 +365,7 @@ func TestCloneBaseTransport(t *testing.T) {
 			require.NotNil(t, transport)
 			assert.NotSame(t, configured, transport, "the result must never alias the base transport")
 			require.NotNil(t, transport.Proxy)
-			request, requestErr := http.NewRequest(http.MethodGet, "http://service.example/", nil)
+			request, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://service.example/", nil)
 			require.NoError(t, requestErr)
 			proxy, proxyErr := transport.Proxy(request)
 			require.NoError(t, proxyErr)
@@ -281,4 +375,45 @@ func TestCloneBaseTransport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAddHandler_UserHandlerReceivesRecordsFromAContextLogger(t *testing.T) {
+	resetTestState(t)
+	t.Cleanup(ResetState)
+	received := &receivedRecords{}
+	AddHandler(&userHandler{received: received, minimum: slog.LevelInfo}, nil)
+
+	ctx, l := logger_domain.From(context.Background(), logger_domain.GetLogger("piko/logger_state_test"))
+	l.Trace(ctx, "trace is below the handler level", logger_domain.String("page", "index"))
+	l.Debug(ctx, "debug is below the handler level")
+	l.With(logger_domain.String("component", "checkout")).Info(ctx, "order placed",
+		logger_domain.String("order", "A-1"), logger_domain.Int("items", 3))
+	l.Warn(ctx, "stock low", logger_domain.Bool("reorder", true))
+
+	assert.Equal(t, []string{"order placed", "stock low"}, received.messages())
+	placed := received.find(t, "order placed")
+	assert.Equal(t, slog.LevelInfo, placed.level)
+	assert.Equal(t, "checkout", placed.attrs["component"])
+	assert.Equal(t, "A-1", placed.attrs["order"])
+	assert.Equal(t, "3", placed.attrs["items"])
+	assert.Equal(t, "true", received.find(t, "stock low").attrs["reorder"])
+}
+
+func TestAddWrapper_WrapperSeesRecordsFromAContextLogger(t *testing.T) {
+	resetTestState(t)
+	t.Cleanup(ResetState)
+	received := &receivedRecords{}
+	observed := &receivedRecords{}
+	AddHandler(&userHandler{received: received, minimum: slog.LevelInfo}, nil)
+	AddWrapper(func(next slog.Handler) slog.Handler {
+		return &observingWrapper{next: next, observed: observed}
+	})
+
+	ctx, l := logger_domain.From(context.Background(), logger_domain.GetLogger("piko/logger_state_test"))
+	l.Debug(ctx, "debug is below the handler level")
+	l.Info(ctx, "payment captured", logger_domain.String("provider", "stripe"))
+
+	assert.Equal(t, []string{"payment captured"}, observed.messages())
+	assert.Equal(t, "stripe", observed.find(t, "payment captured").attrs["provider"])
+	assert.Equal(t, []string{"payment captured"}, received.messages())
 }

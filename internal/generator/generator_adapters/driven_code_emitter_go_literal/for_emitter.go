@@ -23,10 +23,10 @@ import (
 	"fmt"
 	goast "go/ast"
 	"go/token"
-	"slices"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
 // forEmitter generates Go code for the `p-for` directive. It handles iteration over
@@ -72,20 +72,20 @@ func (fe *forEmitter) emit(
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	fe.currentPartialScopeID = partialScopeID
 	fe.currentMainComponentScope = mainComponentScope
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
+	forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		diagnostic := ast_domain.NewDiagnostic(
 			ast_domain.Error,
 			"Internal Emitter Error: p-for directive's expression was not a ForInExpr. The annotator may have failed.",
-			node.DirFor.RawExpression,
-			node.DirFor.Location,
-			fe.emitter.computeRelativePath(*node.DirFor.GoAnnotations.OriginalSourcePath),
+			node.GetDirective(ast_domain.DirectiveFor).RawExpression,
+			node.GetDirective(ast_domain.DirectiveFor).Location,
+			fe.emitter.computeRelativePath(*node.GetDirective(ast_domain.DirectiveFor).GoAnnotations.OriginalSourcePath),
 		)
 		return nil, []*ast_domain.Diagnostic{diagnostic}
 	}
 
 	collGoExpr, prereqStmts, collDiags := fe.expressionEmitter.emit(forExpr.Collection)
-	collAnn := getAnnotationFromExpression(forExpr.Collection)
+	collAnn := optimisation.AnnotationFromExpression(forExpr.Collection)
 
 	if collAnn != nil && collAnn.ResolvedType != nil {
 		if _, isMap := collAnn.ResolvedType.TypeExpression.(*goast.MapType); isMap {
@@ -97,7 +97,7 @@ func (fe *forEmitter) emit(
 				parentSliceExpr: parentSliceExpr,
 			}
 			mapLoopStmts, mapDiags := fe.emitDeterministicMapLoopWithContext(ctx, mapCtx)
-			prereqStmts = append(prereqStmts, fe.emitter.directiveMappingStmt(node, node.DirFor))
+			prereqStmts = append(prereqStmts, fe.emitter.directiveMappingStmt(node, node.GetDirective(ast_domain.DirectiveFor)))
 			ifStmt := &goast.IfStmt{
 				Cond: &goast.BinaryExpr{X: collGoExpr, Op: token.NEQ, Y: cachedIdent("nil")},
 				Body: &goast.BlockStmt{List: mapLoopStmts},
@@ -148,14 +148,14 @@ func (fe *forEmitter) emitWithExtractedIterable(
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	fe.currentPartialScopeID = partialScopeID
 	fe.currentMainComponentScope = mainComponentScope
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
+	forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		diagnostic := ast_domain.NewDiagnostic(
 			ast_domain.Error,
 			"Internal Emitter Error: p-for directive's expression was not a ForInExpr.",
-			node.DirFor.RawExpression,
-			node.DirFor.Location,
-			fe.emitter.computeRelativePath(*node.DirFor.GoAnnotations.OriginalSourcePath),
+			node.GetDirective(ast_domain.DirectiveFor).RawExpression,
+			node.GetDirective(ast_domain.DirectiveFor).Location,
+			fe.emitter.computeRelativePath(*node.GetDirective(ast_domain.DirectiveFor).GoAnnotations.OriginalSourcePath),
 		)
 		return nil, []*ast_domain.Diagnostic{diagnostic}
 	}
@@ -172,7 +172,7 @@ func (fe *forEmitter) emitWithExtractedIterable(
 				parentSliceExpr: parentSliceExpr,
 			}
 			mapLoopStmts, mapDiags := fe.emitDeterministicMapLoopWithContext(ctx, mapCtx)
-			dirStmt := fe.emitter.directiveMappingStmt(node, node.DirFor)
+			dirStmt := fe.emitter.directiveMappingStmt(node, node.GetDirective(ast_domain.DirectiveFor))
 			if loopInfo.IsNillable {
 				ifStmt := &goast.IfStmt{
 					Cond: &goast.BinaryExpr{X: collGoExpr, Op: token.NEQ, Y: cachedIdent("nil")},
@@ -224,7 +224,7 @@ type rangeLoopContext struct {
 // Returns []*ast_domain.Diagnostic which contains any issues found.
 func (fe *forEmitter) emitStandardRangeLoopWithContext(ctx context.Context, loopCtx *rangeLoopContext) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	idxVarName, itemVarName := fe.determineLoopVarNames(loopCtx.node, loopCtx.forExpr)
-	bodyStmts, bodyDiags := fe.buildLoopBody(ctx, loopCtx.node, loopCtx.forExpr, loopCtx.parentSliceExpr)
+	bodyStmts, bodyDiags := fe.buildLoopBody(ctx, loopCtx.node, loopCtx.parentSliceExpr)
 
 	bodyStmts, prereqStmts, combinedDiags := fe.wrapBodyWithConditional(
 		loopCtx.node,
@@ -233,15 +233,9 @@ func (fe *forEmitter) emitStandardRangeLoopWithContext(ctx context.Context, loop
 		loopCtx.prereqStmts,
 	)
 
-	prereqStmts = append(prereqStmts, fe.emitter.directiveMappingStmt(loopCtx.node, loopCtx.node.DirFor))
+	prereqStmts = append(prereqStmts, fe.emitter.directiveMappingStmt(loopCtx.node, loopCtx.node.GetDirective(ast_domain.DirectiveFor)))
 
-	rangeStmt := &goast.RangeStmt{
-		Key:   cachedIdent(idxVarName),
-		Value: cachedIdent(itemVarName),
-		Tok:   token.DEFINE,
-		X:     loopCtx.collGoExpr,
-		Body:  &goast.BlockStmt{List: bodyStmts},
-	}
+	rangeStmt := rangeStatement(idxVarName, itemVarName, loopCtx.collGoExpr, bodyStmts)
 
 	if fe.collectionNeedsNilCheck(loopCtx.collAnn) {
 		ifStmt := &goast.IfStmt{
@@ -270,23 +264,9 @@ func (*forEmitter) determineLoopVarNames(
 	node *ast_domain.TemplateNode,
 	forExpr *ast_domain.ForInExpression,
 ) (idxVarName string, itemVarName string) {
-	isIndexUsed := forExpr.IndexVariable != nil && subtreeDependsOnLoopVars(node, &ast_domain.ForInExpression{
-		IndexVariable:    forExpr.IndexVariable,
-		ItemVariable:     nil,
-		Collection:       nil,
-		GoAnnotations:    nil,
-		RelativeLocation: ast_domain.Location{},
-		SourceLength:     0,
-	})
+	isIndexUsed := forExpr.IndexVariable != nil && ast_domain.LoopBodyUsesNames(node, []string{forExpr.IndexVariable.Name})
 
-	isItemUsed := forExpr.ItemVariable != nil && subtreeDependsOnLoopVars(node, &ast_domain.ForInExpression{
-		IndexVariable:    nil,
-		ItemVariable:     forExpr.ItemVariable,
-		Collection:       nil,
-		GoAnnotations:    nil,
-		RelativeLocation: ast_domain.Location{},
-		SourceLength:     0,
-	})
+	isItemUsed := forExpr.ItemVariable != nil && ast_domain.LoopBodyUsesNames(node, []string{forExpr.ItemVariable.Name})
 
 	idxVarName = BlankIdentifier
 	if isIndexUsed {
@@ -323,12 +303,12 @@ func (fe *forEmitter) wrapBodyWithConditional(
 	bodyDiags []*ast_domain.Diagnostic,
 	prereqStmts []goast.Stmt,
 ) (wrappedBodyStmts []goast.Stmt, updatedPrereqStmts []goast.Stmt, allDiags []*ast_domain.Diagnostic) {
-	if node.DirIf == nil {
+	if node.GetDirective(ast_domain.DirectiveIf) == nil {
 		return bodyStmts, prereqStmts, bodyDiags
 	}
 
-	ifCondGoExpr, ifPrereqs, ifDiags := fe.expressionEmitter.emit(node.DirIf.Expression)
-	ifCondGoExpr = wrapInTruthinessCallIfNeeded(ifCondGoExpr, node.DirIf.Expression)
+	ifCondGoExpr, ifPrereqs, ifDiags := fe.expressionEmitter.emit(node.GetDirective(ast_domain.DirectiveIf).Expression)
+	ifCondGoExpr = wrapInTruthinessCallIfNeeded(ifCondGoExpr, node.GetDirective(ast_domain.DirectiveIf).Expression)
 	prereqStmts = append(prereqStmts, ifPrereqs...)
 	bodyDiags = append(bodyDiags, ifDiags...)
 
@@ -337,8 +317,7 @@ func (fe *forEmitter) wrapBodyWithConditional(
 		Body: &goast.BlockStmt{List: bodyStmts},
 	}
 
-	dirStmt := fe.emitter.directiveMappingStmt(node, node.DirIf)
-	return []goast.Stmt{dirStmt, ifStmt}, prereqStmts, bodyDiags
+	return []goast.Stmt{fe.emitter.directiveMappingStmt(node, node.GetDirective(ast_domain.DirectiveIf)), ifStmt}, prereqStmts, bodyDiags
 }
 
 // collectionNeedsNilCheck determines if a collection requires a nil check before
@@ -349,7 +328,7 @@ func (fe *forEmitter) wrapBodyWithConditional(
 //
 // Returns bool which is true when the collection type can be nil.
 func (*forEmitter) collectionNeedsNilCheck(collAnn *ast_domain.GoGeneratorAnnotation) bool {
-	return collAnn != nil && collAnn.ResolvedType != nil && isNillableType(collAnn.ResolvedType.TypeExpression)
+	return collAnn != nil && collAnn.ResolvedType != nil && isNillableType(collAnn.ResolvedType)
 }
 
 // mapLoopContext holds the state needed to emit a map loop in Go code.
@@ -391,9 +370,9 @@ func (fe *forEmitter) emitDeterministicMapLoopWithContext(ctx context.Context, m
 	bodyStmts, bodyDiags := fe.buildMapLoopBody(ctx, mapCtx.node, mapCtx.forExpr, mapCtx.mapGoExpr, mapCtx.parentSliceExpr)
 
 	var allPrereqs []goast.Stmt
-	if mapCtx.node.DirIf != nil {
-		ifCondGoExpr, ifPrereqs, ifDiags := fe.expressionEmitter.emit(mapCtx.node.DirIf.Expression)
-		ifCondGoExpr = wrapInTruthinessCallIfNeeded(ifCondGoExpr, mapCtx.node.DirIf.Expression)
+	if mapCtx.node.GetDirective(ast_domain.DirectiveIf) != nil {
+		ifCondGoExpr, ifPrereqs, ifDiags := fe.expressionEmitter.emit(mapCtx.node.GetDirective(ast_domain.DirectiveIf).Expression)
+		ifCondGoExpr = wrapInTruthinessCallIfNeeded(ifCondGoExpr, mapCtx.node.GetDirective(ast_domain.DirectiveIf).Expression)
 		allPrereqs = append(allPrereqs, ifPrereqs...)
 		bodyDiags = append(bodyDiags, ifDiags...)
 
@@ -404,28 +383,14 @@ func (fe *forEmitter) emitDeterministicMapLoopWithContext(ctx context.Context, m
 		bodyStmts = []goast.Stmt{ifStmt}
 	}
 
-	isIndexUsed := mapCtx.forExpr.IndexVariable != nil && subtreeDependsOnLoopVars(mapCtx.node, &ast_domain.ForInExpression{
-		IndexVariable:    mapCtx.forExpr.IndexVariable,
-		ItemVariable:     nil,
-		Collection:       nil,
-		GoAnnotations:    nil,
-		RelativeLocation: ast_domain.Location{},
-		SourceLength:     0,
-	})
+	isIndexUsed := mapCtx.forExpr.IndexVariable != nil && ast_domain.LoopBodyUsesNames(mapCtx.node, []string{mapCtx.forExpr.IndexVariable.Name})
 	loopKeyVarName := BlankIdentifier
 	if isIndexUsed {
 		loopKeyVarName = mapCtx.forExpr.IndexVariable.Name
 	}
 
-	finalLoop := &goast.RangeStmt{
-		Key:   cachedIdent(BlankIdentifier),
-		Value: cachedIdent(loopKeyVarName),
-		Tok:   token.DEFINE,
-		Body:  &goast.BlockStmt{List: bodyStmts},
-		X:     cachedIdent("sortedKeys"),
-	}
 	statements = append(allPrereqs, statements...)
-	statements = append(statements, finalLoop)
+	statements = append(statements, rangeStatement(BlankIdentifier, loopKeyVarName, cachedIdent("sortedKeys"), bodyStmts))
 
 	return statements, bodyDiags
 }
@@ -437,8 +402,6 @@ func (fe *forEmitter) emitDeterministicMapLoopWithContext(ctx context.Context, m
 //
 // Takes originalNode (*ast_domain.TemplateNode) which is the template node being
 // processed.
-// Takes forExpr (*ast_domain.ForInExpression) which contains the for-loop expression
-// details.
 // Takes parentSliceExpr (goast.Expr) which is the slice expression being iterated over.
 //
 // Returns []goast.Stmt which contains the generated loop body statements.
@@ -446,11 +409,10 @@ func (fe *forEmitter) emitDeterministicMapLoopWithContext(ctx context.Context, m
 func (fe *forEmitter) buildLoopBody(
 	ctx context.Context,
 	originalNode *ast_domain.TemplateNode,
-	forExpr *ast_domain.ForInExpression,
 	parentSliceExpr goast.Expr,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	partialStmts, partialDiags := fe.generateLoopDependentPartialCalls(originalNode)
-	bodyStmts, bodyDiags := fe.generateLoopItemCode(ctx, originalNode, forExpr, parentSliceExpr)
+	bodyStmts, bodyDiags := fe.generateLoopItemCode(ctx, originalNode, parentSliceExpr)
 
 	partialStmts = append(partialStmts, bodyStmts...)
 	partialDiags = append(partialDiags, bodyDiags...)
@@ -526,10 +488,11 @@ func (fe *forEmitter) generatePartialRenderCall(
 
 // generateLoopItemCode creates the code for a single loop item.
 //
+// A body the optimisation stage hoisted arrives as a wrapper fragment holding the marked
+// body, which lowers like any fragment, so each iteration appends the shared static node.
+//
 // Takes originalNode (*ast_domain.TemplateNode) which is the template node being
 // processed.
-// Takes forExpr (*ast_domain.ForInExpression) which contains the for-in expression to
-// check.
 // Takes parentSliceExpr (goast.Expr) which is the parent slice expression for adding
 // results.
 //
@@ -538,21 +501,15 @@ func (fe *forEmitter) generatePartialRenderCall(
 func (fe *forEmitter) generateLoopItemCode(
 	ctx context.Context,
 	originalNode *ast_domain.TemplateNode,
-	forExpr *ast_domain.ForInExpression,
 	parentSliceExpr goast.Expr,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	tempNode := fe.prepareLoopItemNode(originalNode)
-
-	if fe.canHoistLoopBody(tempNode, forExpr) {
-		return fe.generateHoistedLoopBody(ctx, originalNode, parentSliceExpr)
-	}
 
 	emitCtx := newNodeEmissionContext(nodeEmissionParams{
 		Node:                  tempNode,
 		ParentSliceExpression: parentSliceExpr,
 		Index:                 0,
 		Siblings:              []*ast_domain.TemplateNode{tempNode},
-		IsRootNode:            false,
 		PartialScopeID:        fe.currentPartialScopeID,
 		MainComponentScope:    fe.currentMainComponentScope,
 	})
@@ -568,53 +525,10 @@ func (fe *forEmitter) generateLoopItemCode(
 // directives but with the original children preserved.
 func (*forEmitter) prepareLoopItemNode(originalNode *ast_domain.TemplateNode) *ast_domain.TemplateNode {
 	tempNode := originalNode.Clone()
-	tempNode.DirFor = nil
-	tempNode.DirIf = nil
+	tempNode.SetDirective(ast_domain.DirectiveFor, nil)
+	tempNode.SetDirective(ast_domain.DirectiveIf, nil)
 	tempNode.Children = originalNode.Children
 	return tempNode
-}
-
-// canHoistLoopBody determines if the loop body can be hoisted as a static node.
-//
-// Takes tempNode (*ast_domain.TemplateNode) which is the template node to check.
-// Takes forExpr (*ast_domain.ForInExpression) which is the for loop expression context.
-//
-// Returns bool which is true if the body can be hoisted.
-func (*forEmitter) canHoistLoopBody(
-	tempNode *ast_domain.TemplateNode,
-	forExpr *ast_domain.ForInExpression,
-) bool {
-	return tempNode.GoAnnotations != nil &&
-		tempNode.GoAnnotations.IsStructurallyStatic &&
-		!subtreeDependsOnLoopVars(tempNode, forExpr) &&
-		!subtreeContainsForLoops(tempNode)
-}
-
-// generateHoistedLoopBody creates a loop body that uses a hoisted static node.
-//
-// Takes originalNode (*ast_domain.TemplateNode) which is the template node to hoist.
-// Takes parentSliceExpr (goast.Expr) which is the slice to append results to.
-//
-// Returns []goast.Stmt which contains the loop body statements.
-// Returns []*ast_domain.Diagnostic which contains any diagnostics from static node
-// registration.
-func (fe *forEmitter) generateHoistedLoopBody(
-	ctx context.Context,
-	originalNode *ast_domain.TemplateNode,
-	parentSliceExpr goast.Expr,
-) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	staticNodeForHoisting := originalNode.DeepClone()
-	staticNodeForHoisting.DirFor = nil
-	staticNodeForHoisting.DirIf = nil
-
-	staticVarIdent, staticDiags := fe.emitter.staticEmitter.registerStaticNode(ctx, staticNodeForHoisting, fe.currentPartialScopeID)
-	statements := []goast.Stmt{
-		appendToSlice(parentSliceExpr, &goast.CallExpr{
-			Fun: &goast.SelectorExpr{X: staticVarIdent, Sel: cachedIdent("DeepClone")},
-		}),
-	}
-
-	return statements, staticDiags
 }
 
 // buildMapLoopBody creates the statements for the loop body when iterating over a map
@@ -636,14 +550,7 @@ func (fe *forEmitter) buildMapLoopBody(
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	var bodyStmts []goast.Stmt
 
-	isItemUsed := forExpr.ItemVariable != nil && subtreeDependsOnLoopVars(node, &ast_domain.ForInExpression{
-		IndexVariable:    nil,
-		ItemVariable:     forExpr.ItemVariable,
-		Collection:       nil,
-		GoAnnotations:    nil,
-		RelativeLocation: ast_domain.Location{},
-		SourceLength:     0,
-	})
+	isItemUsed := forExpr.ItemVariable != nil && ast_domain.LoopBodyUsesNames(node, []string{forExpr.ItemVariable.Name})
 	if isItemUsed {
 		keyVarIdent := cachedIdent(BlankIdentifier)
 		if forExpr.IndexVariable != nil {
@@ -655,7 +562,7 @@ func (fe *forEmitter) buildMapLoopBody(
 		}))
 	}
 
-	nodeCreationStmts, nodeDiags := fe.buildLoopBody(ctx, node, forExpr, parentSliceExpr)
+	nodeCreationStmts, nodeDiags := fe.buildLoopBody(ctx, node, parentSliceExpr)
 	bodyStmts = append(bodyStmts, nodeCreationStmts...)
 
 	return bodyStmts, nodeDiags
@@ -751,305 +658,20 @@ func isInvocationLoopDependentRecursive(
 	return false
 }
 
-// subtreeDependsOnLoopVars checks if a template node or any of its children use variables
-// from a given for-in loop.
+// rangeStatement builds a range loop over a collection that binds the given key and value
+// names, and binds neither when both are blank, since Go rejects `for _, _ := range`.
 //
-// Takes node (*ast_domain.TemplateNode) which is the root node to check.
-// Takes forExpr (*ast_domain.ForInExpression) which defines the loop variables.
+// Takes key (string) which is the key variable name or the blank identifier.
+// Takes value (string) which is the value variable name or the blank identifier.
+// Takes collection (goast.Expr) which is the ranged expression.
+// Takes body ([]goast.Stmt) which is the loop body.
 //
-// Returns bool which is true if any part of the subtree uses the loop variables.
-func subtreeDependsOnLoopVars(node *ast_domain.TemplateNode, forExpr *ast_domain.ForInExpression) bool {
-	loopVars := make(map[string]bool)
-	if forExpr.ItemVariable != nil {
-		loopVars[forExpr.ItemVariable.Name] = true
+// Returns *goast.RangeStmt which is the loop.
+func rangeStatement(key, value string, collection goast.Expr, body []goast.Stmt) *goast.RangeStmt {
+	statement := &goast.RangeStmt{X: collection, Body: &goast.BlockStmt{List: body}}
+	if key == BlankIdentifier && value == BlankIdentifier {
+		return statement
 	}
-	if forExpr.IndexVariable != nil {
-		loopVars[forExpr.IndexVariable.Name] = true
-	}
-	if len(loopVars) == 0 {
-		return false
-	}
-	var checkNode func(*ast_domain.TemplateNode) bool
-	checkNode = func(n *ast_domain.TemplateNode) bool {
-		effectiveKey := getEffectiveKeyExpression(n)
-		if effectiveKey != nil && expressionUsesVars(effectiveKey, loopVars) {
-			return true
-		}
-
-		var depends bool
-		visitNodeExpressions(n, func(expression ast_domain.Expression) {
-			if depends {
-				return
-			}
-			if expressionUsesVars(expression, loopVars) {
-				depends = true
-			}
-		})
-		if depends {
-			return true
-		}
-		return slices.ContainsFunc(n.Children, checkNode)
-	}
-	result := checkNode(node)
-	return result
-}
-
-// subtreeContainsForLoops checks if a node or any of its children contain a p-for
-// directive.
-//
-// Used to stop hoisting of nodes that contain loops inside them, such as from expanded
-// partials. Hoisting such nodes would cause problems with dynamic key expressions.
-//
-// Takes node (*ast_domain.TemplateNode) which is the root node to check.
-//
-// Returns bool which is true if a p-for directive exists in the subtree.
-func subtreeContainsForLoops(node *ast_domain.TemplateNode) bool {
-	if node == nil {
-		return false
-	}
-	if node.DirFor != nil {
-		return true
-	}
-	return slices.ContainsFunc(node.Children, subtreeContainsForLoops)
-}
-
-// visitNodeExpressions visits all expressions in a template node.
-//
-// It calls helpers to visit directives, dynamic content, events, and bindings.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to visit.
-// Takes visit (func(...)) which is called for each expression found.
-func visitNodeExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	visitDirectiveExpressions(node, visit)
-	visitDynamicContentExpressions(node, visit)
-	visitEventExpressions(node, visit)
-	visitBindExpressions(node, visit)
-}
-
-// visitDirectiveExpressions visits expressions from structural and display directives on
-// a template node.
-//
-// Takes node (*ast_domain.TemplateNode) which contains the directive fields to check.
-// Takes visit (func(...)) which is called for each non-nil directive expression found.
-func visitDirectiveExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	visitIfNotNil(node.DirIf, visit)
-	visitIfNotNil(node.DirElseIf, visit)
-	visitIfNotNil(node.DirFor, visit)
-	visitIfNotNil(node.DirShow, visit)
-	visitIfNotNil(node.DirModel, visit)
-	visitIfNotNil(node.DirClass, visit)
-	visitIfNotNil(node.DirStyle, visit)
-	visitIfNotNil(node.DirText, visit)
-	visitIfNotNil(node.DirHTML, visit)
-	visitIfNotNil(node.DirKey, visit)
-
-	effectiveKey := getEffectiveKeyExpression(node)
-	if effectiveKey != nil {
-		visit(effectiveKey)
-	}
-}
-
-// visitDynamicContentExpressions visits each expression in the dynamic attributes and
-// rich text parts of a template node.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to visit.
-// Takes visit (func(...)) which is called for each expression found.
-func visitDynamicContentExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	for i := range node.DynamicAttributes {
-		if node.DynamicAttributes[i].Expression != nil {
-			visit(node.DynamicAttributes[i].Expression)
-		}
-	}
-
-	for i := range node.RichText {
-		part := &node.RichText[i]
-		if !part.IsLiteral && part.Expression != nil {
-			visit(part.Expression)
-		}
-	}
-}
-
-// visitEventExpressions visits expressions from event handlers, including both standard
-// and custom events.
-//
-// Takes node (*ast_domain.TemplateNode) which contains the event handlers.
-// Takes visit (func(...)) which is called for each expression found.
-func visitEventExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	visitEventsMap(node.OnEvents, visit)
-	visitEventsMap(node.CustomEvents, visit)
-}
-
-// visitEventsMap iterates over a map of event handlers and calls the visit function for
-// each expression found.
-//
-// Takes eventsMap (map[string][]ast_domain.Directive) which contains event handlers
-// grouped by event name.
-// Takes visit (func(...)) which is called for each expression that is not nil.
-func visitEventsMap(eventsMap map[string][]ast_domain.Directive, visit func(ast_domain.Expression)) {
-	for _, events := range eventsMap {
-		for i := range events {
-			if events[i].Expression != nil {
-				visit(events[i].Expression)
-			}
-		}
-	}
-}
-
-// visitBindExpressions visits expressions from bind directives.
-//
-// Takes node (*ast_domain.TemplateNode) which contains the bind directives to visit.
-// Takes visit (func(...)) which is called for each bind expression that is not nil.
-func visitBindExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	for _, bind := range node.Binds {
-		if bind != nil && bind.Expression != nil {
-			visit(bind.Expression)
-		}
-	}
-}
-
-// visitIfNotNil calls the visit function with the directive's expression if both the
-// directive and its expression are not nil.
-//
-// Takes directive (*ast_domain.Directive) which is the directive to check.
-// Takes visit (func(...)) which is called with the expression if present.
-func visitIfNotNil(directive *ast_domain.Directive, visit func(ast_domain.Expression)) {
-	if directive != nil && directive.Expression != nil {
-		visit(directive.Expression)
-	}
-}
-
-// expressionUsesVars checks whether an expression uses any loop variables.
-//
-// Takes expression (ast_domain.Expression) which is the expression to check.
-// Takes loopVars (map[string]bool) which holds the loop variable names to look for.
-//
-// Returns bool which is true if the expression contains any of the loop variables.
-func expressionUsesVars(expression ast_domain.Expression, loopVars map[string]bool) bool {
-	var found bool
-	visitExpression(expression, func(e ast_domain.Expression) bool {
-		if identifier, ok := e.(*ast_domain.Identifier); ok {
-			if loopVars[identifier.Name] {
-				found = true
-				return false
-			}
-		}
-		return !found
-	})
-	return found
-}
-
-// visitExpression walks an AST expression tree and calls the visitor function on each
-// node.
-//
-// The visitor is called before visiting child nodes. When expr is nil or visitor returns
-// false, the walk stops.
-//
-// Takes expression (ast_domain.Expression) which is the root expression to walk.
-// Takes visitor (func(...)) which returns true to continue walking.
-func visitExpression(expression ast_domain.Expression, visitor func(ast_domain.Expression) bool) {
-	if expression == nil || !visitor(expression) {
-		return
-	}
-
-	switch n := expression.(type) {
-	case *ast_domain.MemberExpression:
-		visitMemberExpression(n, visitor)
-	case *ast_domain.IndexExpression:
-		visitIndexExpression(n, visitor)
-	case *ast_domain.UnaryExpression:
-		visitExpression(n.Right, visitor)
-	case *ast_domain.BinaryExpression:
-		visitBinaryExpression(n, visitor)
-	case *ast_domain.CallExpression:
-		visitCallExpression(n, visitor)
-	case *ast_domain.TemplateLiteral:
-		visitTemplateLiteral(n, visitor)
-	case *ast_domain.ObjectLiteral:
-		visitObjectLiteral(n, visitor)
-	case *ast_domain.ArrayLiteral:
-		visitArrayLiteral(n, visitor)
-	case *ast_domain.TernaryExpression:
-		visitTernaryExpression(n, visitor)
-	}
-}
-
-// visitMemberExpression visits the base and property of a member expression.
-//
-// Takes n (*ast_domain.MemberExpression) which is the member expression to visit.
-// Takes visitor (func(...)) which is called for each child expression.
-func visitMemberExpression(n *ast_domain.MemberExpression, visitor func(ast_domain.Expression) bool) {
-	visitExpression(n.Base, visitor)
-	visitExpression(n.Property, visitor)
-}
-
-// visitIndexExpression processes the base and index parts of an index expression.
-//
-// Takes n (*ast_domain.IndexExpression) which is the index expression to process.
-// Takes visitor (func(...)) which is called for each sub-expression.
-func visitIndexExpression(n *ast_domain.IndexExpression, visitor func(ast_domain.Expression) bool) {
-	visitExpression(n.Base, visitor)
-	visitExpression(n.Index, visitor)
-}
-
-// visitBinaryExpression visits the left and right sides of a binary expression.
-//
-// Takes n (*ast_domain.BinaryExpression) which is the binary expression to visit.
-// Takes visitor (func(...)) which is called for each sub-expression.
-func visitBinaryExpression(n *ast_domain.BinaryExpression, visitor func(ast_domain.Expression) bool) {
-	visitExpression(n.Left, visitor)
-	visitExpression(n.Right, visitor)
-}
-
-// visitCallExpression visits the callee and all arguments of a call expression.
-//
-// Takes n (*ast_domain.CallExpression) which is the call expression to visit.
-// Takes visitor (func(...)) which is called for each child expression.
-func visitCallExpression(n *ast_domain.CallExpression, visitor func(ast_domain.Expression) bool) {
-	visitExpression(n.Callee, visitor)
-	for _, argument := range n.Args {
-		visitExpression(argument, visitor)
-	}
-}
-
-// visitTemplateLiteral calls the visitor function for each non-literal part of a template
-// literal.
-//
-// Takes n (*ast_domain.TemplateLiteral) which is the template literal to visit.
-// Takes visitor (func(...)) which is called for each non-literal expression.
-func visitTemplateLiteral(n *ast_domain.TemplateLiteral, visitor func(ast_domain.Expression) bool) {
-	for _, part := range n.Parts {
-		if !part.IsLiteral {
-			visitExpression(part.Expression, visitor)
-		}
-	}
-}
-
-// visitObjectLiteral visits each value in an object literal.
-//
-// Takes n (*ast_domain.ObjectLiteral) which is the object literal to traverse.
-// Takes visitor (func(...)) which is called for each expression in the object.
-func visitObjectLiteral(n *ast_domain.ObjectLiteral, visitor func(ast_domain.Expression) bool) {
-	for _, value := range n.Pairs {
-		visitExpression(value, visitor)
-	}
-}
-
-// visitArrayLiteral visits each element in an array literal.
-//
-// Takes n (*ast_domain.ArrayLiteral) which is the array literal to visit.
-// Takes visitor (func(...)) which is called for each element expression.
-func visitArrayLiteral(n *ast_domain.ArrayLiteral, visitor func(ast_domain.Expression) bool) {
-	for _, el := range n.Elements {
-		visitExpression(el, visitor)
-	}
-}
-
-// visitTernaryExpression visits each part of a ternary expression.
-//
-// Takes n (*ast_domain.TernaryExpression) which is the ternary expression to visit.
-// Takes visitor (func(...)) which is called for each sub-expression.
-func visitTernaryExpression(n *ast_domain.TernaryExpression, visitor func(ast_domain.Expression) bool) {
-	visitExpression(n.Condition, visitor)
-	visitExpression(n.Consequent, visitor)
-	visitExpression(n.Alternate, visitor)
+	statement.Key, statement.Value, statement.Tok = cachedIdent(key), cachedIdent(value), token.DEFINE
+	return statement
 }

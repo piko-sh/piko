@@ -12,6 +12,10 @@ import (
 
 const pikoStatementClosed = "sql: statement is closed"
 
+type pikoStaticQuery struct {
+	name string
+	sql  string
+}
 type PreparedDBTX struct {
 	db    *sql.DB
 	stmts map[string]*sql.Stmt
@@ -133,14 +137,14 @@ func (bound *preparedTx) bind(ctx context.Context, query string) (transactional,
 	return fresh, cached
 }
 func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
-	staticQueries := []string{countbooksbyauthor, createbook, deletebook, getauthor, listauthors, listauthorswithbooks}
+	staticQueries := []pikoStaticQuery{{name: "CountBooksByAuthor", sql: countBooksByAuthor}, {name: "CreateBook", sql: createBook}, {name: "DeleteBook", sql: deleteBook}, {name: "GetAuthor", sql: getAuthor}, {name: "ListAuthors", sql: listAuthors}, {name: "ListAuthorsWithBooks", sql: listAuthorsWithBooks}}
 	stmts := make(map[string]*sql.Stmt, len(staticQueries))
 	for _, query := range staticQueries {
-		statement, err := db.PrepareContext(ctx, query)
+		statement, err := db.PrepareContext(ctx, query.sql)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("preparing statement: %w", err), pikoCloseStatements(stmts))
+			return nil, errors.Join(fmt.Errorf("preparing the statement of query %s: %w", query.name, err), pikoCloseStatements(stmts))
 		}
-		stmts[query] = statement
+		stmts[query.sql] = statement
 	}
 	return &PreparedDBTX{db: db, stmts: stmts, mu: sync.RWMutex{}}, nil
 }

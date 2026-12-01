@@ -20,11 +20,14 @@ package coordinator_adapters_test
 
 import (
 	"context"
+	"runtime"
 	"sync"
 	"testing"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
@@ -132,4 +135,99 @@ func TestMemoryCache_ConcurrentAccess(t *testing.T) {
 	}
 	wg.Wait()
 	assert.Equal(t, readers, hitCount, "all reads after Set should be cache hits")
+}
+
+type testTypeUniverse struct {
+	payload [1 << 10]byte
+	key     string
+}
+
+type testTypeFacts struct {
+	universe *testTypeUniverse
+}
+
+func (f testTypeFacts) TypeFactsKey() string { return f.universe.key }
+
+func (f testTypeFacts) Weaken() annotator_dto.WeakTypeFacts {
+	return testWeakTypeFacts{key: f.universe.key, pointer: weak.Make(f.universe)}
+}
+
+type testWeakTypeFacts struct {
+	pointer weak.Pointer[testTypeUniverse]
+	key     string
+}
+
+func (w testWeakTypeFacts) TypeFactsKey() string { return w.key }
+
+func (w testWeakTypeFacts) Strengthen() (annotator_dto.TypeFacts, bool) {
+	universe := w.pointer.Value()
+	if universe == nil {
+		return nil, false
+	}
+	return testTypeFacts{universe: universe}, true
+}
+
+func TestBuildResultCacheServesTypeFactsWhileAnotherOwnerHoldsThem(t *testing.T) {
+	cache, err := coordinator_adapters.NewBuildResultCache(t.Context(), newTestCacheService())
+	require.NoError(t, err)
+	universe := &testTypeUniverse{key: "types-1"}
+	original := &annotator_dto.ProjectAnnotationResult{Types: testTypeFacts{universe: universe}}
+
+	require.NoError(t, cache.Set(t.Context(), "k", original))
+	served, err := cache.Get(t.Context(), "k")
+
+	require.NoError(t, err)
+	require.NotNil(t, served.Types)
+	assert.Equal(t, "types-1", served.Types.TypeFactsKey())
+	assert.NotNil(t, original.Types, "storing a result does not modify the caller's result")
+	runtime.KeepAlive(universe)
+}
+
+func TestBuildResultCacheDoesNotPinTypeFacts(t *testing.T) {
+	cache, err := coordinator_adapters.NewBuildResultCache(t.Context(), newTestCacheService())
+	require.NoError(t, err)
+	require.NoError(t, cache.Set(t.Context(), "k", &annotator_dto.ProjectAnnotationResult{
+		Types: testTypeFacts{universe: &testTypeUniverse{key: "types-2"}},
+	}))
+
+	runtime.GC()
+	runtime.GC()
+	_, err = cache.Get(t.Context(), "k")
+
+	require.ErrorIs(t, err, coordinator_domain.ErrCacheMiss, "an entry whose type facts were collected is a miss")
+}
+
+func TestBuildResultCacheKeepsOnlyTheLastResult(t *testing.T) {
+	cache, cacheErr := coordinator_adapters.NewBuildResultCache(t.Context(), newTestCacheService())
+	require.NoError(t, cacheErr)
+	ctx := t.Context()
+
+	earlier := &annotator_dto.ProjectAnnotationResult{}
+	earlierReference := weak.Make(earlier)
+	require.NoError(t, cache.Set(ctx, "earlier", earlier))
+	latest := &annotator_dto.ProjectAnnotationResult{}
+	require.NoError(t, cache.Set(ctx, "latest", latest))
+
+	cached, err := cache.Get(ctx, "latest")
+	require.NoError(t, err)
+	assert.Same(t, latest, cached)
+	_, err = cache.Get(ctx, "earlier")
+	assert.ErrorIs(t, err, coordinator_domain.ErrCacheMiss, "an earlier result is evicted, with every tree it holds")
+	runtime.GC()
+	assert.Nil(t, earlierReference.Value(), "the evicted result is collectable")
+}
+
+func TestBuildResultCacheWithAHistoryKeepsEarlierResults(t *testing.T) {
+	cache, cacheErr := coordinator_adapters.NewBuildResultCache(t.Context(), newTestCacheService(),
+		coordinator_adapters.WithBuildResultCacheEntries(coordinator_adapters.EditorBuildResultCacheEntries))
+	require.NoError(t, cacheErr)
+	ctx := t.Context()
+
+	earlier := &annotator_dto.ProjectAnnotationResult{}
+	require.NoError(t, cache.Set(ctx, "earlier", earlier))
+	require.NoError(t, cache.Set(ctx, "latest", &annotator_dto.ProjectAnnotationResult{}))
+
+	cached, err := cache.Get(ctx, "earlier")
+	require.NoError(t, err)
+	assert.Same(t, earlier, cached)
 }

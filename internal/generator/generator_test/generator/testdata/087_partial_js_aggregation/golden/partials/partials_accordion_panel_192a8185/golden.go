@@ -69,59 +69,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                         *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 22
-	staticNode_1_child_0                 *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 23
-	staticNode_1_child_0_child_0         *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 23
-	staticNode_1_child_1                 *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 26
-	staticNode_1_child_1_child_0         *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 27
-	staticNode_1_child_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 27
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: partials/accordion-panel.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "accordion"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "accordion-panel"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "button"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "accordion-header"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoidG9nZ2xlUGFuZWwiLCJhIjpbXX0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = " Click to expand "
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "div"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "accordion-body"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1_child_0.TagName = "p"
-	staticNode_1_child_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_1_child_0.Attributes = append(staticNode_1_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
-	staticNode_1_child_1_child_0.Attributes = append(staticNode_1_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_1_child_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0_child_0.TextContent = "This is the accordion content that shows when expanded."
-	staticNode_1_child_1_child_0.Children = append(staticNode_1_child_1_child_0.Children, staticNode_1_child_1_child_0_child_0)
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
+	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"accordion\" partial=\"partials_accordion_panel_192a8185\" partial_name=\"accordion-panel\"><button partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:0\" class=\"accordion-header\" p-on:click=\"eyJmIjoidG9nZ2xlUGFuZWwiLCJhIjpbXX0\"> Click to expand </button><div partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:1\" class=\"accordion-body\"><p partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:1:0\">This is the accordion content that shows when expanded.</p></div></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_087_partial_js_aggregation/dist/partials/partials_accordion_panel_192a8185", BuildAST)

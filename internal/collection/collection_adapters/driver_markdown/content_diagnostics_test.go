@@ -32,7 +32,7 @@ import (
 )
 
 func newTestDiagnostic(severity ast_domain.Severity, message string) *ast_domain.Diagnostic {
-	return ast_domain.NewDiagnostic(severity, message, "", ast_domain.Location{Line: 3, Column: 5, Offset: 0}, "/content/blog/post.md")
+	return ast_domain.NewDiagnostic(severity, message, "", ast_domain.Location{Line: 3, Column: 5}, "/content/blog/post.md")
 }
 
 func TestContentDiagnosticsError(t *testing.T) {

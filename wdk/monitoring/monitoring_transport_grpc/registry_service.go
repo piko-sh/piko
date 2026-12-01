@@ -142,13 +142,13 @@ func (s *RegistryInspectorService) sendArtefactsUpdate(ctx context.Context, stre
 	ctx, l := logger_domain.From(ctx, log)
 	summaries, err := s.inspector.ListArtefactSummary(ctx)
 	if err != nil {
-		l.Error("Failed to list artefact summary in WatchArtefacts", Error(err))
+		l.Error(ctx, "Failed to list artefact summary in WatchArtefacts", Error(err))
 		return nil
 	}
 
 	artefacts, err := s.inspector.ListRecentArtefacts(ctx, defaultListLimit)
 	if err != nil {
-		l.Error("Failed to list recent artefacts in WatchArtefacts", Error(err))
+		l.Error(ctx, "Failed to list recent artefacts in WatchArtefacts", Error(err))
 		return nil
 	}
 

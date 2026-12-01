@@ -21,9 +21,12 @@ package logger
 import (
 	"io"
 	"log/slog"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+
+	"piko.sh/piko/internal/logger/logger_dto"
 )
 
 func TestResolveAddSource_OutputSpecificTrue(t *testing.T) {
@@ -100,4 +103,33 @@ func TestResolveLevel_NilLevel_ReadsEnvVar(t *testing.T) {
 	config := &outputConfig{}
 	result := config.resolveLevel()
 	assert.Equal(t, slog.LevelDebug, result)
+}
+
+func TestGetEnabledIntegrationTypes_IncludesCodeEnabledIntegrations(t *testing.T) {
+	imported := []string{"code-enabled-test", "alpha", "zeta"}
+	isAvailable := func(typeName string) bool { return slices.Contains(imported, typeName) }
+
+	assert.Empty(t, getEnabledIntegrationTypes(logger_dto.Config{}, nil, isAvailable))
+
+	assert.Equal(t, []string{"code-enabled-test"},
+		getEnabledIntegrationTypes(logger_dto.Config{}, []string{"code-enabled-test", "not-imported"}, isAvailable),
+		"a code-enabled integration whose package is not imported is skipped")
+
+	withConfig := logger_dto.Config{Integrations: []logger_dto.IntegrationConfig{
+		{Type: "code-enabled-test", Enabled: true},
+		{Type: "alpha", Enabled: false},
+		{Type: "code-enabled-test", Enabled: true},
+	}}
+	assert.Equal(t, []string{"code-enabled-test"},
+		getEnabledIntegrationTypes(withConfig, []string{"code-enabled-test"}, isAvailable),
+		"an integration enabled both ways is listed once")
+}
+
+func TestGetEnabledIntegrationTypes_OrdersCodeEnabledIntegrations(t *testing.T) {
+	isAvailable := func(string) bool { return true }
+	codeEnabled := []string{"zeta", "alpha", "middle"}
+
+	assert.Equal(t, []string{"alpha", "middle", "zeta"},
+		getEnabledIntegrationTypes(logger_dto.Config{}, codeEnabled, isAvailable))
+	assert.Equal(t, []string{"zeta", "alpha", "middle"}, codeEnabled, "the caller's slice is left untouched")
 }

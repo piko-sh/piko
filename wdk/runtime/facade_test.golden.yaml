@@ -14,9 +14,9 @@ ActionPayload: |- # Kind: Struct
       // Field
       Function string
       // Field
-      Args []templater_dto.ActionArgument
+      Args []pagecontract_dto.ActionArgument
   }
-AppendDiagnostic: func([]*generator_dto.RuntimeDiagnostic, generator_dto.Severity, string, string, string, string, int, int) []*generator_dto.RuntimeDiagnostic # Kind: Func
+AppendDiagnostic: func([]*pagecontract_dto.RuntimeDiagnostic, pagecontract_dto.Severity, string, string, string, string, int, int) []*pagecontract_dto.RuntimeDiagnostic # Kind: Func
 AssetRef: |- # Kind: Struct
   struct {
       // Field
@@ -27,7 +27,7 @@ AssetRef: |- # Kind: Struct
 ClassesFromMapStringBool: func(map[string]bool) string # Kind: Func
 ClassesFromSlice: func([]string) string # Kind: Func
 ClassesFromString: func(string) string # Kind: Func
-Debug: generator_dto.Severity # Kind: Type
+Debug: pagecontract_dto.Severity # Kind: Type
 Directive: |- # Kind: Struct
   struct {
       // Field
@@ -58,7 +58,7 @@ Directive: |- # Kind: Struct
       // Method
       Clone() ast_domain.Directive
   }
-Error: generator_dto.Severity # Kind: Type
+Error: pagecontract_dto.Severity # Kind: Type
 EvaluateLooseEquality: func(interface {}, interface {}) bool # Kind: Func
 EvaluateStrictEquality: func(interface {}, interface {}) bool # Kind: Func
 EvaluateTruthiness: func(interface {}) bool # Kind: Func
@@ -76,7 +76,7 @@ HTMLAttribute: |- # Kind: Struct
       // Field
       AttributeRange ast_domain.Range
   }
-Info: generator_dto.Severity # Kind: Type
+Info: pagecontract_dto.Severity # Kind: Type
 InternalMetadata: |- # Kind: Struct
   struct {
       // Field
@@ -84,7 +84,7 @@ InternalMetadata: |- # Kind: Struct
       // Field
       JSScriptMetas []templater_dto.JSScriptMeta
       // Field
-      AssetRefs []templater_dto.AssetRef
+      AssetRefs []pagecontract_dto.AssetRef
       // Field
       CustomTags []string
       // Field
@@ -103,7 +103,7 @@ NodeElement: ast_domain.NodeType # Kind: Type
 NodeFragment: ast_domain.NodeType # Kind: Type
 NodeText: ast_domain.NodeType # Kind: Type
 NodeType: ast_domain.NodeType # Kind: Type
-RegisterASTFunc: func(string, func(*templater_dto.RequestData, interface {}) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic)) # Kind: Func
+RegisterASTFunc: func(string, func(*templater_dto.RequestData, interface {}) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic)) # Kind: Func
 RegisterCachePolicyFunc: func(string, func(*templater_dto.RequestData) templater_dto.CachePolicy) # Kind: Func
 RegisterMiddlewareFunc: func(string, func() []func(http.Handler) http.Handler) # Kind: Func
 RegisterSupportedLocalesFunc: func(string, func() []string) # Kind: Func
@@ -118,13 +118,13 @@ RuntimeDiagnostic: |- # Kind: Struct
       // Field
       Code string
       // Field
-      Severity generator_dto.Severity
+      Severity pagecontract_dto.Severity
       // Field
       Line int
       // Field
       Column int
   }
-Severity: generator_dto.Severity # Kind: Type
+Severity: pagecontract_dto.Severity # Kind: Type
 StylesFromString: func(string) string # Kind: Func
 StylesFromStringMap: func(map[string]string) string # Kind: Func
 TemplateAST: |- # Kind: Struct
@@ -155,6 +155,8 @@ TemplateAST: |- # Kind: Struct
       // Method
       DeepClone() *ast_domain.TemplateAST
       // Method
+      DeepCloneChecked() (*ast_domain.TemplateAST, error)
+      // Method
       Find(func(*ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
       // Method
       FindAll(func(*ast_domain.TemplateNode) bool) []*ast_domain.TemplateNode
@@ -175,6 +177,8 @@ TemplateAST: |- # Kind: Struct
       // Method
       Reset()
       // Method
+      RewriteAnnotations(func(*ast_domain.GoGeneratorAnnotation) *ast_domain.GoGeneratorAnnotation)
+      // Method
       SetArena(*ast_domain.RenderArena)
       // Method
       StreamNodes(context.Context) <-chan *ast_domain.TemplateNode
@@ -186,51 +190,11 @@ TemplateNode: |- # Kind: Struct
       // Field
       Key ast_domain.Expression
       // Field
-      DirScaffold *ast_domain.Directive
-      // Field
-      DirHTML *ast_domain.Directive
-      // Field
       GoAnnotations *ast_domain.GoGeneratorAnnotation
       // Field
       RuntimeAnnotations *ast_domain.RuntimeAnnotation
       // Field
       TextContentWriter *ast_domain.DirectWriter
-      // Field
-      CustomEvents map[string][]ast_domain.Directive
-      // Field
-      OnEvents map[string][]ast_domain.Directive
-      // Field
-      Binds map[string]*ast_domain.Directive
-      // Field
-      TimelineDirectives map[string]*ast_domain.Directive
-      // Field
-      DirContext *ast_domain.Directive
-      // Field
-      DirElse *ast_domain.Directive
-      // Field
-      DirText *ast_domain.Directive
-      // Field
-      DirStyle *ast_domain.Directive
-      // Field
-      DirClass *ast_domain.Directive
-      // Field
-      DirIf *ast_domain.Directive
-      // Field
-      DirElseIf *ast_domain.Directive
-      // Field
-      DirFor *ast_domain.Directive
-      // Field
-      DirShow *ast_domain.Directive
-      // Field
-      DirRef *ast_domain.Directive
-      // Field
-      DirMemo *ast_domain.Directive
-      // Field
-      DirSlot *ast_domain.Directive
-      // Field
-      DirModel *ast_domain.Directive
-      // Field
-      DirKey *ast_domain.Directive
       // Field
       TextContent string
       // Field
@@ -242,15 +206,7 @@ TemplateNode: |- # Kind: Struct
       // Field
       Children []*ast_domain.TemplateNode
       // Field
-      RichText []ast_domain.TextPart
-      // Field
       Attributes []ast_domain.HTMLAttribute
-      // Field
-      Diagnostics []*ast_domain.Diagnostic
-      // Field
-      DynamicAttributes []ast_domain.DynamicAttribute
-      // Field
-      Directives []ast_domain.Directive
       // Field
       AttributeWriters []*ast_domain.DirectWriter
       // Field
@@ -271,6 +227,10 @@ TemplateNode: |- # Kind: Struct
       IsContentEditable bool
       // Field
       PreserveWhitespace bool
+      // Field
+      IsHoisted bool
+
+      // (+2 unexported fields)
 
       // Method
       Accept(context.Context, ast_domain.Visitor) error
@@ -278,6 +238,8 @@ TemplateNode: |- # Kind: Struct
       AcceptWithError(ast_domain.VisitorWithError) error
       // Method
       AddClass(...string)
+      // Method
+      Binds() map[string]*ast_domain.Directive
       // Method
       ChildElementCount() int
       // Method
@@ -287,9 +249,15 @@ TemplateNode: |- # Kind: Struct
       // Method
       Clone() *ast_domain.TemplateNode
       // Method
+      CustomEvents() map[string][]ast_domain.Directive
+      // Method
       DeepClone() *ast_domain.TemplateNode
       // Method
-      DeepCloneWithScopeAttributes(string) *ast_domain.TemplateNode
+      Diagnostics() []*ast_domain.Diagnostic
+      // Method
+      Directives() []ast_domain.Directive
+      // Method
+      DynamicAttributes() []ast_domain.DynamicAttribute
       // Method
       Find(func(*ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
       // Method
@@ -325,6 +293,8 @@ TemplateNode: |- # Kind: Struct
       // Method
       NodesWithParent() func(func(*ast_domain.TemplateNode, *ast_domain.TemplateNode) bool)
       // Method
+      OnEvents() map[string][]ast_domain.Directive
+      // Method
       OwnRawText() string
       // Method
       OwnText() string
@@ -343,7 +313,27 @@ TemplateNode: |- # Kind: Struct
       // Method
       Reset()
       // Method
+      RichText() []ast_domain.TextPart
+      // Method
       SetAttribute(string, string)
+      // Method
+      SetBinds(map[string]*ast_domain.Directive) *ast_domain.TemplateNode
+      // Method
+      SetCustomEvents(map[string][]ast_domain.Directive) *ast_domain.TemplateNode
+      // Method
+      SetDiagnostics([]*ast_domain.Diagnostic) *ast_domain.TemplateNode
+      // Method
+      SetDirective(ast_domain.DirectiveType, *ast_domain.Directive) *ast_domain.TemplateNode
+      // Method
+      SetDirectives([]ast_domain.Directive) *ast_domain.TemplateNode
+      // Method
+      SetDynamicAttributes([]ast_domain.DynamicAttribute) *ast_domain.TemplateNode
+      // Method
+      SetOnEvents(map[string][]ast_domain.Directive) *ast_domain.TemplateNode
+      // Method
+      SetRichText([]ast_domain.TextPart) *ast_domain.TemplateNode
+      // Method
+      SetTimelineDirectives(map[string]*ast_domain.Directive) *ast_domain.TemplateNode
       // Method
       ShouldFormatBlock() bool
       // Method
@@ -353,7 +343,9 @@ TemplateNode: |- # Kind: Struct
       // Method
       Text(context.Context) string
       // Method
+      TimelineDirectives() map[string]*ast_domain.Directive
+      // Method
       Walk(func(*ast_domain.TemplateNode) bool)
   }
 ValueToString: func(interface {}) string # Kind: Func
-Warning: generator_dto.Severity # Kind: Type
+Warning: pagecontract_dto.Severity # Kind: Type

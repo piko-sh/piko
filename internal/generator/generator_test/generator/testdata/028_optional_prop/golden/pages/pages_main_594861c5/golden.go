@@ -122,11 +122,11 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_partial_a840a93c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "partial"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "partial"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = "Hello All: "
+	staticNode_1.PrerenderedHTML = []byte("Hello All: ")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_partial_a840a93c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
-	staticNode_2.TextContent = " &amp; "
+	staticNode_2.PrerenderedHTML = []byte(" &amp; ")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_partial_a840a93c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}}
 }
 func init() {

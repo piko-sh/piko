@@ -48,10 +48,6 @@ type IntrospectionCacheEntry struct {
 	// but included for completeness.
 	ComponentGraph *annotator_dto.ComponentGraph
 
-	// ScriptHashes maps file paths to xxhash digests of script block content. This allows
-	// the cache to check that all script blocks still match before using this entry.
-	ScriptHashes map[string]string
-
 	// Timestamp records when this cache entry was created. Useful for debugging and
 	// time-based eviction.
 	Timestamp time.Time
@@ -60,6 +56,11 @@ type IntrospectionCacheEntry struct {
 	// number increases to make old entries invalid and prevent errors from data that does
 	// not match the new format.
 	Version int
+
+	// ContentBase is the source index version whose sources the component contents in
+	// ComponentGraph match, so a request whose change set starts there need compare only the
+	// files it names, or zero when unknown.
+	ContentBase uint64
 }
 
 const (
@@ -86,31 +87,6 @@ func (e *IntrospectionCacheEntry) IsValid() bool {
 	return true
 }
 
-// MatchesScriptHashes compares the cached script hashes against current file hashes to
-// detect if any script blocks have changed since this entry was cached.
-//
-// Takes currentScriptHashes (map[string]string) which provides the current file paths
-// mapped to their script block hashes.
-//
-// Returns bool which is true if all hashes match and the cache is still valid.
-func (e *IntrospectionCacheEntry) MatchesScriptHashes(currentScriptHashes map[string]string) bool {
-	if e == nil || e.ScriptHashes == nil {
-		return false
-	}
-
-	for path, cachedHash := range e.ScriptHashes {
-		currentHash, exists := currentScriptHashes[path]
-		if !exists {
-			return false
-		}
-		if currentHash != cachedHash {
-			return false
-		}
-	}
-
-	return len(currentScriptHashes) == len(e.ScriptHashes)
-}
-
 // newIntrospectionCacheEntry creates a new cache entry with the current version and
 // timestamp.
 //
@@ -120,7 +96,6 @@ func (e *IntrospectionCacheEntry) MatchesScriptHashes(currentScriptHashes map[st
 // within the module.
 // Takes componentGraph (*annotator_dto.ComponentGraph) which represents the component
 // dependency graph.
-// Takes scriptHashes (map[string]string) which maps script paths to their content hashes.
 //
 // Returns *IntrospectionCacheEntry which contains all introspection data ready for
 // caching.
@@ -128,14 +103,13 @@ func newIntrospectionCacheEntry(
 	virtualModule *annotator_dto.VirtualModule,
 	typeResolver *annotator_domain.TypeResolver,
 	componentGraph *annotator_dto.ComponentGraph,
-	scriptHashes map[string]string,
 ) *IntrospectionCacheEntry {
 	return &IntrospectionCacheEntry{
 		VirtualModule:  virtualModule,
 		TypeResolver:   typeResolver,
 		ComponentGraph: componentGraph,
-		ScriptHashes:   scriptHashes,
 		Timestamp:      time.Now(),
 		Version:        CurrentIntrospectionCacheVersion,
+		ContentBase:    0,
 	}
 }

@@ -7,7 +7,7 @@ export interface RegisterInput {
   password: string;
   username: string;
   age: number;
-  website?: string;
+  website?: string | null;
 }
 
 export interface RegisterOutput {

@@ -303,7 +303,7 @@ func extractLinkAttrs(attrs []ast_domain.HTMLAttribute) (href, langOverride stri
 func writeLinkUserAttributes(attrs []ast_domain.HTMLAttribute, qw *qt.Writer) {
 	for i := range attrs {
 		attr := &attrs[i]
-		if attr.Name == attributeHref || attr.Name == attributeLang || attr.Name == tagPikoA {
+		if attr.Name == attributeHref || attr.Name == attributeLang || attr.Name == ast_domain.TagPikoA {
 			continue
 		}
 		qw.N().Z(space)
@@ -319,7 +319,7 @@ func writeLinkUserAttributes(attrs []ast_domain.HTMLAttribute, qw *qt.Writer) {
 // Takes qw (*qt.Writer) which receives the marker attribute output.
 func writeLinkMarkerOnly(qw *qt.Writer) {
 	qw.N().Z(space)
-	qw.N().S(tagPikoA)
+	qw.N().S(ast_domain.TagPikoA)
 	qw.N().Z(equalsQuote)
 	qw.N().Z(quote)
 }

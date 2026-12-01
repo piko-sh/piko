@@ -83,11 +83,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar3.AttributeWriters = tempVar4Slice
 	_, tempVar5Slice := arena.GetChildSlice(1)
 	tempVar3.Children = tempVar5Slice
-	tempVar6 := pikoruntime.MergeClassesBytesArena(arena, map[string]bool{"highlight": pageData.IsImportant})
+	tempVar6 := pikoruntime.BuildClassBytes2Arena(arena, pikoruntime.ClassIf(pageData.IsImportant, "highlight"), "")
 	if tempVar6 != nil {
 		tempVar7 := arena.GetDirectWriter()
 		tempVar7.SetName("class")
-		tempVar7.AppendPooledBytes(tempVar6)
+		tempVar7.AppendEscapePooledBytes(tempVar6)
 		tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar7)
 	}
 	tempVar3.Children = append(tempVar3.Children, staticNode_1)
@@ -101,13 +101,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar8.AttributeWriters = tempVar9Slice
 	_, tempVar10Slice := arena.GetChildSlice(1)
 	tempVar8.Children = tempVar10Slice
-	tempVar11 := pikoruntime.StylesFromStringMapBytesArena(arena, map[string]string{"color": pageData.Color, "font-weight": func() string {
+	tempVar11 := pikoruntime.StyleDeclarations2Arena(arena, "color", pageData.Color, "font-weight", func() string {
 		if pageData.IsImportant {
 			return "bold"
 		} else {
 			return "normal"
 		}
-	}()})
+	}())
 	if tempVar11 != nil {
 		tempVar12 := arena.GetDirectWriter()
 		tempVar12.SetName("style")
@@ -137,11 +137,11 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = "Object and Array"
+	staticNode_1.PrerenderedHTML = []byte("Object and Array")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
-	staticNode_2.TextContent = "Style Object"
+	staticNode_2.PrerenderedHTML = []byte("Style Object")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_036_expression_object_array_literals/dist/pages/pages_main_594861c5", BuildAST)

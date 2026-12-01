@@ -19,43 +19,27 @@
 package coordinator_domain
 
 import (
-	"context"
-
 	"piko.sh/piko/internal/annotator/annotator_domain"
 )
 
-// buildSnapshotKey is the context key carrying the build's source snapshot.
-type buildSnapshotKey struct{}
-
-// buildSnapshot returns the build's snapshot from the context, or a fresh one when the
-// context carries none.
+// snapshotReaderOptions returns the annotator options that make annotation read through
+// the build's snapshot and reuse the type universe key computed for the request, or none
+// without a snapshot.
 //
-// Returns *sourceSnapshot which the caller reads through.
-func (s *coordinatorService) buildSnapshot(ctx context.Context) *sourceSnapshot {
-	if snapshot, ok := ctx.Value(buildSnapshotKey{}).(*sourceSnapshot); ok && snapshot != nil {
-		return snapshot
-	}
-	return newSourceSnapshot(s.fsReader, s.clock.Now())
-}
-
-// withBuildSnapshot returns a context carrying the build's source snapshot, so every
-// stage of the build reads through it.
+// Takes snapshot (*sourceSnapshot) which is the build's snapshot, or nil.
 //
-// Takes snapshot (*sourceSnapshot) which is the build's snapshot.
-//
-// Returns context.Context which carries the source snapshot.
-func withBuildSnapshot(ctx context.Context, snapshot *sourceSnapshot) context.Context {
-	return context.WithValue(ctx, buildSnapshotKey{}, snapshot)
-}
-
-// snapshotReaderOptions returns the annotator option that makes annotation read through
-// the build's snapshot, or none when the context carries no snapshot.
-//
-// Returns []annotator_domain.AnnotationOption which holds at most the reader option.
-func snapshotReaderOptions(ctx context.Context) []annotator_domain.AnnotationOption {
-	snapshot, ok := ctx.Value(buildSnapshotKey{}).(*sourceSnapshot)
-	if !ok || snapshot == nil {
+// Returns []annotator_domain.AnnotationOption which holds the reader option and, when
+// recorded, the universe key and the discovered Go sources.
+func snapshotReaderOptions(snapshot *sourceSnapshot) []annotator_domain.AnnotationOption {
+	if snapshot == nil {
 		return nil
 	}
-	return []annotator_domain.AnnotationOption{annotator_domain.WithSourceReader(snapshot)}
+	options := []annotator_domain.AnnotationOption{annotator_domain.WithSourceReader(snapshot)}
+	if universe, recorded := snapshot.universeKey(); recorded {
+		options = append(options, annotator_domain.WithTypeUniverse(universe))
+	}
+	if sources, recorded := snapshot.projectSources(); recorded {
+		options = append(options, annotator_domain.WithGoSourcePaths(sources.goFiles))
+	}
+	return options
 }

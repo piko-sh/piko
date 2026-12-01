@@ -22,12 +22,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
 
 	protocol "github.com/politepixels/golang-language-server"
 	"go.lsp.dev/uri"
 	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_domain"
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/cssinliner"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safedisk"
 )
@@ -48,6 +50,8 @@ var (
 	_ annotator_domain.FSReaderPort = (*lspFSReader)(nil)
 
 	_ annotator_domain.FSReaderPort = (*osFSReader)(nil)
+
+	_ annotator_domain.DirtyFilesReader = (*lspFSReader)(nil)
 )
 
 // ReadFile implements the FSReaderPort interface by reading file content. It checks the
@@ -63,14 +67,45 @@ func (r *lspFSReader) ReadFile(ctx context.Context, filePath string) ([]byte, er
 	fileURI := uri.File(filePath)
 
 	if content, found := r.docCache.Get(protocol.DocumentURI(fileURI)); found {
-		l.Trace("lspFSReader: Cache HIT - using in-memory content",
+		l.Trace(ctx, "lspFSReader: Cache HIT - using in-memory content",
 			logger_domain.String("filePath", filePath),
 			logger_domain.Int("contentSize", len(content)))
 		return content, nil
 	}
 
-	l.Debug("lspFSReader: Cache MISS, falling back to disk", logger_domain.String("filePath", filePath))
+	l.Debug(ctx, "lspFSReader: Cache MISS, falling back to disk", logger_domain.String("filePath", filePath))
 	return r.fallback.ReadFile(ctx, filePath)
+}
+
+// StatFile describes a file, reporting an open document's in-memory content before
+// falling back to the disk.
+//
+// Takes filePath (string) which specifies the absolute path to the file.
+//
+// Returns fs.FileInfo which describes the file.
+// Returns error which wraps fs.ErrNotExist when the file does not exist.
+func (r *lspFSReader) StatFile(ctx context.Context, filePath string) (fs.FileInfo, error) {
+	if content, found := r.docCache.Get(protocol.DocumentURI(uri.File(filePath))); found {
+		return cssinliner.NewMemoryFileInfo(filePath, content), nil
+	}
+	return r.fallback.StatFile(ctx, filePath)
+}
+
+// DirtyFiles lists open editor buffers whose contents may differ from disk.
+//
+// Returns map[string]struct{} which contains the open document paths, or nil when none
+// are open.
+// Returns bool which is true because the cache tracks every open buffer.
+func (r *lspFSReader) DirtyFiles() (map[string]struct{}, bool) {
+	uris := r.docCache.GetAllURIs()
+	if len(uris) == 0 {
+		return nil, true
+	}
+	dirty := make(map[string]struct{}, len(uris))
+	for _, documentURI := range uris {
+		dirty[documentURI.Filename()] = struct{}{}
+	}
+	return dirty, true
 }
 
 // osFSReader implements FSReaderPort by reading files from the file system.
@@ -94,18 +129,53 @@ type OsFSReaderOption func(*osFSReader)
 // Returns []byte which contains the file contents.
 // Returns error when the sandbox cannot be created or the file cannot be read.
 func (r *osFSReader) ReadFile(ctx context.Context, filePath string) ([]byte, error) {
+	var content []byte
+	err := r.withSandbox(ctx, filePath, func(sandbox safedisk.Sandbox, fileName string) error {
+		var readErr error
+		content, readErr = sandbox.ReadFile(fileName)
+		return readErr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("osFSReader failed to read file '%s': %w", filePath, err)
+	}
+	return content, nil
+}
+
+// StatFile describes a file using sandboxed file access, without reading it.
+//
+// Takes filePath (string) which specifies the path to the file to describe.
+//
+// Returns fs.FileInfo which describes the file.
+// Returns error which wraps fs.ErrNotExist when the file does not exist.
+func (r *osFSReader) StatFile(ctx context.Context, filePath string) (fs.FileInfo, error) {
+	var info fs.FileInfo
+	err := r.withSandbox(ctx, filePath, func(sandbox safedisk.Sandbox, fileName string) error {
+		var statErr error
+		info, statErr = sandbox.Stat(fileName)
+		return statErr
+	})
+	if err != nil {
+		return nil, fmt.Errorf("osFSReader failed to describe file '%s': %w", filePath, err)
+	}
+	return info, nil
+}
+
+// withSandbox runs access in the configured sandbox or opens a read-only sandbox in the
+// file's parent directory for the duration of the call.
+//
+// Takes filePath (string) which names the file to access.
+// Takes access (func(sandbox safedisk.Sandbox, fileName string) error) which receives the
+// sandbox and the file's base name.
+//
+// Returns error when cancelled before access, sandbox creation fails or access fails.
+func (r *osFSReader) withSandbox(ctx context.Context, filePath string, access func(sandbox safedisk.Sandbox, fileName string) error) error {
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("osFSReader reading '%s': %w", filePath, context.Cause(ctx))
+		return context.Cause(ctx)
 	}
 
 	fileName := filepath.Base(filePath)
-
 	if r.sandbox != nil {
-		content, err := r.sandbox.ReadFile(fileName)
-		if err != nil {
-			return nil, fmt.Errorf("osFSReader failed to read file '%s': %w", filePath, err)
-		}
-		return content, nil
+		return access(r.sandbox, fileName)
 	}
 
 	parentDir := filepath.Dir(filePath)
@@ -117,15 +187,11 @@ func (r *osFSReader) ReadFile(ctx context.Context, filePath string) ([]byte, err
 		sandbox, err = safedisk.NewSandbox(parentDir, safedisk.ModeReadOnly)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("osFSReader failed to create sandbox for '%s': %w", parentDir, err)
+		return fmt.Errorf("failed to create sandbox for '%s': %w", parentDir, err)
 	}
 	defer func() { _ = sandbox.Close() }()
 
-	content, err := sandbox.ReadFile(fileName)
-	if err != nil {
-		return nil, fmt.Errorf("osFSReader failed to read file '%s': %w", filePath, err)
-	}
-	return content, nil
+	return access(sandbox, fileName)
 }
 
 // NewLspFSReader creates a new, configured file reader adapter for the LSP.

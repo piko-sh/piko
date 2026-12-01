@@ -11,6 +11,8 @@
           "defined_in_file_path": "28_implementing_generic_interface/src/main.go",
           "type_string": "main.Producer[T]",
           "underlying_type_string": "interface{Produce() T}",
+          "canonical_type_string": "testcase_28_implementing_generic_interface.Producer[T]",
+          "canonical_underlying_type_string": "interface{Produce() T}",
           "fields": null,
           "methods": [
             {
@@ -23,6 +25,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -45,6 +50,8 @@
           "defined_in_file_path": "28_implementing_generic_interface/src/main.go",
           "type_string": "main.StringProducer",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_28_implementing_generic_interface.StringProducer",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -57,6 +64,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "string"
+                ],
+                "canonical_results": [
                   "string"
                 ]
               },

@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const countchunksforvariant = `SELECT COUNT(*) FROM registry_variant_chunk
+const countChunksForVariant = `SELECT COUNT(*) FROM registry_variant_chunk
 WHERE artefact_id = $1 AND variant_id = $2;`
 
 type CountChunksForVariantParams struct {
@@ -17,14 +17,14 @@ type CountChunksForVariantRow struct {
 
 func (queries *Queries) CountChunksForVariant(ctx context.Context, params CountChunksForVariantParams) (CountChunksForVariantRow, error) {
 	var row CountChunksForVariantRow
-	err := queries.reader.QueryRowContext(ctx, countchunksforvariant, params.ArtefactID, params.VariantID).Scan(&row.Count)
+	err := queries.reader.QueryRowContext(ctx, countChunksForVariant, params.ArtefactID, params.VariantID).Scan(&row.Count)
 	if err != nil {
 		return CountChunksForVariantRow{}, err
 	}
 	return row, nil
 }
 
-const deletechunksforartefact = `DELETE FROM registry_variant_chunk
+const deleteChunksForArtefact = `DELETE FROM registry_variant_chunk
 WHERE artefact_id = $1 AND release_id = $2;`
 
 type DeleteChunksForArtefactParams struct {
@@ -33,11 +33,11 @@ type DeleteChunksForArtefactParams struct {
 }
 
 func (queries *Queries) DeleteChunksForArtefact(ctx context.Context, params DeleteChunksForArtefactParams) error {
-	_, err := queries.writer.ExecContext(ctx, deletechunksforartefact, params.ArtefactID, params.ReleaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteChunksForArtefact, params.ArtefactID, params.ReleaseID)
 	return err
 }
 
-const findartefactbychunkstoragekey = `SELECT DISTINCT artefact_id FROM registry_variant_chunk
+const findArtefactByChunkStorageKey = `SELECT DISTINCT artefact_id FROM registry_variant_chunk
 WHERE storage_key = $1 LIMIT 1;`
 
 type FindArtefactByChunkStorageKeyRow struct {
@@ -46,14 +46,14 @@ type FindArtefactByChunkStorageKeyRow struct {
 
 func (queries *Queries) FindArtefactByChunkStorageKey(ctx context.Context, storageKey string) (FindArtefactByChunkStorageKeyRow, error) {
 	var row FindArtefactByChunkStorageKeyRow
-	err := queries.reader.QueryRowContext(ctx, findartefactbychunkstoragekey, storageKey).Scan(&row.ArtefactID)
+	err := queries.reader.QueryRowContext(ctx, findArtefactByChunkStorageKey, storageKey).Scan(&row.ArtefactID)
 	if err != nil {
 		return FindArtefactByChunkStorageKeyRow{}, err
 	}
 	return row, nil
 }
 
-const getchunksforvariant = `SELECT
+const getChunksForVariant = `SELECT
   chunk_id,
   storage_key,
   storage_backend_id,
@@ -84,7 +84,7 @@ type GetChunksForVariantRow struct {
 }
 
 func (queries *Queries) GetChunksForVariant(ctx context.Context, params GetChunksForVariantParams) ([]GetChunksForVariantRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getchunksforvariant, params.ArtefactID, params.VariantID)
+	rows, err := queries.reader.QueryContext(ctx, getChunksForVariant, params.ArtefactID, params.VariantID)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +107,7 @@ func (queries *Queries) GetChunksForVariant(ctx context.Context, params GetChunk
 	return results, nil
 }
 
-const getchunksforvariants = `SELECT
+const getChunksForVariants = `SELECT
   artefact_id,
   variant_id,
   chunk_id,
@@ -142,7 +142,7 @@ type GetChunksForVariantsRow struct {
 }
 
 func (queries *Queries) GetChunksForVariants(ctx context.Context, params GetChunksForVariantsParams) ([]GetChunksForVariantsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getchunksforvariants, params.ArtefactID, pikoArrayLiteral(params.VariantIDs))
+	rows, err := queries.reader.QueryContext(ctx, getChunksForVariants, params.ArtefactID, pikoArrayLiteral(params.VariantIDs))
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +165,7 @@ func (queries *Queries) GetChunksForVariants(ctx context.Context, params GetChun
 	return results, nil
 }
 
-const insertvariantchunk = `INSERT INTO registry_variant_chunk (
+const insertVariantChunk = `INSERT INTO registry_variant_chunk (
   artefact_id,
   release_id,
   variant_id,
@@ -196,6 +196,6 @@ type InsertVariantChunkParams struct {
 }
 
 func (queries *Queries) InsertVariantChunk(ctx context.Context, params InsertVariantChunkParams) error {
-	_, err := queries.writer.ExecContext(ctx, insertvariantchunk, params.ArtefactID, params.ReleaseID, params.VariantID, params.ChunkID, params.StorageKey, params.StorageBackendID, params.SizeBytes, params.ContentHash, params.SequenceNumber, params.MimeType, params.CreatedAt, params.DurationSeconds)
+	_, err := queries.writer.ExecContext(ctx, insertVariantChunk, params.ArtefactID, params.ReleaseID, params.VariantID, params.ChunkID, params.StorageKey, params.StorageBackendID, params.SizeBytes, params.ContentHash, params.SequenceNumber, params.MimeType, params.CreatedAt, params.DurationSeconds)
 	return err
 }

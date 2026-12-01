@@ -19,8 +19,11 @@
 package provider_otter
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sync"
@@ -31,6 +34,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/cache/cache_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/wal/wal_domain"
 )
 
@@ -137,7 +141,7 @@ func TestCheckpoint_StatePreserved(t *testing.T) {
 	}
 
 	cache1.checkpointMu.Lock()
-	cache1.performCheckpointLocked()
+	cache1.performCheckpointLocked(t.Context())
 	cache1.checkpointMu.Unlock()
 
 	_ = cache1.Close(ctx)
@@ -203,7 +207,7 @@ func TestCheckpoint_CrashSafety_WritesDuringCheckpoint(t *testing.T) {
 	for range 3 {
 		time.Sleep(20 * time.Millisecond)
 		cache.checkpointMu.Lock()
-		cache.performCheckpointLocked()
+		cache.performCheckpointLocked(t.Context())
 		cache.checkpointMu.Unlock()
 	}
 
@@ -253,7 +257,7 @@ func TestCheckpoint_CrashSafety_NoDataLoss(t *testing.T) {
 		}
 
 		cache.checkpointMu.Lock()
-		cache.performCheckpointLocked()
+		cache.performCheckpointLocked(t.Context())
 		cache.checkpointMu.Unlock()
 
 		for i := 50; i < 75; i++ {
@@ -375,7 +379,7 @@ func TestCheckpoint_ConcurrentReads(t *testing.T) {
 
 	time.Sleep(10 * time.Millisecond)
 	cache.checkpointMu.Lock()
-	cache.performCheckpointLocked()
+	cache.performCheckpointLocked(t.Context())
 	cache.checkpointMu.Unlock()
 	time.Sleep(10 * time.Millisecond)
 
@@ -448,7 +452,7 @@ func TestCheckpoint_ConcurrentMixedOps(t *testing.T) {
 	for range 5 {
 		time.Sleep(10 * time.Millisecond)
 		cache.checkpointMu.Lock()
-		cache.performCheckpointLocked()
+		cache.performCheckpointLocked(t.Context())
 		cache.checkpointMu.Unlock()
 	}
 
@@ -475,7 +479,7 @@ func TestCheckpoint_MultipleCheckpointsSequential(t *testing.T) {
 		}
 
 		cache.checkpointMu.Lock()
-		cache.performCheckpointLocked()
+		cache.performCheckpointLocked(t.Context())
 		cache.checkpointMu.Unlock()
 	}
 
@@ -496,7 +500,7 @@ func TestCheckpoint_EmptyCache(t *testing.T) {
 	ctx := context.Background()
 
 	cache.checkpointMu.Lock()
-	cache.performCheckpointLocked()
+	cache.performCheckpointLocked(t.Context())
 	cache.checkpointMu.Unlock()
 
 	_ = cache.Set(ctx, "key", testArticle{Title: "Test"})
@@ -514,7 +518,7 @@ func TestCheckpoint_SingleEntry(t *testing.T) {
 	_ = cache.Set(ctx, "only-key", testArticle{Title: "Only Entry", Views: 42})
 
 	cache.checkpointMu.Lock()
-	cache.performCheckpointLocked()
+	cache.performCheckpointLocked(t.Context())
 	cache.checkpointMu.Unlock()
 
 	_ = cache.Close(ctx)
@@ -563,7 +567,7 @@ func TestCheckpoint_WithTTLEntries(t *testing.T) {
 	}
 
 	cache.checkpointMu.Lock()
-	cache.performCheckpointLocked()
+	cache.performCheckpointLocked(t.Context())
 	cache.checkpointMu.Unlock()
 
 	for i := range 5 {
@@ -588,7 +592,7 @@ func TestCheckpoint_WithTags(t *testing.T) {
 	_ = cache.Set(ctx, "tagged-3", testArticle{Title: "Tagged 3"}, "category:blog", "status:draft")
 
 	cache.checkpointMu.Lock()
-	cache.performCheckpointLocked()
+	cache.performCheckpointLocked(t.Context())
 	cache.checkpointMu.Unlock()
 
 	_ = cache.Close(ctx)
@@ -629,4 +633,38 @@ func TestCheckpoint_WithTags(t *testing.T) {
 	tags := recovered.tagIndex.GetTags("tagged-1")
 	assert.Contains(t, tags, "category:blog")
 	assert.Contains(t, tags, "status:published")
+}
+
+func TestCheckpoint_LogsThroughTheContextLoggerAndIgnoresItsCancellation(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name   string
+		cancel bool
+	}{
+		{name: "a live context", cancel: false},
+		{name: "a cancelled context still completes the checkpoint", cancel: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			cache := createCheckpointTestCache(t, t.TempDir(), 1000)
+			for index := range 5 {
+				require.NoError(t, cache.Set(t.Context(), fmt.Sprintf("key-%d", index), testArticle{Title: "Title", Views: index}))
+			}
+			var buffer bytes.Buffer
+			ctx, cancel := context.WithCancelCause(logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: logger_domain.LevelTrace})), "test")))
+			defer cancel(nil)
+			if tc.cancel {
+				cancel(errors.New("request ended"))
+			}
+
+			require.NoError(t, cache.Checkpoint(ctx))
+
+			assert.Zero(t, cache.wal.EntryCount())
+			assert.Contains(t, buffer.String(), "Checkpoint completed")
+		})
+	}
 }

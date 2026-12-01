@@ -51,7 +51,7 @@ func TestReparseOracle(t *testing.T) {
 			return nil
 		}
 		full, _, _ := ParsePK(t.Context(), edited, path)
-		refreshed, reparseErr := reparseMutableComponentData(t.Context(), cached, edited)
+		refreshed, reparseErr := reparseMutableComponentData(t.Context(), standaloneComponentSource(), cached, data, edited)
 		if parseErr == nil {
 			require.NoError(t, reparseErr, path)
 		}
@@ -106,6 +106,11 @@ func TestAdmitRefresh(t *testing.T) {
 			after: `<template><p>{{ piko.Version }}</p></template>`, wantStale: true},
 		{name: "the piko alias leaving the template is stale", before: `<template><p>{{ piko.Version }}</p></template>`,
 			after: "<template><p>x</p></template>", wantStale: true},
+		{name: "switching the member a template-only import is used through is stale", before: `<template><p>{{ strings.ToUpper }}</p></template>`,
+			after: `<template><p>{{ strings.ToLower }}</p></template>`, wantStale: true},
+		{name: "calling a member the template already used is admitted when the use declaration is unchanged",
+			before: `<template><p>{{ strings.ToUpper }} {{ strings.ToLower("x") }}</p></template>`,
+			after:  `<template><p>{{ strings.ToUpper }} {{ strings.ToLower("y") }}</p></template>`},
 	}
 
 	for _, tc := range testCases {
@@ -114,7 +119,7 @@ func TestAdmitRefresh(t *testing.T) {
 			cached, _, err := ParsePK(t.Context(), parse(t, tc.before), "pages/main.pk")
 			require.NoError(t, err)
 
-			_, err = reparseMutableComponentData(t.Context(), cached, parse(t, tc.after))
+			_, err = reparseMutableComponentData(t.Context(), standaloneComponentSource(), cached, parse(t, tc.before), parse(t, tc.after))
 
 			if tc.wantStale {
 				require.ErrorIs(t, err, ErrIntrospectionStale)

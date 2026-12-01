@@ -1,35 +1,35 @@
 ---
-title: How to resolve secrets from a custom source
+title: How to expand secret placeholders at start-up
 description: Use the wdk/config resolver kit (or your own) to expand placeholder strings into concrete values before you pass them to Piko.
 nav:
   sidebar:
     section: "how-to"
-    subsection: "deployment"
+    subsection: "security"
     order: 25
 ---
 
-# How to resolve secrets from a custom source
+# How to expand secret placeholders at start-up
 
-Piko itself does not load any configuration files or environment variables (apart from `PIKO_LOG_LEVEL` for the bootstrap logger). Every value reaches the framework through a `With*` option you call in `func main`. To keep secrets out of the binary and out of version control, expand placeholder strings yourself before passing them to the relevant option.
+Piko takes its settings through the `With*` options you call in `func main`. Apart from a few variables such as `PIKO_LOG_LEVEL` and `PIKO_PORT`, which set defaults that those options override, it reads no settings from the environment. To keep secrets out of the binary and out of version control, either expand placeholder strings yourself before passing them to the matching option, or pass the placeholder straight to the option and let Piko expand it at bootstrap, as [Let Piko expand placeholders in options](#let-piko-expand-placeholders-in-options) shows.
 
-Piko ships an optional, user-facing utility at `piko.sh/piko/wdk/config` that handles the placeholder pattern. It includes built-in resolvers for common stores (`env:`, `file:`, `base64:`, AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, Kubernetes Secrets, HashiCorp Vault). You can also write your own resolver - the `Resolver` interface has nothing to do with the framework's internals. See [configuration philosophy](../../explanation/about-configuration.md) for the bigger picture.
+Piko ships an optional utility at `piko.sh/piko/wdk/config` that handles the placeholder pattern. It includes built-in resolvers for common stores (`env:`, `file:`, `base64:`, AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, Kubernetes Secrets and HashiCorp Vault), and you can write your own resolver, because the `Resolver` interface is small and independent of the rest of the framework. [About configuration](../../explanation/about-configuration.md) describes the bigger picture, and [About secrets](../../explanation/about-secrets.md) compares this approach with lazily loaded `Secret[T]` values.
 
 ## The placeholder pattern
 
-A placeholder is a string with a recognised prefix. Each prefix maps to a resolver. The built-in resolvers shipped under `wdk/config` are:
+A placeholder is a string with a recognised prefix, and each prefix maps to a resolver. The built-in resolvers under `wdk/config` recognise these forms:
 
-```
+```text
 env:DB_PASSWORD
 file:/run/secrets/db_password
 base64:aGVsbG8=
-vault:secret/data/app#db_password
+vault:secret/app#db_password
 aws-secret:prod/app-db#password
 azure-kv:my-vault/db-password
 gcp-secret:projects/my-project/secrets/db-password/versions/latest
 kubernetes-secret:default/app-secrets#db_password
 ```
 
-Your application config holds these strings. At startup you ask the resolver kit to resolve them, then pass the concrete values to Piko.
+Your application configuration holds these strings. At startup you ask the resolver kit to resolve them, and then you pass the concrete values to Piko.
 
 ## Use the built-in `wdk/config` kit
 
@@ -49,8 +49,9 @@ import (
 )
 
 type AppConfig struct {
-    DatabaseURL string
-    CSRFSecret  string
+    DatabaseURL   string
+    CSRFSecret    string
+    PresignSecret string
 }
 
 func main() {
@@ -60,8 +61,9 @@ func main() {
     }
 
     cfg := AppConfig{
-        DatabaseURL: "vault:secret/data/app#database_url",
-        CSRFSecret:  "env:CSRF_SECRET",
+        DatabaseURL:   "vault:secret/app#database_url",
+        CSRFSecret:    "env:CSRF_SECRET",
+        PresignSecret: "file:/run/secrets/presign_secret",
     }
 
     ctx := context.Background()
@@ -75,17 +77,21 @@ func main() {
         piko.WithPostgresURL(cfg.DatabaseURL),
         piko.WithCSRFSecret([]byte(cfg.CSRFSecret)),
     )
-    if err := ssr.Run(os.Args[1]); err != nil {
+    mode := piko.RunModeDev
+    if len(os.Args) > 1 {
+        mode = os.Args[1]
+    }
+    if err := ssr.Run(mode); err != nil {
         log.Fatal(err)
     }
 }
 ```
 
-`config.Load` automatically registers the dependency-free defaults (`env:`, `file:`, `base64:`), so the loader resolves the `env:CSRF_SECRET` placeholder above without any extra wiring. Heavier resolvers (Vault, AWS, Azure, GCP, Kubernetes) require their own client, so you must construct and pass them in explicitly.
+`config.Load` registers the dependency-free defaults (`env:`, `file:`, `base64:`) automatically, so the loader resolves the `env:` and `file:` placeholders above without any extra wiring. The heavier resolvers (Vault, AWS, Azure, GCP, Kubernetes) each need their own client, so you construct them and pass them in yourself.
 
-The Vault resolver builds its own client from `VAULT_ADDR`, `VAULT_TOKEN`, and `VAULT_NAMESPACE`. Its constructor returns `(*Resolver, error)` because client construction can fail. Always handle the error.
+The Vault resolver builds its own client from `VAULT_ADDR`, `VAULT_TOKEN` and `VAULT_NAMESPACE`. Because building the client can fail, its constructor returns `(*Resolver, error)`, and you should always handle the error.
 
-To register resolvers once at process start, use the global registry:
+To register resolvers once at process start instead, use the global registry:
 
 ```go
 if err := config_resolver_vault.Register(); err != nil {
@@ -99,11 +105,30 @@ if _, err := config.Load(ctx, &cfg, config.LoaderOptions{
 }
 ```
 
-`config_resolver_vault.Register()` is shorthand for calling `NewResolver()` followed by `config.RegisterResolver(...)`. The other built-in resolvers (`config_resolver_aws`, `config_resolver_azure`, `config_resolver_gcp`, `config_resolver_kubernetes`) expose the same `NewResolver` / `Register` pair. The GCP and Azure variants take a `context.Context` as their first argument because they authenticate eagerly.
+`config_resolver_vault.Register()` is shorthand for calling `NewResolver()` followed by `config.RegisterResolver(...)`. The other built-in resolvers (`config_resolver_aws`, `config_resolver_azure`, `config_resolver_gcp`, `config_resolver_kubernetes`) expose the same `NewResolver` and `Register` pair. The AWS and GCP variants take a `context.Context` as their first argument because they authenticate eagerly, so you call `config_resolver_aws.NewResolver(ctx)` and `config_resolver_aws.Register(ctx)`.
+
+## Let Piko expand placeholders in options
+
+Piko expands placeholder strings passed directly to `With*` options at bootstrap. The `env:`, `file:` and `base64:` resolvers are always available. Register any other resolver with `piko.WithConfigResolvers`:
+
+```go
+vaultResolver, err := config_resolver_vault.NewResolver()
+if err != nil {
+    log.Fatalf("creating vault resolver: %v", err)
+}
+
+ssr := piko.New(
+    piko.WithConfigResolvers(vaultResolver),
+    piko.WithPublicDomain("env:PUBLIC_DOMAIN"),
+    piko.WithPostgresURL("vault:secret/app#database_url"),
+)
+```
+
+Resolvers passed to `WithConfigResolvers` also go into the global resolver registry, so `piko.Secret[T]` fields with the same prefixes resolve through them when acquired. A resolver registered under `env:`, `file:` or `base64:` replaces the built-in one in both places. A resolution failure aborts bootstrap with an error naming the field and placeholder.
 
 ## Write a custom resolver
 
-The `Resolver` interface is intentionally small:
+When none of the built-in resolvers fits your secret store, write your own. The `Resolver` interface is deliberately small:
 
 ```go
 type Resolver interface {
@@ -112,7 +137,7 @@ type Resolver interface {
 }
 ```
 
-Implement it for any source that hosts your secrets. The example below uses the prefix `myvault:` so it does not clash with the built-in `vault:` resolver. The registry rejects duplicate prefixes:
+Implement it for any source that holds your secrets. The example below uses the prefix `myvault:`, because a second resolver with the same prefix replaces the first, so it must not clash with the built-in `vault:` resolver. The resolver depends on a one-method `KVReader` interface rather than on the Vault client directly, which lets a test pass in a fake. In production, pass `client.KVv2("secret")`:
 
 ```go
 package myvault
@@ -125,12 +150,17 @@ import (
     vault "github.com/hashicorp/vault/api"
 )
 
-type Resolver struct {
-    client *vault.Client
+// KVReader is the part of the Vault KV v2 client the resolver uses.
+type KVReader interface {
+    Get(ctx context.Context, secretPath string) (*vault.KVSecret, error)
 }
 
-func NewResolver(client *vault.Client) *Resolver {
-    return &Resolver{client: client}
+type Resolver struct {
+    kv KVReader
+}
+
+func NewResolver(kv KVReader) *Resolver {
+    return &Resolver{kv: kv}
 }
 
 func (r *Resolver) GetPrefix() string {
@@ -142,7 +172,7 @@ func (r *Resolver) Resolve(ctx context.Context, value string) (string, error) {
     if !ok {
         return "", fmt.Errorf("myvault: expected path#field, got %q", value)
     }
-    secret, err := r.client.KVv2("secret").Get(ctx, path)
+    secret, err := r.kv.Get(ctx, path)
     if err != nil {
         return "", fmt.Errorf("myvault: %w", err)
     }
@@ -154,36 +184,35 @@ func (r *Resolver) Resolve(ctx context.Context, value string) (string, error) {
 }
 ```
 
-For resolvers that fetch multiple values per call (such as AWS Secrets Manager batch APIs), implement the optional batch interface:
+If your store can fetch several values in one call, as the AWS Secrets Manager batch APIs can, also implement the optional `config.BatchResolver` interface. Its `ResolveBatch` method returns a map from each input value to its resolved value:
 
 ```go
 func (r *Resolver) ResolveBatch(ctx context.Context, values []string) (map[string]string, error) {
-    // single API call that pulls every requested secret
-    // return a map from input value to resolved value
+    resolved := make(map[string]string, len(values))
+    // Fetch every requested secret in a single API call and fill resolved.
+    return resolved, nil
 }
 ```
 
-The loader uses the batch form when multiple placeholders share the same prefix.
+The loader uses the batch form when several placeholders share the same prefix.
 
 ## Pass resolved values to Piko options
 
-After resolution, the values are plain strings. Pipe them into the relevant `With*` option:
+After resolution the values are plain strings, so pass each one to the matching `With*` option:
 
 ```go
 ssr := piko.New(
     piko.WithPostgresURL(cfg.DatabaseURL),
     piko.WithCSRFSecret([]byte(cfg.CSRFSecret)),
-    piko.WithStoragePresign(piko.StoragePresignConfig{
-        Secret: cfg.PresignSecret,
-    }),
+    piko.WithStoragePresignSecret(cfg.PresignSecret),
 )
 ```
 
-You can also use Piko's `Secret[T]` primitive when you want to delay materialising the value until just before use. See the [secrets API reference](../../reference/secrets-api.md) and the [secrets how-to](../secrets.md).
+If you want to delay materialising a value until just before use, use Piko's `Secret[T]` primitive instead, as the [secrets API reference](../../reference/secrets-api.md) and the [secrets how-to](../secrets.md) describe.
 
 ## Custom AWS Secrets Manager resolver example
 
-Piko already ships an AWS Secrets Manager resolver under the `aws-secret:` prefix in `piko.sh/piko/wdk/config/config_resolver_aws`. The example below shows how you would write your own from scratch, say, to inject a pre-configured client or a different key-extraction policy. It uses the prefix `aws-sm:` to avoid colliding with the built-in resolver:
+Piko already ships an AWS Secrets Manager resolver under the `aws-secret:` prefix in `piko.sh/piko/wdk/config/config_resolver_aws`. You might still write your own, for example to inject a pre-configured client or to use a different policy for extracting keys. The example below uses the prefix `aws-sm:` so that it does not collide with the built-in resolver:
 
 ```go
 package awssecretsmanager
@@ -234,34 +263,46 @@ func (r *Resolver) Resolve(ctx context.Context, value string) (string, error) {
 }
 ```
 
-Reference the custom resolver with `aws-sm:prod/app-db#password`. The built-in resolver covers most cases via `aws-secret:prod/app-db#password`.
+Reference the custom resolver with `aws-sm:prod/app-db#password`, although the built-in resolver covers most cases with `aws-secret:prod/app-db#password`.
 
 ## Caching
 
-The loader caches resolved values for the duration of one resolution pass. Two placeholders with the same value share one API call. Resolvers themselves do not cache across passes. If you reload, every placeholder is re-fetched.
+The loader caches resolved values for the duration of one resolution pass, so two placeholders with the same value share one API call. Resolvers do not cache across passes, which means every placeholder is fetched again when you reload.
 
-Custom resolvers that talk to slow back-ends should cache internally if reload frequency makes the memory trade-off worthwhile.
+If a custom resolver talks to a slow backend and you reload often, consider caching inside the resolver, as long as the memory cost is worth it.
 
 ## Error handling
 
-If a resolver returns an error, your `Resolve` call fails and `func main` should bail out before calling `piko.New`. A missing secret means the server would run misconfigured. Treat resolver errors as fatal.
+If a resolver returns an error, the `config.Load` call fails, and `func main` should exit before calling `piko.New`. Treat resolver errors as fatal, because a missing secret means the server would run misconfigured.
 
 For optional values (secrets that default to empty), let the resolver return the empty string and validate the field yourself.
 
 ## Test the resolver
 
-Table-driven tests with a fake client:
+Because the resolver depends on `KVReader`, you can test it with a fake that needs no running Vault:
 
 ```go
+type fakeKV struct {
+    secrets map[string]map[string]any
+}
+
+func (f *fakeKV) Get(_ context.Context, secretPath string) (*vault.KVSecret, error) {
+    data, ok := f.secrets[secretPath]
+    if !ok {
+        return nil, fmt.Errorf("no secret at %q", secretPath)
+    }
+    return &vault.KVSecret{Data: data}, nil
+}
+
 func TestVaultResolver_Resolve(t *testing.T) {
-    client := &fakeVaultClient{
+    kv := &fakeKV{
         secrets: map[string]map[string]any{
-            "secret/data/app": {"db_password": "hunter2"},
+            "app": {"db_password": "hunter2"},
         },
     }
-    r := myvault.NewResolver(client)
+    r := myvault.NewResolver(kv)
 
-    got, err := r.Resolve(context.Background(), "secret/data/app#db_password")
+    got, err := r.Resolve(context.Background(), "app#db_password")
     if err != nil {
         t.Fatalf("resolve: %v", err)
     }
@@ -273,7 +314,9 @@ func TestVaultResolver_Resolve(t *testing.T) {
 
 ## See also
 
-- [Configuration philosophy](../../explanation/about-configuration.md) for why Piko stays out of the loader business.
-- [How to manage secrets](../secrets.md) for using `Secret[T]` with resolvers at request time.
+- [About configuration](../../explanation/about-configuration.md) for why Piko stays out of the loader business.
+- [About secrets](../../explanation/about-secrets.md) for when to choose start-up expansion over `Secret[T]`.
+- [How to load secrets lazily with Secret[T]](../secrets.md) for using `Secret[T]` with resolvers at request time.
+- [Config API reference](../../reference/config-api.md) for every loader option, pass and built-in resolver.
 - [Bootstrap options reference](../../reference/bootstrap-options.md) for the full surface of `With*` options the resolved values can flow into.
 - [Secrets API reference](../../reference/secrets-api.md) for Piko's typed `Secret[T]` primitives.

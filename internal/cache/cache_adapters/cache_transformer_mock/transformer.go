@@ -89,7 +89,7 @@ func (m *MockCacheTransformer) Transform(ctx context.Context, input []byte, _ an
 	result = append(result, prefix...)
 	result = append(result, input...)
 
-	l.Trace("Applied mock transformation",
+	l.Trace(ctx, "Applied mock transformation",
 		logger_domain.String("transformer", m.name),
 		logger_domain.Int("input_size", len(input)),
 		logger_domain.Int("output_size", len(result)))
@@ -113,7 +113,7 @@ func (m *MockCacheTransformer) Reverse(ctx context.Context, input []byte, _ any)
 
 	result := input[len(prefix):]
 
-	l.Trace("Reversed mock transformation",
+	l.Trace(ctx, "Reversed mock transformation",
 		logger_domain.String("transformer", m.name),
 		logger_domain.Int("input_size", len(input)),
 		logger_domain.Int("output_size", len(result)))

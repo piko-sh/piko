@@ -285,8 +285,8 @@ func TestPropertyMetadata_FullProperties(t *testing.T) {
 		assert.Equal(t, `["a", "b"]`, prop.GetDefaultValue())
 		assert.False(t, prop.IsBoolean())
 		assert.True(t, prop.IsNullable)
-		assert.Equal(t, 10, prop.Location.Line)
-		assert.Equal(t, 5, prop.Location.Column)
+		assert.Equal(t, int32(10), prop.Location.Line)
+		assert.Equal(t, int32(5), prop.Location.Column)
 	})
 
 	t.Run("map property", func(t *testing.T) {
@@ -311,8 +311,8 @@ func TestMethodMetadata(t *testing.T) {
 		}
 
 		assert.Equal(t, "increment", method.Name)
-		assert.Equal(t, 20, method.Location.Line)
-		assert.Equal(t, 1, method.Location.Column)
+		assert.Equal(t, int32(20), method.Location.Line)
+		assert.Equal(t, int32(1), method.Location.Column)
 	})
 }
 

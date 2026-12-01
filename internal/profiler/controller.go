@@ -278,7 +278,7 @@ func (c *Controller) Disable(ctx context.Context) (bool, error) {
 		cancel()
 	}
 
-	l.Notice("Profiling disabled")
+	l.Notice(ctx, "Profiling disabled")
 
 	return true, shutdownErr
 }
@@ -363,7 +363,7 @@ func (c *Controller) extendSession(ctx context.Context, duration time.Duration) 
 		c.timer.Reset(duration)
 	}
 
-	l.Notice("Profiling session extended",
+	l.Notice(ctx, "Profiling session extended",
 		logger_domain.String("expires_at", c.expiresAt.Format(time.RFC3339)),
 		logger_domain.Int("port", c.port))
 
@@ -414,8 +414,8 @@ func (c *Controller) startProfilingServer(
 		return nil, fmt.Errorf("starting pprof server: %w", err)
 	}
 	server.SetErrorHandler(func(serverErr error) {
-		_, errorLogger := logger_domain.From(context.Background(), log)
-		errorLogger.Error("On-demand pprof server error", logger_domain.Error(serverErr))
+		_, l := logger_domain.From(ctx, log)
+		l.Error(ctx, "On-demand pprof server error", logger_domain.Error(serverErr))
 	})
 
 	return c.commitSession(ctx, server, config, duration, originalMutexFraction)
@@ -456,7 +456,7 @@ func (c *Controller) commitSession(
 	c.enabled = true
 	c.startAutoDisableTimer(duration)
 
-	l.Notice("Profiling enabled",
+	l.Notice(ctx, "Profiling enabled",
 		logger_domain.String("expires_at", c.expiresAt.Format(time.RFC3339)),
 		logger_domain.Int("port", config.Port),
 		logger_domain.Int("block_profile_rate", config.BlockProfileRate),
@@ -487,7 +487,7 @@ func (c *Controller) handleEnableRace(
 	shutdownCtx, cancel := context.WithTimeoutCause(ctx, serverShutdownTimeout,
 		errors.New("pprof server shutdown exceeded 5s (enable race)"))
 	if shutdownErr := server.Shutdown(shutdownCtx); shutdownErr != nil {
-		l.Warn("Failed to shut down duplicate pprof server", logger_domain.Error(shutdownErr))
+		l.Warn(ctx, "Failed to shut down duplicate pprof server", logger_domain.Error(shutdownErr))
 	}
 	cancel()
 	runtime.SetBlockProfileRate(0)
@@ -513,7 +513,7 @@ func (c *Controller) startAutoDisableTimer(duration time.Duration) {
 			return
 		}
 		_, disableLogger := logger_domain.From(timerCtx, log)
-		disableLogger.Info("Profiling session expired, auto-disabling")
+		disableLogger.Info(timerCtx, "Profiling session expired, auto-disabling")
 		_, _ = c.Disable(timerCtx)
 	})
 }

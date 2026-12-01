@@ -213,7 +213,7 @@ func (h *layouterHarness) buildServer() error {
 		return fmt.Errorf("changing to source directory: %w", err)
 	}
 
-	sourceTidyCommand := exec.Command("go", "mod", "tidy")
+	sourceTidyCommand := exec.CommandContext(context.Background(), "go", "mod", "tidy")
 	sourceTidyCommand.Dir = absoluteSourceDirectory
 	sourceTidyCommand.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := sourceTidyCommand.CombinedOutput(); err != nil {
@@ -293,14 +293,14 @@ func (h *layouterHarness) buildServer() error {
 		return fmt.Errorf("executing main.go template: %w", err)
 	}
 
-	tidyCommand := exec.Command("go", "mod", "tidy")
+	tidyCommand := exec.CommandContext(context.Background(), "go", "mod", "tidy")
 	tidyCommand.Dir = h.tempDirectory
 	tidyCommand.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := tidyCommand.CombinedOutput(); err != nil {
 		return fmt.Errorf("go mod tidy failed: %w\nOutput: %s", err, string(output))
 	}
 
-	buildCommand := exec.Command("go", "build", "-o", "server", ".")
+	buildCommand := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", "server", ".")
 	buildCommand.Dir = h.tempDirectory
 	buildCommand.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := buildCommand.CombinedOutput(); err != nil {
@@ -318,7 +318,7 @@ func (h *layouterHarness) startServer() error {
 	h.serverPort = port
 	h.serverURL = fmt.Sprintf("http://localhost:%d", h.serverPort)
 
-	h.serverCommand = exec.Command("./server")
+	h.serverCommand = exec.CommandContext(context.Background(), "./server")
 	h.serverCommand.Dir = h.tempDirectory
 	h.serverCommand.Env = append(os.Environ(),
 		fmt.Sprintf("PIKO_TEST_PORT=%d", h.serverPort),
@@ -385,7 +385,7 @@ func (h *layouterHarness) cleanup() {
 	}
 	if h.serverCommand != nil && h.serverCommand.Process != nil {
 		_ = h.serverCommand.Process.Kill()
-		_, _ = h.serverCommand.Process.Wait()
+		_ = h.serverCommand.Wait()
 	}
 }
 

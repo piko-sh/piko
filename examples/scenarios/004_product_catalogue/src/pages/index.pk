@@ -1,7 +1,5 @@
-<!-- Loops, conditionals, and partials. p-for iterates the Products slice,
-     and each item is rendered by the product_card partial via <piko:partial>.
-     The :server. prefix passes props server-side only (not as HTML attributes).
-     See https://piko.sh/docs/guide/template-syntax and https://piko.sh/docs/guide/partials -->
+<!-- The :server. bindings pass props to each product card without adding HTML attributes.
+     -->
 <template>
   <div id="app">
     <h1>Product catalogue</h1>

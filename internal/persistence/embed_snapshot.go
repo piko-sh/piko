@@ -231,7 +231,7 @@ func loadAndPopulateCache[K comparable, V any](
 		return nil, fmt.Errorf("populating %s cache: %w", label, err)
 	}
 
-	l.Internal("Loaded cache from embedded snapshot",
+	l.Internal(ctx, "Loaded cache from embedded snapshot",
 		logger_domain.String("domain", label),
 		logger_domain.Int("entries", populated))
 
@@ -495,7 +495,7 @@ func populateCache[K comparable, V any](
 		}
 
 		if err := cache.Set(ctx, entry.Key, entry.Value, entry.Tags...); err != nil {
-			l.Warn("Failed to populate cache entry",
+			l.Warn(ctx, "Failed to populate cache entry",
 				logger_domain.Error(err))
 			continue
 		}

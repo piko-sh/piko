@@ -19,9 +19,11 @@
 package monitoring_domain
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"runtime"
 	"strings"
@@ -31,6 +33,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
@@ -109,7 +112,7 @@ func newTestWatchdogWithMemoryLimit(
 	watchdog.resolveHeapThreshold(context.Background())
 
 	t.Cleanup(func() {
-		watchdog.Stop()
+		watchdog.Stop(context.WithoutCancel(t.Context()))
 	})
 
 	return watchdog
@@ -292,9 +295,9 @@ func TestWatchdog_StopIsIdempotent(t *testing.T) {
 	watchdog := newTestWatchdog(t, config, mockClock)
 
 	assert.NotPanics(t, func() {
-		watchdog.Stop()
-		watchdog.Stop()
-		watchdog.Stop()
+		watchdog.Stop(t.Context())
+		watchdog.Stop(t.Context())
+		watchdog.Stop(t.Context())
 	}, "calling Stop multiple times should not panic")
 }
 
@@ -843,7 +846,7 @@ func TestWatchdog_WithWatchdogNotifierConfiguresNotifier(t *testing.T) {
 		WithWatchdogNotifier(notifier),
 	)
 	require.NoError(t, err)
-	t.Cleanup(watchdog.Stop)
+	t.Cleanup(func() { watchdog.Stop(context.WithoutCancel(t.Context())) })
 
 	assert.Same(t, notifier, watchdog.notifier, "WithWatchdogNotifier should install the notifier")
 }
@@ -865,7 +868,7 @@ func TestWatchdog_WithWatchdogProfileUploaderConfiguresUploader(t *testing.T) {
 		WithWatchdogProfileUploader(uploader),
 	)
 	require.NoError(t, err)
-	t.Cleanup(watchdog.Stop)
+	t.Cleanup(func() { watchdog.Stop(context.WithoutCancel(t.Context())) })
 
 	assert.Same(t, uploader, watchdog.profileUploader, "WithWatchdogProfileUploader should install the uploader")
 }
@@ -1038,4 +1041,58 @@ func TestWatchdog_StatusIsSafeDuringStart(t *testing.T) {
 	watchdog.backgroundWG.Wait()
 	assert.Positive(t, watchdog.GetWatchdogStatus(ctx).HeapThresholdBytes,
 		"once Start has returned the resolved threshold is visible")
+}
+
+func TestWatchdog_WaitBoundedWarnsThroughTheContextLoggerWhenAWaitIsAbandoned(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		pending     bool
+		wantWarning bool
+	}{
+		{name: "a drained group finishes without a warning", pending: false, wantWarning: false},
+		{name: "a group that never drains is abandoned with a warning", pending: true, wantWarning: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			handler := slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(handler), "test"))
+
+			mockClock := clock.NewMockClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+			watchdog := &Watchdog{}
+			watchdog.clock = mockClock
+
+			var group sync.WaitGroup
+			release := make(chan struct{})
+			if tc.pending {
+				group.Go(func() { <-release })
+			}
+			defer close(release)
+
+			baseline := mockClock.TimerCount()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				watchdog.waitBounded(ctx, &group, time.Second, "background")
+			}()
+
+			if tc.pending {
+				require.True(t, mockClock.AwaitTimerSetup(baseline, time.Second))
+				mockClock.Advance(time.Second)
+			}
+			<-done
+
+			if tc.wantWarning {
+				assert.Contains(t, buffer.String(), "Watchdog shutdown abandoned a wait that did not finish in time")
+				assert.Contains(t, buffer.String(), `"wait_group":"background"`)
+				return
+			}
+			assert.Empty(t, buffer.String())
+		})
+	}
 }

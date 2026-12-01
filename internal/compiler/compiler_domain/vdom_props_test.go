@@ -644,11 +644,9 @@ func TestVdomProps_CollectDirectiveProps(t *testing.T) {
 	})
 
 	t.Run("directory-show adds _s property", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirShow: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "visible"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "visible"},
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDirectiveProps(node, properties, registry)
 
@@ -657,11 +655,9 @@ func TestVdomProps_CollectDirectiveProps(t *testing.T) {
 	})
 
 	t.Run("directory-class adds _class property", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirClass: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "classes"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "classes"},
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDirectiveProps(node, properties, registry)
 
@@ -670,11 +666,9 @@ func TestVdomProps_CollectDirectiveProps(t *testing.T) {
 	})
 
 	t.Run("directory-style adds _style property", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirStyle: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "styles"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "styles"},
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDirectiveProps(node, properties, registry)
 
@@ -683,11 +677,9 @@ func TestVdomProps_CollectDirectiveProps(t *testing.T) {
 	})
 
 	t.Run("directory-ref adds _ref property from raw expression", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+			RawExpression: "myRef",
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDirectiveProps(node, properties, registry)
 
@@ -699,9 +691,7 @@ func TestVdomProps_CollectDirectiveProps(t *testing.T) {
 	})
 
 	t.Run("directory-ref with empty raw expression is not added", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirRef: &ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{})
 		properties := make(map[string]js_ast.Expr)
 		collectDirectiveProps(node, properties, registry)
 
@@ -710,20 +700,15 @@ func TestVdomProps_CollectDirectiveProps(t *testing.T) {
 	})
 
 	t.Run("all directives at once", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirShow: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "visible"},
-			},
-			DirClass: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "cls"},
-			},
-			DirStyle: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "sty"},
-			},
-			DirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "visible"},
+		}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "cls"},
+		}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "sty"},
+		}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+			RawExpression: "myRef",
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDirectiveProps(node, properties, registry)
 
@@ -747,14 +732,12 @@ func TestVdomProps_CollectDynamicAttrs(t *testing.T) {
 	})
 
 	t.Run("dynamic attr is added with unary positive wrapper", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "title",
-					Expression: &ast_domain.Identifier{Name: "pageTitle"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "title",
+				Expression: &ast_domain.Identifier{Name: "pageTitle"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDynamicAttrs(node, properties, false, nil, registry)
 
@@ -768,14 +751,12 @@ func TestVdomProps_CollectDynamicAttrs(t *testing.T) {
 	})
 
 	t.Run("link href is extracted instead of added to properties", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "href",
-					Expression: &ast_domain.Identifier{Name: "url"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "href",
+				Expression: &ast_domain.Identifier{Name: "url"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		linkExpr := collectDynamicAttrs(node, properties, true, nil, registry)
 
@@ -784,14 +765,12 @@ func TestVdomProps_CollectDynamicAttrs(t *testing.T) {
 	})
 
 	t.Run("boolean bound property gets question mark prefix", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "disabled",
-					Expression: &ast_domain.Identifier{Name: "isDisabled"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "disabled",
+				Expression: &ast_domain.Identifier{Name: "isDisabled"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDynamicAttrs(node, properties, false, []string{"isDisabled"}, registry)
 
@@ -802,14 +781,12 @@ func TestVdomProps_CollectDynamicAttrs(t *testing.T) {
 	})
 
 	t.Run("memo prop keeps its name when bound to a boolean prop", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "_memo",
-					Expression: &ast_domain.Identifier{Name: "isDisabled"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "_memo",
+				Expression: &ast_domain.Identifier{Name: "isDisabled"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDynamicAttrs(node, properties, false, []string{"isDisabled"}, registry)
 
@@ -820,14 +797,12 @@ func TestVdomProps_CollectDynamicAttrs(t *testing.T) {
 	})
 
 	t.Run("memo prop is collected from an ordinary binding", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "_memo",
-					Expression: &ast_domain.Identifier{Name: "row"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "_memo",
+				Expression: &ast_domain.Identifier{Name: "row"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectDynamicAttrs(node, properties, false, nil, registry)
 
@@ -850,13 +825,11 @@ func TestVdomProps_CollectBindProps(t *testing.T) {
 	})
 
 	t.Run("bind prop is added with unary wrapper", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": {
-					Expression: &ast_domain.Identifier{Name: "pageTitle"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"title": {
+				Expression: &ast_domain.Identifier{Name: "pageTitle"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectBindProps(node, properties, false, nil, js_ast.Expr{}, registry)
 
@@ -870,13 +843,11 @@ func TestVdomProps_CollectBindProps(t *testing.T) {
 	})
 
 	t.Run("bind href on link is captured as link expression", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"href": {
-					Expression: &ast_domain.Identifier{Name: "url"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"href": {
+				Expression: &ast_domain.Identifier{Name: "url"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		result := collectBindProps(node, properties, true, nil, js_ast.Expr{}, registry)
 
@@ -885,13 +856,11 @@ func TestVdomProps_CollectBindProps(t *testing.T) {
 	})
 
 	t.Run("boolean bound bind prop gets question mark prefix", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"checked": {
-					Expression: &ast_domain.Identifier{Name: "isChecked"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"checked": {
+				Expression: &ast_domain.Identifier{Name: "isChecked"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectBindProps(node, properties, false, []string{"isChecked"}, js_ast.Expr{}, registry)
 
@@ -900,13 +869,11 @@ func TestVdomProps_CollectBindProps(t *testing.T) {
 	})
 
 	t.Run("memo bind keeps its name when bound to a boolean prop", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"_memo": {
-					Expression: &ast_domain.Identifier{Name: "isChecked"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"_memo": {
+				Expression: &ast_domain.Identifier{Name: "isChecked"},
 			},
-		}
+		})
 		properties := make(map[string]js_ast.Expr)
 		collectBindProps(node, properties, false, []string{"isChecked"}, js_ast.Expr{}, registry)
 
@@ -1278,16 +1245,14 @@ func TestVdomProps_CollectEventHandlers(t *testing.T) {
 		events := newEventBindingCollection(registry)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						Expression: &ast_domain.Identifier{Name: "handleClick"},
-						Arg:        "click",
-					},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{
+					Expression: &ast_domain.Identifier{Name: "handleClick"},
+					Arg:        "click",
 				},
 			},
-		}
+		})
 
 		userClicked := collectEventHandlers(ctx, node, events, nil, multiValueProps)
 
@@ -1301,16 +1266,14 @@ func TestVdomProps_CollectEventHandlers(t *testing.T) {
 		events := newEventBindingCollection(registry)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"submit": {
-					{
-						Expression: &ast_domain.Identifier{Name: "handleSubmit"},
-						Arg:        "submit",
-					},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"submit": {
+				{
+					Expression: &ast_domain.Identifier{Name: "handleSubmit"},
+					Arg:        "submit",
 				},
 			},
-		}
+		})
 
 		userClicked := collectEventHandlers(ctx, node, events, nil, multiValueProps)
 
@@ -1324,16 +1287,14 @@ func TestVdomProps_CollectEventHandlers(t *testing.T) {
 		events := newEventBindingCollection(registry)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
-			CustomEvents: map[string][]ast_domain.Directive{
-				"update": {
-					{
-						Expression: &ast_domain.Identifier{Name: "handleUpdate"},
-						Arg:        "update",
-					},
+		node := (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"update": {
+				{
+					Expression: &ast_domain.Identifier{Name: "handleUpdate"},
+					Arg:        "update",
 				},
 			},
-		}
+		})
 
 		userClicked := collectEventHandlers(ctx, node, events, nil, multiValueProps)
 
@@ -1347,20 +1308,18 @@ func TestVdomProps_CollectEventHandlers(t *testing.T) {
 		events := newEventBindingCollection(registry)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						Expression: &ast_domain.Identifier{Name: "handler1"},
-						Arg:        "click",
-					},
-					{
-						Expression: &ast_domain.Identifier{Name: "handler2"},
-						Arg:        "click",
-					},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{
+					Expression: &ast_domain.Identifier{Name: "handler1"},
+					Arg:        "click",
+				},
+				{
+					Expression: &ast_domain.Identifier{Name: "handler2"},
+					Arg:        "click",
 				},
 			},
-		}
+		})
 
 		userClicked := collectEventHandlers(ctx, node, events, nil, multiValueProps)
 
@@ -1377,15 +1336,14 @@ func TestVdomProps_HandleModelDirective(t *testing.T) {
 		properties := make(map[string]js_ast.Expr)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName: "input",
 			Attributes: []ast_domain.HTMLAttribute{
 				{Name: "type", Value: "text"},
 			},
-			DirModel: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "userName"},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "userName"},
+		})
 
 		require.NoError(t, handleModelDirective(ctx, node, properties, multiValueProps, events, nil))
 
@@ -1409,15 +1367,14 @@ func TestVdomProps_HandleModelDirective(t *testing.T) {
 		properties := make(map[string]js_ast.Expr)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName: "input",
 			Attributes: []ast_domain.HTMLAttribute{
 				{Name: "type", Value: "checkbox"},
 			},
-			DirModel: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "isActive"},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "isActive"},
+		})
 
 		require.NoError(t, handleModelDirective(ctx, node, properties, multiValueProps, events, nil))
 
@@ -1441,10 +1398,9 @@ func TestVdomProps_HandleModelDirective(t *testing.T) {
 		properties := make(map[string]js_ast.Expr)
 		multiValueProps := make(map[string][]js_ast.Expr)
 
-		node := &ast_domain.TemplateNode{
-			TagName:  "input",
-			DirModel: &ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{
+			TagName: "input",
+		}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{})
 
 		require.NoError(t, handleModelDirective(ctx, node, properties, multiValueProps, events, nil))
 

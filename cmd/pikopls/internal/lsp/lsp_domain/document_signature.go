@@ -19,8 +19,10 @@
 package lsp_domain
 
 import (
+	"context"
+
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/safeconv"
@@ -35,7 +37,7 @@ type signatureHelpContext struct {
 	calleeAnn *ast_domain.GoGeneratorAnnotation
 
 	// analysisCtx provides type analysis context for finding the callee signature.
-	analysisCtx *annotator_domain.AnalysisContext
+	analysisCtx *annotator_dto.EditorScope
 
 	// activeParam is the zero-based index of the active parameter in the function signature.
 	activeParam int
@@ -50,18 +52,18 @@ type signatureHelpContext struct {
 // Returns *protocol.SignatureHelp which contains the function signature with the active
 // parameter highlighted.
 // Returns error when the signature help cannot be determined.
-func (d *document) GetSignatureHelp(position protocol.Position) (*protocol.SignatureHelp, error) {
-	ctx := d.getSignatureHelpContext(position)
-	if ctx == nil {
+func (d *document) GetSignatureHelp(ctx context.Context, position protocol.Position) (*protocol.SignatureHelp, error) {
+	helpContext := d.getSignatureHelpContext(position)
+	if helpContext == nil {
 		return emptySignatureHelp()
 	}
 
-	funcSig := d.lookupFunctionSignature(ctx.callExpr, ctx.calleeAnn, ctx.analysisCtx)
+	funcSig := d.lookupFunctionSignature(ctx, helpContext.callExpr, helpContext.calleeAnn, helpContext.analysisCtx)
 	if funcSig == nil {
 		return emptySignatureHelp()
 	}
 
-	return d.buildSignatureHelp(ctx.callExpr.Callee.String(), funcSig, ctx.activeParam), nil
+	return d.buildSignatureHelp(helpContext.callExpr.Callee.String(), funcSig, helpContext.activeParam), nil
 }
 
 // getSignatureHelpContext validates preconditions and returns the context needed for
@@ -72,11 +74,11 @@ func (d *document) GetSignatureHelp(position protocol.Position) (*protocol.Signa
 // Returns *signatureHelpContext which contains the call expression and analysis context,
 // or nil if any precondition fails.
 func (d *document) getSignatureHelpContext(position protocol.Position) *signatureHelpContext {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return nil
 	}
 
-	callExpr, activeParam := findEnclosingCallExpr(d.AnnotationResult.AnnotatedAST, position, d.Content)
+	callExpr, activeParam := findEnclosingCallExpr(d.annotation().AnnotatedAST, position, d.Content)
 	if callExpr == nil {
 		return nil
 	}
@@ -86,17 +88,17 @@ func (d *document) getSignatureHelpContext(position protocol.Position) *signatur
 		return nil
 	}
 
-	if d.TypeInspector == nil || d.AnalysisMap == nil {
+	if d.TypeInspector == nil || !d.hasScopes() {
 		return nil
 	}
 
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil {
 		return nil
 	}
 
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil {
+	analysisCtx, exists := d.scopeAt(targetNode)
+	if !exists {
 		return nil
 	}
 
@@ -108,24 +110,24 @@ func (d *document) getSignatureHelpContext(position protocol.Position) *signatur
 	}
 }
 
-// lookupFunctionSignature finds the function signature for a call expression. Handles
-// both method calls (baseExpr.MethodName()) and function calls (FuncName()).
+// lookupFunctionSignature finds the signature of a function or method call.
 //
 // Takes callExpr (*ast_domain.CallExpression) which is the call expression to look up.
 // Takes calleeAnn (*ast_domain.GoGeneratorAnnotation) which provides type resolution for
 // the callee.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides the current
-// analysis context.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides the current analysis
+// context.
 //
 // Returns *inspector_dto.FunctionSignature which is the resolved signature, or nil if the
 // callee type is not recognised.
 func (d *document) lookupFunctionSignature(
+	ctx context.Context,
 	callExpr *ast_domain.CallExpression,
 	calleeAnn *ast_domain.GoGeneratorAnnotation,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 ) *inspector_dto.FunctionSignature {
 	if memberExpr, isMember := callExpr.Callee.(*ast_domain.MemberExpression); isMember {
-		return d.lookupMethodSignature(memberExpr, analysisCtx)
+		return d.lookupMethodSignature(ctx, memberExpr, analysisCtx)
 	}
 
 	if identifier, isIdent := callExpr.Callee.(*ast_domain.Identifier); isIdent {
@@ -145,14 +147,15 @@ func (d *document) lookupFunctionSignature(
 //
 // Takes memberExpr (*ast_domain.MemberExpression) which is the member expression to look
 // up.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides the current
-// package and source path context.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides the current package and
+// source path context.
 //
 // Returns *inspector_dto.FunctionSignature which is the found method signature, or nil if
 // the base type cannot be found.
 func (d *document) lookupMethodSignature(
+	ctx context.Context,
 	memberExpr *ast_domain.MemberExpression,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 ) *inspector_dto.FunctionSignature {
 	baseAnn := memberExpr.Base.GetGoAnnotation()
 	if baseAnn == nil || baseAnn.ResolvedType == nil || baseAnn.ResolvedType.TypeExpression == nil {
@@ -160,6 +163,7 @@ func (d *document) lookupMethodSignature(
 	}
 
 	return d.TypeInspector.FindMethodSignature(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
 		memberExpr.Property.String(),
 		analysisCtx.CurrentGoFullPackagePath,

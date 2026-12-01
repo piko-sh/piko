@@ -54,20 +54,11 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 
 	linkedAST := &ast_domain.TemplateAST{
 		RootNodes: []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement, TagName: "div",
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					OriginalPackageAlias: &mainHashedName,
 					OriginalSourcePath:   &mainSrcPath,
-				},
-				DirIf: &ast_domain.Directive{
-					Type:          ast_domain.DirectiveIf,
-					RawExpression: "state.Count > 'hello'",
-					Expression: &ast_domain.BinaryExpression{
-						Left:     &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "Count"}},
-						Operator: ">",
-						Right:    &ast_domain.StringLiteral{Value: "hello"},
-					},
 				},
 				Children: []*ast_domain.TemplateNode{
 					{
@@ -78,7 +69,15 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 						},
 					},
 				},
-			},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Type:          ast_domain.DirectiveIf,
+				RawExpression: "state.Count > 'hello'",
+				Expression: &ast_domain.BinaryExpression{
+					Left:     &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "Count"}},
+					Operator: ">",
+					Right:    &ast_domain.StringLiteral{Value: "hello"},
+				},
+			}),
 			{
 				NodeType: ast_domain.NodeElement, TagName: "div",
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
@@ -95,20 +94,19 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 					},
 				},
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeText,
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							OriginalPackageAlias: &cardHashedName,
 							OriginalSourcePath:   &cardSrcPath,
 						},
-						RichText: []ast_domain.TextPart{
-							{
-								IsLiteral:     false,
-								RawExpression: "props.Title",
-								Expression:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "props"}, Property: &ast_domain.Identifier{Name: "Title"}},
-							},
+					}).SetRichText([]ast_domain.TextPart{
+						{
+							IsLiteral:     false,
+							RawExpression: "props.Title",
+							Expression:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "props"}, Property: &ast_domain.Identifier{Name: "Title"}},
 						},
-					},
+					}),
 				},
 			},
 		},

@@ -20,7 +20,6 @@ package telemetry_grpcfb
 
 import (
 	"cmp"
-	"context"
 	"errors"
 	"fmt"
 	"slices"
@@ -30,7 +29,6 @@ import (
 
 	flatbuffers "github.com/google/flatbuffers/go"
 
-	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/telemetry/telemetry_grpcfb/telemetryfb"
 )
 
@@ -957,13 +955,8 @@ func (a *IngestAck) Unmarshal(data []byte) error {
 	return nil
 }
 
-// str creates a FlatBuffers string, returning 0 (absent) for the empty string so unset
-// fields stay out of the buffer.
-//
-// As a defence-in-depth backstop it truncates any string longer than maxStringLen (UTF-8
-// safe) so the producer can never emit a string the structural verifier would reject on
-// the receive side; collectors apply their own tighter, marked field caps upstream, so
-// this only fires on a pathological value.
+// str encodes a FlatBuffers string. It truncates inputs longer than maxStringLen at a
+// UTF-8 boundary and increments TruncatedStrings.
 //
 // Takes b (*flatbuffers.Builder) which is the builder to write into.
 // Takes s (string) which is the string to encode.
@@ -978,12 +971,6 @@ func str(b *flatbuffers.Builder, s string) flatbuffers.UOffsetT {
 		s, truncated = TruncateUTF8(s, maxStringLen)
 		if truncated {
 			strTruncCount.Add(1)
-			stringsTruncatedCount.Add(context.Background(), 1)
-			strTruncWarnOnce.Do(func() {
-				log.Warn("telemetry string truncated to maxStringLen before encoding; "+
-					"read TruncatedStrings for the running total",
-					logger_domain.Int("max_bytes", maxStringLen))
-			})
 		}
 	}
 	return b.CreateString(s)

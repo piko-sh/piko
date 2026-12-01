@@ -122,7 +122,7 @@ func actionCaptureDOM(h *E2EBrowserHarness, step BrowserStep) error {
 		}
 
 		if !bytes.Equal(expected, []byte(normalised)) {
-			diffCmd := exec.Command("diff", "-u", goldenPath, "-")
+			diffCmd := exec.CommandContext(context.Background(), "diff", "-u", goldenPath, "-")
 			diffCmd.Stdin = strings.NewReader(normalised)
 			diffOutput, _ := diffCmd.CombinedOutput()
 

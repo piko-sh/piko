@@ -92,19 +92,12 @@ func NewValkeyProvider(config Config) (*ValkeyProvider, error) {
 		return nil, fmt.Errorf("failed to connect to valkey at %s: %w", config.Address, err)
 	}
 
-	provider := &ValkeyProvider{
+	return &ValkeyProvider{
 		client: client,
 		caches: make(map[string]any),
 		config: config,
 		mu:     sync.RWMutex{},
-	}
-
-	_, l := logger.From(context.Background(), log)
-	l.Internal("Valkey provider initialised",
-		logger.String("address", config.Address),
-		logger.Int("db", config.DB))
-
-	return provider, nil
+	}, nil
 }
 
 // CreateNamespaceTyped creates a new Valkey cache instance for the given namespace using
@@ -133,12 +126,12 @@ func (p *ValkeyProvider) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	_, l := logger.From(context.Background(), log)
+	ctx, l := logger.From(context.Background(), log)
 
 	p.client.Close()
 	p.caches = make(map[string]any)
 
-	l.Internal("Closed Valkey provider")
+	l.Internal(ctx, "Closed Valkey provider")
 	return nil
 }
 

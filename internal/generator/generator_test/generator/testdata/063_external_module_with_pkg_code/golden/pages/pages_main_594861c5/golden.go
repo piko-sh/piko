@@ -172,121 +172,55 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 22
-	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 23
-	staticAttrs_5        []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 22
-	staticAttrs_6        []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 23
-	staticAttrs_7        []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 22
-	staticAttrs_8        []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 23
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_2_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_3         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
-	staticNode_3_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
-	staticNode_4         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 27
-	staticNode_4_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 27
-	staticNode_5         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
-	staticNode_6         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 32
-	staticNode_6_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 32
-	staticNode_7         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 35
-	staticNode_7_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 35
-	staticNode_8         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 38
-	staticNode_8_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 38
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 22
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 23
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 22
+	staticAttrs_6 []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 23
+	staticAttrs_7 []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 22
+	staticAttrs_8 []pikoruntime.HTMLAttribute // SOURCE: ../../../testdata-modules/ui-components/components/ButtonWithUtils.pk, LINE: 23
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
+	staticNode_4  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 27
+	staticNode_5  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
+	staticNode_6  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 32
+	staticNode_7  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 35
+	staticNode_8  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 38
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "External Module pkg/ Code Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">External Module pkg/ Code Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "p"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "This page uses ButtonWithUtils component from ui-components module."
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page uses ButtonWithUtils component from ui-components module.</p>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "p"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0.TextContent = "That component imports helper functions from github.com/example/ui-components/pkg/utils."
-	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
+	staticNode_3.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:2\">That component imports helper functions from github.com/example/ui-components/pkg/utils.</p>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "p"
-	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
-	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0.TextContent = "This tests that external components can reference their own module&#39;s Go packages."
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
+	staticNode_4.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:3\">This tests that external components can reference their own module&#39;s Go packages.</p>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
-	staticNode_5.TagName = "hr"
-	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"})
+	staticNode_5.PrerenderedHTML = []byte("<hr partial=\"pages_main_594861c5\" p-key=\"r.0:4\" />")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "button-showcase"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
-	staticNode_6.TagName = "h2"
-	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:0"})
-	staticNode_6.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_6_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_6_child_0.NodeType = pikoruntime.NodeText
-	staticNode_6_child_0.TextContent = "Primary Button"
-	staticNode_6.Children = append(staticNode_6.Children, staticNode_6_child_0)
+	staticNode_6.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:0\">Primary Button</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "components/ButtonWithUtils"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "btn"}, pikoruntime.HTMLAttribute{Name: "p-attr:class", Value: "state.CssClass"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:1:0"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
-	staticNode_7.TagName = "h2"
-	staticNode_7.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:2"})
-	staticNode_7.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_7_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_7_child_0.NodeType = pikoruntime.NodeText
-	staticNode_7_child_0.TextContent = "Secondary Button"
-	staticNode_7.Children = append(staticNode_7.Children, staticNode_7_child_0)
+	staticNode_7.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:2\">Secondary Button</h2>")
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "components/ButtonWithUtils"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "btn"}, pikoruntime.HTMLAttribute{Name: "p-attr:class", Value: "state.CssClass"}}
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:3:0"}}
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
-	staticNode_8.TagName = "h2"
-	staticNode_8.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_8.Attributes = append(staticNode_8.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_8.Attributes = append(staticNode_8.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:4"})
-	staticNode_8.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_8_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_8_child_0.NodeType = pikoruntime.NodeText
-	staticNode_8_child_0.TextContent = "Danger Button"
-	staticNode_8.Children = append(staticNode_8.Children, staticNode_8_child_0)
+	staticNode_8.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:4\">Danger Button</h2>")
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "components/ButtonWithUtils"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "btn"}, pikoruntime.HTMLAttribute{Name: "p-attr:class", Value: "state.CssClass"}}
 	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:5:0"}}
 }

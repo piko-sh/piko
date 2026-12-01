@@ -9,8 +9,10 @@
           "name": "Counter",
           "package_path": "testcase_lite_05",
           "defined_in_file_path": "05_methods_on_types/src/main.go",
-          "type_string": "Counter",
+          "type_string": "main.Counter",
           "underlying_type_string": "int",
+          "canonical_type_string": "testcase_lite_05.Counter",
+          "canonical_underlying_type_string": "int",
           "fields": null,
           "methods": [
             {
@@ -39,6 +41,9 @@
                 "params": null,
                 "results": [
                   "int"
+                ],
+                "canonical_results": [
+                  "int"
                 ]
               },
               "definition_line": 45,
@@ -56,8 +61,10 @@
           "name": "User",
           "package_path": "testcase_lite_05",
           "defined_in_file_path": "05_methods_on_types/src/main.go",
-          "type_string": "User",
+          "type_string": "main.User",
           "underlying_type_string": "struct{...}",
+          "canonical_type_string": "testcase_lite_05.User",
+          "canonical_underlying_type_string": "struct{...}",
           "fields": [
             {
               "definition_file_path": "05_methods_on_types/src/main.go",
@@ -65,6 +72,7 @@
               "underlying_type_string": "string",
               "name": "FirstName",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -79,6 +87,7 @@
               "underlying_type_string": "string",
               "name": "LastName",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 23,
               "definition_column": 2,
@@ -93,6 +102,7 @@
               "underlying_type_string": "string",
               "name": "Email",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -114,6 +124,9 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 27,
@@ -131,6 +144,9 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 31,
@@ -139,7 +155,7 @@
             },
             {
               "name": "SetEmail",
-              "type_string": "func(string)",
+              "type_string": "func(email string)",
               "underlying_type_string": "",
               "declaring_pkg_path": "testcase_lite_05",
               "declaring_type_name": "User",
@@ -151,7 +167,10 @@
                 "param_names": [
                   "email"
                 ],
-                "results": null
+                "results": null,
+                "canonical_params": [
+                  "string"
+                ]
               },
               "definition_line": 35,
               "definition_column": 1,

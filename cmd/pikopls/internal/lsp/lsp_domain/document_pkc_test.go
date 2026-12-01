@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -189,7 +188,7 @@ const handleClick = (ev) => {
 	}
 
 	position := protocol.Position{Line: 1, Character: 25}
-	locations, err := document.GetPKDefinition(context.Background(), position)
+	locations, err := document.GetPKDefinition(t.Context(), position)
 	require.NoError(t, err)
 	require.NotEmpty(t, locations, "expected go-to-definition for arrow function handler")
 
@@ -336,7 +335,7 @@ func TestPKCNavigation_StateProperty(t *testing.T) {
 	document := newTestPKCDoc()
 
 	position := protocol.Position{Line: 2, Character: 22}
-	locations, err := document.GetPKDefinition(context.Background(), position)
+	locations, err := document.GetPKDefinition(t.Context(), position)
 	require.NoError(t, err)
 	require.NotEmpty(t, locations)
 
@@ -347,7 +346,7 @@ func TestPKCNavigation_Handler(t *testing.T) {
 	document := newTestPKCDoc()
 
 	position := protocol.Position{Line: 3, Character: 25}
-	locations, err := document.GetPKDefinition(context.Background(), position)
+	locations, err := document.GetPKDefinition(t.Context(), position)
 	require.NoError(t, err)
 	require.NotEmpty(t, locations)
 
@@ -358,7 +357,7 @@ func TestPKCNavigation_CSSClass(t *testing.T) {
 	document := newTestPKCDoc()
 
 	position := protocol.Position{Line: 1, Character: 14}
-	locations, err := document.GetPKDefinition(context.Background(), position)
+	locations, err := document.GetPKDefinition(t.Context(), position)
 	require.NoError(t, err)
 	require.NotEmpty(t, locations)
 
@@ -369,7 +368,7 @@ func TestPKCHover_StateProperty(t *testing.T) {
 	document := newTestPKCDoc()
 
 	position := protocol.Position{Line: 2, Character: 22}
-	hover, err := document.GetPKHoverInfo(context.Background(), position)
+	hover, err := document.GetPKHoverInfo(t.Context(), position)
 	require.NoError(t, err)
 	require.NotNil(t, hover)
 
@@ -381,7 +380,7 @@ func TestPKCHover_Handler(t *testing.T) {
 	document := newTestPKCDoc()
 
 	position := protocol.Position{Line: 3, Character: 25}
-	hover, err := document.GetPKHoverInfo(context.Background(), position)
+	hover, err := document.GetPKHoverInfo(t.Context(), position)
 	require.NoError(t, err)
 	require.NotNil(t, hover)
 
@@ -407,7 +406,7 @@ const state = {
 	}
 
 	position := protocol.Position{Line: 1, Character: 20}
-	result, err := document.GetCompletions(context.Background(), position)
+	result, err := document.GetCompletions(t.Context(), position)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -435,7 +434,7 @@ const state = {};
 	}
 
 	position := protocol.Position{Line: 1, Character: 8}
-	result, err := document.GetCompletions(context.Background(), position)
+	result, err := document.GetCompletions(t.Context(), position)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -467,7 +466,7 @@ function handleSubmit() {}
 	}
 
 	position := protocol.Position{Line: 1, Character: 20}
-	result, err := document.GetCompletions(context.Background(), position)
+	result, err := document.GetCompletions(t.Context(), position)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 
@@ -632,7 +631,7 @@ func TestPKCCompletion_EmptyPKCFile(t *testing.T) {
 	}
 
 	position := protocol.Position{}
-	result, err := document.GetCompletions(context.Background(), position)
+	result, err := document.GetCompletions(t.Context(), position)
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Empty(t, result.Items)

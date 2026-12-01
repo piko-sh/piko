@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file focuses on the logic required to find and resolve information about struct
-// fields, including their types, tags, and package context.
-
 import (
 	"context"
 	goast "go/ast"
@@ -29,6 +26,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts/typesubst"
 )
 
 const (
@@ -49,6 +47,7 @@ type fieldSegmentFinder interface {
 	// Returns *inspector_dto.FieldInfo which contains the field details, or nil if not
 	// found.
 	findFieldInfoSingleSegment(
+		ctx context.Context,
 		baseType goast.Expr,
 		fieldName string,
 		importerPackagePath, importerFilePath string,
@@ -107,7 +106,7 @@ func (ti *TypeQuerier) FindFieldInfo(
 		return findFieldInfoDeep(ctx, ti, baseType, fieldName, importerPackagePath, importerFilePath)
 	}
 
-	return ti.findFieldInfoSingleSegment(baseType, fieldName, importerPackagePath, importerFilePath)
+	return ti.findFieldInfoSingleSegment(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
 }
 
 // updateContextForNextSegment finds the package and file for the next lookup. It tries
@@ -202,16 +201,17 @@ func (ti *TypeQuerier) findContextByResolvingType(info *inspector_dto.FieldInfo)
 //
 // Returns goast.Expr which is the field's type, or nil if not found.
 func (ti *TypeQuerier) FindFieldType(
+	ctx context.Context,
 	baseType goast.Expr,
 	fieldName string,
 	importerPackagePath, importerFilePath string,
 ) goast.Expr {
-	fieldInfo := ti.FindFieldInfo(context.Background(), baseType, fieldName, importerPackagePath, importerFilePath)
+	fieldInfo := ti.FindFieldInfo(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
 	if fieldInfo == nil {
 		return nil
 	}
 
-	resolvedType := ti.ResolveToUnderlyingAST(fieldInfo.Type, fieldInfo.DefiningFilePath)
+	resolvedType := ti.ResolveToUnderlyingAST(ctx, fieldInfo.Type, fieldInfo.DefiningFilePath)
 	if ti.isCompositeType(resolvedType) {
 		return resolvedType
 	}
@@ -249,6 +249,7 @@ func (*TypeQuerier) isCompositeType(expression goast.Expr) bool {
 //
 // Returns *inspector_dto.FieldInfo which contains the field details, or nil if not found.
 func (ti *TypeQuerier) findFieldInfoSingleSegment(
+	ctx context.Context,
 	baseType goast.Expr,
 	fieldName string,
 	importerPackagePath, importerFilePath string,
@@ -257,7 +258,7 @@ func (ti *TypeQuerier) findFieldInfoSingleSegment(
 		return nil
 	}
 
-	resolvedBaseType, resolvedFilePath := ti.ResolveToUnderlyingASTWithContext(context.Background(), baseType, importerFilePath)
+	resolvedBaseType, resolvedFilePath := ti.ResolveToUnderlyingASTWithContext(ctx, baseType, importerFilePath)
 	resolvedPackagePath := ti.lookupPackagePathForFile(resolvedFilePath)
 	if resolvedPackagePath == "" {
 		resolvedPackagePath = importerPackagePath
@@ -267,14 +268,55 @@ func (ti *TypeQuerier) findFieldInfoSingleSegment(
 		resolvedBaseType, resolvedPackagePath, resolvedFilePath,
 	)
 
+	return ti.searchField(ctx, fieldSearchRequest{
+		baseType:           resolvedBaseType,
+		canonical:          "",
+		fieldName:          fieldName,
+		packagePath:        resolvedPackagePath,
+		filePath:           resolvedFilePath,
+		initialPackagePath: importerPackagePath,
+		initialFilePath:    importerFilePath,
+	})
+}
+
+// fieldSearchRequest describes one field search from a resolved base type.
+type fieldSearchRequest struct {
+	// baseType is the resolved type expression the field is looked up on.
+	baseType goast.Expr
+
+	// canonical is the canonical type string of baseType, or empty when it has none.
+	canonical string
+
+	// fieldName is the name of the field to find.
+	fieldName string
+
+	// packagePath is the import path of the package the base type is read in.
+	packagePath string
+
+	// filePath is the file the base type is read in.
+	filePath string
+
+	// initialPackagePath is the package path of the original importer.
+	initialPackagePath string
+
+	// initialFilePath is the file path of the original importer.
+	initialFilePath string
+}
+
+// searchField runs the recursive field searcher from a resolved base type.
+//
+// Takes request (fieldSearchRequest) which describes the search.
+//
+// Returns *inspector_dto.FieldInfo which contains the field details, or nil if not found.
+func (ti *TypeQuerier) searchField(ctx context.Context, request fieldSearchRequest) *inspector_dto.FieldInfo {
 	searcher := fsPool.Get()
 	defer fsPool.Put(searcher)
 
 	searcher.querier = ti
-	searcher.fieldName = fieldName
-	searcher.initialPackagePath = importerPackagePath
-	searcher.initialFilePath = importerFilePath
-	searcher.search(resolvedBaseType, resolvedPackagePath, resolvedFilePath, nil)
+	searcher.fieldName = request.fieldName
+	searcher.initialPackagePath = request.initialPackagePath
+	searcher.initialFilePath = request.initialFilePath
+	searcher.search(ctx, request.baseType, request.canonical, request.packagePath, request.filePath, nil)
 
 	return searcher.result
 }
@@ -336,8 +378,8 @@ func (ti *TypeQuerier) switchToDefiningPackageContext(
 // the type definition.
 // Takes namedType (*inspector_dto.Type) which is the type to search for the field.
 // Takes fieldName (string) which is the name of the field to find.
-// Takes substMap (map[string]goast.Expr) which maps generic type parameters to their
-// concrete type arguments.
+// Takes substitution (genericSubstitution) which maps generic type parameters to their
+// concrete type arguments and, where known, their canonical strings.
 // Takes initialPackagePath (string) which is the original importer's package path, used
 // to resolve substituted generic type arguments that may reference packages not imported
 // by the field-defining type.
@@ -351,7 +393,7 @@ func (ti *TypeQuerier) findDirectField(
 	fieldDefiningPackage *inspector_dto.Package,
 	namedType *inspector_dto.Type,
 	fieldName string,
-	substMap map[string]goast.Expr,
+	substitution genericSubstitution,
 	initialPackagePath, initialFilePath string,
 ) *inspector_dto.FieldInfo {
 	if namedType == nil || fieldDefiningPackage == nil {
@@ -367,7 +409,8 @@ func (ti *TypeQuerier) findDirectField(
 				Field:              field,
 				DefiningPackage:    fieldDefiningPackage,
 				DefiningFilePath:   namedType.DefinedInFilePath,
-				SubstitutionMap:    substMap,
+				SubstitutionMap:    substitution.expressions,
+				CanonicalArguments: substitution.canonicals,
 				ParentTypeName:     namedType.Name,
 				InitialPackagePath: initialPackagePath,
 				InitialFilePath:    initialFilePath,
@@ -390,6 +433,10 @@ type fieldResolutionContext struct {
 
 	// SubstitutionMap holds the generic type argument substitutions to apply.
 	SubstitutionMap map[string]goast.Expr
+
+	// CanonicalArguments holds the canonical strings of the substituted type arguments,
+	// where the instantiation carried one.
+	CanonicalArguments map[string]string
 
 	// ParentTypeName holds the name of the type that owns the field.
 	ParentTypeName string
@@ -417,8 +464,8 @@ func (ti *TypeQuerier) createFieldInfo(
 	resolution fieldResolutionContext,
 ) *inspector_dto.FieldInfo {
 	propName, isRequired := parseFieldTags(resolution.Field)
-	initialAST := goastutil.TypeStringToAST(resolution.Field.TypeString)
-	fieldTypeAST := applyGenericSubstitutions(initialAST, resolution.SubstitutionMap)
+	initialAST := FieldTypeExpression(resolution.Field)
+	fieldTypeAST := typesubst.Type(initialAST, resolution.SubstitutionMap)
 
 	canonicalPath, pkgAlias := ti.resolveFieldPackageIdentifiers(
 		ctx, fieldTypeAST, resolution.Field, resolution.DefiningPackage, resolution.DefiningFilePath, resolution.InitialPackagePath, resolution.InitialFilePath,
@@ -428,13 +475,12 @@ func (ti *TypeQuerier) createFieldInfo(
 		fieldTypeAST, resolution.DefiningPackage, resolution.DefiningFilePath, canonicalPath, pkgAlias,
 	)
 
-	fullyQualifiedAST := ti.requalifyCompositeType(resolvedAST, finalPath, resolution.DefiningPackage, resolution.DefiningFilePath)
-
 	return &inspector_dto.FieldInfo{
 		Name:                 resolution.Field.Name,
-		Type:                 fullyQualifiedAST,
+		Type:                 resolvedAST,
 		PackageAlias:         finalAlias,
 		CanonicalPackagePath: finalPath,
+		CanonicalTypeString:  fieldCanonicalTypeString(resolution.Field, initialAST, fieldTypeAST, resolution.CanonicalArguments),
 		IsRequired:           isRequired,
 		PropName:             propName,
 		SubstMap:             resolution.SubstitutionMap,
@@ -476,6 +522,8 @@ func (ti *TypeQuerier) resolveFieldPackageIdentifiers(
 
 	if pkgAliasFromAST == "" {
 		canonicalPath, pkgAlias = fieldDefiningPackage.Path, fieldDefiningPackage.Name
+	} else if path, found := fieldQualifierPath(field, pkgAliasFromAST); found {
+		canonicalPath, pkgAlias = path, pkgAliasFromAST
 	} else {
 		canonicalPath, pkgAlias = ti.resolveQualifiedFieldTypeWithFallback(
 			ctx, pkgAliasFromAST, fieldDefiningPackage, fieldDefiningFilePath, initialPackagePath, initialFilePath,
@@ -517,7 +565,7 @@ func (ti *TypeQuerier) resolveQualifiedFieldTypeWithFallback(
 	_, l := logger_domain.From(ctx, log)
 	canonicalPath, pkgAlias = resolveQualifiedFieldType(pkgAliasFromAST, fieldDefiningPackage, fieldDefiningFilePath)
 
-	l.Trace("[resolveQualifiedFieldTypeWithFallback] Initial resolution",
+	l.Trace(ctx, "[resolveQualifiedFieldTypeWithFallback] Initial resolution",
 		logger_domain.String("alias", pkgAliasFromAST),
 		logger_domain.String("resolved_path", canonicalPath),
 		logger_domain.String("field_pkg", fieldDefiningPackage.Path),
@@ -529,7 +577,7 @@ func (ti *TypeQuerier) resolveQualifiedFieldTypeWithFallback(
 		initialPackage, ok := ti.typeData.Packages[initialPackagePath]
 		if ok && initialPackage != nil {
 			altPath, altAlias := resolveQualifiedFieldType(pkgAliasFromAST, initialPackage, initialFilePath)
-			l.Trace("[resolveQualifiedFieldTypeWithFallback] Fallback resolution",
+			l.Trace(ctx, "[resolveQualifiedFieldTypeWithFallback] Fallback resolution",
 				logger_domain.String("alias", pkgAliasFromAST),
 				logger_domain.String("alt_path", altPath),
 				logger_domain.String("alt_alias", altAlias),
@@ -538,7 +586,7 @@ func (ti *TypeQuerier) resolveQualifiedFieldTypeWithFallback(
 				return altPath, altAlias
 			}
 		} else {
-			l.Trace("[resolveQualifiedFieldTypeWithFallback] Fallback failed - initial pkg not found",
+			l.Trace(ctx, "[resolveQualifiedFieldTypeWithFallback] Fallback failed - initial pkg not found",
 				logger_domain.String("initial_pkg", initialPackagePath),
 				logger_domain.Bool("found_in_map", ok),
 			)
@@ -589,93 +637,6 @@ func (ti *TypeQuerier) handleUnqualifiedIdentifier(
 	return resolvedAST, canonicalPath, pkgAlias
 }
 
-// requalifyCompositeType recursively traverses composite types, ensuring all inner types
-// are fully qualified.
-//
-// Takes expression (goast.Expr) which is the type expression to process.
-// Takes canonicalPackagePath (string) which is the target package path for qualification.
-// Takes fieldDefiningPackage (*inspector_dto.Package) which provides the package where
-// the field is defined.
-// Takes fieldDefiningFilePath (string) which specifies the file containing the field
-// definition.
-//
-// Returns goast.Expr which is the requalified expression, or nil if expression is nil.
-func (ti *TypeQuerier) requalifyCompositeType(
-	expression goast.Expr,
-	canonicalPackagePath string,
-	fieldDefiningPackage *inspector_dto.Package,
-	fieldDefiningFilePath string,
-) goast.Expr {
-	if expression == nil {
-		return nil
-	}
-
-	switch t := expression.(type) {
-	case *goast.Ident:
-		return ti.requalifyIdent(t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.SelectorExpr:
-		return t
-	case *goast.StarExpr:
-		return requalifyStarExpr(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.ArrayType:
-		return requalifyArrayType(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.MapType:
-		return requalifyMapType(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.ChanType:
-		return requalifyChanType(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.IndexExpr:
-		return requalifyIndexExpr(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.IndexListExpr:
-		return requalifyIndexListExpr(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.FuncType:
-		return requalifyFuncType(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.StructType:
-		return requalifyStructType(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.InterfaceType:
-		return requalifyInterfaceType(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.ParenExpr:
-		return requalifyParenExpr(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.Ellipsis:
-		return requalifyEllipsis(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	case *goast.TypeAssertExpr:
-		return requalifyTypeAssertExpr(ti, t, canonicalPackagePath, fieldDefiningPackage, fieldDefiningFilePath)
-	default:
-		return t
-	}
-}
-
-// requalifyIdent changes an identifier to use the correct package qualifier.
-//
-// Takes t (*goast.Ident) which is the identifier to change.
-// Takes canonicalPackagePath (string) which is the package path where the type is
-// defined.
-// Takes fieldDefiningPackage (*inspector_dto.Package) which gives the package context for
-// the field.
-// Takes fieldDefiningFilePath (string) which is the file path where the field is defined.
-//
-// Returns goast.Expr which is either the original identifier or a selector expression
-// with the right package qualifier.
-func (*TypeQuerier) requalifyIdent(t *goast.Ident, canonicalPackagePath string, fieldDefiningPackage *inspector_dto.Package, fieldDefiningFilePath string) goast.Expr {
-	baseName := t.Name
-	if before, _, ok := strings.Cut(baseName, " "); ok {
-		baseName = before
-	}
-
-	if goastutil.IsPrimitiveOrBuiltin(baseName) || canonicalPackagePath == "" {
-		return t
-	}
-
-	if fieldDefiningPackage != nil && canonicalPackagePath == fieldDefiningPackage.Path && fieldDefiningPackage.Name != "" {
-		return &goast.SelectorExpr{X: goast.NewIdent(fieldDefiningPackage.Name), Sel: t}
-	}
-
-	if alias := findCorrectAliasForPath(fieldDefiningPackage, fieldDefiningFilePath, canonicalPackagePath); alias != "" {
-		return &goast.SelectorExpr{X: goast.NewIdent(alias), Sel: t}
-	}
-
-	return t
-}
-
 // findFieldInfoDeep resolves a dotted field path.
 //
 // Takes finder (fieldSegmentFinder) which resolves single field segments.
@@ -704,9 +665,9 @@ func findFieldInfoDeep(
 
 	_, l := logger_domain.From(ctx, log)
 	for i, segment := range segments {
-		info := finder.findFieldInfoSingleSegment(state.base, segment, state.pkg, state.file)
+		info := finder.findFieldInfoSingleSegment(ctx, state.base, segment, state.pkg, state.file)
 		if info == nil {
-			l.Warn("[DEEP-DIVE] Segment lookup FAILED. Halting resolution.",
+			l.Warn(ctx, "[DEEP-DIVE] Segment lookup FAILED. Halting resolution.",
 				logger_domain.String("failed_segment", segment),
 				logger_domain.String("on_base_ast", goastutil.ASTToTypeString(state.base)),
 				logger_domain.String("in_pkg_context", state.pkg),
@@ -717,7 +678,7 @@ func findFieldInfoDeep(
 
 		isLastSegment := i == len(segments)-1
 		if !isLastSegment {
-			state = prepareForNextSegment(finder, info, state)
+			state = prepareForNextSegment(ctx, finder, info, state)
 		}
 	}
 
@@ -738,10 +699,10 @@ func findFieldInfoDeep(
 //
 // Returns deepFieldSearchState which holds the updated base type, package path, and file
 // path for the next segment lookup.
-func prepareForNextSegment(finder fieldSegmentFinder, info *inspector_dto.FieldInfo, _ deepFieldSearchState) deepFieldSearchState {
+func prepareForNextSegment(ctx context.Context, finder fieldSegmentFinder, info *inspector_dto.FieldInfo, _ deepFieldSearchState) deepFieldSearchState {
 	resolvedType := info.Type
 	if querier, ok := finder.(*TypeQuerier); ok {
-		resolvedType = querier.ResolveToUnderlyingAST(info.Type, info.DefiningFilePath)
+		resolvedType = querier.ResolveToUnderlyingAST(ctx, info.Type, info.DefiningFilePath)
 	}
 
 	nextBaseAST := goastutil.UnqualifyTypeExpr(resolvedType)
@@ -836,244 +797,4 @@ func findCorrectAliasForPath(fieldDefiningPackage *inspector_dto.Package, fieldD
 		}
 	}
 	return ""
-}
-
-// requalifyStarExpr updates a pointer type expression by processing its underlying
-// element type.
-//
-// Takes ti (*TypeQuerier) which provides type resolution methods.
-// Takes t (*goast.StarExpr) which is the pointer expression to update.
-// Takes path (string) which specifies the import path for qualification.
-// Takes pkg (*inspector_dto.Package) which provides package context.
-// Takes file (string) which identifies the source file being processed.
-//
-// Returns goast.Expr which is either a new StarExpr with an updated element or the
-// original expression if no changes were needed.
-func requalifyStarExpr(ti *TypeQuerier, t *goast.StarExpr, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if element := ti.requalifyCompositeType(t.X, path, pkg, file); element != t.X {
-		return &goast.StarExpr{X: element}
-	}
-	return t
-}
-
-// requalifyArrayType updates the element type of an array type expression.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.ArrayType) which is the array type to update.
-// Takes path (string) which is the import path for naming.
-// Takes pkg (*inspector_dto.Package) which is the package context.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is a new array type if the element was changed, or the
-// original type if no change was needed.
-func requalifyArrayType(ti *TypeQuerier, t *goast.ArrayType, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if element := ti.requalifyCompositeType(t.Elt, path, pkg, file); element != t.Elt {
-		return &goast.ArrayType{Len: t.Len, Elt: element}
-	}
-	return t
-}
-
-// requalifyMapType updates the key and value types of a map type with fully qualified
-// names.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.MapType) which is the map type to update.
-// Takes path (string) which is the import path for type names.
-// Takes pkg (*inspector_dto.Package) which is the package context.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is the updated map type, or the original if no changes were
-// needed.
-func requalifyMapType(ti *TypeQuerier, t *goast.MapType, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	key := ti.requalifyCompositeType(t.Key, path, pkg, file)
-	value := ti.requalifyCompositeType(t.Value, path, pkg, file)
-	if key != t.Key || value != t.Value {
-		return &goast.MapType{Key: key, Value: value}
-	}
-	return t
-}
-
-// requalifyChanType updates the element type of a channel type.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.ChanType) which is the channel type to update.
-// Takes path (string) which is the import path for type names.
-// Takes pkg (*inspector_dto.Package) which is the package context.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is a new ChanType if the element type changed, or the original
-// type if it stayed the same.
-func requalifyChanType(ti *TypeQuerier, t *goast.ChanType, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if value := ti.requalifyCompositeType(t.Value, path, pkg, file); value != t.Value {
-		return &goast.ChanType{Dir: t.Dir, Value: value}
-	}
-	return t
-}
-
-// requalifyIndexExpr updates an index expression by processing both its base and index
-// parts, returning a new expression if either part changed.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.IndexExpr) which is the index expression to update.
-// Takes path (string) which specifies the import path for qualification.
-// Takes pkg (*inspector_dto.Package) which holds package details.
-// Takes file (string) which names the source file being processed.
-//
-// Returns goast.Expr which is either a new updated index expression or the original if no
-// changes were needed.
-func requalifyIndexExpr(ti *TypeQuerier, t *goast.IndexExpr, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	x := ti.requalifyCompositeType(t.X, path, pkg, file)
-	index := ti.requalifyCompositeType(t.Index, path, pkg, file)
-	if x != t.X || index != t.Index {
-		return &goast.IndexExpr{X: x, Index: index}
-	}
-	return t
-}
-
-// requalifyIndexListExpr updates a generic type that has more than one type parameter. It
-// updates both the base type and all of its type arguments.
-//
-// Takes ti (*TypeQuerier) which provides the type lookup context.
-// Takes t (*goast.IndexListExpr) which is the generic type expression to update.
-// Takes path (string) which is the import path used for qualification.
-// Takes pkg (*inspector_dto.Package) which holds the package details.
-// Takes file (string) which names the source file.
-//
-// Returns goast.Expr which is a new expression with updated parts, or the original if
-// nothing changed.
-func requalifyIndexListExpr(ti *TypeQuerier, t *goast.IndexListExpr, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	x := ti.requalifyCompositeType(t.X, path, pkg, file)
-	changed := x != t.X
-
-	indices := make([]goast.Expr, len(t.Indices))
-	for i, indexExpr := range t.Indices {
-		requalified := ti.requalifyCompositeType(indexExpr, path, pkg, file)
-		if requalified != indexExpr {
-			changed = true
-		}
-		indices[i] = requalified
-	}
-
-	if changed {
-		return &goast.IndexListExpr{X: x, Indices: indices}
-	}
-	return t
-}
-
-// requalifyFuncType updates all parameter and result types in a function type to use full
-// package paths.
-//
-// Takes ti (*TypeQuerier) which provides the type lookup context.
-// Takes t (*goast.FuncType) which is the function type to update.
-// Takes path (string) which is the import path to use.
-// Takes pkg (*inspector_dto.Package) which holds package details.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is the updated function type.
-func requalifyFuncType(ti *TypeQuerier, t *goast.FuncType, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if t.Params != nil {
-		for _, f := range t.Params.List {
-			f.Type = ti.requalifyCompositeType(f.Type, path, pkg, file)
-		}
-	}
-	if t.Results != nil {
-		for _, f := range t.Results.List {
-			f.Type = ti.requalifyCompositeType(f.Type, path, pkg, file)
-		}
-	}
-	return t
-}
-
-// requalifyStructType updates package qualifiers on all field types within a struct type
-// expression.
-//
-// Takes ti (*TypeQuerier) which provides type resolution.
-// Takes t (*goast.StructType) which is the struct type to process.
-// Takes path (string) which is the import path for qualification.
-// Takes pkg (*inspector_dto.Package) which provides package context.
-// Takes file (string) which identifies the source file.
-//
-// Returns goast.Expr which is the struct type with updated field types.
-func requalifyStructType(ti *TypeQuerier, t *goast.StructType, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if t.Fields != nil {
-		for _, f := range t.Fields.List {
-			f.Type = ti.requalifyCompositeType(f.Type, path, pkg, file)
-		}
-	}
-	return t
-}
-
-// requalifyInterfaceType updates an interface type by requalifying all method types
-// within it.
-//
-// Takes ti (*TypeQuerier) which provides type resolution services.
-// Takes t (*goast.InterfaceType) which is the interface type to requalify.
-// Takes path (string) which is the import path for qualification.
-// Takes pkg (*inspector_dto.Package) which is the package context.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is the requalified interface type.
-func requalifyInterfaceType(ti *TypeQuerier, t *goast.InterfaceType, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if t.Methods != nil {
-		for _, f := range t.Methods.List {
-			f.Type = ti.requalifyCompositeType(f.Type, path, pkg, file)
-		}
-	}
-	return t
-}
-
-// requalifyParenExpr handles a parenthesised expression and requalifies its inner type.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.ParenExpr) which is the parenthesised expression to process.
-// Takes path (string) which is the import path used for qualifying types.
-// Takes pkg (*inspector_dto.Package) which is the package context.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is a new parenthesised expression if the inner type changed,
-// or the original expression if it did not.
-func requalifyParenExpr(ti *TypeQuerier, t *goast.ParenExpr, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if x := ti.requalifyCompositeType(t.X, path, pkg, file); x != t.X {
-		return &goast.ParenExpr{Lparen: t.Lparen, X: x, Rparen: t.Rparen}
-	}
-	return t
-}
-
-// requalifyEllipsis updates the element type of a variadic parameter.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.Ellipsis) which is the ellipsis expression to update.
-// Takes path (string) which is the import path used for type names.
-// Takes pkg (*inspector_dto.Package) which gives package details.
-// Takes file (string) which names the source file.
-//
-// Returns goast.Expr which is the updated ellipsis or the original if no change was
-// needed.
-func requalifyEllipsis(ti *TypeQuerier, t *goast.Ellipsis, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if t.Elt != nil {
-		if element := ti.requalifyCompositeType(t.Elt, path, pkg, file); element != t.Elt {
-			return &goast.Ellipsis{Ellipsis: t.Ellipsis, Elt: element}
-		}
-	}
-	return t
-}
-
-// requalifyTypeAssertExpr updates the type in a type assertion expression if it needs a
-// new package qualifier.
-//
-// Takes ti (*TypeQuerier) which provides type lookup methods.
-// Takes t (*goast.TypeAssertExpr) which is the type assertion to update.
-// Takes path (string) which is the import path for qualifying types.
-// Takes pkg (*inspector_dto.Package) which holds package details.
-// Takes file (string) which is the source file path.
-//
-// Returns goast.Expr which is a new expression with the updated type, or the original if
-// no changes were needed.
-func requalifyTypeAssertExpr(ti *TypeQuerier, t *goast.TypeAssertExpr, path string, pkg *inspector_dto.Package, file string) goast.Expr {
-	if t.Type != nil {
-		if typ := ti.requalifyCompositeType(t.Type, path, pkg, file); typ != t.Type {
-			return &goast.TypeAssertExpr{X: t.X, Lparen: t.Lparen, Type: typ, Rparen: t.Rparen}
-		}
-	}
-	return t
 }

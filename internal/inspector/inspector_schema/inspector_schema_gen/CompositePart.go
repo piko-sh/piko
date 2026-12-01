@@ -185,8 +185,16 @@ func (rcv *CompositePart) MutateIsUnderlyingPrimitive(n bool) bool {
 	return rcv._tab.MutateBoolSlot(28, n)
 }
 
+func (rcv *CompositePart) CanonicalTypeString() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(30))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func CompositePartStart(builder *flatbuffers.Builder) {
-	builder.StartObject(13)
+	builder.StartObject(14)
 }
 func CompositePartAddType(builder *flatbuffers.Builder, type_ flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(type_), 0)
@@ -229,6 +237,9 @@ func CompositePartAddIsAlias(builder *flatbuffers.Builder, isAlias bool) {
 }
 func CompositePartAddIsUnderlyingPrimitive(builder *flatbuffers.Builder, isUnderlyingPrimitive bool) {
 	builder.PrependBoolSlot(12, isUnderlyingPrimitive, false)
+}
+func CompositePartAddCanonicalTypeString(builder *flatbuffers.Builder, canonicalTypeString flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(13, flatbuffers.UOffsetT(canonicalTypeString), 0)
 }
 func CompositePartEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

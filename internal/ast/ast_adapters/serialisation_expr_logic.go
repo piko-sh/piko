@@ -123,11 +123,16 @@ func (s *encoder) buildExpressionNode(expression ast_domain.Expression) (flatbuf
 	if err != nil {
 		return 0, fmt.Errorf("building expression node: %w", err)
 	}
+	annotationOffset, err := s.buildGoGeneratorAnnotation(expression.GetGoAnnotation())
+	if err != nil {
+		return 0, fmt.Errorf("building expression node annotation: %w", err)
+	}
 
 	ast_schema_gen.ExpressionNodeFBStart(s.builder)
 	ast_schema_gen.ExpressionNodeFBAddPayloadType(s.builder, entry.payloadType)
 	ast_schema_gen.ExpressionNodeFBAddPayload(s.builder, payloadOffset)
 	ast_schema_gen.ExpressionNodeFBAddSourceLength(s.builder, safeconv.IntToInt32(expression.GetSourceLength()))
+	ast_schema_gen.ExpressionNodeFBAddGoAnnotations(s.builder, annotationOffset)
 	return ast_schema_gen.ExpressionNodeFBEnd(s.builder), nil
 }
 
@@ -308,11 +313,11 @@ func (s *encoder) buildForInExpr(expression *ast_domain.ForInExpression) (flatbu
 	if expression == nil {
 		return 0, nil
 	}
-	idxVarOff, err := s.buildIdentifier(expression.IndexVariable)
+	idxVarOff, err := s.buildStandaloneIdentifier(expression.IndexVariable)
 	if err != nil {
 		return 0, fmt.Errorf("serialise for-in expression index variable: %w", err)
 	}
-	itemVarOff, err := s.buildIdentifier(expression.ItemVariable)
+	itemVarOff, err := s.buildStandaloneIdentifier(expression.ItemVariable)
 	if err != nil {
 		return 0, fmt.Errorf("serialise for-in expression item variable: %w", err)
 	}
@@ -485,8 +490,9 @@ func (s *encoder) buildTemplateLiteralPart(part *ast_domain.TemplateLiteralPart)
 // FlatBuffers.
 type expressionUnpacker func(d *decoder, table *flatbuffers.Table, sourceLength int) (ast_domain.Expression, error)
 
-// unpackExpressionNode is the main decoder for the Expression union. It uses an array
-// dispatch table to route to the appropriate unpacker function based on payload type.
+// unpackExpressionNode decodes an expression and its annotation.
+//
+// It copies the node wrapper before the expression payload can reuse it.
 //
 // Takes fb (*ast_schema_gen.ExpressionNodeFB) which is the flatbuffer node to decode.
 //
@@ -497,13 +503,31 @@ func (d *decoder) unpackExpressionNode(fb *ast_schema_gen.ExpressionNodeFB) (ast
 	if fb == nil {
 		return nil, nil
 	}
+	if err := d.descend(); err != nil {
+		return nil, err
+	}
+	expression, err := d.unpackExpressionNodeFields(*fb)
+	d.ascend()
+	if d.depthErr != nil {
+		return nil, d.depthErr
+	}
+	return expression, err
+}
 
+// unpackExpressionNodeFields decodes the payload and annotation of an expression node.
+//
+// Takes node (ast_schema_gen.ExpressionNodeFB) which is a copy of the node wrapper.
+//
+// Returns ast_domain.Expression which is the decoded expression, or nil if the node has
+// no payload.
+// Returns error when the payload type is not recognised or a part cannot be unpacked.
+func (d *decoder) unpackExpressionNodeFields(node ast_schema_gen.ExpressionNodeFB) (ast_domain.Expression, error) {
 	payloadTable := &d.tableFB
-	if !fb.Payload(payloadTable) {
+	if !node.Payload(payloadTable) {
 		return nil, nil
 	}
 
-	payloadType := fb.PayloadType()
+	payloadType := node.PayloadType()
 	if int(payloadType) >= len(expressionUnpackers) {
 		return nil, fmt.Errorf("unhandled expression payload type: %s", payloadType)
 	}
@@ -513,7 +537,19 @@ func (d *decoder) unpackExpressionNode(fb *ast_schema_gen.ExpressionNodeFB) (ast
 		return nil, nil
 	}
 
-	return unpacker(d, payloadTable, int(fb.SourceLength()))
+	expression, err := unpacker(d, payloadTable, int(node.SourceLength()))
+	if err != nil || expression == nil {
+		return expression, err
+	}
+	var annotationFB ast_schema_gen.GoGeneratorAnnotationFB
+	annotation, err := d.unpackGoGeneratorAnnotation(node.GoAnnotations(&annotationFB))
+	if err != nil {
+		return nil, fmt.Errorf("unpacking expression annotation: %w", err)
+	}
+	if annotation != nil {
+		expression.SetGoAnnotation(annotation)
+	}
+	return expression, nil
 }
 
 // unpackMemberExpr converts a FlatBuffer member expression to a domain model.
@@ -702,6 +738,8 @@ func (d *decoder) unpackCallExpr(fb *ast_schema_gen.CallExprFB, sourceLength int
 //
 // Returns *ast_domain.ForInExpression which is the converted domain expression.
 // Returns error when any nested element fails to unpack.
+//
+//nolint:dupl // type-specific FlatBuffer encode/decode
 func (d *decoder) unpackForInExpr(fb *ast_schema_gen.ForInExprFB, sourceLength int) (*ast_domain.ForInExpression, error) {
 	if fb == nil {
 		return nil, nil
@@ -709,11 +747,11 @@ func (d *decoder) unpackForInExpr(fb *ast_schema_gen.ForInExprFB, sourceLength i
 	expression := &ast_domain.ForInExpression{}
 	expression.SourceLength = sourceLength
 	var err error
-	expression.IndexVariable, err = d.unpackIdentifier(fb.IndexVariable(&d.identFB), 0)
+	expression.IndexVariable, err = d.unpackStandaloneIdentifier(fb.IndexVariable(&d.identFB))
 	if err != nil {
 		return nil, fmt.Errorf("unpack for-in expression index variable: %w", err)
 	}
-	expression.ItemVariable, err = d.unpackIdentifier(fb.ItemVariable(&d.identFB), 0)
+	expression.ItemVariable, err = d.unpackStandaloneIdentifier(fb.ItemVariable(&d.identFB))
 	if err != nil {
 		return nil, fmt.Errorf("unpack for-in expression item variable: %w", err)
 	}
@@ -796,6 +834,8 @@ func (d *decoder) unpackObjectLiteral(fb *ast_schema_gen.ObjectLiteralFB, source
 //
 // Returns *ast_domain.TernaryExpression which is the converted domain expression.
 // Returns error when any sub-expression fails to unpack.
+//
+//nolint:dupl // type-specific FlatBuffer encode/decode
 func (d *decoder) unpackTernaryExpr(fb *ast_schema_gen.TernaryExprFB, sourceLength int) (*ast_domain.TernaryExpression, error) {
 	if fb == nil {
 		return nil, nil
@@ -875,6 +915,7 @@ func (d *decoder) unpackTemplateLiteralPart(fb *ast_schema_gen.TemplateLiteralPa
 		Literal:          mem.String(fb.Literal()),
 		Expression:       nil,
 		RelativeLocation: ast_domain.Location{},
+		LoopItemDepth:    0,
 	}
 	var err error
 	part.Expression, err = d.unpackExpressionNode(fb.Expression(&d.expressionNodeFB))

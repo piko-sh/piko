@@ -31,9 +31,9 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/fonts"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -45,10 +45,10 @@ const (
 
 type fakeManifestProvider struct {
 	err      error
-	manifest *generator_dto.Manifest
+	manifest *pagecontract_dto.Manifest
 }
 
-func (p *fakeManifestProvider) Load(context.Context) (*generator_dto.Manifest, error) {
+func (p *fakeManifestProvider) Load(context.Context) (*pagecontract_dto.Manifest, error) {
 	return p.manifest, p.err
 }
 
@@ -59,10 +59,10 @@ var (
 func registerTestTemplates(t *testing.T) {
 	t.Helper()
 	registerTestTemplatesOnce.Do(func() {
-		templater_domain.RegisterASTFunc(testPdfPackagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+		templater_domain.RegisterASTFunc(testPdfPackagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 			return &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{ast_domain.NewTextNode("rendered")}}, templater_dto.InternalMetadata{}, nil
 		})
-		templater_domain.RegisterASTFunc(testFailingPdfPackagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+		templater_domain.RegisterASTFunc(testFailingPdfPackagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 			metadata := templater_dto.InternalMetadata{}
 			metadata.RenderError = errors.New("template failed")
 			return nil, metadata, nil
@@ -205,7 +205,7 @@ func TestManifestService_LoadErrors(t *testing.T) {
 func TestManifestTemplateRunner_RunPdfWithProps(t *testing.T) {
 	t.Parallel()
 
-	manifest := &generator_dto.Manifest{Pdfs: map[string]generator_dto.ManifestPdfEntry{
+	manifest := &pagecontract_dto.Manifest{Pdfs: map[string]pagecontract_dto.ManifestPdfEntry{
 		"pdfs/doc.pk":    {PackagePath: testPdfPackagePath, OriginalSourcePath: "pdfs/doc.pk", StyleBlock: "p{}"},
 		"pdfs/broken.pk": {PackagePath: testFailingPdfPackagePath, OriginalSourcePath: "pdfs/broken.pk"},
 	}}

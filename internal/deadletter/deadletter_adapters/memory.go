@@ -74,7 +74,7 @@ func (m *MemoryDeadLetterQueue[T]) Add(ctx context.Context, entry T) error {
 
 	m.entries[wrapped.ID] = wrapped
 
-	l.Warn("Item added to in-memory dead letter queue",
+	l.Warn(ctx, "Item added to in-memory dead letter queue",
 		logger_domain.String("entry_id", wrapped.ID),
 		logger_domain.Int("queue_size", len(m.entries)))
 
@@ -128,7 +128,7 @@ func (m *MemoryDeadLetterQueue[T]) Remove(ctx context.Context, entries []T) erro
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	l.Warn("Memory DLQ Remove not fully implemented for generic types",
+	l.Warn(ctx, "Memory DLQ Remove not fully implemented for generic types",
 		logger_domain.Int("requested_to_remove", len(entries)))
 
 	return nil
@@ -161,7 +161,7 @@ func (m *MemoryDeadLetterQueue[T]) Clear(ctx context.Context) error {
 	count := len(m.entries)
 	m.entries = make(map[string]wrappedEntry[T])
 
-	l.Internal("Cleared all entries from in-memory dead letter queue",
+	l.Internal(ctx, "Cleared all entries from in-memory dead letter queue",
 		logger_domain.Int("cleared_count", count))
 
 	return nil

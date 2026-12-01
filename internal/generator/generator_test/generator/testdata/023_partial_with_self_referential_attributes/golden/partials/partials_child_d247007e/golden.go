@@ -94,7 +94,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "child"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "child"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = " Child content here. "
+	staticNode_1.PrerenderedHTML = []byte(" Child content here. ")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_023_partial_with_self_referential_attributes/dist/partials/partials_child_d247007e", BuildAST)

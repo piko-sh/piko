@@ -47,7 +47,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "reads resolved IP from context",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				ctx := daemon_dto.WithPikoRequestCtx(r.Context(), &daemon_dto.PikoRequestCtx{
 					ClientIP: "203.0.113.50",
 				})
@@ -58,7 +58,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "IPv6 from context",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				ctx := daemon_dto.WithPikoRequestCtx(r.Context(), &daemon_dto.PikoRequestCtx{
 					ClientIP: "2001:db8::1",
 				})
@@ -69,7 +69,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "fallback to RemoteAddr with port when context empty",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				r.RemoteAddr = "192.168.1.1:8080"
 				return r
 			},
@@ -78,7 +78,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "fallback to RemoteAddr without port when context empty",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				r.RemoteAddr = "192.168.1.1"
 				return r
 			},
@@ -87,7 +87,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "fallback IPv6 RemoteAddr when context empty",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				r.RemoteAddr = "[::1]:8080"
 				return r
 			},
@@ -96,7 +96,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "invalid IP in RemoteAddr passthrough when context empty",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				r.RemoteAddr = "not-an-ip"
 				return r
 			},
@@ -105,7 +105,7 @@ func TestIPBinderAdapter_GetBindingIdentifier(t *testing.T) {
 		{
 			name: "ignores raw headers uses context instead",
 			request: func() *http.Request {
-				r := httptest.NewRequest(http.MethodGet, "/", nil)
+				r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 				r.Header.Set("CF-Connecting-IP", "1.1.1.1")
 				r.Header.Set("X-Real-IP", "2.2.2.2")
 				ctx := daemon_dto.WithPikoRequestCtx(r.Context(), &daemon_dto.PikoRequestCtx{

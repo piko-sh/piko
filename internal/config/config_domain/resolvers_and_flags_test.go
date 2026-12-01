@@ -493,7 +493,7 @@ func TestBuildPassesDefaultOrder(t *testing.T) {
 	l := NewLoader(LoaderOptions{})
 	defer l.Close()
 
-	passes, err := l.buildPasses()
+	passes, err := l.buildPasses(t.Context())
 	require.NoError(t, err)
 	assert.Len(t, passes, 9)
 	assert.Equal(t, "defaults", passes[0].name)
@@ -515,7 +515,7 @@ func TestBuildPassesCustomOrder(t *testing.T) {
 	})
 	defer l.Close()
 
-	passes, err := l.buildPasses()
+	passes, err := l.buildPasses(t.Context())
 	require.NoError(t, err)
 	require.Len(t, passes, 2)
 	assert.Equal(t, "env", passes[0].name)
@@ -530,7 +530,7 @@ func TestBuildPassesInvalidPass(t *testing.T) {
 	})
 	defer l.Close()
 
-	_, err := l.buildPasses()
+	_, err := l.buildPasses(t.Context())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "invalid or unknown pass")
 }
@@ -555,4 +555,44 @@ func TestWithDefaultResolvers(t *testing.T) {
 	assert.Contains(t, l.resolverMap, "env:")
 	assert.Contains(t, l.resolverMap, "base64:")
 	assert.Contains(t, l.resolverMap, "file:")
+}
+
+func TestWithDefaultResolversUserResolverWins(t *testing.T) {
+	t.Run("global registry resolver replaces built-in", func(t *testing.T) {
+		registry := newResolverRegistry()
+		require.NoError(t, registry.Register(&fixedValueResolver{prefix: "env:", value: "from-user"}))
+
+		l := NewLoader(LoaderOptions{ResolverRegistry: registry, UseGlobalResolvers: true}, WithDefaultResolvers())
+		defer l.Close()
+
+		assert.IsType(t, &fixedValueResolver{}, l.resolverMap["env:"])
+		assert.IsType(t, &Base64Resolver{}, l.resolverMap["base64:"])
+	})
+
+	t.Run("explicit resolver replaces built-in", func(t *testing.T) {
+		l := NewLoader(LoaderOptions{
+			ResolverRegistry: newResolverRegistry(),
+			Resolvers:        []Resolver{&fixedValueResolver{prefix: "file:", value: "from-user"}},
+		}, WithDefaultResolvers())
+		defer l.Close()
+
+		assert.IsType(t, &fixedValueResolver{}, l.resolverMap["file:"])
+	})
+
+	t.Run("Load resolves placeholders through the user resolver", func(t *testing.T) {
+		registry := newResolverRegistry()
+		require.NoError(t, registry.Register(&fixedValueResolver{prefix: "env:", value: "from-user"}))
+		t.Setenv("PIKO_TEST_PRECEDENCE", "from-environment")
+
+		target := struct {
+			Value string `json:"value" default:"env:PIKO_TEST_PRECEDENCE"`
+		}{}
+		_, err := Load(context.Background(), &target, LoaderOptions{
+			ResolverRegistry:   registry,
+			UseGlobalResolvers: true,
+			PassOrder:          []Pass{PassDefaults, PassResolvers},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, "from-user", target.Value)
+	})
 }

@@ -170,8 +170,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 24,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   37,
-																Column: 2,
+																Line:   38,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("pageData"),
@@ -199,8 +199,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 24,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   37,
-															Column: 2,
+															Line:   38,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("pageData"),
@@ -259,7 +259,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															},
 															DeclarationLocation: ast_domain.Location{
 																Line:   38,
-																Column: 2,
+																Column: 20,
 															},
 														},
 														BaseCodeGenVarName:  new("pageData"),
@@ -288,7 +288,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   38,
-															Column: 2,
+															Column: 20,
 														},
 													},
 													BaseCodeGenVarName:  new("pageData"),
@@ -448,8 +448,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 17,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   40,
-																Column: 2,
+																Line:   39,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("pageData"),
@@ -476,8 +476,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 17,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   40,
-															Column: 2,
+															Line:   39,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("pageData"),
@@ -535,8 +535,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 17,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   39,
-																	Column: 2,
+																	Line:   38,
+																	Column: 34,
 																},
 															},
 															BaseCodeGenVarName:  new("pageData"),
@@ -564,8 +564,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 17,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   39,
-																Column: 2,
+																Line:   38,
+																Column: 34,
 															},
 														},
 														BaseCodeGenVarName:  new("pageData"),

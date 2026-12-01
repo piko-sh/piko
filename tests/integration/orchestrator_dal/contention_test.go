@@ -21,6 +21,7 @@
 package orchestrator_dal_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -141,10 +142,10 @@ func TestContention_Postgres(t *testing.T) {
 			schema := fmt.Sprintf("orch_contention_%d_%d", os.Getpid(), postgresSchemaCounter.Add(1))
 			admin, err := sql.Open("pgx", postgresConnectionString)
 			require.NoError(t, err)
-			_, err = admin.Exec("CREATE SCHEMA " + schema)
+			_, err = admin.ExecContext(t.Context(), "CREATE SCHEMA "+schema)
 			require.NoError(t, err)
 			t.Cleanup(func() {
-				_, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+				_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 				_ = admin.Close()
 			})
 			database := openPostgres(t, schema)

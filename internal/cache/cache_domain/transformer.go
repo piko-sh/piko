@@ -105,7 +105,7 @@ func (r *TransformerRegistry) Register(ctx context.Context, transformer CacheTra
 	}
 	r.transformers[name] = transformer
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered cache transformer", logger_domain.String("transformer_name", name))
+	l.Internal(ctx, "Registered cache transformer", logger_domain.String("transformer_name", name))
 	return nil
 }
 
@@ -232,7 +232,7 @@ func (c *TransformerChain) Transform(ctx context.Context, input []byte) ([]byte,
 			return nil, fmt.Errorf("transformer '%s' failed: %w", transformer.Name(), err)
 		}
 		current = transformed
-		l.Trace("Applied cache transformer",
+		l.Trace(ctx, "Applied cache transformer",
 			logger_domain.String("transformer", transformer.Name()),
 			logger_domain.Int("priority", transformer.Priority()),
 			logger_domain.Int("input_size", len(input)),
@@ -263,7 +263,7 @@ func (c *TransformerChain) Reverse(ctx context.Context, input []byte) ([]byte, e
 			return nil, fmt.Errorf("transformer '%s' reverse failed: %w", transformer.Name(), err)
 		}
 		current = reversed
-		l.Trace("Reversed cache transformer",
+		l.Trace(ctx, "Reversed cache transformer",
 			logger_domain.String("transformer", transformer.Name()),
 			logger_domain.Int("priority", transformer.Priority()),
 			logger_domain.Int("input_size", len(input)),

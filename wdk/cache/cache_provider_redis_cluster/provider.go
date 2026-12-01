@@ -86,18 +86,12 @@ func NewRedisClusterProvider(config Config) (*RedisClusterProvider, error) {
 		return nil, fmt.Errorf("failed to connect to redis cluster at %v: %w", config.Addrs, err)
 	}
 
-	provider := &RedisClusterProvider{
+	return &RedisClusterProvider{
 		client: client,
 		caches: make(map[string]any),
 		config: config,
 		mu:     sync.RWMutex{},
-	}
-
-	_, l := logger.From(context.Background(), log)
-	l.Internal("Redis Cluster provider initialised",
-		logger.Strings("addresses", config.Addrs))
-
-	return provider, nil
+	}, nil
 }
 
 // CreateNamespaceTyped creates a new Redis Cluster cache instance for the given
@@ -126,7 +120,7 @@ func (p *RedisClusterProvider) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	_, l := logger.From(context.Background(), log)
+	ctx, l := logger.From(context.Background(), log)
 
 	if err := p.client.Close(); err != nil {
 		return fmt.Errorf("failed to close Redis Cluster client: %w", err)
@@ -134,7 +128,7 @@ func (p *RedisClusterProvider) Close() error {
 
 	p.caches = make(map[string]any)
 
-	l.Internal("Closed Redis Cluster provider")
+	l.Internal(ctx, "Closed Redis Cluster provider")
 	return nil
 }
 

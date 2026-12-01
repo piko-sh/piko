@@ -11,6 +11,8 @@
           "defined_in_file_path": "25_anonymous_composites/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Meta struct{Status int; Message string}}",
+          "canonical_type_string": "testcase_25_anonymous_composites.Response",
+          "canonical_underlying_type_string": "struct{Meta struct{Status int; Message string}}",
           "fields": [
             {
               "definition_file_path": "25_anonymous_composites/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "Response",
               "name": "Meta",
               "type_string": "struct{Status int; Message string}",
+              "canonical_type_string": "struct{Status int; Message string}",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -41,6 +44,8 @@
           "defined_in_file_path": "25_anonymous_composites/src/main.go",
           "type_string": "main.Runner",
           "underlying_type_string": "struct{Task interface{Run() error}}",
+          "canonical_type_string": "testcase_25_anonymous_composites.Runner",
+          "canonical_underlying_type_string": "struct{Task interface{Run() error}}",
           "fields": [
             {
               "definition_file_path": "25_anonymous_composites/src/main.go",
@@ -50,6 +55,7 @@
               "declaring_type_name": "Runner",
               "name": "Task",
               "type_string": "interface{Run() error}",
+              "canonical_type_string": "interface{Run() error}",
               "raw_tag": "",
               "definition_line": 29,
               "definition_column": 2,

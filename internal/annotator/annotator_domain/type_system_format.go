@@ -120,6 +120,7 @@ func getFormatFuncReturnType(_ context.Context, _ *TypeResolver, _ *AnalysisCont
 		},
 		PackageAlias:            "i18n_domain",
 		CanonicalPackagePath:    "piko.sh/piko/internal/i18n/i18n_domain",
+		CanonicalTypeString:     "",
 		UnderlyingTypeString:    "",
 		InitialPackagePath:      "",
 		InitialFilePath:         "",

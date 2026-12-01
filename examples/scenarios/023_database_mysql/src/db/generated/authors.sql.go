@@ -4,7 +4,7 @@ package generated
 
 import "context"
 
-const createauthor = `INSERT INTO authors (name, email, created_at) VALUES (?, ?, ?);`
+const createAuthor = `INSERT INTO authors (name, email, created_at) VALUES (?, ?, ?);`
 
 type CreateAuthorParams struct {
 	Name      string
@@ -13,11 +13,11 @@ type CreateAuthorParams struct {
 }
 
 func (queries *Queries) CreateAuthor(ctx context.Context, params CreateAuthorParams) error {
-	_, err := queries.writer.ExecContext(ctx, createauthor, params.Name, params.Email, params.CreatedAt)
+	_, err := queries.writer.ExecContext(ctx, createAuthor, params.Name, params.Email, params.CreatedAt)
 	return err
 }
 
-const getauthor = `SELECT id, name, email FROM authors WHERE id = ?;`
+const getAuthor = `SELECT id, name, email FROM authors WHERE id = ?;`
 
 type GetAuthorRow struct {
 	ID    int32  `json:"id"`
@@ -27,14 +27,14 @@ type GetAuthorRow struct {
 
 func (queries *Queries) GetAuthor(ctx context.Context, id int32) (GetAuthorRow, error) {
 	var row GetAuthorRow
-	err := queries.reader.QueryRowContext(ctx, getauthor, id).Scan(&row.ID, &row.Name, &row.Email)
+	err := queries.reader.QueryRowContext(ctx, getAuthor, int64(id)).Scan(pikoScanNumber(&row.ID), &row.Name, &row.Email)
 	if err != nil {
 		return GetAuthorRow{}, err
 	}
 	return row, nil
 }
 
-const listauthors = `SELECT id, name, email FROM authors ORDER BY name;`
+const listAuthors = `SELECT id, name, email FROM authors ORDER BY name;`
 
 type ListAuthorsRow struct {
 	ID    int32  `json:"id"`
@@ -43,18 +43,22 @@ type ListAuthorsRow struct {
 }
 
 func (queries *Queries) ListAuthors(ctx context.Context) ([]ListAuthorsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listauthors)
+	rows, err := queries.reader.QueryContext(ctx, listAuthors)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListAuthorsRow
-	for rows.Next() {
+	if rows.Next() {
 		var row ListAuthorsRow
-		if err := rows.Scan(&row.ID, &row.Name, &row.Email); err != nil {
-			return nil, err
+		scanArgs := []any{pikoScanNumber(&row.ID), &row.Name, &row.Email}
+		for more := true; more; more = rows.Next() {
+			row = ListAuthorsRow{}
+			if err := rows.Scan(scanArgs...); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
 		}
-		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

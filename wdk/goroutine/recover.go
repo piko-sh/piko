@@ -51,7 +51,7 @@ func RecoverPanic(ctx context.Context, component string) {
 
 	stack := string(debug.Stack())
 
-	l.Error("Goroutine panicked",
+	l.Error(ctx, "Goroutine panicked",
 		logger_domain.String(logger_domain.FieldStrComponent, component),
 		logger_domain.String("panic_info", fmt.Sprintf("%v", r)),
 		logger_domain.String("stack_trace", stack),
@@ -90,7 +90,7 @@ func RecoverPanicToChannel(ctx context.Context, component string, errCh chan<- e
 
 	stack := string(debug.Stack())
 
-	l.Error("Goroutine panicked",
+	l.Error(ctx, "Goroutine panicked",
 		logger_domain.String(logger_domain.FieldStrComponent, component),
 		logger_domain.String("panic_info", fmt.Sprintf("%v", r)),
 		logger_domain.String("stack_trace", stack),
@@ -107,7 +107,7 @@ func RecoverPanicToChannel(ctx context.Context, component string, errCh chan<- e
 	select {
 	case errCh <- panicErr:
 	default:
-		l.Error("Failed to send panic error to channel (channel full or closed)",
+		l.Error(ctx, "Failed to send panic error to channel (channel full or closed)",
 			logger_domain.String(logger_domain.FieldStrComponent, component),
 		)
 	}

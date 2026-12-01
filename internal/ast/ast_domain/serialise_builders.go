@@ -121,6 +121,17 @@ func buildTemplateASTLiteral(tree *TemplateAST) goast.Expr {
 //
 // Returns goast.Expr which is the composite literal expression.
 func buildNodeLiteral(node *TemplateNode) goast.Expr {
+	return buildNodeLiteralOf(node, true)
+}
+
+// buildNodeLiteralOf creates a Go AST composite literal expression for a TemplateNode,
+// with or without the static attributes of each node in the subtree.
+//
+// Takes node (*TemplateNode) which provides the template node to convert.
+// Takes withAttributes (bool) which is false to leave the static attributes out.
+//
+// Returns goast.Expr which is the composite literal expression.
+func buildNodeLiteralOf(node *TemplateNode, withAttributes bool) goast.Expr {
 	elts := make([]goast.Expr, 0, compositeExpressionCapacity)
 
 	elts = append(elts,
@@ -130,9 +141,9 @@ func buildNodeLiteral(node *TemplateNode) goast.Expr {
 	appendBasicNodeFields(node, &elts)
 	appendNodeAnnotations(node, &elts)
 	appendNodeDirectives(node, &elts)
-	appendNodeAttributes(node, &elts)
+	appendNodeAttributes(node, withAttributes, &elts)
 	appendNodeEventsAndBindings(node, &elts)
-	appendNodeDiagnosticsAndChildren(node, &elts)
+	appendNodeDiagnosticsAndChildren(node, withAttributes, &elts)
 
 	return newUnaryExpr(token.AND, newCompositeLit(astType(typeTemplateNode), elts))
 }
@@ -181,22 +192,22 @@ func appendNodeDirectives(node *TemplateNode, elts *[]goast.Expr) {
 		directive *Directive
 		name      string
 	}{
-		{name: "DirIf", directive: node.DirIf},
-		{name: "DirElseIf", directive: node.DirElseIf},
-		{name: "DirElse", directive: node.DirElse},
-		{name: "DirFor", directive: node.DirFor},
-		{name: "DirShow", directive: node.DirShow},
-		{name: "DirModel", directive: node.DirModel},
-		{name: "DirScaffold", directive: node.DirScaffold},
-		{name: "DirRef", directive: node.DirRef},
-		{name: "DirMemo", directive: node.DirMemo},
-		{name: "DirSlot", directive: node.DirSlot},
-		{name: "DirClass", directive: node.DirClass},
-		{name: "DirStyle", directive: node.DirStyle},
-		{name: "DirText", directive: node.DirText},
-		{name: "DirHTML", directive: node.DirHTML},
-		{name: "DirKey", directive: node.DirKey},
-		{name: "DirContext", directive: node.DirContext},
+		{name: "DirIf", directive: node.GetDirective(DirectiveIf)},
+		{name: "DirElseIf", directive: node.GetDirective(DirectiveElseIf)},
+		{name: "DirElse", directive: node.GetDirective(DirectiveElse)},
+		{name: "DirFor", directive: node.GetDirective(DirectiveFor)},
+		{name: "DirShow", directive: node.GetDirective(DirectiveShow)},
+		{name: "DirModel", directive: node.GetDirective(DirectiveModel)},
+		{name: "DirScaffold", directive: node.GetDirective(DirectiveScaffold)},
+		{name: "DirRef", directive: node.GetDirective(DirectiveRef)},
+		{name: "DirMemo", directive: node.GetDirective(DirectiveMemo)},
+		{name: "DirSlot", directive: node.GetDirective(DirectiveSlot)},
+		{name: "DirClass", directive: node.GetDirective(DirectiveClass)},
+		{name: "DirStyle", directive: node.GetDirective(DirectiveStyle)},
+		{name: "DirText", directive: node.GetDirective(DirectiveText)},
+		{name: "DirHTML", directive: node.GetDirective(DirectiveHTML)},
+		{name: "DirKey", directive: node.GetDirective(DirectiveKey)},
+		{name: "DirContext", directive: node.GetDirective(DirectiveContext)},
 	}
 
 	for _, df := range directiveFields {
@@ -208,24 +219,25 @@ func appendNodeDirectives(node *TemplateNode, elts *[]goast.Expr) {
 	if node.Key != nil {
 		*elts = append(*elts, buildKV("Key", buildExpressionLiteral(node.Key)))
 	}
-	if len(node.Directives) > 0 {
-		*elts = append(*elts, buildKV("Directives", buildDirectivesSliceLiteral(node.Directives)))
+	if len(node.Directives()) > 0 {
+		*elts = append(*elts, buildKV("Directives", buildDirectivesSliceLiteral(node.Directives())))
 	}
 }
 
 // appendNodeAttributes adds attribute fields to a node literal.
 //
 // Takes node (*TemplateNode) which holds the attributes to add.
+// Takes withAttributes (bool) which is false to leave the static attributes out.
 // Takes elts (*[]goast.Expr) which receives the key-value pairs.
-func appendNodeAttributes(node *TemplateNode, elts *[]goast.Expr) {
-	if len(node.Attributes) > 0 {
+func appendNodeAttributes(node *TemplateNode, withAttributes bool, elts *[]goast.Expr) {
+	if withAttributes && len(node.Attributes) > 0 {
 		*elts = append(*elts, buildKV("Attributes", buildAttributesLiteral(node.Attributes)))
 	}
-	if len(node.DynamicAttributes) > 0 {
-		*elts = append(*elts, buildKV("DynamicAttributes", buildDynamicAttributesLiteral(node.DynamicAttributes)))
+	if len(node.DynamicAttributes()) > 0 {
+		*elts = append(*elts, buildKV("DynamicAttributes", buildDynamicAttributesLiteral(node.DynamicAttributes())))
 	}
-	if len(node.RichText) > 0 {
-		*elts = append(*elts, buildKV("RichText", buildRichTextLiteral(node.RichText)))
+	if len(node.RichText()) > 0 {
+		*elts = append(*elts, buildKV("RichText", buildRichTextLiteral(node.RichText())))
 	}
 }
 
@@ -234,14 +246,14 @@ func appendNodeAttributes(node *TemplateNode, elts *[]goast.Expr) {
 // Takes node (*TemplateNode) which provides the bindings and events to add.
 // Takes elts (*[]goast.Expr) which receives the key-value pairs.
 func appendNodeEventsAndBindings(node *TemplateNode, elts *[]goast.Expr) {
-	if len(node.Binds) > 0 {
-		*elts = append(*elts, buildKV("Binds", buildBindsMapLiteral(node.Binds)))
+	if len(node.Binds()) > 0 {
+		*elts = append(*elts, buildKV("Binds", buildBindsMapLiteral(node.Binds())))
 	}
-	if len(node.OnEvents) > 0 {
-		*elts = append(*elts, buildKV("OnEvents", buildEventsMapLiteral(node.OnEvents)))
+	if len(node.OnEvents()) > 0 {
+		*elts = append(*elts, buildKV("OnEvents", buildEventsMapLiteral(node.OnEvents())))
 	}
-	if len(node.CustomEvents) > 0 {
-		*elts = append(*elts, buildKV("CustomEvents", buildEventsMapLiteral(node.CustomEvents)))
+	if len(node.CustomEvents()) > 0 {
+		*elts = append(*elts, buildKV("CustomEvents", buildEventsMapLiteral(node.CustomEvents())))
 	}
 }
 
@@ -249,11 +261,13 @@ func appendNodeEventsAndBindings(node *TemplateNode, elts *[]goast.Expr) {
 // that is being built.
 //
 // Takes node (*TemplateNode) which is the source node to read from.
+// Takes withAttributes (bool) which is false to leave the children's static attributes
+// out.
 // Takes elts (*[]goast.Expr) which receives the built AST expressions.
-func appendNodeDiagnosticsAndChildren(node *TemplateNode, elts *[]goast.Expr) {
-	if len(node.Diagnostics) > 0 {
-		diagElts := make([]goast.Expr, 0, len(node.Diagnostics))
-		for _, d := range node.Diagnostics {
+func appendNodeDiagnosticsAndChildren(node *TemplateNode, withAttributes bool, elts *[]goast.Expr) {
+	if len(node.Diagnostics()) > 0 {
+		diagElts := make([]goast.Expr, 0, len(node.Diagnostics()))
+		for _, d := range node.Diagnostics() {
 			diagElts = append(diagElts, buildDiagnosticLiteral(d))
 		}
 		*elts = append(*elts, buildKV("Diagnostics", newCompositeLit(
@@ -264,7 +278,7 @@ func appendNodeDiagnosticsAndChildren(node *TemplateNode, elts *[]goast.Expr) {
 	if len(node.Children) > 0 {
 		childElts := make([]goast.Expr, 0, len(node.Children))
 		for _, child := range node.Children {
-			childElts = append(childElts, buildNodeLiteral(child))
+			childElts = append(childElts, buildNodeLiteralOf(child, withAttributes))
 		}
 		*elts = append(*elts, buildKV("Children", newCompositeLit(
 			newArrayType(newStarExpr(astType(typeTemplateNode))),
@@ -310,8 +324,8 @@ func buildLocationLiteral(location *Location) goast.Expr {
 	return newCompositeLit(
 		astType("Location"),
 		[]goast.Expr{
-			buildKV("Line", intLit(location.Line)),
-			buildKV("Column", intLit(location.Column)),
+			buildKV("Line", intLit(int(location.Line))),
+			buildKV("Column", intLit(int(location.Column))),
 		},
 	)
 }

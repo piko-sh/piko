@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const addgchint = `INSERT INTO gc_hint (backend_id, storage_key, created_at)
+const addGCHint = `INSERT INTO gc_hint (backend_id, storage_key, created_at)
 VALUES (?1, ?2, ?3);`
 
 type AddGCHintParams struct {
@@ -14,11 +14,11 @@ type AddGCHintParams struct {
 }
 
 func (queries *Queries) AddGCHint(ctx context.Context, params AddGCHintParams) error {
-	_, err := queries.writer.ExecContext(ctx, addgchint, params.BackendID, params.StorageKey, params.CreatedAt)
+	_, err := queries.writer.ExecContext(ctx, addGCHint, params.BackendID, params.StorageKey, params.CreatedAt)
 	return err
 }
 
-const deletegchints = `DELETE FROM gc_hint WHERE id IN (?1);`
+const deleteGCHints = `DELETE FROM gc_hint WHERE id IN (?1);`
 
 type DeleteGCHintsParams struct {
 	IDs []int64
@@ -28,16 +28,14 @@ func (queries *Queries) DeleteGCHints(ctx context.Context, params DeleteGCHintsP
 	if err := pikoCheckBinds(len(params.IDs)); err != nil {
 		return err
 	}
-	query := pikoSplice(deletegchints, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 29, Start: 32, End: 36}, 1, len(params.IDs)))
+	query := pikoSplice(deleteGCHints, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 29, Start: 32, End: 36}, 1, len(params.IDs)))
 	args := make([]any, 0, len(params.IDs))
-	for _, v := range params.IDs {
-		args = append(args, v)
-	}
+	args = pikoAppendIDs(args, params.IDs)
 	_, err := queries.writer.ExecContext(ctx, query, args...)
 	return err
 }
 
-const popgchints = `SELECT id, backend_id, storage_key
+const popGCHints = `SELECT id, backend_id, storage_key
 FROM gc_hint
 ORDER BY id ASC
 LIMIT ?1;`
@@ -49,13 +47,16 @@ type PopGCHintsRow struct {
 }
 
 func (queries *Queries) PopGCHints(ctx context.Context, limit int) ([]PopGCHintsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, popgchints, limit)
+	rows, err := queries.reader.QueryContext(ctx, popGCHints, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []PopGCHintsRow
 	if rows.Next() {
+		if limit > 0 {
+			results = make([]PopGCHintsRow, 0, min(limit, 256))
+		}
 		var row PopGCHintsRow
 		scanArgs := []any{&row.ID, &row.BackendID, &row.StorageKey}
 		for more := true; more; more = rows.Next() {

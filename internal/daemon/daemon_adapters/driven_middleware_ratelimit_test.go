@@ -614,7 +614,7 @@ func TestRateLimitMiddleware_RefusesARequestWithNoKnownAddress(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.RemoteAddr = ""
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
@@ -639,7 +639,7 @@ func TestRateLimitMiddleware_ActionIdentityStillKeysARequestWithNoKnownAddress(t
 		mockService,
 	)
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	request.RemoteAddr = ""
 
 	assert.True(t, middleware.CheckActionAllowed(request, &security_dto.RateLimitOverride{Identity: "account-7"}))

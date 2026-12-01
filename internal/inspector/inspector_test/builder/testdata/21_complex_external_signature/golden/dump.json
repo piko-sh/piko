@@ -14,6 +14,8 @@
           "defined_in_file_path": "21_complex_external_signature/src/main.go",
           "type_string": "main.Processor",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_21_complex_external_signature.Processor",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -34,6 +36,14 @@
                 ],
                 "results": [
                   "uuid.UUID",
+                  "error"
+                ],
+                "canonical_params": [
+                  "context.Context",
+                  "github.com/google/uuid.UUID"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.UUID",
                   "error"
                 ]
               },

@@ -69,62 +69,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
-	staticNode_1_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_1         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_1_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_2         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 28
-	staticNode_1_child_2_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 28
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "h1"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Page script without functions"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "p"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = " The page script counts clicks on the counter button from the moment the page connects until the page is left. "
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
-	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_2.TagName = "button"
-	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 5)
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "counter"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "button"})
-	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_2_child_0.TextContent = "Count"
-	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Page script without functions</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> The page script counts clicks on the counter button from the moment the page connects until the page is left. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-ref=\"counter\" data-pk-partial=\"pages_main_594861c5\" type=\"button\">Count</button></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_182_pk_page_script_without_functions/dist/pages/pages_main_594861c5", BuildAST)

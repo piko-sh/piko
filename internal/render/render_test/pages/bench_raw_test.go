@@ -39,7 +39,7 @@ func BenchmarkRenderOrchestrator_Raw(b *testing.B) {
 	mockRegistry := mocks.NewMockRegistry(b)
 	mockCSRF := mocks.NewMockCSRF()
 	orchestrator := render_domain.NewRenderOrchestrator(nil, nil, mockRegistry, mockCSRF)
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 
 	mockRegistry.OnGetComponent("my-card", &render_dto.ComponentMetadata{TagName: "my-card", BaseJSPath: "/dist/my-card.js"})
 	mockRegistry.OnGetComponent("another-component", &render_dto.ComponentMetadata{TagName: "another-component", BaseJSPath: "/dist/another.js"})

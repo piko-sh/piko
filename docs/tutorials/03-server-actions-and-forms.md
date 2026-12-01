@@ -4,25 +4,25 @@ description: Build a validated contact form, then extend it with a streaming pro
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "learning-path"
     order: 30
 ---
 
 # Server actions and forms
 
-In this tutorial we will build a contact form with server-side validation and a typed response, then add a streaming action that drives a progress bar from the server.
+In this tutorial we build a contact form with server-side validation and a typed response, and then add a streaming action that drives a progress bar from the server.
 
 <p align="center">
   <img src="../diagrams/tutorial-03-preview.svg"
-       alt="Preview of the finished contact form: name, email with an inline validation error, and message fields; a Send button beside a progress bar showing 62 percent during a streaming action."
+       alt="Preview of the finished contact form: name, email with an inline validation error, and message fields, with a Send button beside a progress bar showing 62 per cent during a streaming action."
        width="500"/>
 </p>
 
-You should have completed [Adding interactivity](02-adding-interactivity.md) first.
+Before starting, complete [Adding interactivity](02-adding-interactivity.md), so that you have a project with a layout partial and the dev server running.
 
 ## Step 1: Create the action
 
-Create `actions/contact/submit.go`:
+An action is a Go struct that the browser can call like a function, and each package under `actions/` becomes a group of actions. Create `actions/contact/submit.go`:
 
 ```go
 package contact
@@ -50,17 +50,17 @@ func (a *SubmitAction) Call(input SubmitInput) (SubmitResponse, error) {
 }
 ```
 
-Regenerate the dispatch code:
+The generator writes the code that connects the browser to your new action, so run it now:
 
 ```bash
 go run ./cmd/generator/main.go all
 ```
 
-For action discovery rules and the full API see [server actions reference](../reference/server-actions.md). For why actions use typed RPC instead of free-form HTTP handlers see [about the action protocol](../explanation/about-the-action-protocol.md).
+For action discovery rules and the full API, see the [server actions reference](../reference/server-actions.md). For why actions use typed RPC instead of free-form HTTP handlers, see [about the action protocol](../explanation/about-the-action-protocol.md).
 
 ## Step 2: Create the form page
 
-Create `pages/contact.pk`:
+The form lives on an ordinary page, and a small TypeScript block on the same page calls the action when the form is submitted. Create `pages/contact.pk`:
 
 ```piko
 <template>
@@ -113,13 +113,13 @@ async function handleSubmit(event: SubmitEvent, form: FormDataHandle): Promise<v
 </script>
 ```
 
-Visit `http://localhost:8080/contact`, fill in the fields, and submit. Open the browser's console. `Submitted. Ticket: T-12345` logs. Piko handled the POST, the CSRF token, JSON parsing, and the `validate` struct tags in one round-trip. Submitting fewer than 10 characters in the message field returns a 422 with a per-field error before `Call` ever runs. (The scaffold wires `piko.WithValidator(playground.NewValidator())` for you. See Step 3 if you need to add it manually.)
+Open `http://localhost:8080/contact`, submit valid values and check the browser console for `Submitted. Ticket: T-12345`. The browser checks the form constraints before submitting. If a short message reaches the server, the configured validator returns HTTP 422 before `Call` runs.
 
-For the contract between `Call` and the client runtime see [server actions reference](../reference/server-actions.md#call-signature).
+For the contract between `Call` and the client runtime, see the [server actions reference](../reference/server-actions.md#call-signature).
 
 ## Step 3: Add field-level validation and a success toast
 
-The `validate:"required,email"` tag already rejects malformed emails before `Call` runs. Let's add a domain-level rule on top of that. Block disposable mailbox addresses, and surface the error against the `email` field. We will also queue a success toast that slides in once the submission goes through:
+The `validate:"required,email"` tag already rejects malformed emails before `Call` runs, so we add a rule of our own on top of it. The new rule blocks disposable mailbox addresses and shows the error against the `email` field. We also queue a success toast that slides in once the submission goes through. Replace the contents of `actions/contact/submit.go` with:
 
 ```go
 package contact
@@ -168,12 +168,13 @@ func generateTicket() string {
 }
 ```
 
-The `validate` tags run before `Call`, and `piko.ValidationField` attaches further errors inside `Call`. Errors auto-render next to the input whose `name` attribute matches the JSON key. See [about the action protocol](../explanation/about-the-action-protocol.md) for the validation pipeline.
+The `validate` tags run before `Call`, and `piko.ValidationField` attaches further errors from inside `Call`. Piko renders each error next to the input whose `name` attribute matches the JSON key. See [about the action protocol](../explanation/about-the-action-protocol.md) for the validation pipeline.
 
-Now enable the toast frontend module so the queued toast renders. The scaffold puts framework options in `internal/piko.go`. Add `piko.WithFrontendModule(piko.ModuleToasts)` to the `baseOptions()` slice there, alongside the options that are already present:
+Enable `piko.ModuleToasts` in the `baseOptions()` slice in `internal/piko.go` so the browser can display the queued toast.
 
 ```go
 return []Option{
+    piko.WithModuleName("myapp"),
     piko.WithCSSReset(piko.WithCSSResetComplete()),
     piko.WithAutoMemoryLimit(automemlimit.Provider()),
     piko.WithImageProvider("imaging", imaging.NewProvider(imaging.Config{})),
@@ -184,15 +185,15 @@ return []Option{
 }
 ```
 
-The `WithValidator(playground.NewValidator())` line is the one that makes the `validate` tags actually run. If you bootstrap Piko without it, validation tags silently no-op.
+The `WithValidator(playground.NewValidator())` line is the one that makes the `validate` tags run. Without it, Piko ignores `validate` tags and logs a warning at startup. If your file does not have this line, add it together with the `playground "piko.sh/piko/wdk/validation/validation_provider_playground"` import.
 
-Run the server and submit with a malformed email (`not-an-email`). A red message appears under the email input. Submit with `someone@mailinator.com` and the same field shows the disposable-mailbox message. Submit with valid data and a green toast slides in reading "Message sent. We will reply shortly."
+After Air rebuilds, submit `someone@mailinator.com` with a valid name and message. The disposable-mailbox error should appear under the email field. Submit a valid address to see the “Message sent. We will reply shortly.” toast.
 
-For the full list of validation and action-error constructors see [errors reference](../reference/errors.md).
+For the full list of validation and action-error constructors, see the [errors reference](../reference/errors.md).
 
 ## Step 4: Add a streaming action
 
-Create `actions/task/process.go`:
+Some work takes long enough that the user should see progress, so the next action streams updates to the browser while it runs. Create `actions/task/process.go`:
 
 ```go
 package task
@@ -243,15 +244,15 @@ func (a *ProcessAction) StreamProgress(stream *piko.SSEStream) error {
 }
 ```
 
-`Call` is the entry point for normal (non-streaming) invocations. `StreamProgress` runs instead when the client opts into SSE via `.withOnProgress(...).call()`. Only one of the two methods runs per request. The action struct embeds `piko.ActionMetadata`, which gives us `a.Ctx()` for cancellation.
+`Call` is the entry point for normal, non-streaming calls. `StreamProgress` runs instead when the client asks for Server-Sent Events (SSE) with `.withOnProgress(...).call()`, so only one of the two methods runs per request. The action struct embeds `piko.ActionMetadata`, which gives us `a.Ctx()` so the loop can stop when the client cancels.
 
 Run `go run ./cmd/generator/main.go all` again to pick up the new action.
 
-For the full streaming signature, cancellation, and reconnection see [how to streaming with SSE](../how-to/actions/streaming-with-sse.md).
+For the full streaming signature, cancellation and reconnection, see [how to stream progress with SSE](../how-to/actions/streaming-with-sse.md).
 
 ## Step 5: Consume the stream on the client
 
-Create `components/pp-progress.pkc`:
+A client component calls the streaming action and updates a progress bar each time an event arrives. Create `components/pp-progress.pkc`:
 
 ```pkc
 <template name="pp-progress">
@@ -315,7 +316,7 @@ Create `components/pp-progress.pkc`:
 
 ## Step 6: Drop the component on a page
 
-Create `pages/progress.pk`:
+As before, the component needs a page to mount it. Create `pages/progress.pk`:
 
 ```piko
 <template>
@@ -340,14 +341,16 @@ func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Meta
 </script>
 ```
 
-Visit `http://localhost:8080/progress` and click Start. The progress bar advances in ten steps, one per `time.After` tick in the action. The label underneath updates with every step. When the run finishes, "Complete. Job: &lt;uuid&gt;" replaces the running label.
+Visit `http://localhost:8080/progress` and click Start. The progress bar advances in ten steps, one for each `time.After` tick in the action, and the label underneath updates with every step. When the run finishes, "Complete! Job: &lt;uuid&gt;" appears below the progress bar.
 
-For the `withOnProgress(...).call()` builder see [how to streaming with SSE](../how-to/actions/streaming-with-sse.md).
+For the `withOnProgress(...).call()` builder, see [how to stream progress with SSE](../how-to/actions/streaming-with-sse.md).
 
 ## Where to next
 
+When you are ready, continue with one of these:
+
 - Next tutorial: [Shipping a real site](04-shipping-a-real-site.md) assembles the pieces into a deployable project.
-- Reference: [Server actions reference](../reference/server-actions.md), [errors reference](../reference/errors.md) for the full validation/error constructors.
+- Reference: [Server actions reference](../reference/server-actions.md), and the [errors reference](../reference/errors.md) for the full set of validation and error constructors.
 - Explanation: [About the action protocol](../explanation/about-the-action-protocol.md) covers why actions use typed RPC instead of free-form HTTP handlers.
-- How-to: [Forms](../how-to/actions/forms.md), [streaming with SSE](../how-to/actions/streaming-with-sse.md), [rate limiting](../how-to/actions/rate-limiting.md).
+- How-to: [Forms](../how-to/actions/forms.md), [streaming with SSE](../how-to/actions/streaming-with-sse.md) and [rate limiting](../how-to/actions/rate-limiting.md).
 - Runnable source: [`examples/scenarios/002_contact_form/`](../../examples/scenarios/002_contact_form/) and [`examples/scenarios/010_progress_tracker/`](../../examples/scenarios/010_progress_tracker/).

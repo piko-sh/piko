@@ -25,7 +25,6 @@ import (
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
@@ -45,11 +44,11 @@ func TestGetHoverInfo_WithAnnotatedExpression(t *testing.T) {
 		},
 	}
 
-	node.DirText = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
 		RawExpression: "count",
 		Expression:    stateIdent,
 		Location:      ast_domain.Location{Line: 2, Column: 3},
-	}
+	})
 
 	tree := newTestAnnotatedAST(node)
 
@@ -60,7 +59,7 @@ func TestGetHoverInfo_WithAnnotatedExpression(t *testing.T) {
 		}).
 		Build()
 
-	result, err := document.GetHoverInfo(context.Background(), protocol.Position{Line: 2, Character: 5})
+	result, err := document.GetHoverInfo(t.Context(), protocol.Position{Line: 2, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -73,7 +72,7 @@ func TestGetHoverInfo_NilAnnotationResult(t *testing.T) {
 		WithURI("file:///test/component.pk").
 		Build()
 
-	result, err := document.GetHoverInfo(context.Background(), protocol.Position{})
+	result, err := document.GetHoverInfo(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -98,7 +97,7 @@ func TestFormatHoverContentsEnhanced_FieldSymbol(t *testing.T) {
 	document := newTestDocumentBuilder().
 		WithURI("file:///test/component.pk").
 		WithTypeInspector(customTI).
-		WithAnalysisMap(make(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)).
+		WithScope(&annotator_dto.EditorScope{}).
 		Build()
 
 	expression := &ast_domain.Identifier{Name: "Name"}
@@ -115,7 +114,7 @@ func TestFormatHoverContentsEnhanced_FieldSymbol(t *testing.T) {
 		},
 	}
 
-	result := document.formatHoverContentsEnhanced(context.Background(), expression, protocol.Position{}, nil)
+	result := document.formatHoverContentsEnhanced(t.Context(), expression, protocol.Position{}, nil)
 	if result == "" {
 		t.Fatal("expected non-empty hover content for field symbol")
 	}
@@ -153,7 +152,7 @@ func Render() PageData {
 		},
 	}
 
-	result := document.formatHoverContentsEnhanced(context.Background(), expression, protocol.Position{}, nil)
+	result := document.formatHoverContentsEnhanced(t.Context(), expression, protocol.Position{}, nil)
 	if result == "" {
 		t.Fatal("expected non-empty hover content for state identifier")
 	}
@@ -176,7 +175,7 @@ func TestFormatNonFieldHover_FunctionSymbol(t *testing.T) {
 
 	expression := &ast_domain.Identifier{Name: "handleClick"}
 
-	result := document.formatNonFieldHover(context.Background(), expression, ann, "function", "handleClick", "func()", nil)
+	result := document.formatNonFieldHover(t.Context(), expression, ann, "function", "handleClick", "func()", nil)
 	if result == "" {
 		t.Fatal("expected non-empty hover content")
 	}
@@ -205,7 +204,7 @@ func TestFormatNonFieldHover_MethodSymbol(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "String"},
 	}
 
-	result := document.formatNonFieldHover(context.Background(), expression, ann, "method", "obj.String", "func() string", nil)
+	result := document.formatNonFieldHover(t.Context(), expression, ann, "method", "obj.String", "func() string", nil)
 	if result == "" {
 		t.Fatal("expected non-empty hover content")
 	}
@@ -241,7 +240,7 @@ func TestFormatNonFieldHover_WithTypePreview(t *testing.T) {
 
 	expression := &ast_domain.Identifier{Name: "cfg"}
 
-	result := document.formatNonFieldHover(context.Background(), expression, ann, "variable", "cfg", "Config", nil)
+	result := document.formatNonFieldHover(t.Context(), expression, ann, "variable", "cfg", "Config", nil)
 	if result == "" {
 		t.Fatal("expected non-empty hover content")
 	}
@@ -265,7 +264,7 @@ func TestFormatNonFieldHover_WithPackageLink(t *testing.T) {
 
 	expression := &ast_domain.Identifier{Name: "id"}
 
-	result := document.formatNonFieldHover(context.Background(), expression, ann, "variable", "id", "uuid.UUID", nil)
+	result := document.formatNonFieldHover(t.Context(), expression, ann, "variable", "id", "uuid.UUID", nil)
 	if !strings.Contains(result, "pkg.go.dev") {
 		t.Errorf("expected package link, got:\n%s", result)
 	}
@@ -287,7 +286,7 @@ func TestFormatFieldHover_WithTypePreview(t *testing.T) {
 	document := newTestDocumentBuilder().
 		WithURI("file:///test/component.pk").
 		WithTypeInspector(customTI).
-		WithAnalysisMap(make(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)).
+		WithScope(&annotator_dto.EditorScope{}).
 		Build()
 
 	ann := &ast_domain.GoGeneratorAnnotation{
@@ -298,7 +297,7 @@ func TestFormatFieldHover_WithTypePreview(t *testing.T) {
 		},
 	}
 
-	result := document.formatFieldHover(context.Background(), ann, "HomeAddress", "Address")
+	result := document.formatFieldHover(t.Context(), ann, "HomeAddress", "Address")
 	if result == "" {
 		t.Fatal("expected non-empty result")
 	}
@@ -323,7 +322,7 @@ func TestFormatFieldHover_WithPackageLinkAndTag(t *testing.T) {
 		},
 	}
 
-	result := document.formatFieldHover(context.Background(), ann, "CreatedAt", "time.Time")
+	result := document.formatFieldHover(t.Context(), ann, "CreatedAt", "time.Time")
 	if !strings.Contains(result, `json:"created_at"`) {
 		t.Errorf("expected tag in hover, got:\n%s", result)
 	}
@@ -348,7 +347,7 @@ func TestGetTypePreview_WithTypeInspector(t *testing.T) {
 	document := newTestDocumentBuilder().
 		WithURI("file:///test/component.pk").
 		WithTypeInspector(customTI).
-		WithAnalysisMap(make(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)).
+		WithScope(&annotator_dto.EditorScope{}).
 		Build()
 
 	ann := &ast_domain.GoGeneratorAnnotation{
@@ -359,7 +358,7 @@ func TestGetTypePreview_WithTypeInspector(t *testing.T) {
 		},
 	}
 
-	result := document.getTypePreview(context.Background(), ann, 10)
+	result := document.getTypePreview(t.Context(), ann, 10)
 	if result == "" {
 		t.Fatal("expected non-empty type preview")
 	}
@@ -386,7 +385,7 @@ func TestGetTypePreview_WithInitialContext(t *testing.T) {
 	document := newTestDocumentBuilder().
 		WithURI("file:///test/component.pk").
 		WithTypeInspector(customTI).
-		WithAnalysisMap(make(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)).
+		WithScope(&annotator_dto.EditorScope{}).
 		Build()
 
 	ann := &ast_domain.GoGeneratorAnnotation{
@@ -399,7 +398,7 @@ func TestGetTypePreview_WithInitialContext(t *testing.T) {
 		},
 	}
 
-	result := document.getTypePreview(context.Background(), ann, 10)
+	result := document.getTypePreview(t.Context(), ann, 10)
 	if result == "" {
 		t.Fatal("expected non-empty type preview with initial context")
 	}
@@ -430,7 +429,7 @@ func TestGetTypePreviewForAnySymbol_WithResolvedType(t *testing.T) {
 		},
 	}
 
-	result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+	result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 	if result == "" {
 		t.Fatal("expected non-empty type preview")
 	}
@@ -465,7 +464,7 @@ func TestGetTypePreviewForAnySymbol_SliceType(t *testing.T) {
 		},
 	}
 
-	result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+	result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 	if result == "" {
 		t.Fatal("expected non-empty type preview for slice")
 	}
@@ -501,7 +500,7 @@ func TestGetTypePreviewForAnySymbol_WithInitialPaths(t *testing.T) {
 		},
 	}
 
-	result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+	result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 	if result == "" {
 		t.Fatal("expected non-empty type preview with initial paths")
 	}
@@ -522,7 +521,7 @@ func TestGetTypePreviewForAnySymbol_ResolverReturnsNil(t *testing.T) {
 		},
 	}
 
-	result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+	result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 	if result != "" {
 		t.Errorf("expected empty for unresolvable type, got %q", result)
 	}
@@ -566,7 +565,7 @@ func TestGetFunctionSignatureForHover_MemberExprBranch(t *testing.T) {
 		},
 	}
 
-	result := document.getFunctionSignatureForHover(memberExpr, "Save", ann, nil)
+	result := document.getFunctionSignatureForHover(t.Context(), memberExpr, "Save", ann, nil)
 	if result == "" {
 		t.Fatal("expected non-empty signature for method")
 	}
@@ -614,7 +613,7 @@ func TestGetFunctionSignatureForHover_MemberContextBranch(t *testing.T) {
 
 	expression := &ast_domain.Identifier{Name: "String"}
 
-	result := document.getFunctionSignatureForHover(expression, "String", ann, memberContext)
+	result := document.getFunctionSignatureForHover(t.Context(), expression, "String", ann, memberContext)
 	if result == "" {
 		t.Fatal("expected non-empty signature from memberContext branch")
 	}
@@ -713,7 +712,7 @@ func TestGetMethodSignatureFromInspector_FoundMethod(t *testing.T) {
 		},
 	}
 
-	result := document.getMethodSignatureFromInspector(memberExpr, "Validate", ann)
+	result := document.getMethodSignatureFromInspector(t.Context(), memberExpr, "Validate", ann)
 	if result == "" {
 		t.Fatal("expected non-empty method signature")
 	}
@@ -749,7 +748,7 @@ func TestGetMethodSignatureFromInspector_NilMethodInfo(t *testing.T) {
 		},
 	}
 
-	result := document.getMethodSignatureFromInspector(memberExpr, "Unknown", ann)
+	result := document.getMethodSignatureFromInspector(t.Context(), memberExpr, "Unknown", ann)
 	if result != "" {
 		t.Errorf("expected empty for nil method info, got %q", result)
 	}
@@ -817,6 +816,10 @@ type methodSignatureMock struct {
 	methodInfo *inspector_dto.Method
 }
 
-func (m *methodSignatureMock) FindMethodInfo(_ goast.Expr, _, _, _ string) *inspector_dto.Method {
+func (m *methodSignatureMock) FindMethodInfo(_ context.Context, _ goast.Expr, _, _, _ string) *inspector_dto.Method {
+	return m.methodInfo
+}
+
+func (m *methodSignatureMock) FindMethodInfoCanonical(_ context.Context, _ goast.Expr, _, _, _, _ string) *inspector_dto.Method {
 	return m.methodInfo
 }

@@ -205,7 +205,7 @@ func TestStartSession_CreatesBuffer(t *testing.T) {
 
 	assert.NotNil(t, logger)
 
-	logger.Info("Test message")
+	logger.Info(context.Background(), "Test message")
 
 	logs, found := store.GetLogs(entryPoint)
 	assert.True(t, found)
@@ -225,9 +225,9 @@ func TestStartSession_MultipleSessions(t *testing.T) {
 	assert.NotNil(t, logger2)
 	assert.NotNil(t, logger3)
 
-	logger1.Info("Message 1")
-	logger2.Info("Message 2")
-	logger3.Info("Message 3")
+	logger1.Info(context.Background(), "Message 1")
+	logger2.Info(context.Background(), "Message 2")
+	logger3.Info(context.Background(), "Message 3")
 
 	logs1, found1 := store.GetLogs("/path/file1.pk")
 	logs2, found2 := store.GetLogs("/path/file2.pk")
@@ -278,7 +278,7 @@ func TestGetLogs_ConcurrentSafe(t *testing.T) {
 
 	entryPoint := "/concurrent/test.pk"
 	logger := store.StartSession(context.Background(), entryPoint, "test.pk")
-	logger.Info("Initial message")
+	logger.Info(context.Background(), "Initial message")
 
 	done := make(chan bool, 10)
 	for range 10 {
@@ -302,8 +302,8 @@ func TestClear_RemovesAllBuffers(t *testing.T) {
 
 	logger1 := store.StartSession(context.Background(), "/path/file1.pk", "file1.pk")
 	logger2 := store.StartSession(context.Background(), "/path/file2.pk", "file2.pk")
-	logger1.Info("Log 1")
-	logger2.Info("Log 2")
+	logger1.Info(context.Background(), "Log 1")
+	logger2.Info(context.Background(), "Log 2")
 
 	_, found1 := store.GetLogs("/path/file1.pk")
 	_, found2 := store.GetLogs("/path/file2.pk")
@@ -324,12 +324,12 @@ func TestClear_AllowsNewSessions(t *testing.T) {
 	store := NewCompilationLogStore(false, "", slog.LevelInfo)
 
 	logger1 := store.StartSession(context.Background(), "/path/file.pk", "file.pk")
-	logger1.Info("Old message")
+	logger1.Info(context.Background(), "Old message")
 
 	store.Clear(context.Background())
 
 	logger2 := store.StartSession(context.Background(), "/path/file.pk", "file.pk")
-	logger2.Info("New message")
+	logger2.Info(context.Background(), "New message")
 
 	logs, found := store.GetLogs("/path/file.pk")
 	assert.True(t, found)
@@ -359,7 +359,7 @@ func TestShutdown_PreservesBuffers(t *testing.T) {
 	store := NewCompilationLogStore(false, "", slog.LevelInfo)
 
 	logger := store.StartSession(context.Background(), "/path/file.pk", "file.pk")
-	logger.Info("Message before shutdown")
+	logger.Info(context.Background(), "Message before shutdown")
 
 	store.Shutdown(context.Background())
 
@@ -379,7 +379,7 @@ func TestStartSession_FileBasedLogging(t *testing.T) {
 	logger := store.StartSession(context.Background(), "/path/component.pk", "components/button.pk")
 	assert.NotNil(t, logger)
 
-	logger.Info("File-based log message")
+	logger.Info(context.Background(), "File-based log message")
 
 	logs, found := store.GetLogs("/path/component.pk")
 	assert.True(t, found)
@@ -409,10 +409,10 @@ func TestStartSession_LogLevelFiltering(t *testing.T) {
 
 	logger := store.StartSession(context.Background(), "/path/file.pk", "file.pk")
 
-	logger.Debug("Debug message")
-	logger.Info("Info message")
-	logger.Warn("Warn message")
-	logger.Error("Error message")
+	logger.Debug(context.Background(), "Debug message")
+	logger.Info(context.Background(), "Info message")
+	logger.Warn(context.Background(), "Warn message")
+	logger.Error(context.Background(), "Error message")
 
 	logs, found := store.GetLogs("/path/file.pk")
 	assert.True(t, found)
@@ -436,7 +436,7 @@ func TestConcurrentStartSession(t *testing.T) {
 		go func(index int) {
 			entryPoint := "/path/file" + strings.Repeat("x", index) + ".pk"
 			logger := store.StartSession(context.Background(), entryPoint, "file.pk")
-			logger.Info("Message from goroutine")
+			logger.Info(context.Background(), "Message from goroutine")
 			done <- true
 		}(i)
 	}
@@ -509,7 +509,7 @@ func TestGetLogs_ReadsWhileSessionWrites(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		for index := range messageCount {
-			logger.Info("busy message", logger_domain.Int("index", index))
+			logger.Info(context.Background(), "busy message", logger_domain.Int("index", index))
 		}
 	})
 	wg.Go(func() {
@@ -592,8 +592,8 @@ func TestStartSession_WritesSeparateFilesForCollidingFlatNames(t *testing.T) {
 
 	first := store.StartSession(context.Background(), "/project/a/b_c.pk", "a/b_c.pk")
 	second := store.StartSession(context.Background(), "/project/a_b/c.pk", "a_b/c.pk")
-	first.Info("first component message")
-	second.Info("second component message")
+	first.Info(context.Background(), "first component message")
+	second.Info(context.Background(), "second component message")
 
 	store.Shutdown(context.Background())
 
@@ -620,8 +620,8 @@ func TestStartSession_FallsBackToMemoryWhenLogFileUnavailable(t *testing.T) {
 
 	first := store.StartSession(context.Background(), "/project/first.pk", "first.pk")
 	second := store.StartSession(context.Background(), "/project/second.pk", "second.pk")
-	first.Info("kept in memory")
-	second.Info("also kept in memory")
+	first.Info(context.Background(), "kept in memory")
+	second.Info(context.Background(), "also kept in memory")
 
 	firstLogs, found := store.GetLogs("/project/first.pk")
 	require.True(t, found)
@@ -730,7 +730,7 @@ func TestConcurrentFileSessions(t *testing.T) {
 		wg.Go(func() {
 			relativePath := fmt.Sprintf("components/c%d.pk", index)
 			logger := store.StartSession(context.Background(), "/project/"+relativePath, relativePath)
-			logger.Info("concurrent message")
+			logger.Info(context.Background(), "concurrent message")
 		})
 	}
 	wg.Wait()

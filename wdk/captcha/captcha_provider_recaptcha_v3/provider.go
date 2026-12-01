@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"sync"
 	"time"
 
 	"piko.sh/piko/internal/captcha/captcha_adapters/siteverify"
@@ -72,6 +73,10 @@ type provider struct {
 
 	// config holds the validated reCAPTCHA v3 configuration.
 	config Config
+
+	// testKeyScoreWarning makes the first verification warn that a test key score is
+	// configured.
+	testKeyScoreWarning sync.Once
 }
 
 var (
@@ -107,15 +112,10 @@ func newProvider(config Config, endpoint string, options ...Option) (*provider, 
 		return nil, err
 	}
 
-	if config.TestKeyScore != nil {
-		log.Warn("reCAPTCHA test key score is set; never use it with production keys",
-			logger.Float64("test_key_score", *config.TestKeyScore),
-		)
-	}
-
 	return &provider{
-		config: config,
-		client: siteverify.NewClient(providerName, endpoint, options...),
+		config:              config,
+		client:              siteverify.NewClient(providerName, endpoint, options...),
+		testKeyScoreWarning: sync.Once{},
 	}, nil
 }
 
@@ -158,6 +158,7 @@ func (p *provider) ScriptURL() string {
 func (p *provider) Verify(ctx context.Context, request *captcha_dto.VerifyRequest) (*captcha_dto.VerifyResponse, error) {
 	ctx, span := tracer.Start(ctx, "captcha_provider_recaptcha_v3.Verify")
 	defer span.End()
+	p.warnTestKeyScore(ctx)
 
 	if request == nil || request.Token == "" {
 		response := captcha_dto.VerifyResponse{}
@@ -287,4 +288,17 @@ func (p *provider) RenderRequirements() *captcha_dto.RenderRequirements {
 // Returns error which is always nil for this provider.
 func (*provider) HealthCheck(_ context.Context) error {
 	return nil
+}
+
+// warnTestKeyScore warns once, on the first verification, that a test key score is
+// configured.
+func (p *provider) warnTestKeyScore(ctx context.Context) {
+	if p.config.TestKeyScore == nil {
+		return
+	}
+	p.testKeyScoreWarning.Do(func() {
+		_, l := logger.From(ctx, log)
+		l.Warn(ctx, "reCAPTCHA test key score is set; never use it with production keys",
+			logger.Float64("test_key_score", *p.config.TestKeyScore))
+	})
 }

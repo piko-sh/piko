@@ -10,58 +10,63 @@ nav:
 
 # How to run interpreted mode
 
-Use interpreted mode (`dev-i`) to reload `.pk` edits without rebuilding the server binary. Start with an existing Piko project and the [Piko CLI](../get-started/install.md). For the trade-offs between run modes, see [about interpreted mode](../explanation/about-interpreted-mode.md).
+Interpreted mode (`dev-i`) reloads your `.pk` edits without rebuilding the server binary, because it runs page code through an interpreter instead of compiling it. You need an existing Piko project and the [Piko CLI](../get-started/install.md) to follow this guide, and [about interpreted mode](../explanation/about-interpreted-mode.md) discusses the trade-offs between run modes.
 
 ## Register the interpreter
 
-In `cmd/main/main.go`, import the provider package and register it on your server before the existing `ssr.Run(...)` call. Projects created with the wizard's interpreted-mode option already include this registration.
+In `cmd/main/main.go`, import the provider package and register it on your server before the existing `ssr.Run(...)` call. Projects created with the wizard's interpreted-mode option already include this registration, which looks like this:
 
 ```go
 import "piko.sh/piko/wdk/interp/interp_provider_pipit"
 
-// After ssr := piko.New(...).
+// After ssr := internal.NewServer(...).
 ssr.WithInterpreterProvider(interp_provider_pipit.NewProvider())
 ```
 
-Keep your existing bootstrap options and run-mode selection.
+Keep your existing server options and run-mode selection as they are.
 
 ## Start the server
 
-From the project root, run the following command.
+From the project root, start the server in interpreted mode:
 
 ```bash
 piko dev-i
 ```
 
-Open the address printed by the server. Edit some visible text in a `.pk` page and save it. The page should show the change after reloading, without a server restart.
+Open the address the server prints, then edit some visible text in a `.pk` page and save it. When you reload, the page shows the change without a server restart.
 
 ## Add native package symbols
 
-Pipit provides standard-library symbols, and Piko supplies its runtime symbols. Piko can also compile local project packages from source. Use symbol extraction for third-party Go packages, or to run a project package as native code.
+Pipit, the Go interpreter that dev-i uses, can call the standard library, and Piko gives it access to Piko's runtime API. It can also compile your own project packages from source. Any other compiled package the interpreter calls, such as a third-party Go package, needs a symbol table, which is a generated list of the package's exported functions and types. You can also use a symbol table to run one of your project packages as native code.
 
-Check which imports need symbol tables.
+To check which imports need symbol tables, run the discovery scan:
 
 ```bash
 piko extract discover
 ```
 
-The scan follows your project's own packages, because dev-i compiles them from source, and reports the third-party packages they import. It chooses their files as the interpreter does, with the `interp` build tag set and cgo off, so a file guarded by `//go:build !interp` does not count. Packages the server already provides, and packages named with `--ignore`, are not followed. Action packages are found through the `.pk` files that import them. Imports it cannot load are printed as warnings. To register a project package as native code instead, pass `--include-project`, which lists the project packages your `.pk` files import without following them.
+The scan reports the third-party packages that your project's packages import. It reads files as the interpreter does, with the `interp` build tag set and cgo off, so a file guarded by `//go:build !interp` does not count. It skips packages the server already provides, and it finds action packages through the `.pk` files that import them. Use the following flags when the defaults do not suit you:
 
-If the scan finds packages and you do not yet have `piko-symbols.yaml`, create it. Review the package list before generating the tables.
+- `--ignore <package>` stops the scan following a package.
+- `--include-project` lists the project packages your `.pk` files import, so you can run them as native code.
+
+The scan prints any import it cannot load as a warning.
+
+If the scan finds packages and you do not yet have a `piko-symbols.yaml` manifest, create one, then review its package list before you generate the tables:
 
 ```bash
 piko extract init
 ```
 
-Skip extraction if the scan finds no packages. `init` can create an empty manifest, but `generate` requires at least one package. If a manifest already exists, update its package list to include the imports you need.
+Skip extraction if the scan finds no packages, because `init` can create an empty manifest but `generate` needs at least one package. If a manifest already exists, add the imports you need to its package list instead.
 
-Generate the tables from the non-empty manifest.
+Then generate the tables from the manifest:
 
 ```bash
 piko extract generate
 ```
 
-Import the generated package in `cmd/main/main.go`, replacing `example.com/myapp` with your module path. Add the registration before `ssr.Run(...)`.
+Import the generated package in `cmd/main/main.go`, replacing `example.com/myapp` with your module path, and add the registration before `ssr.Run(...)`:
 
 ```go
 import "example.com/myapp/internal/piko_symbols"
@@ -69,11 +74,11 @@ import "example.com/myapp/internal/piko_symbols"
 ssr.WithSymbols(piko_symbols.Symbols)
 ```
 
-Restart `piko dev-i` to build the native symbols into the server. Regenerate the tables when exported symbols change. Restart after changing any package listed in the manifest, because its native code comes from the server binary.
+Restart `piko dev-i` to build the native symbols into the server. Regenerate the tables whenever the exported symbols change, and restart after changing any package listed in the manifest, because its native code comes from the server binary.
 
 ## Embed files in packages dev-i compiles
 
-Pipit cannot compile `//go:embed`. When a project package that dev-i compiles from source embeds files, move the embedding variable into a file guarded by `//go:build !interp`. Then declare the same variable in a `//go:build interp` file that reads the files at run time. Pipit sets the `interp` build tag, so the compiled binary keeps the embedded copy and dev-i reads from disk.
+Pipit cannot compile `//go:embed`. When a project package that dev-i compiles from source embeds files, move the embedding variable into a file guarded by `//go:build !interp`, then declare the same variable in a `//go:build interp` file that reads the files at run time. Because Pipit sets the `interp` build tag, the compiled binary keeps the embedded copy while dev-i reads from disk. The first file holds the embedded copy:
 
 ```go
 //go:build !interp
@@ -90,6 +95,8 @@ var embedded embed.FS
 
 var Files fs.FS = embedded
 ```
+
+The second file reads the same files from disk:
 
 ```go
 //go:build interp
@@ -109,7 +116,7 @@ Both files must declare the same names with the same types, because the generato
 
 ## Share state between main and pages
 
-Dev-i runs its own copy of each project package it compiles from source, separate from the copy in the server binary, so a package variable that `cmd/main` sets is not visible to pages (see [package state](../explanation/about-interpreted-mode.md#package-state-in-dev-i)). Piko warns at start-up about the packages this affects. Decide per request instead:
+Dev-i runs its own copy of each project package it compiles from source, separate from the copy in the server binary, so pages cannot see a package variable that `cmd/main` sets. [Package state](../explanation/about-interpreted-mode.md#package-state-in-dev-i) explains why, and Piko warns at start-up about the packages this affects. Instead of reading such a variable, decide per request:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -118,15 +125,15 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-Or run the package as native code by adding it to the symbol manifest with `piko extract --include-project`, then restart after each change to it.
+You can also run the package as native code. List it with `piko extract discover --include-project`, add it to the symbol manifest, regenerate the tables, and restart after each change to the package.
 
 ## Read compilation errors
 
-When dev-i cannot compile the project, it reports every problem it found in one error instead of stopping at the first. Each problem is numbered, labelled (for example `type error` or `//go:embed in a package dev-i compiles from source`), and followed by a hint for fixing it. Some problems also carry a note about what is different in a Piko project, such as where the symbol manifest lives.
+When dev-i cannot compile the project, it reports every problem it found in one error instead of stopping at the first. Each problem has a number, a label such as `type error` or `//go:embed in a package dev-i compiles from source`, and a hint for fixing it. Some problems also carry a note about what is different in a Piko project, such as where the symbol manifest lives.
 
 ## Inspect generated bytecode
 
-To investigate a compilation problem, enable bytecode emission when registering the provider.
+To investigate a compilation problem, enable bytecode emission when you register the provider:
 
 ```go
 ssr.WithInterpreterProvider(interp_provider_pipit.NewProvider(
@@ -134,13 +141,13 @@ ssr.WithInterpreterProvider(interp_provider_pipit.NewProvider(
 ))
 ```
 
-Restart `piko dev-i` and reproduce the problem. Find the emitted `.bin` file under `.piko/bytecode/compiled/`, then pass its path to the inspector.
+Restart `piko dev-i` and reproduce the problem. Find the emitted `.bin` file under `.piko/bytecode/compiled/`, then pass its path to the inspector:
 
 ```bash
 piko inspect bytecode .piko/bytecode/compiled/bytecode-abc.bin
 ```
 
-Replace `bytecode-abc.bin` with the emitted filename. A successful compilation also produces a `.pkasm` disassembly. For a failed compilation, read the `.error.txt` file instead. See the [interpreter API reference](../reference/interpreter-api.md#bytecode-emission) for the output files.
+Replace `bytecode-abc.bin` with the emitted filename. A successful compilation also produces a `.pkasm` disassembly, which is a readable listing of the bytecode, while a failed compilation produces an `.error.txt` file to read instead. The [interpreter API reference](../reference/interpreter-api.md#bytecode-emission) describes every output file.
 
 ## See also
 

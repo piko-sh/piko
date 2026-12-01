@@ -34,10 +34,19 @@ type InMemoryProvider struct {
 	// conditions.
 	err error
 
-	// data holds cached TypeData entries, keyed by cache key string.
-	data map[string]*inspector_dto.TypeData
+	// data holds cached entries, keyed by cache key string.
+	data map[string]inspector_dto.TypeCacheEntry
 
-	// mu guards concurrent access to the err and data fields.
+	// segments holds external type store segments by segment name.
+	segments map[string]inspector_dto.TypeCacheEntry
+
+	// segmentSaves holds each segment's save order, standing in for a save time.
+	segmentSaves map[string]int64
+
+	// saves counts segment saves.
+	saves int64
+
+	// mu guards the provider's entries, segments, save order and configured error.
 	mu sync.RWMutex
 }
 
@@ -45,33 +54,37 @@ var (
 	_ inspector_domain.TypeDataProvider = (*InMemoryProvider)(nil)
 )
 
-// NewInMemoryProvider creates a new InMemoryProvider with optional initial data. If
-// initialData is nil, an empty map is created.
+// NewInMemoryProvider uses initialData as its backing map, allocating an empty map when
+// initialData is nil.
 //
-// Takes initialData (map[string]*inspector_dto.TypeData) which provides the initial type
-// data to populate the provider.
+// Takes initialData (map[string]inspector_dto.TypeCacheEntry) which provides the initial
+// entries to populate the provider.
 //
 // Returns *InMemoryProvider which is ready for use.
-func NewInMemoryProvider(initialData map[string]*inspector_dto.TypeData) *InMemoryProvider {
+func NewInMemoryProvider(initialData map[string]inspector_dto.TypeCacheEntry) *InMemoryProvider {
 	if initialData == nil {
-		initialData = make(map[string]*inspector_dto.TypeData)
+		initialData = make(map[string]inspector_dto.TypeCacheEntry)
 	}
 	return &InMemoryProvider{
-		err:  nil,
-		data: initialData,
-		mu:   sync.RWMutex{},
+		err:          nil,
+		data:         initialData,
+		segments:     make(map[string]inspector_dto.TypeCacheEntry),
+		segmentSaves: make(map[string]int64),
+		saves:        0,
+		mu:           sync.RWMutex{},
 	}
 }
 
-// GetTypeData retrieves cached type data for the given cache key.
+// GetTypeData returns a shallow copy of a cached entry. Nested maps, slices and
+// referenced type data remain shared.
 //
-// Takes cacheKey (string) which identifies the cached type data to retrieve.
+// Takes cacheKey (string) which identifies the cached entry to retrieve.
 //
-// Returns *inspector_dto.TypeData which contains the cached type information.
+// Returns *inspector_dto.TypeCacheEntry which holds a copy of the stored entry.
 // Returns error when a test error is set or the key is not found.
 //
-// Safe for concurrent use; protected by a read lock.
-func (p *InMemoryProvider) GetTypeData(_ context.Context, cacheKey string) (*inspector_dto.TypeData, error) {
+// Concurrency: Safe for concurrent use.
+func (p *InMemoryProvider) GetTypeData(_ context.Context, cacheKey string) (*inspector_dto.TypeCacheEntry, error) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 
@@ -79,23 +92,22 @@ func (p *InMemoryProvider) GetTypeData(_ context.Context, cacheKey string) (*ins
 		return nil, p.err
 	}
 
-	if d, ok := p.data[cacheKey]; ok {
-		return d, nil
+	if entry, ok := p.data[cacheKey]; ok {
+		return &entry, nil
 	}
 
 	return nil, fmt.Errorf("in-memory cache miss for key: %s", cacheKey)
 }
 
-// SaveTypeData stores TypeData in the cache with the given key.
-// Returns a simulated error if one is set.
+// SaveTypeData stores a shallow copy of the entry under its cache key.
 //
 // Takes cacheKey (string) which identifies the cache entry.
-// Takes typeData (*inspector_dto.TypeData) which is the type data to store.
+// Takes entry (inspector_dto.TypeCacheEntry) which is the entry to store.
 //
 // Returns error when a simulated error has been set on the provider.
 //
-// Safe for concurrent use.
-func (p *InMemoryProvider) SaveTypeData(_ context.Context, cacheKey string, typeData *inspector_dto.TypeData) error {
+// Concurrency: Safe for concurrent use.
+func (p *InMemoryProvider) SaveTypeData(_ context.Context, cacheKey string, entry inspector_dto.TypeCacheEntry) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
@@ -103,7 +115,7 @@ func (p *InMemoryProvider) SaveTypeData(_ context.Context, cacheKey string, type
 		return p.err
 	}
 
-	p.data[cacheKey] = typeData
+	p.data[cacheKey] = entry
 	return nil
 }
 
@@ -139,6 +151,7 @@ func (p *InMemoryProvider) ClearCache(_ context.Context) error {
 		return p.err
 	}
 
-	p.data = make(map[string]*inspector_dto.TypeData)
+	p.data = make(map[string]inspector_dto.TypeCacheEntry)
+	p.segments = make(map[string]inspector_dto.TypeCacheEntry)
 	return nil
 }

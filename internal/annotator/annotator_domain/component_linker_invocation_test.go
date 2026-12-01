@@ -19,6 +19,7 @@
 package annotator_domain
 
 import (
+	"cmp"
 	"context"
 	goast "go/ast"
 	"testing"
@@ -31,7 +32,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 func TestNewInvocationLinker(t *testing.T) {
@@ -97,7 +98,7 @@ func TestNewInvocationLinker(t *testing.T) {
 			PassedProps: map[string]ast_domain.PropValue{
 				"title": {
 					Expression: originalExpr,
-					Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+					Location:   ast_domain.Location{Line: 1, Column: 1},
 				},
 			},
 		}
@@ -131,7 +132,7 @@ func TestInvocationLinker_ApplyRequestOverrides(t *testing.T) {
 		linker.invocation.RequestOverrides = map[string]ast_domain.PropValue{
 			"UnknownProp": {
 				Expression: &ast_domain.StringLiteral{Value: "value"},
-				Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location:   ast_domain.Location{Line: 1, Column: 1},
 			},
 		}
 
@@ -285,7 +286,7 @@ func TestInvocationLinker_StoreProp(t *testing.T) {
 	t.Run("StoresPropSuccessfully", func(t *testing.T) {
 		linker := createTestInvocationLinker()
 		expression := &ast_domain.StringLiteral{Value: "Hello"}
-		loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+		loc := ast_domain.Location{Line: 1, Column: 1}
 		propInfo := validPropInfo{
 			GoFieldName:     "Title",
 			DestinationType: goast.NewIdent("string"),
@@ -315,7 +316,7 @@ func TestInvocationLinker_StoreOptionalProp(t *testing.T) {
 	t.Run("StoresOptionalProp", func(t *testing.T) {
 		linker := createTestInvocationLinker()
 		expression := &ast_domain.StringLiteral{Value: "Optional"}
-		loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+		loc := ast_domain.Location{Line: 1, Column: 1}
 		propInfo := validPropInfo{
 			GoFieldName:     "OptionalTitle",
 			DestinationType: goast.NewIdent("*string"),
@@ -360,7 +361,7 @@ func createTestPartialInvocationInfo() *ast_domain.PartialInvocationInfo {
 		PartialPackageName: "partial_123",
 		PartialAlias:       "myPartial",
 		PassedProps:        make(map[string]ast_domain.PropValue),
-		Location:           ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:           ast_domain.Location{Line: 1, Column: 1},
 	}
 }
 
@@ -387,7 +388,6 @@ func createInvocationTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "invoker",
 		CurrentGoSourcePath:      "/test/invoker.go",
 		SFCSourcePath:            "/test/invoker.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -399,7 +399,6 @@ func createTestInvocationLinker() *invocationLinker {
 		CurrentGoPackageName:     "invoker",
 		CurrentGoSourcePath:      "/test/invoker.go",
 		SFCSourcePath:            "/test/invoker.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	return &invocationLinker{
@@ -1201,7 +1200,7 @@ func TestInvocationLinker_IsExpressionLoopDependent(t *testing.T) {
 		linker := createTestInvocationLinker()
 		expression := &ast_domain.Identifier{Name: "globalVar"}
 
-		result := linker.isExpressionLoopDependent(expression, "testProp")
+		result := linker.isExpressionLoopDependent(context.Background(), expression, "testProp")
 
 		assert.False(t, result)
 	})
@@ -1218,7 +1217,7 @@ func TestInvocationLinker_IsExpressionLoopDependent(t *testing.T) {
 
 		expression := &ast_domain.Identifier{Name: "item"}
 
-		result := linker.isExpressionLoopDependent(expression, "testProp")
+		result := linker.isExpressionLoopDependent(context.Background(), expression, "testProp")
 
 		assert.True(t, result)
 	})
@@ -1238,7 +1237,7 @@ func TestInvocationLinker_IsExpressionLoopDependent(t *testing.T) {
 			Property: &ast_domain.Identifier{Name: "Title"},
 		}
 
-		result := linker.isExpressionLoopDependent(expression, "testProp")
+		result := linker.isExpressionLoopDependent(context.Background(), expression, "testProp")
 
 		assert.True(t, result)
 	})
@@ -1249,7 +1248,7 @@ func TestInvocationLinker_IsExpressionLoopDependent(t *testing.T) {
 		linker := createTestInvocationLinker()
 		expression := &ast_domain.StringLiteral{Value: "hello"}
 
-		result := linker.isExpressionLoopDependent(expression, "testProp")
+		result := linker.isExpressionLoopDependent(context.Background(), expression, "testProp")
 
 		assert.False(t, result)
 	})
@@ -1720,7 +1719,7 @@ func TestInvocationLinker_TryCoerceToString(t *testing.T) {
 			Stringability: int(inspector_dto.StringableNone),
 		}
 
-		_, _, coerced := linker.tryCoerceToString(sourceExpression, sourceAnn, "testProp")
+		_, _, coerced := linker.tryCoerceToString(context.Background(), sourceExpression, sourceAnn, "testProp")
 
 		assert.False(t, coerced)
 	})
@@ -1737,7 +1736,7 @@ func TestInvocationLinker_TryCoerceToString(t *testing.T) {
 			Stringability: int(inspector_dto.StringablePrimitive),
 		}
 
-		_, _, coerced := linker.tryCoerceToString(sourceExpression, sourceAnn, "testProp")
+		_, _, coerced := linker.tryCoerceToString(context.Background(), sourceExpression, sourceAnn, "testProp")
 
 		assert.False(t, coerced)
 	})
@@ -1754,7 +1753,7 @@ func TestInvocationLinker_TryCoerceToString(t *testing.T) {
 			Stringability: int(inspector_dto.StringablePrimitive),
 		}
 
-		resultExpr, resultAnn, coerced := linker.tryCoerceToString(sourceExpression, sourceAnn, "testProp")
+		resultExpr, resultAnn, coerced := linker.tryCoerceToString(context.Background(), sourceExpression, sourceAnn, "testProp")
 
 		assert.True(t, coerced)
 		assert.NotNil(t, resultExpr)
@@ -1777,7 +1776,7 @@ func TestInvocationLinker_TryCoerceToString(t *testing.T) {
 			Stringability: int(inspector_dto.StringableViaStringer),
 		}
 
-		resultExpr, resultAnn, coerced := linker.tryCoerceToString(sourceExpression, sourceAnn, "testProp")
+		resultExpr, resultAnn, coerced := linker.tryCoerceToString(context.Background(), sourceExpression, sourceAnn, "testProp")
 
 		assert.True(t, coerced)
 		assert.NotNil(t, resultExpr)
@@ -2699,7 +2698,6 @@ func createTestInvocationLinkerWithResolvedType(typeName string) *invocationLink
 		CurrentGoPackageName:     "invoker",
 		CurrentGoSourcePath:      "/test/invoker.go",
 		SFCSourcePath:            "/test/invoker.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
@@ -2779,7 +2777,6 @@ func createTestInvocationLinkerWithVirtualModule() *invocationLinker {
 		CurrentGoPackageName:     "invoker",
 		CurrentGoSourcePath:      "/test/invoker.go",
 		SFCSourcePath:            "/test/invoker.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
@@ -2851,7 +2848,6 @@ func createTestInvocationLinkerWithNilResolve() *invocationLinker {
 		CurrentGoPackageName:     "invoker",
 		CurrentGoSourcePath:      "/test/invoker.go",
 		SFCSourcePath:            "/test/invoker.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
@@ -2908,16 +2904,18 @@ func TestIsAssignableToProp_ImportedNamedType(t *testing.T) {
 		caller     string
 		callee     string
 		calleePath string
+		callerPath string
 		want       bool
 	}{
 		{name: "same type under a different import alias", caller: "listing.Product", callee: "item.Product", calleePath: from, want: true},
 		{name: "same name from another package", caller: "listing.Product", callee: "listing.Product", calleePath: "example.org/other/v2", want: false},
 		{name: "different type from the same package", caller: "listing.Product", callee: "item.Other", calleePath: from, want: false},
-		{name: "numeric families still convert", caller: "maths.BigInt", callee: "maths.Decimal", calleePath: from, want: true},
+		{name: "numeric families still convert", caller: "maths.BigInt", callee: "maths.Decimal", calleePath: from, callerPath: typefacts.MathsPackagePath, want: true},
+		{name: "maths names from another package are not maths types", caller: "maths.BigInt", callee: "maths.Decimal", calleePath: from, want: false},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			source := &ast_domain.ResolvedTypeInfo{TypeExpression: goastutil.TypeStringToAST(testCase.caller), CanonicalPackagePath: from}
+			source := &ast_domain.ResolvedTypeInfo{TypeExpression: goastutil.TypeStringToAST(testCase.caller), CanonicalPackagePath: cmp.Or(testCase.callerPath, from)}
 			destination := &ast_domain.ResolvedTypeInfo{TypeExpression: goastutil.TypeStringToAST(testCase.callee)}
 			assert.Equal(t, testCase.want, isAssignableToProp(source, destination, testCase.calleePath, nil))
 		})
@@ -2961,19 +2959,15 @@ func TestIsAssignableToProp_FollowsTypeAliases(t *testing.T) {
 func TestInvocationLinker_ResolveTypeAlias(t *testing.T) {
 	packages := map[string]*inspector_dto.Package{
 		"example.org/listing": {NamedTypes: map[string]*inspector_dto.Type{
-			"Product": {Name: "Product", PackagePath: "example.org/listing", TypeString: "catalogue.Product", IsAlias: true, DefinedInFilePath: "/src/listing/types.go"},
-			"Local":   {Name: "Local", PackagePath: "example.org/listing", TypeString: "Product", IsAlias: true},
+			"Product": {Name: "Product", PackagePath: "example.org/listing", TypeString: "catalogue.Product", CanonicalTypeString: "example.org/catalogue.Product", IsAlias: true, DefinedInFilePath: "/src/listing/types.go"},
+			"Local":   {Name: "Local", PackagePath: "example.org/listing", TypeString: "listing.Product", CanonicalTypeString: "example.org/listing.Product", IsAlias: true},
 			"Plain":   {Name: "Plain", PackagePath: "example.org/listing", TypeString: "struct{}", IsAlias: false},
+			"Pointer": {Name: "Pointer", PackagePath: "example.org/listing", TypeString: "*catalogue.Product", CanonicalTypeString: "*example.org/catalogue.Product", IsAlias: true},
+			"Boxed":   {Name: "Boxed", PackagePath: "example.org/listing", TypeString: "box.Box[int]", CanonicalTypeString: "example.org/box.Box[int]", IsAlias: true},
 		}},
 	}
 	linker := &invocationLinker{typeResolver: &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package { return packages },
-		ResolvePackageAliasFunc: func(alias, importerPackagePath, importerFilePath string) string {
-			if alias == "catalogue" && importerPackagePath == "example.org/listing" && importerFilePath == "/src/listing/types.go" {
-				return "example.org/catalogue"
-			}
-			return ""
-		},
 	}}}
 
 	targetPackage, targetName, ok := linker.resolveTypeAlias("example.org/listing", "Product")
@@ -2986,7 +2980,7 @@ func TestInvocationLinker_ResolveTypeAlias(t *testing.T) {
 	assert.Equal(t, "example.org/listing", targetPackage)
 	assert.Equal(t, "Product", targetName)
 
-	for _, typeName := range []string{"Plain", "Missing"} {
+	for _, typeName := range []string{"Plain", "Missing", "Pointer", "Boxed"} {
 		_, _, ok = linker.resolveTypeAlias("example.org/listing", typeName)
 		assert.False(t, ok, typeName)
 	}

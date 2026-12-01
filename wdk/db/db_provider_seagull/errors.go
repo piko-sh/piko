@@ -20,6 +20,8 @@ package db_provider_seagull
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"piko.sh/piko/internal/sqldb/sqldb_domain"
 
@@ -27,7 +29,17 @@ import (
 	"seagull.sh/seagull/sdk/migrate"
 )
 
+const (
+	// historyColumnsDocs is the documentation section that explains how to add missing
+	// history table columns.
+	historyColumnsDocs = "https://piko.sh/docs/how-to/database/migrations#fix-a-history-table-with-missing-columns"
+)
+
 var (
+	// optionalHistoryColumns lists the nullable migration history columns that an existing
+	// history table may lack.
+	optionalHistoryColumns = []string{"rolling_back", "splitter_version", "statements_hash"}
+
 	// sentinelPairs maps Seagull errors to Piko equivalents, most specific first.
 	//
 	// Errors without an equivalent pass through unchanged.
@@ -61,7 +73,32 @@ func translateError(err error) error {
 			return &sqldb_domain.TranslatedError{Piko: pair.piko, Original: err}
 		}
 	}
+	if isMissingHistoryColumnError(err) {
+		return fmt.Errorf("%w. The migration history table lacks a column that Piko needs. Add the "+
+			"missing columns by hand before you run migrations, as described at %s", err, historyColumnsDocs)
+	}
 	return err
+}
+
+// isMissingHistoryColumnError checks for a missing optional migration history column.
+//
+// Takes err (error) which must be non-nil.
+//
+// Returns bool which reports whether the error message names a missing optional column.
+func isMissingHistoryColumnError(err error) bool {
+	message := strings.ToLower(err.Error())
+	missing := strings.Contains(message, "no such column") ||
+		strings.Contains(message, "unknown column") ||
+		strings.Contains(message, "does not exist")
+	if !missing {
+		return false
+	}
+	for _, column := range optionalHistoryColumns {
+		if strings.Contains(message, column) {
+			return true
+		}
+	}
+	return false
 }
 
 // translateTypedError copies a Seagull typed error into Piko's equivalent.

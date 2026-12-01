@@ -530,18 +530,17 @@ func TestCloneNode(t *testing.T) {
 	})
 
 	t.Run("clones dynamic attributes independently", func(t *testing.T) {
-		original := &ast_domain.TemplateNode{
+		original := (&ast_domain.TemplateNode{
 			TagName: "div",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "class"},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "class"},
+		})
 
 		cloned := cloneNode(original)
 
-		original.DynamicAttributes = append(original.DynamicAttributes, ast_domain.DynamicAttribute{Name: "id"})
+		original.SetDynamicAttributes(append(original.DynamicAttributes(), ast_domain.DynamicAttribute{Name: "id"}))
 
-		assert.Len(t, cloned.DynamicAttributes, 1)
+		assert.Len(t, cloned.DynamicAttributes(), 1)
 	})
 
 	t.Run("clones children recursively", func(t *testing.T) {
@@ -563,33 +562,31 @@ func TestCloneNode(t *testing.T) {
 	})
 
 	t.Run("clones on events map independently", func(t *testing.T) {
-		original := &ast_domain.TemplateNode{
+		original := (&ast_domain.TemplateNode{
 			TagName: "button",
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {{Arg: "click"}},
-			},
-		}
+		}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {{Arg: "click"}},
+		})
 
 		cloned := cloneNode(original)
 
-		original.OnEvents["click"] = append(original.OnEvents["click"], ast_domain.Directive{Arg: "dblclick"})
+		original.OnEvents()["click"] = append(original.OnEvents()["click"], ast_domain.Directive{Arg: "dblclick"})
 
-		assert.Len(t, cloned.OnEvents["click"], 1)
+		assert.Len(t, cloned.OnEvents()["click"], 1)
 	})
 
 	t.Run("clones custom events map independently", func(t *testing.T) {
-		original := &ast_domain.TemplateNode{
+		original := (&ast_domain.TemplateNode{
 			TagName: "custom-element",
-			CustomEvents: map[string][]ast_domain.Directive{
-				"custom-event": {{Arg: "custom-event"}},
-			},
-		}
+		}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"custom-event": {{Arg: "custom-event"}},
+		})
 
 		cloned := cloneNode(original)
 
-		original.CustomEvents["new-event"] = []ast_domain.Directive{{Arg: "new-event"}}
+		original.CustomEvents()["new-event"] = []ast_domain.Directive{{Arg: "new-event"}}
 
-		_, hasNewKey := cloned.CustomEvents["new-event"]
+		_, hasNewKey := cloned.CustomEvents()["new-event"]
 		assert.False(t, hasNewKey)
 	})
 
@@ -601,10 +598,10 @@ func TestCloneNode(t *testing.T) {
 		cloned := cloneNode(original)
 
 		assert.Nil(t, cloned.Attributes)
-		assert.Nil(t, cloned.DynamicAttributes)
-		assert.Nil(t, cloned.Directives)
-		assert.Nil(t, cloned.OnEvents)
-		assert.Nil(t, cloned.CustomEvents)
+		assert.Nil(t, cloned.DynamicAttributes())
+		assert.Nil(t, cloned.Directives())
+		assert.Nil(t, cloned.OnEvents())
+		assert.Nil(t, cloned.CustomEvents())
 		assert.Nil(t, cloned.Children)
 	})
 }

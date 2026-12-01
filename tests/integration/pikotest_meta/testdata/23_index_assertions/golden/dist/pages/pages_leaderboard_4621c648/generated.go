@@ -103,219 +103,191 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar7 := arena.GetNode()
 			tempVar7.NodeType = pikoruntime.NodeElement
 			tempVar7.TagName = "tr"
-			_, tempVar8Slice := arena.GetAttrSlice(3)
-			tempVar7.Attributes = tempVar8Slice
-			_, tempVar9Slice := arena.GetAttrWriterSlice(1)
-			tempVar7.AttributeWriters = tempVar9Slice
-			_, tempVar10Slice := arena.GetChildSlice(4)
-			tempVar7.Children = tempVar10Slice
-			tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-			tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "data-rank", Value: "{{ player.Rank }}"})
-			tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "player-row"})
-			tempVar11 := arena.GetDirectWriter()
-			tempVar11.SetName("p-key")
-			tempVar11.AppendString("r.0:1:1:0.")
-			tempVar11.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-			tempVar7.AttributeWriters = append(tempVar7.AttributeWriters, tempVar11)
+			tempVar7.Attributes = staticAttrs_4
+			_, tempVar8Slice := arena.GetAttrWriterSlice(1)
+			tempVar7.AttributeWriters = tempVar8Slice
+			_, tempVar9Slice := arena.GetChildSlice(4)
+			tempVar7.Children = tempVar9Slice
+			tempVar10 := arena.GetDirectWriter()
+			tempVar10.SetName("p-key")
+			tempVar10.AppendString("r.0:1:1:0.")
+			tempVar10.AppendInt(int64(__pikoLoopIdx))
+			tempVar7.AttributeWriters = append(tempVar7.AttributeWriters, tempVar10)
 			// line pages/leaderboard.pk:67
-			tempVar12 := arena.GetNode()
-			tempVar12.NodeType = pikoruntime.NodeElement
-			tempVar12.TagName = "td"
-			_, tempVar13Slice := arena.GetAttrSlice(2)
-			tempVar12.Attributes = tempVar13Slice
-			_, tempVar14Slice := arena.GetAttrWriterSlice(1)
-			tempVar12.AttributeWriters = tempVar14Slice
-			_, tempVar15Slice := arena.GetChildSlice(1)
-			tempVar12.Children = tempVar15Slice
-			tempVar12.Attributes = append(tempVar12.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-			tempVar12.Attributes = append(tempVar12.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "rank"})
+			tempVar11 := arena.GetNode()
+			tempVar11.NodeType = pikoruntime.NodeElement
+			tempVar11.TagName = "td"
+			tempVar11.Attributes = staticAttrs_5
+			_, tempVar12Slice := arena.GetAttrWriterSlice(1)
+			tempVar11.AttributeWriters = tempVar12Slice
+			_, tempVar13Slice := arena.GetChildSlice(1)
+			tempVar11.Children = tempVar13Slice
+			tempVar14 := arena.GetDirectWriter()
+			tempVar14.SetName("p-key")
+			tempVar14.AppendString("r.0:1:1:0.")
+			tempVar14.AppendInt(int64(__pikoLoopIdx))
+			tempVar14.AppendString(":0")
+			tempVar11.AttributeWriters = append(tempVar11.AttributeWriters, tempVar14)
+			// line pages/leaderboard.pk:67
+			tempVar15 := arena.GetNode()
+			tempVar15.NodeType = pikoruntime.NodeText
 			tempVar16 := arena.GetDirectWriter()
-			tempVar16.SetName("p-key")
-			tempVar16.AppendString("r.0:1:1:0.")
-			tempVar16.AppendFNVString(pikoruntime.ValueToString(player))
-			tempVar16.AppendString(":0")
-			tempVar12.AttributeWriters = append(tempVar12.AttributeWriters, tempVar16)
-			// line pages/leaderboard.pk:67
+			tempVar16.AppendInt(int64(player.Rank))
+			tempVar15.TextContentWriter = tempVar16
+			tempVar11.Children = append(tempVar11.Children, tempVar15)
+			tempVar7.Children = append(tempVar7.Children, tempVar11)
+			// line pages/leaderboard.pk:68
 			tempVar17 := arena.GetNode()
-			tempVar17.NodeType = pikoruntime.NodeText
-			tempVar18 := arena.GetDirectWriter()
-			tempVar18.AppendString(strconv.FormatInt(int64(player.Rank), 10))
-			tempVar17.TextContentWriter = tempVar18
-			tempVar12.Children = append(tempVar12.Children, tempVar17)
-			tempVar7.Children = append(tempVar7.Children, tempVar12)
+			tempVar17.NodeType = pikoruntime.NodeElement
+			tempVar17.TagName = "td"
+			tempVar17.Attributes = staticAttrs_6
+			_, tempVar18Slice := arena.GetAttrWriterSlice(1)
+			tempVar17.AttributeWriters = tempVar18Slice
+			_, tempVar19Slice := arena.GetChildSlice(1)
+			tempVar17.Children = tempVar19Slice
+			tempVar20 := arena.GetDirectWriter()
+			tempVar20.SetName("p-key")
+			tempVar20.AppendString("r.0:1:1:0.")
+			tempVar20.AppendInt(int64(__pikoLoopIdx))
+			tempVar20.AppendString(":1")
+			tempVar17.AttributeWriters = append(tempVar17.AttributeWriters, tempVar20)
 			// line pages/leaderboard.pk:68
-			tempVar19 := arena.GetNode()
-			tempVar19.NodeType = pikoruntime.NodeElement
-			tempVar19.TagName = "td"
-			_, tempVar20Slice := arena.GetAttrSlice(2)
-			tempVar19.Attributes = tempVar20Slice
-			_, tempVar21Slice := arena.GetAttrWriterSlice(1)
-			tempVar19.AttributeWriters = tempVar21Slice
-			_, tempVar22Slice := arena.GetChildSlice(1)
-			tempVar19.Children = tempVar22Slice
-			tempVar19.Attributes = append(tempVar19.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-			tempVar19.Attributes = append(tempVar19.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "name"})
-			tempVar23 := arena.GetDirectWriter()
-			tempVar23.SetName("p-key")
-			tempVar23.AppendString("r.0:1:1:0.")
-			tempVar23.AppendFNVString(pikoruntime.ValueToString(player))
-			tempVar23.AppendString(":1")
-			tempVar19.AttributeWriters = append(tempVar19.AttributeWriters, tempVar23)
-			// line pages/leaderboard.pk:68
-			tempVar24 := arena.GetNode()
-			tempVar24.NodeType = pikoruntime.NodeText
-			tempVar25 := arena.GetDirectWriter()
-			tempVar25.AppendEscapeString(player.Name)
-			tempVar24.TextContentWriter = tempVar25
-			tempVar19.Children = append(tempVar19.Children, tempVar24)
-			tempVar7.Children = append(tempVar7.Children, tempVar19)
+			tempVar21 := arena.GetNode()
+			tempVar21.NodeType = pikoruntime.NodeText
+			tempVar22 := arena.GetDirectWriter()
+			tempVar22.AppendEscapeString(player.Name)
+			tempVar21.TextContentWriter = tempVar22
+			tempVar17.Children = append(tempVar17.Children, tempVar21)
+			tempVar7.Children = append(tempVar7.Children, tempVar17)
 			// line pages/leaderboard.pk:69
-			tempVar26 := arena.GetNode()
-			tempVar26.NodeType = pikoruntime.NodeElement
-			tempVar26.TagName = "td"
-			_, tempVar27Slice := arena.GetAttrSlice(2)
-			tempVar26.Attributes = tempVar27Slice
-			_, tempVar28Slice := arena.GetAttrWriterSlice(1)
-			tempVar26.AttributeWriters = tempVar28Slice
-			_, tempVar29Slice := arena.GetChildSlice(1)
-			tempVar26.Children = tempVar29Slice
-			tempVar26.Attributes = append(tempVar26.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-			tempVar26.Attributes = append(tempVar26.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "score"})
-			tempVar30 := arena.GetDirectWriter()
-			tempVar30.SetName("p-key")
-			tempVar30.AppendString("r.0:1:1:0.")
-			tempVar30.AppendFNVString(pikoruntime.ValueToString(player))
-			tempVar30.AppendString(":2")
-			tempVar26.AttributeWriters = append(tempVar26.AttributeWriters, tempVar30)
+			tempVar23 := arena.GetNode()
+			tempVar23.NodeType = pikoruntime.NodeElement
+			tempVar23.TagName = "td"
+			tempVar23.Attributes = staticAttrs_7
+			_, tempVar24Slice := arena.GetAttrWriterSlice(1)
+			tempVar23.AttributeWriters = tempVar24Slice
+			_, tempVar25Slice := arena.GetChildSlice(1)
+			tempVar23.Children = tempVar25Slice
+			tempVar26 := arena.GetDirectWriter()
+			tempVar26.SetName("p-key")
+			tempVar26.AppendString("r.0:1:1:0.")
+			tempVar26.AppendInt(int64(__pikoLoopIdx))
+			tempVar26.AppendString(":2")
+			tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar26)
 			// line pages/leaderboard.pk:69
-			tempVar31 := arena.GetNode()
-			tempVar31.NodeType = pikoruntime.NodeText
-			tempVar32 := arena.GetDirectWriter()
-			tempVar32.AppendString(strconv.FormatInt(int64(player.Score), 10))
-			tempVar31.TextContentWriter = tempVar32
-			tempVar26.Children = append(tempVar26.Children, tempVar31)
-			tempVar7.Children = append(tempVar7.Children, tempVar26)
+			tempVar27 := arena.GetNode()
+			tempVar27.NodeType = pikoruntime.NodeText
+			tempVar28 := arena.GetDirectWriter()
+			tempVar28.AppendInt(int64(player.Score))
+			tempVar27.TextContentWriter = tempVar28
+			tempVar23.Children = append(tempVar23.Children, tempVar27)
+			tempVar7.Children = append(tempVar7.Children, tempVar23)
 			// line pages/leaderboard.pk:70
-			tempVar33 := arena.GetNode()
-			tempVar33.NodeType = pikoruntime.NodeElement
-			tempVar33.TagName = "td"
-			_, tempVar34Slice := arena.GetAttrSlice(2)
-			tempVar33.Attributes = tempVar34Slice
-			_, tempVar35Slice := arena.GetAttrWriterSlice(1)
-			tempVar33.AttributeWriters = tempVar35Slice
-			_, tempVar36Slice := arena.GetChildSlice(4)
-			tempVar33.Children = tempVar36Slice
-			tempVar33.Attributes = append(tempVar33.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-			tempVar33.Attributes = append(tempVar33.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"})
-			tempVar37 := arena.GetDirectWriter()
-			tempVar37.SetName("p-key")
-			tempVar37.AppendString("r.0:1:1:0.")
-			tempVar37.AppendFNVString(pikoruntime.ValueToString(player))
-			tempVar37.AppendString(":3")
-			tempVar33.AttributeWriters = append(tempVar33.AttributeWriters, tempVar37)
+			tempVar29 := arena.GetNode()
+			tempVar29.NodeType = pikoruntime.NodeElement
+			tempVar29.TagName = "td"
+			tempVar29.Attributes = staticAttrs_8
+			_, tempVar30Slice := arena.GetAttrWriterSlice(1)
+			tempVar29.AttributeWriters = tempVar30Slice
+			_, tempVar31Slice := arena.GetChildSlice(4)
+			tempVar29.Children = tempVar31Slice
+			tempVar32 := arena.GetDirectWriter()
+			tempVar32.SetName("p-key")
+			tempVar32.AppendString("r.0:1:1:0.")
+			tempVar32.AppendInt(int64(__pikoLoopIdx))
+			tempVar32.AppendString(":3")
+			tempVar29.AttributeWriters = append(tempVar29.AttributeWriters, tempVar32)
 			// line pages/leaderboard.pk:71:13
 			if player.Badge == "gold" {
 				// line pages/leaderboard.pk:71
+				tempVar33 := arena.GetNode()
+				tempVar33.NodeType = pikoruntime.NodeElement
+				tempVar33.TagName = "span"
+				tempVar33.Attributes = staticAttrs_9
+				_, tempVar34Slice := arena.GetAttrWriterSlice(1)
+				tempVar33.AttributeWriters = tempVar34Slice
+				_, tempVar35Slice := arena.GetChildSlice(1)
+				tempVar33.Children = tempVar35Slice
+				tempVar36 := arena.GetDirectWriter()
+				tempVar36.SetName("p-key")
+				tempVar36.AppendString("r.0:1:1:0.")
+				tempVar36.AppendInt(int64(__pikoLoopIdx))
+				tempVar36.AppendString(":3:0")
+				tempVar33.AttributeWriters = append(tempVar33.AttributeWriters, tempVar36)
+				// line pages/leaderboard.pk:71
+				tempVar37 := arena.GetNode()
+				tempVar37.NodeType = pikoruntime.NodeText
+				tempVar37.TextContent = "🥇"
+				tempVar33.Children = append(tempVar33.Children, tempVar37)
+				tempVar29.Children = append(tempVar29.Children, tempVar33)
+			} else if player.Badge == "silver" {
+				// line pages/leaderboard.pk:72
 				tempVar38 := arena.GetNode()
 				tempVar38.NodeType = pikoruntime.NodeElement
 				tempVar38.TagName = "span"
-				_, tempVar39Slice := arena.GetAttrSlice(2)
-				tempVar38.Attributes = tempVar39Slice
-				_, tempVar40Slice := arena.GetAttrWriterSlice(1)
-				tempVar38.AttributeWriters = tempVar40Slice
-				_, tempVar41Slice := arena.GetChildSlice(1)
-				tempVar38.Children = tempVar41Slice
-				tempVar38.Attributes = append(tempVar38.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-				tempVar38.Attributes = append(tempVar38.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "medal gold"})
-				tempVar42 := arena.GetDirectWriter()
-				tempVar42.SetName("p-key")
-				tempVar42.AppendString("r.0:1:1:0.")
-				tempVar42.AppendFNVString(pikoruntime.ValueToString(player))
-				tempVar42.AppendString(":3:0")
-				tempVar38.AttributeWriters = append(tempVar38.AttributeWriters, tempVar42)
-				// line pages/leaderboard.pk:71
-				tempVar43 := arena.GetNode()
-				tempVar43.NodeType = pikoruntime.NodeText
-				tempVar43.TextContent = "🥇"
-				tempVar38.Children = append(tempVar38.Children, tempVar43)
-				tempVar33.Children = append(tempVar33.Children, tempVar38)
-			} else if player.Badge == "silver" {
+				tempVar38.Attributes = staticAttrs_10
+				_, tempVar39Slice := arena.GetAttrWriterSlice(1)
+				tempVar38.AttributeWriters = tempVar39Slice
+				_, tempVar40Slice := arena.GetChildSlice(1)
+				tempVar38.Children = tempVar40Slice
+				tempVar41 := arena.GetDirectWriter()
+				tempVar41.SetName("p-key")
+				tempVar41.AppendString("r.0:1:1:0.")
+				tempVar41.AppendInt(int64(__pikoLoopIdx))
+				tempVar41.AppendString(":3:1")
+				tempVar38.AttributeWriters = append(tempVar38.AttributeWriters, tempVar41)
 				// line pages/leaderboard.pk:72
-				tempVar44 := arena.GetNode()
-				tempVar44.NodeType = pikoruntime.NodeElement
-				tempVar44.TagName = "span"
-				_, tempVar45Slice := arena.GetAttrSlice(2)
-				tempVar44.Attributes = tempVar45Slice
-				_, tempVar46Slice := arena.GetAttrWriterSlice(1)
-				tempVar44.AttributeWriters = tempVar46Slice
-				_, tempVar47Slice := arena.GetChildSlice(1)
-				tempVar44.Children = tempVar47Slice
-				tempVar44.Attributes = append(tempVar44.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-				tempVar44.Attributes = append(tempVar44.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "medal silver"})
-				tempVar48 := arena.GetDirectWriter()
-				tempVar48.SetName("p-key")
-				tempVar48.AppendString("r.0:1:1:0.")
-				tempVar48.AppendFNVString(pikoruntime.ValueToString(player))
-				tempVar48.AppendString(":3:1")
-				tempVar44.AttributeWriters = append(tempVar44.AttributeWriters, tempVar48)
-				// line pages/leaderboard.pk:72
-				tempVar49 := arena.GetNode()
-				tempVar49.NodeType = pikoruntime.NodeText
-				tempVar49.TextContent = "🥈"
-				tempVar44.Children = append(tempVar44.Children, tempVar49)
-				tempVar33.Children = append(tempVar33.Children, tempVar44)
+				tempVar42 := arena.GetNode()
+				tempVar42.NodeType = pikoruntime.NodeText
+				tempVar42.TextContent = "🥈"
+				tempVar38.Children = append(tempVar38.Children, tempVar42)
+				tempVar29.Children = append(tempVar29.Children, tempVar38)
 			} else if player.Badge == "bronze" {
 				// line pages/leaderboard.pk:73
-				tempVar50 := arena.GetNode()
-				tempVar50.NodeType = pikoruntime.NodeElement
-				tempVar50.TagName = "span"
-				_, tempVar51Slice := arena.GetAttrSlice(2)
-				tempVar50.Attributes = tempVar51Slice
-				_, tempVar52Slice := arena.GetAttrWriterSlice(1)
-				tempVar50.AttributeWriters = tempVar52Slice
-				_, tempVar53Slice := arena.GetChildSlice(1)
-				tempVar50.Children = tempVar53Slice
-				tempVar50.Attributes = append(tempVar50.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-				tempVar50.Attributes = append(tempVar50.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "medal bronze"})
-				tempVar54 := arena.GetDirectWriter()
-				tempVar54.SetName("p-key")
-				tempVar54.AppendString("r.0:1:1:0.")
-				tempVar54.AppendFNVString(pikoruntime.ValueToString(player))
-				tempVar54.AppendString(":3:2")
-				tempVar50.AttributeWriters = append(tempVar50.AttributeWriters, tempVar54)
+				tempVar43 := arena.GetNode()
+				tempVar43.NodeType = pikoruntime.NodeElement
+				tempVar43.TagName = "span"
+				tempVar43.Attributes = staticAttrs_11
+				_, tempVar44Slice := arena.GetAttrWriterSlice(1)
+				tempVar43.AttributeWriters = tempVar44Slice
+				_, tempVar45Slice := arena.GetChildSlice(1)
+				tempVar43.Children = tempVar45Slice
+				tempVar46 := arena.GetDirectWriter()
+				tempVar46.SetName("p-key")
+				tempVar46.AppendString("r.0:1:1:0.")
+				tempVar46.AppendInt(int64(__pikoLoopIdx))
+				tempVar46.AppendString(":3:2")
+				tempVar43.AttributeWriters = append(tempVar43.AttributeWriters, tempVar46)
 				// line pages/leaderboard.pk:73
-				tempVar55 := arena.GetNode()
-				tempVar55.NodeType = pikoruntime.NodeText
-				tempVar55.TextContent = "🥉"
-				tempVar50.Children = append(tempVar50.Children, tempVar55)
-				tempVar33.Children = append(tempVar33.Children, tempVar50)
+				tempVar47 := arena.GetNode()
+				tempVar47.NodeType = pikoruntime.NodeText
+				tempVar47.TextContent = "🥉"
+				tempVar43.Children = append(tempVar43.Children, tempVar47)
+				tempVar29.Children = append(tempVar29.Children, tempVar43)
 			} else {
 				// line pages/leaderboard.pk:74
-				tempVar56 := arena.GetNode()
-				tempVar56.NodeType = pikoruntime.NodeElement
-				tempVar56.TagName = "span"
-				_, tempVar57Slice := arena.GetAttrSlice(2)
-				tempVar56.Attributes = tempVar57Slice
-				_, tempVar58Slice := arena.GetAttrWriterSlice(1)
-				tempVar56.AttributeWriters = tempVar58Slice
-				_, tempVar59Slice := arena.GetChildSlice(1)
-				tempVar56.Children = tempVar59Slice
-				tempVar56.Attributes = append(tempVar56.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"})
-				tempVar56.Attributes = append(tempVar56.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "no-medal"})
-				tempVar60 := arena.GetDirectWriter()
-				tempVar60.SetName("p-key")
-				tempVar60.AppendString("r.0:1:1:0.")
-				tempVar60.AppendFNVString(pikoruntime.ValueToString(player))
-				tempVar60.AppendString(":3:3")
-				tempVar56.AttributeWriters = append(tempVar56.AttributeWriters, tempVar60)
+				tempVar48 := arena.GetNode()
+				tempVar48.NodeType = pikoruntime.NodeElement
+				tempVar48.TagName = "span"
+				tempVar48.Attributes = staticAttrs_12
+				_, tempVar49Slice := arena.GetAttrWriterSlice(1)
+				tempVar48.AttributeWriters = tempVar49Slice
+				_, tempVar50Slice := arena.GetChildSlice(1)
+				tempVar48.Children = tempVar50Slice
+				tempVar51 := arena.GetDirectWriter()
+				tempVar51.SetName("p-key")
+				tempVar51.AppendString("r.0:1:1:0.")
+				tempVar51.AppendInt(int64(__pikoLoopIdx))
+				tempVar51.AppendString(":3:3")
+				tempVar48.AttributeWriters = append(tempVar48.AttributeWriters, tempVar51)
 				// line pages/leaderboard.pk:74
-				tempVar61 := arena.GetNode()
-				tempVar61.NodeType = pikoruntime.NodeText
-				tempVar61.TextContent = "-"
-				tempVar56.Children = append(tempVar56.Children, tempVar61)
-				tempVar33.Children = append(tempVar33.Children, tempVar56)
+				tempVar52 := arena.GetNode()
+				tempVar52.NodeType = pikoruntime.NodeText
+				tempVar52.TextContent = "-"
+				tempVar48.Children = append(tempVar48.Children, tempVar52)
+				tempVar29.Children = append(tempVar29.Children, tempVar48)
 			}
-			tempVar7.Children = append(tempVar7.Children, tempVar33)
+			tempVar7.Children = append(tempVar7.Children, tempVar29)
 			tempVar5.Children = append(tempVar5.Children, tempVar7)
 		}
 	}
@@ -331,8 +303,17 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 
 var (
 	staticAttrs_1                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 54
+	staticAttrs_10                       []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 72
+	staticAttrs_11                       []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 73
+	staticAttrs_12                       []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 74
 	staticAttrs_2                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 56
 	staticAttrs_3                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 65
+	staticAttrs_4                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 66
+	staticAttrs_5                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 67
+	staticAttrs_6                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 68
+	staticAttrs_7                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 69
+	staticAttrs_8                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 70
+	staticAttrs_9                        []pikoruntime.HTMLAttribute // SOURCE: pages/leaderboard.pk, LINE: 71
 	staticNode_1                         *pikoruntime.TemplateNode   // SOURCE: pages/leaderboard.pk, LINE: 55
 	staticNode_1_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/leaderboard.pk, LINE: 55
 	staticNode_2                         *pikoruntime.TemplateNode   // SOURCE: pages/leaderboard.pk, LINE: 57
@@ -430,6 +411,15 @@ func init() {
 	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_3)
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "player-row"}, pikoruntime.HTMLAttribute{Name: "data-rank", Value: "{{ player.Rank }}"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "rank"}}
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "name"}}
+	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "score"}}
+	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"}}
+	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "medal gold"}}
+	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "medal silver"}}
+	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "medal bronze"}}
+	staticAttrs_12 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_leaderboard_4621c648"}, pikoruntime.HTMLAttribute{Name: "class", Value: "no-medal"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_23_index_assertions/dist/pages/pages_leaderboard_4621c648", BuildAST)

@@ -11,6 +11,8 @@
           "defined_in_file_path": "60_map_of_pointers_to_generics/src/main.go",
           "type_string": "main.Box[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_60_map_of_pointers_to_generics.Box[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_60_map_of_pointers_to_generics",
@@ -19,6 +21,7 @@
               "declaring_type_name": "Box",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -41,6 +44,8 @@
           "defined_in_file_path": "60_map_of_pointers_to_generics/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{IntBoxes map[string]*main.Box[int]}",
+          "canonical_type_string": "testcase_60_map_of_pointers_to_generics.Response",
+          "canonical_underlying_type_string": "struct{IntBoxes map[string]*testcase_60_map_of_pointers_to_generics.Box[int]}",
           "fields": [
             {
               "definition_file_path": "60_map_of_pointers_to_generics/src/main.go",
@@ -50,11 +55,13 @@
               "declaring_type_name": "Response",
               "name": "IntBoxes",
               "type_string": "map[string]*main.Box[int]",
+              "canonical_type_string": "map[string]*testcase_60_map_of_pointers_to_generics.Box[int]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -66,6 +73,7 @@
                 {
                   "type": "value",
                   "type_string": "*main.Box[int]",
+                  "canonical_type_string": "*testcase_60_map_of_pointers_to_generics.Box[int]",
                   "role": "value",
                   "underlying_type_string": "*main.Box[int]",
                   "pkg_path": "testcase_60_map_of_pointers_to_generics",
@@ -73,6 +81,7 @@
                     {
                       "type": "element",
                       "type_string": "main.Box[int]",
+                      "canonical_type_string": "testcase_60_map_of_pointers_to_generics.Box[int]",
                       "role": "element",
                       "underlying_type_string": "struct{Value int}",
                       "pkg_path": "testcase_60_map_of_pointers_to_generics",
@@ -80,6 +89,7 @@
                         {
                           "type": "generic_arg",
                           "type_string": "int",
+                          "canonical_type_string": "int",
                           "role": "generic_arg_0",
                           "underlying_type_string": "int",
                           "pkg_path": "",

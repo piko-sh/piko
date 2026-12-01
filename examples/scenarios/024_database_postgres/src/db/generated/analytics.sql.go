@@ -8,7 +8,7 @@ import (
 	"piko.sh/piko/wdk/maths"
 )
 
-const getcategorysummary = `WITH category_totals AS (
+const getCategorySummary = `WITH category_totals AS (
   SELECT
     p.category,
     SUM(o.total) as revenue,
@@ -26,14 +26,14 @@ FROM category_totals
 ORDER BY revenue DESC;`
 
 type GetCategorySummaryRow struct {
-	Category     string         `json:"category"`
-	Revenue      *maths.Decimal `json:"revenue"`
-	OrderCount   int64          `json:"order_count"`
-	RunningTotal *maths.Decimal `json:"running_total"`
+	Category     string              `json:"category"`
+	Revenue      Null[maths.Decimal] `json:"revenue"`
+	OrderCount   int64               `json:"order_count"`
+	RunningTotal Null[maths.Decimal] `json:"running_total"`
 }
 
 func (queries *Queries) GetCategorySummary(ctx context.Context) ([]GetCategorySummaryRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getcategorysummary)
+	rows, err := queries.reader.QueryContext(ctx, getCategorySummary)
 	if err != nil {
 		return nil, err
 	}
@@ -52,7 +52,7 @@ func (queries *Queries) GetCategorySummary(ctx context.Context) ([]GetCategorySu
 	return results, nil
 }
 
-const getdailyrevenue = `SELECT
+const getDailyRevenue = `SELECT
   (o.ordered_at / 86400) * 86400 as day_timestamp,
   SUM(o.total) as revenue,
   COUNT(*) as order_count
@@ -62,24 +62,29 @@ ORDER BY day_timestamp DESC
 LIMIT $1;`
 
 type GetDailyRevenueRow struct {
-	DayTimestamp int64          `json:"day_timestamp"`
-	Revenue      *maths.Decimal `json:"revenue"`
-	OrderCount   int64          `json:"order_count"`
+	DayTimestamp int64               `json:"day_timestamp"`
+	Revenue      Null[maths.Decimal] `json:"revenue"`
+	OrderCount   int64               `json:"order_count"`
 }
 
 func (queries *Queries) GetDailyRevenue(ctx context.Context, limit int) ([]GetDailyRevenueRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getdailyrevenue, limit)
+	rows, err := queries.reader.QueryContext(ctx, getDailyRevenue, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []GetDailyRevenueRow
-	for rows.Next() {
-		var row GetDailyRevenueRow
-		if err := rows.Scan(&row.DayTimestamp, &row.Revenue, &row.OrderCount); err != nil {
-			return nil, err
+	if rows.Next() {
+		if limit > 0 {
+			results = make([]GetDailyRevenueRow, 0, min(limit, 256))
 		}
-		results = append(results, row)
+		for more := true; more; more = rows.Next() {
+			var row GetDailyRevenueRow
+			if err := rows.Scan(&row.DayTimestamp, &row.Revenue, &row.OrderCount); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -87,7 +92,7 @@ func (queries *Queries) GetDailyRevenue(ctx context.Context, limit int) ([]GetDa
 	return results, nil
 }
 
-const gettopproducts = `SELECT
+const getTopProducts = `SELECT
   p.name,
   p.category,
   SUM(o.total) as revenue,
@@ -100,26 +105,31 @@ ORDER BY revenue DESC
 LIMIT $1;`
 
 type GetTopProductsRow struct {
-	Name         string         `json:"name"`
-	Category     string         `json:"category"`
-	Revenue      *maths.Decimal `json:"revenue"`
-	OrderCount   int64          `json:"order_count"`
-	CategoryRank int64          `json:"category_rank"`
+	Name         string              `json:"name"`
+	Category     string              `json:"category"`
+	Revenue      Null[maths.Decimal] `json:"revenue"`
+	OrderCount   int64               `json:"order_count"`
+	CategoryRank int64               `json:"category_rank"`
 }
 
 func (queries *Queries) GetTopProducts(ctx context.Context, limit int) ([]GetTopProductsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, gettopproducts, limit)
+	rows, err := queries.reader.QueryContext(ctx, getTopProducts, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []GetTopProductsRow
-	for rows.Next() {
-		var row GetTopProductsRow
-		if err := rows.Scan(&row.Name, &row.Category, &row.Revenue, &row.OrderCount, &row.CategoryRank); err != nil {
-			return nil, err
+	if rows.Next() {
+		if limit > 0 {
+			results = make([]GetTopProductsRow, 0, min(limit, 256))
 		}
-		results = append(results, row)
+		for more := true; more; more = rows.Next() {
+			var row GetTopProductsRow
+			if err := rows.Scan(&row.Name, &row.Category, &row.Revenue, &row.OrderCount, &row.CategoryRank); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

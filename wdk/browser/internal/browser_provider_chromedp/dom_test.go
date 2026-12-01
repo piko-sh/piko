@@ -72,6 +72,12 @@ func TestNormaliseDOM(t *testing.T) {
 			expected: `<script src="/_piko/assets/generated/components/card_HASH.es.js"></script><script src="/_piko/assets/generated/components/card_HASH.min.es.js"></script>`,
 		},
 		{
+			name:     "replaces the per-request CSRF token values on an action form",
+			input:    `<form data-csrf-ephemeral-token="f2D4GNqH73nelxMRbRBxHw" data-csrf-action-token="d0Gf^::1^f2D4^1796159818Qg2P" id="f"></form>`,
+			opts:     NormaliseOptions{},
+			expected: `<form data-csrf-ephemeral-token="NORMALISED" data-csrf-action-token="NORMALISED" id="f"></form>`,
+		},
+		{
 			name:     "removes the runtime version from a framework bundle URL",
 			input:    `<script type="module" src="/_piko/dist/0123456789abcdef/ppframework.core.es.js"></script>`,
 			opts:     NormaliseOptions{},

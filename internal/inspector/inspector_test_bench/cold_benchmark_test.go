@@ -48,7 +48,7 @@ func BenchmarkCold_FullBuild(b *testing.B) {
 	for b.Loop() {
 
 		provider := inspector_adapters.NewInMemoryProvider(nil)
-		manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
+		manager := newProjectManager(config, inspector_domain.WithProvider(provider))
 
 		err := manager.Build(context.Background(), sourceContents, nil)
 		if err != nil {

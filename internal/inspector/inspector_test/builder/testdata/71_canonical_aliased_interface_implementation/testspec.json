@@ -1,0 +1,25 @@
+{
+  "description": "An interface implemented through an aliased import carries alias-independent canonical signatures.",
+  "moduleName": "testcase_71_canonical_aliased_interface_implementation",
+  "shouldError": false,
+  "goldenFileIncludes": [
+    "testcase_71_canonical_aliased_interface_implementation"
+  ],
+  "assertions": [
+    {
+      "description": "The aliased method parameter keeps the alias in its plain type string.",
+      "select": "packages.testcase_71_canonical_aliased_interface_implementation/impl.named_types.Memory.methods.0.signature.params.0",
+      "expect": "m.Key"
+    },
+    {
+      "description": "The aliased method parameter is qualified by its import path canonically.",
+      "select": "packages.testcase_71_canonical_aliased_interface_implementation/impl.named_types.Memory.methods.0.signature.canonical_params.0",
+      "expect": "testcase_71_canonical_aliased_interface_implementation/models.Key"
+    },
+    {
+      "description": "The interface method result is qualified by its import path canonically.",
+      "select": "packages.testcase_71_canonical_aliased_interface_implementation/store.named_types.Store.methods.0.signature.canonical_results.0",
+      "expect": "testcase_71_canonical_aliased_interface_implementation/models.Value"
+    }
+  ]
+}

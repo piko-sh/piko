@@ -13,6 +13,8 @@
           "defined_in_file_path": "33_pkg_name_mismatch/src/main.go",
           "type_string": "main.Request",
           "underlying_type_string": "struct{APIResponse api.Response}",
+          "canonical_type_string": "testcase_33_pkg_name_mismatch.Request",
+          "canonical_underlying_type_string": "struct{APIResponse testcase_33_pkg_name_mismatch/api/v1.Response}",
           "fields": [
             {
               "definition_file_path": "33_pkg_name_mismatch/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "Request",
               "name": "APIResponse",
               "type_string": "api.Response",
+              "canonical_type_string": "testcase_33_pkg_name_mismatch/api/v1.Response",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -53,6 +56,8 @@
           "defined_in_file_path": "33_pkg_name_mismatch/src/api/v1/handler.go",
           "type_string": "api.Response",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_33_pkg_name_mismatch/api/v1.Response",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [],
           "type_params": [],

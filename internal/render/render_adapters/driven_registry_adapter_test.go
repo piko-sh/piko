@@ -810,15 +810,16 @@ func TestBuildComponentResults(t *testing.T) {
 func TestSVGBufferPool_GetAndPut(t *testing.T) {
 	t.Parallel()
 
-	buffer := svgBufferPool.Get()
-	require.NotNil(t, buffer)
-
-	bufferPtr, ok := buffer.(*[]byte)
+	bufferPtr, ok := svgBufferPool.New().(*[]byte)
 	require.True(t, ok)
-	assert.Equal(t, 0, len(*bufferPtr))
+	assert.Empty(t, *bufferPtr)
 	assert.Equal(t, defaultSVGBufferCapacity, cap(*bufferPtr))
 
 	svgBufferPool.Put(bufferPtr)
+	reused, ok := svgBufferPool.Get().(*[]byte)
+	require.True(t, ok)
+	require.NotNil(t, reused)
+	svgBufferPool.Put(reused)
 }
 
 func TestGetRawSVGFromArtefactZeroCopy_NilArtefact_ReturnsError(t *testing.T) {

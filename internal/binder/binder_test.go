@@ -5276,3 +5276,75 @@ func TestBindJSON_RefusedInputAnswersAClientStatus(t *testing.T) {
 		})
 	}
 }
+
+func TestActionInputSource(t *testing.T) {
+	t.Parallel()
+
+	nested := map[string]any{"title": "nested"}
+
+	testCases := []struct {
+		arguments map[string]any
+		want      map[string]any
+		name      string
+		key       string
+	}{
+		{
+			name:      "present key holding an object gives the nested object",
+			arguments: map[string]any{"input": nested, "name": "sibling"},
+			key:       "input",
+			want:      nested,
+		},
+		{
+			name:      "present key holding a scalar gives an empty source",
+			arguments: map[string]any{"input": "scalar", "name": "sibling"},
+			key:       "input",
+			want:      map[string]any{},
+		},
+		{
+			name:      "absent key gives the whole argument map for flat binding",
+			arguments: map[string]any{"title": "flat", "name": "sibling"},
+			key:       "input",
+			want:      map[string]any{"title": "flat", "name": "sibling"},
+		},
+		{
+			name:      "absent key in empty arguments gives an empty source",
+			arguments: map[string]any{},
+			key:       "input",
+			want:      map[string]any{},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, testCase.want, ActionInputSource(testCase.arguments, testCase.key))
+		})
+	}
+}
+
+func TestActionNestedInputSource(t *testing.T) {
+	t.Parallel()
+
+	nested := map[string]any{"Title": "nested"}
+
+	assert.Equal(t, nested, ActionNestedInputSource(map[string]any{"input": nested, "Name": "sibling"}, "input"))
+	assert.Equal(t, map[string]any{}, ActionNestedInputSource(map[string]any{"input": "scalar"}, "input"))
+	assert.Equal(t, map[string]any{}, ActionNestedInputSource(map[string]any{"Title": "flat", "Name": "sibling"}, "input"),
+		"an absent key never falls back to the flat arguments")
+}
+
+func TestActionNestedInputSource_SiblingFieldsDoNotBind(t *testing.T) {
+	t.Parallel()
+
+	type actionInput struct {
+		Title string
+		Name  string
+	}
+	arguments := map[string]any{"Name": "sibling value", "Title": "sibling title"}
+
+	var input actionInput
+	require.NoError(t, GetBinder().BindMap(t.Context(), &input, ActionNestedInputSource(arguments, "input"), IgnoreUnknownKeys(true)))
+
+	assert.Equal(t, actionInput{}, input, "a struct whose key is absent binds as its zero value")
+}

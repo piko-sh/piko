@@ -22,7 +22,7 @@ import (
 	"go/ast"
 
 	"piko.sh/piko/internal/i18n/i18n_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 // PageMetadata is a flattened, serialisable representation of a compiled component. It
@@ -78,7 +78,7 @@ type PageMetadata struct {
 	OriginalPath string
 
 	// AssetRefs lists the external assets used by this page.
-	AssetRefs []templater_dto.AssetRef
+	AssetRefs []pagecontract_dto.AssetRef
 
 	// CustomTags lists the custom tags that may appear in documentation.
 	CustomTags []string

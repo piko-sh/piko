@@ -19,12 +19,19 @@
 package image_provider_imaging
 
 import (
+	"bytes"
 	"image"
 	"image/color"
+	"log/slog"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/logger"
+	"piko.sh/piko/wdk/media"
 )
 
 func newTestImage(w, h int) image.Image {
@@ -481,4 +488,33 @@ func TestNewProvider_CustomConfig(t *testing.T) {
 	})
 	require.NotNil(t, p)
 	assert.Equal(t, int64(1024), p.config.MaxFileSizeBytes)
+}
+
+func TestProvider_Transform_WarnsOnceThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name       string
+		transforms int
+	}{
+		{name: "the first transform warns that the provider is for development", transforms: 1},
+		{name: "later transforms on the same provider do not repeat the warning", transforms: 3},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			provider := NewProvider(Config{})
+			assert.Empty(t, buffer.String())
+
+			for range tc.transforms {
+				_, _ = provider.Transform(ctx, bytes.NewReader(nil), &bytes.Buffer{}, media.TransformationSpec{})
+			}
+
+			assert.Equal(t, 1, strings.Count(buffer.String(), "Using pure Go image transformer"))
+		})
+	}
 }

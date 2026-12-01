@@ -18,10 +18,6 @@
 
 package generator_dto
 
-import (
-	"piko.sh/piko/internal/annotator/annotator_dto"
-)
-
 // VirtualPageInstanceData represents a single virtual page instance produced by
 // collection-directive expansion. It is used when generating code for collection pages
 // that share a single compiled package; the emitter gates the collection-loading prelude
@@ -34,31 +30,6 @@ type VirtualPageInstanceData struct {
 	// direct lookups; at runtime the effective slug comes from the request's path parameter
 	// rather than this value.
 	Slug string
-}
-
-// ConvertVirtualInstances translates annotator-side virtual page instances into the
-// emitter-side data type.
-//
-// Callers that skip this conversion will silently produce BuildAST functions that never
-// populate r's CollectionData, leaving piko.GetData[T] to return zero values.
-//
-// Takes instances ([]annotator_dto.VirtualPageInstance) which is the input slice from the
-// annotator stage.
-//
-// Returns []VirtualPageInstanceData which mirrors instances, or nil when no instances
-// exist so the emitter's gate stays intact for non-collection pages.
-func ConvertVirtualInstances(instances []annotator_dto.VirtualPageInstance) []VirtualPageInstanceData {
-	if len(instances) == 0 {
-		return nil
-	}
-	result := make([]VirtualPageInstanceData, len(instances))
-	for index, instance := range instances {
-		result[index] = VirtualPageInstanceData{
-			Slug:         instance.Slug,
-			InitialProps: instance.InitialProps,
-		}
-	}
-	return result
 }
 
 // GenerateRequest encapsulates all the necessary information to process and generate a
@@ -109,37 +80,12 @@ type GenerateRequest struct {
 	// IsPage indicates whether the source file is a page entry point.
 	IsPage bool
 
-	// VerifyGeneratedCode re-parses each generated file to confirm it is valid Go. Off by
-	// default: the check is redundant with the downstream `go build` of dist and is a top
-	// build allocation cost (enable it to localise an emitter defect to a specific file).
-	VerifyGeneratedCode bool
-
-	// IsEmail indicates whether this is an email template. Email templates are never
-	// prerendered regardless of global settings, as they require the full AST for CSS
-	// inlining and PML transformations.
+	// IsEmail indicates whether this is an email template.
 	IsEmail bool
 
-	// IsPdf indicates whether this is a PDF template. PDF templates are never prerendered,
-	// as they require the full AST for layout computation and PDF painting.
+	// IsPdf indicates whether this is a PDF template.
 	IsPdf bool
 
-	// EnablePrerendering controls static HTML prerendering; when false, nodes use AST
-	// fallback rendering. Automatically set to false for email and PDF templates.
-	EnablePrerendering bool
-
-	// EnableStaticHoisting controls whether static nodes are hoisted to package-level
-	// variables. When false, all nodes are built dynamically at render time.
-	EnableStaticHoisting bool
-
-	// StripHTMLComments controls whether HTML comments are omitted from output.
-	StripHTMLComments bool
-
-	// EnableDwarfLineDirectives controls whether the code generator emits valid DWARF //line
-	// directives (no space) or plain comments (// line, with space). When true, debuggers
-	// like Delve can map breakpoints back to .pk files.
-	EnableDwarfLineDirectives bool
-
-	// FormatGeneratedCode makes the emitter run go/format.Source for gofmt-canonical output.
-	// Off by default; the unformatted output is still valid, compilable Go.
-	FormatGeneratedCode bool
+	// Policy is the emission policy the component is emitted under.
+	Policy EmissionPolicy
 }

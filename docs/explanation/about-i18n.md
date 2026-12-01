@@ -10,27 +10,27 @@ nav:
 
 # About internationalisation
 
-Piko's i18n system is a runtime translation store with a fluent, typed binding API. Translations live as JSON, get flattened into a single FlatBuffer-backed store at build time, and resolve at request time through a builder. The builder takes typed variables and a Common Locale Data Repository (CLDR) aware count. The shape is unusual on two axes at once. The storage is "big runtime store" (familiar from Vue i18n, gettext, and `golang.org/x/text`), but the binding is fluent typed Go (familiar from the SQL builders, less so for translation libraries). This page explains why Piko picked that combination.
+Piko's internationalisation (i18n) system combines a runtime translation store with a fluent, typed API for filling in values. Translations live as JSON, the build flattens them into a single store backed by FlatBuffers (a compact binary format that can be read without unpacking), and each request resolves them through a builder that takes typed variables and a plural-aware count. The design is unusual in two ways at once, because the storage resembles a large runtime store (as in Vue i18n, gettext and `golang.org/x/text`) while the call-site API is a fluent typed Go builder, which is more familiar from SQL builders than from translation libraries. This page explains why Piko picked that combination.
 
 <p align="center">
   <img src="../diagrams/i18n-compilation.svg"
-       alt="Build time flattens global JSON files and per-page i18n blocks into a FlatBuffer-backed Store with pre-parsed template ASTs and zero-copy load. Request time uses the T method to return a Translation builder that resolves through the locale fallback chain, selects a Common Locale Data Repository (CLDR) plural form, and renders with locale-aware formatting from typed variable setters."
+       alt="Build time flattens global JSON files and per-page i18n blocks into a FlatBuffer-backed Store with pre-parsed template ASTs, loaded once at server start. Request time uses the T method to return a Translation builder that resolves through the locale fallback chain, selects a Common Locale Data Repository (CLDR) plural form, and renders with locale-aware formatting from typed variable setters."
        width="760"/>
 </p>
 
 ## The two problems
 
-Conventional i18n has two shapes that make different trade-offs.
+Conventional i18n libraries follow one of two designs, and each makes a different trade-off.
 
-**Format-string-with-map** is the dominant pattern: `T("key", map[string]any{"name": x})`. It is concise to write and works fine for prose, but it shifts every error to runtime. A typo in a variable name, a `%s` where the translation expects a number, a missing key. All surface as broken UI in production. Reviewing diffs is also harder than it should be. An unbound variable in a long template string is invisible until rendering.
+**A format string with a map** is the dominant pattern, as in `T("key", map[string]any{"name": x})`. It is concise to write and works well for prose, but it moves every error to runtime. A typo in a variable name, a `%s` where the translation expects a number or a missing key all surface as broken UI in production. Reviewing changes is also harder than it should be, because an unbound variable in a long template string stays invisible until rendering.
 
-**Codegen-typed-functions** swings the other way. Emit `t.Greeting(name string) string` per key so the compiler enforces signatures. The cost is that translations now live in two places (the JSON and the regenerated Go). Renaming a key, adding a parameter, or shipping a translation update without a redeploy all become deeper operations than they need to be. The model also struggles with plurals and locale-aware number and date formatting, where the typed signature would have to encode CLDR categories per language.
+**Generated typed functions** go the other way, emitting a function such as `t.Greeting(name string) string` for each key so that the compiler checks every call. The cost is that translations then live in two places (the JSON and the regenerated Go), so renaming a key, adding a parameter or shipping a translation update without a redeploy all become larger jobs than they need to be. The model also struggles with plurals and locale-aware number and date formatting, where the typed signature would have to encode each language's plural categories as defined by the Unicode Common Locale Data Repository (CLDR).
 
-Piko's choice splits the difference. Keep the translations in a runtime store, so they support hot reload, translator edits, and shipping without code changes. Make the binding API a typed fluent builder that catches the common mistakes the format-string approach surfaces only at render time.
+Piko's choice sits between the two. Translations stay as data rather than generated Go functions, so translators edit JSON and the dev server picks up changes on save. The API for filling in values is a typed fluent builder, which catches the common mistakes that the format-string approach only reveals at render time.
 
-## The shape
+## The builder
 
-A call site looks like this:
+A call to the builder looks like this:
 
 ```go
 greeting := r.T("user.greeting").
@@ -39,25 +39,25 @@ greeting := r.T("user.greeting").
     String()
 ```
 
-`r.T(key)` returns a `*Translation` value. The fluent setters (`StringVar`, `IntVar`, `FloatVar`, `DecimalVar`, `MoneyVar`, `BigIntVar`, `TimeVar`, `DateTimeVar`, `Var`, `Count`) each take typed Go arguments and return the same `*Translation` for chaining. A terminal `String()` resolves the key against the locale store. It applies the CLDR plural form when the caller set `Count(n)`. It walks the template AST and substitutes the bound variables (with locale-aware formatting for money, dates, and floats), then returns the rendered string.
+`r.T(key)` returns a `*Translation` value. The fluent setters (`StringVar`, `IntVar`, `FloatVar`, `DecimalVar`, `MoneyVar`, `BigIntVar`, `TimeVar`, `DateTimeVar`, `Var` and `Count`) each take typed Go arguments and return the same `*Translation`, so calls can be chained. The final `String()` call resolves the key against the locale store and picks the plural form when the caller has set `Count(n)`. It then walks the parsed template, substitutes the bound variables (with locale-aware formatting for money, dates and floats) and returns the rendered string.
 
-The builder is the typing layer. The Go compiler catches `MoneyVar("price", 19.99)` (wants `maths.Money`, got `float64`) before it can ever fail at render time. Misspelling a variable name still falls through to a literal, but the bound names are local to the call site, which catches those quickly.
+The builder is where the type checking happens. The Go compiler rejects `MoneyVar("price", 19.99)`, because it wants a `maths.Money` and receives a `float64`, so the mistake never reaches render time. A misspelt variable name still falls through to a literal, but the bound names sit together at the call site, which makes such typos quick to spot.
 
-## Why FlatBuffers, why a single binary
+## Why FlatBuffers and a single file
 
-The build step flattens every translation source (global `locales/<locale>.json` files plus every page's `<i18n>` block) and emits a single FlatBuffer. At server boot, the runtime maps that file once. There is no per-request parse, no per-key allocation walk through nested maps, and no template-string parse on the hot path. The build parses templates once into typed parts (literal segments, expression placeholders, linked-message references) and the parts ship in the binary.
+The build step flattens every translation source (the global `locales/<locale>.json` files plus every page's `<i18n>` block) into a single FlatBuffer file. At server start, Piko reads that file once and builds its in-memory store from it, so requests never parse JSON, walk nested maps or parse template strings. The build has already parsed each template into typed parts (literal segments, expression placeholders and linked-message references), and those parts ship in the i18n file alongside the strings.
 
-The wins are real:
+Storing pre-parsed translations this way lowers runtime cost in three places:
 
-- **Cold-start cost is one mmap** instead of walking N JSON files and parsing M template strings.
-- **Translation builders pool** through `sync.Pool`. A request that calls `r.T(...).String()` ten times allocates effectively nothing.
-- **Linked references** (`@common.brand`) resolve through pointer chases inside the loaded buffer, capped at depth 10 to break cycles.
+- **Cold start reads one file** instead of walking N JSON files and parsing M template strings.
+- **Translation builders are pooled** through `sync.Pool`, so a request that calls `r.T(...).String()` ten times allocates almost nothing.
+- **Linked references** (`@common.brand`) resolve by following pointers inside the loaded store, with a depth limit of 10 that breaks cycles.
 
-The trade-off is that translations are not editable at runtime in production. A translation update requires regeneration. In development that is not noticeable, since the dev server regenerates on save. A project that needs translator-edits-without-deploy needs to ship JSON in the deploy artefact and reload it.
+The trade-off is that translations cannot be edited at runtime in production, because a translation update requires regeneration. In development this goes unnoticed, since the dev server regenerates on save, but a project that needs translators to publish edits without a deploy has to ship JSON in the deploy artefact and reload it itself.
 
-## Why a fluent builder over a format-string-with-map
+## Why a fluent builder rather than a map
 
-The two viable shapes for the binding API were:
+Piko considered two designs for filling in translation values:
 
 ```go
 // Map shape:
@@ -67,18 +67,18 @@ r.T("greeting", map[string]any{"name": x, "count": n})
 r.T("greeting").StringVar("name", x).IntVar("count", n).String()
 ```
 
-The map shape is shorter for the common case. The fluent shape is harder to misuse for the cases that matter:
+The map form is shorter for the common case, but the fluent form is harder to misuse in the cases that matter:
 
-- **Each setter takes a typed value.** `MoneyVar` requires `maths.Money`. The compiler rejects the bare `float64` that a translator might have intended. The map shape can only enforce types at runtime.
-- **`Count(n)` is a discoverable API surface.** With a map the plural-count is just another key. With a builder, the existence of `Count` tells the reader plurals exist.
-- **Locale-aware formatting attaches to the value, not the format string.** `DateTimeVar` selects the formatting style separately from the placeholder, which keeps the translation source readable to non-engineers.
-- **The builder pool model works.** `sync.Pool` reset semantics are easier to reason about for a builder than for an opaque map.
+- **Each setter takes a typed value.** `MoneyVar` requires `maths.Money`, so the compiler rejects a bare `float64`, whereas the map form can only check types at runtime.
+- **`Count(n)` is easy to discover.** With a map the plural count is just another key, whereas with a builder the presence of `Count` tells the reader that plurals exist.
+- **Locale-aware formatting belongs to the value rather than the format string.** `DateTimeVar` selects the formatting style separately from the placeholder, which keeps the translation source readable for people who are not engineers.
+- **Pooling is simpler.** Resetting a pooled builder is easier to reason about than resetting an opaque map.
 
-The cost is verbosity. For a translation that takes one string variable, the fluent form is wordier than the map form. Piko accepts that trade-off.
+The cost is verbosity, because for a translation that takes one string variable the fluent form is wordier than the map form, and Piko accepts that trade-off.
 
 ## CLDR plurals
 
-Piko sources its plural rules from the Unicode Common Locale Data Repository (CLDR). A translation declares its plural variants as pipe-separated forms in a single string:
+Piko's plural rules follow the plural categories of the Unicode Common Locale Data Repository (CLDR). A translation declares its plural variants as pipe-separated forms in a single string:
 
 ```json
 {
@@ -86,37 +86,37 @@ Piko sources its plural rules from the Unicode Common Locale Data Repository (CL
 }
 ```
 
-`Count(n)` selects the right form for the active locale at render time. English uses two forms (singular versus plural). Slavic languages use three (one, two-to-four, five-or-more). Arabic carries six (zero, one, two, three-to-ten, eleven-to-ninety-nine, other). The pipe form is dense, but it keeps the singular and plural variants visually adjacent, which is what translators want when editing.
+`Count(n)` selects the right form for the active locale at render time. English uses two forms (singular versus plural). A third form is an optional zero form placed first, so the example above reads as zero, one and other. Slavic languages use three (one, two to four, five or more), and Arabic has six (zero, one, two, three to ten, eleven to ninety-nine, other). Piko tells the two three-form shapes apart by the locale. Russian, Ukrainian, Belarusian, Serbian, Croatian, Bosnian, Polish and Arabic read three forms as one, few and other, and every other language reads them as zero, one and other. The pipe form is dense, but it keeps the singular and plural variants next to each other, which is what translators want when editing.
 
-Piko does not ship the full International Components for Unicode (ICU) MessageFormat. The select-on-arbitrary-key, ordinal, and gender forms add expressivity that pulls the syntax further from anything a translator can edit by hand. CLDR plural rules cover the cases that come up frequently. For the tail of complex grammatical rules, projects can fall through to bare Go and call `golang.org/x/text` directly.
+Piko does not ship the full International Components for Unicode (ICU) MessageFormat, because its select, ordinal and gender forms add expressive power at the cost of a syntax that translators struggle to edit by hand. CLDR plural rules cover the cases that come up often, and for rarer grammatical rules a project can drop down to plain Go and call `golang.org/x/text` directly.
 
-## Two scopes: T versus LT
+## Two lookup scopes with T and LT
 
-`r.T(key)` searches the global store first and the per-page `<i18n>` block second. `r.LT(key)` searches only the per-page block. The asymmetry is deliberate.
+Piko offers two lookup functions with different scopes. `r.T(key)` searches the global store first and the per-page `<i18n>` block second, while `r.LT(key)` searches only the per-page block, and the difference is deliberate.
 
-Most translations belong to global namespaces (nav labels, footer text, error messages, validation copy). `T` is the right tool for those. A page that uses `T("nav.home")` benefits from the same global key being available everywhere. Some strings, though, live entirely on one page (the page's own headline, an inline form label that has no global twin). Those go in the page's `<i18n>` block, and `LT` exists to make the lookup explicit. Using `LT` says "I expect this string to be local, surface a fallback if it ever escapes".
+Most translations belong to global namespaces (navigation labels, footer text, error messages, validation copy), and `T` is the right tool for those, because a page that uses `T("nav.home")` benefits from the same global key being available everywhere. Some strings, though, live entirely on one page, such as the page's own headline or an inline form label with no global equivalent. Those go in the page's `<i18n>` block, and `LT` makes the local lookup explicit, so a reader knows the string is expected to be local and a missing key shows its fallback.
 
-The fall-through still works in `T`'s favour. A page that defines `<i18n>` keys and calls `T("local-key")` finds them through the local-store fallback. `LT` is the stricter version for code that wants to know if a global key accidentally shadows a local one.
+A page that defines `<i18n>` keys and calls `T("local-key")` still finds them through the local fallback. Because `T` checks the global store first, though, a global key with the same name hides a local one. `LT` reads only the page's own block, so a global key can never replace a local string.
 
 ## Routing is separate
 
-The strategy used to encode locale in URLs (`/about?lang=fr` versus `/fr/about` versus `/en/about`) is a router concern, not a translation concern. Piko keeps them apart. A page enables multi-locale routing by declaring `SupportedLocales() []string`, and the routing layer produces one route per locale under the configured strategy. Pages without `SupportedLocales` get a single route under the default locale even when other pages opt in.
+The way a URL encodes the locale (`/about?lang=fr` versus `/fr/about` versus `/en/about`) belongs to the router rather than to translation, so Piko keeps the two apart. A page enables multi-locale routing by declaring `SupportedLocales() []string`, and the routing layer produces one route per locale under the configured strategy. Pages without `SupportedLocales` get a single route under the default locale even when other pages opt in.
 
-Four strategies ship. `query-only` is the default and uses a single bare path with locale from a query parameter or detection. `prefix_except_default` keeps the default locale bare and prefixes the others. `prefix` prefixes every locale. `disabled` makes the router skip locale routing entirely, useful for sites that resolve locale outside the URL. The choice is a single config field. The page-level `SupportedLocales` opt-in is the same regardless of which strategy is active.
+Piko ships four strategies. `query-only` is the default and serves a single unprefixed path, taking the locale from a query parameter or from detection. `prefix_except_default` leaves the default locale unprefixed and prefixes the others, `prefix` prefixes every locale, and `disabled` makes the router skip locale routing entirely, which suits sites that resolve the locale outside the URL. The choice is a single configuration field, and the page-level `SupportedLocales` opt-in works the same way whichever strategy is active.
 
 ## When this design is the wrong fit
 
-Two cases stretch the model:
+The design suits most projects, but two cases stretch it:
 
-**Translator-driven workflows that need runtime updates.** Piko regenerates on deploy, which is fine for most teams. Some translators commit JSON to a separate repository and expect the site to pick it up without a redeploy. That workflow needs a runtime-loadable translations layer, which Piko does not ship by default.
+**Translator-driven workflows that need runtime updates.** Piko regenerates on deploy, which suits most teams, but some translators commit JSON to a separate repository and expect the site to pick it up without a redeploy. That workflow needs a translation layer that loads at runtime, which Piko does not ship by default.
 
-**Non-UI text from Go libraries.** The `<i18n>` block and the `T`/`LT` API target template and Render-time strings. Error messages from a third-party Go package, CLI output from an admin tool, and similar text live outside this surface. Use `golang.org/x/text` or a project-local string table for those. They coexist fine, but they are explicitly a separate path.
+**Non-UI text from Go libraries.** The `<i18n>` block and the `T` and `LT` functions target strings in templates and `Render` functions. Error messages from a third-party Go package, CLI output from an admin tool and similar text fall outside that scope, so `golang.org/x/text` or a project-local string table suits them better. Both approaches can live in the same project, as separate paths.
 
 ## See also
 
-- [i18n API reference](../reference/i18n-api.md) for the full `T`/`LT` surface, all `*Var` setters, the `DateTime` builder, and the automatically derived SEO head.
+- [i18n API reference](../reference/i18n-api.md) for the full `T` and `LT` API, all `*Var` setters, the `DateTime` builder and the automatically derived SEO head.
 - [How to add translations to a site](../how-to/i18n/basic-setup.md) for wiring a project from scratch.
-- [How to choose an i18n routing strategy](../how-to/i18n/routing-strategy.md) for the URL options.
+- [How to set the i18n routing strategy](../how-to/i18n/routing-strategy.md) for the URL options.
 - [How to pluralise translations](../how-to/i18n/pluralisation.md) for the CLDR (Common Locale Data Repository) pipe form.
-- [How to bind typed variables to translations](../how-to/i18n/variable-binding.md) for the typed setter surface.
+- [How to bind typed variables to translations](../how-to/i18n/variable-binding.md) for the typed setters.
 - [How to format dates and times for a locale](../how-to/i18n/date-time-formatting.md) for `DateTime` and `TimeVar`.

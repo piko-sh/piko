@@ -139,7 +139,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 71,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   35,
+															Line:   32,
 															Column: 2,
 														},
 													},
@@ -156,7 +156,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 71,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   35,
+																Line:   32,
 																Column: 2,
 															},
 														},
@@ -187,7 +187,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 71,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   35,
+														Line:   32,
 														Column: 2,
 													},
 												},
@@ -204,7 +204,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 71,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   35,
+															Line:   32,
 															Column: 2,
 														},
 													},
@@ -234,7 +234,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 71,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   35,
+													Line:   32,
 													Column: 2,
 												},
 											},
@@ -251,7 +251,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 71,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   35,
+														Line:   32,
 														Column: 2,
 													},
 												},
@@ -363,7 +363,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 71,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   35,
+													Line:   32,
 													Column: 2,
 												},
 											},
@@ -392,7 +392,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 71,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   35,
+												Line:   32,
 												Column: 2,
 											},
 										},
@@ -423,7 +423,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Column: 71,
 										},
 										DeclarationLocation: ast_domain.Location{
-											Line:   35,
+											Line:   32,
 											Column: 2,
 										},
 									},
@@ -506,8 +506,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 16,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   28,
-														Column: 23,
+														Line:   31,
+														Column: 2,
 													},
 												},
 												BaseCodeGenVarName:  new("partials_inner_layout_981558c4Data_inner_layout_outer_layout_118242d2_sidebar_visible_state_showsidebar_9bde2702"),
@@ -535,8 +535,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 16,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   28,
-													Column: 23,
+													Line:   31,
+													Column: 2,
 												},
 											},
 											BaseCodeGenVarName:  new("partials_inner_layout_981558c4Data_inner_layout_outer_layout_118242d2_sidebar_visible_state_showsidebar_9bde2702"),
@@ -558,8 +558,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 16,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   28,
-												Column: 23,
+												Line:   31,
+												Column: 2,
 											},
 										},
 										BaseCodeGenVarName:  new("partials_inner_layout_981558c4Data_inner_layout_outer_layout_118242d2_sidebar_visible_state_showsidebar_9bde2702"),
@@ -743,7 +743,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 54,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   36,
+																			Line:   33,
 																			Column: 2,
 																		},
 																	},
@@ -760,7 +760,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																				Column: 54,
 																			},
 																			DeclarationLocation: ast_domain.Location{
-																				Line:   36,
+																				Line:   33,
 																				Column: 2,
 																			},
 																		},
@@ -791,7 +791,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 54,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   36,
+																		Line:   33,
 																		Column: 2,
 																	},
 																},
@@ -808,7 +808,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 54,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   36,
+																			Line:   33,
 																			Column: 2,
 																		},
 																	},
@@ -838,7 +838,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 54,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   36,
+																	Line:   33,
 																	Column: 2,
 																},
 															},
@@ -855,7 +855,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 54,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   36,
+																		Line:   33,
 																		Column: 2,
 																	},
 																},
@@ -967,7 +967,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 54,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   36,
+																	Line:   33,
 																	Column: 2,
 																},
 															},
@@ -996,7 +996,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 54,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   36,
+																Line:   33,
 																Column: 2,
 															},
 														},
@@ -1027,7 +1027,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 54,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   36,
+															Line:   33,
 															Column: 2,
 														},
 													},
@@ -1150,8 +1150,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																					Column: 12,
 																				},
 																				DeclarationLocation: ast_domain.Location{
-																					Line:   28,
-																					Column: 23,
+																					Line:   31,
+																					Column: 2,
 																				},
 																			},
 																			BaseCodeGenVarName:  new("partials_child_d247007eData_child_inner_layout_outer_layout_118242d2_sidebar_visible_state_showsidebar_9bde2702_data_state_contentdata_71e74391"),
@@ -1179,8 +1179,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																				Column: 12,
 																			},
 																			DeclarationLocation: ast_domain.Location{
-																				Line:   28,
-																				Column: 23,
+																				Line:   31,
+																				Column: 2,
 																			},
 																		},
 																		BaseCodeGenVarName:  new("partials_child_d247007eData_child_inner_layout_outer_layout_118242d2_sidebar_visible_state_showsidebar_9bde2702_data_state_contentdata_71e74391"),
@@ -1202,8 +1202,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 12,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   28,
-																			Column: 23,
+																			Line:   31,
+																			Column: 2,
 																		},
 																	},
 																	BaseCodeGenVarName:  new("partials_child_d247007eData_child_inner_layout_outer_layout_118242d2_sidebar_visible_state_showsidebar_9bde2702_data_state_contentdata_71e74391"),

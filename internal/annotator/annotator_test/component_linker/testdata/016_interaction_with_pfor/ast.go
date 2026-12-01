@@ -44,19 +44,11 @@ func CreateExpansionResult(t *testing.T, vm *annotator_dto.VirtualModule) *annot
 
 	flattenedAST := &ast_domain.TemplateAST{
 		RootNodes: []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement, TagName: "div",
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					OriginalPackageAlias: &mainHash,
 					OriginalSourcePath:   &mainSourcePath,
-				},
-				DirFor: &ast_domain.Directive{
-					Type: ast_domain.DirectiveFor,
-					Expression: &ast_domain.ForInExpression{
-						IndexVariable: &ast_domain.Identifier{Name: "i"},
-						ItemVariable:  &ast_domain.Identifier{Name: "user"},
-						Collection:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "Users"}},
-					},
 				},
 				Children: []*ast_domain.TemplateNode{
 					{
@@ -77,7 +69,14 @@ func CreateExpansionResult(t *testing.T, vm *annotator_dto.VirtualModule) *annot
 						},
 					},
 				},
-			},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+				Type: ast_domain.DirectiveFor,
+				Expression: &ast_domain.ForInExpression{
+					IndexVariable: &ast_domain.Identifier{Name: "i"},
+					ItemVariable:  &ast_domain.Identifier{Name: "user"},
+					Collection:    &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "Users"}},
+				},
+			}),
 		},
 	}
 

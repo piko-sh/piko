@@ -196,7 +196,7 @@ func (h *E2EBrowserHarness) BuildServer() error {
 		return fmt.Errorf("changing to source directory: %w", err)
 	}
 
-	srcTidyCmd := exec.Command("go", "mod", "tidy")
+	srcTidyCmd := exec.CommandContext(context.Background(), "go", "mod", "tidy")
 	srcTidyCmd.Dir = absSrcDir
 	srcTidyCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := srcTidyCmd.CombinedOutput(); err != nil {
@@ -319,14 +319,14 @@ func (h *E2EBrowserHarness) BuildServer() error {
 		return fmt.Errorf("executing main.go template: %w", err)
 	}
 
-	tidyCmd := exec.Command("go", "mod", "tidy")
+	tidyCmd := exec.CommandContext(context.Background(), "go", "mod", "tidy")
 	tidyCmd.Dir = h.TempDir
 	tidyCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := tidyCmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("go mod tidy failed: %w\nOutput: %s", err, string(output))
 	}
 
-	buildCmd := exec.Command("go", "build", "-o", "server", ".")
+	buildCmd := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", "server", ".")
 	buildCmd.Dir = h.TempDir
 	buildCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := buildCmd.CombinedOutput(); err != nil {
@@ -342,7 +342,7 @@ func (h *E2EBrowserHarness) StartServer() error {
 	h.ServerPort = findAvailablePort(h.T)
 	h.ServerURL = fmt.Sprintf("http://localhost:%d", h.ServerPort)
 
-	h.ServerCmd = exec.Command("./server")
+	h.ServerCmd = exec.CommandContext(context.Background(), "./server")
 	h.ServerCmd.Dir = h.TempDir
 	h.ServerCmd.Env = append(os.Environ(),
 		fmt.Sprintf("PIKO_TEST_PORT=%d", h.ServerPort),
@@ -380,7 +380,7 @@ func (h *E2EBrowserHarness) StopServer() {
 	}
 	if h.ServerCmd != nil && h.ServerCmd.Process != nil {
 		_ = h.ServerCmd.Process.Kill()
-		_, _ = h.ServerCmd.Process.Wait()
+		_ = h.ServerCmd.Wait()
 	}
 }
 

@@ -69,113 +69,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
-	staticNode_1_child_0                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_1                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_1_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_2                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 29
-	staticNode_1_child_2_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 29
-	staticNode_1_child_3                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 31
-	staticNode_1_child_3_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 32
-	staticNode_1_child_3_child_1         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 33
-	staticNode_1_child_3_child_1_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 33
-	staticNode_1_child_4                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 36
-	staticNode_1_child_4_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 36
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 5)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "h1"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "PPFT Client Event Handler Validation Test"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "p"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = " This page tests that client-side event handlers are properly validated against exported functions from the TypeScript client script block. "
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
-	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_2.TagName = "button"
-	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "id", Value: "btn-click"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiaGFuZGxlQ2xpY2siLCJhIjpbXX0"})
-	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_2_child_0.TextContent = "Click Me"
-	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
-	staticNode_1_child_3 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_3.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_3.TagName = "form"
-	staticNode_1_child_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "id", Value: "form-submit"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:submit", Value: "eyJmIjoiaGFuZGxlU3VibWl0IiwiYSI6W3sidCI6ImUifV19"})
-	staticNode_1_child_3.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_1_child_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_3_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_3_child_0.TagName = "input"
-	staticNode_1_child_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_3_child_0.Attributes = append(staticNode_1_child_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_3_child_0.Attributes = append(staticNode_1_child_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0"})
-	staticNode_1_child_3_child_0.Attributes = append(staticNode_1_child_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
-	staticNode_1_child_3_child_0.Attributes = append(staticNode_1_child_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "placeholder", Value: "Enter text"})
-	staticNode_1_child_3.Children = append(staticNode_1_child_3.Children, staticNode_1_child_3_child_0)
-	staticNode_1_child_3_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_3_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_3_child_1.TagName = "button"
-	staticNode_1_child_3_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_3_child_1.Attributes = append(staticNode_1_child_3_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_3_child_1.Attributes = append(staticNode_1_child_3_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1"})
-	staticNode_1_child_3_child_1.Attributes = append(staticNode_1_child_3_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "submit"})
-	staticNode_1_child_3_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_3_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_3_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_3_child_1_child_0.TextContent = "Submit"
-	staticNode_1_child_3_child_1.Children = append(staticNode_1_child_3_child_1.Children, staticNode_1_child_3_child_1_child_0)
-	staticNode_1_child_3.Children = append(staticNode_1_child_3.Children, staticNode_1_child_3_child_1)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_3)
-	staticNode_1_child_4 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_4.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_4.TagName = "button"
-	staticNode_1_child_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "id", Value: "btn-remote"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiZGVsZXRlVXNlciIsImEiOltdfQ"})
-	staticNode_1_child_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_4_child_0.TextContent = " Delete (Server Action) "
-	staticNode_1_child_4.Children = append(staticNode_1_child_4.Children, staticNode_1_child_4_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_4)
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">PPFT Client Event Handler Validation Test</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This page tests that client-side event handlers are properly validated against exported functions from the TypeScript client script block. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" id=\"btn-click\" p-on:click=\"eyJmIjoiaGFuZGxlQ2xpY2siLCJhIjpbXX0\">Click Me</button><form partial=\"pages_main_594861c5\" p-key=\"r.0:3\" id=\"form-submit\" p-on:submit=\"eyJmIjoiaGFuZGxlU3VibWl0IiwiYSI6W3sidCI6ImUifV19\"><input partial=\"pages_main_594861c5\" p-key=\"r.0:3:0\" type=\"text\" placeholder=\"Enter text\" /><button partial=\"pages_main_594861c5\" p-key=\"r.0:3:1\" type=\"submit\">Submit</button></form><button partial=\"pages_main_594861c5\" p-key=\"r.0:4\" id=\"btn-remote\" p-on:click=\"eyJmIjoiZGVsZXRlVXNlciIsImEiOltdfQ\"> Delete (Server Action) </button></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_080_event_handler_p_event/dist/pages/pages_main_594861c5", BuildAST)

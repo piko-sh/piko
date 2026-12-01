@@ -35,7 +35,7 @@ func TestManagedOllamaCommandSignals(t *testing.T) {
 	executable, err := os.Executable()
 	require.NoError(t, err)
 
-	command := exec.Command(executable, "-test.run=^$")
+	command := exec.CommandContext(t.Context(), executable, "-test.run=^$")
 	configureManagedOllamaCommand(command)
 	require.NotNil(t, command.SysProcAttr)
 	assert.True(t, command.SysProcAttr.Setpgid)

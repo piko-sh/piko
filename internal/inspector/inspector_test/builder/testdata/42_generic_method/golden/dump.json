@@ -11,6 +11,8 @@
           "defined_in_file_path": "42_generic_method/src/main.go",
           "type_string": "main.Processor",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_42_generic_method.Processor",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -30,6 +32,13 @@
                   "value"
                 ],
                 "results": [
+                  "map[K]V"
+                ],
+                "canonical_params": [
+                  "K",
+                  "V"
+                ],
+                "canonical_results": [
                   "map[K]V"
                 ],
                 "type_param_names": [
@@ -60,6 +69,13 @@
                   "value"
                 ],
                 "results": [
+                  "T",
+                  "error"
+                ],
+                "canonical_params": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T",
                   "error"
                 ],

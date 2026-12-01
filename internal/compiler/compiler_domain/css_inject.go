@@ -55,7 +55,7 @@ func InsertStaticCSS(
 	defer span.End()
 
 	if cascadingStyleSheet == "" {
-		l.Trace("Empty CSS, skipping insertion")
+		l.Trace(ctx, "Empty CSS, skipping insertion")
 		return nil
 	}
 
@@ -104,7 +104,7 @@ func minifyCSSWithMetrics(ctx context.Context, span trace.Span, css string) (str
 
 	if err != nil {
 		CSSMinificationErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "CSS minification failed")
+		l.ReportError(ctx, span, err, "CSS minification failed")
 		return "", fmt.Errorf("minifying CSS content: %w", err)
 	}
 
@@ -124,7 +124,7 @@ func insertGetterIntoClass(ctx context.Context, span trace.Span, ast *js_ast.AST
 	targetClassDeclaration := findClassDeclarationByName(ast, className)
 	if targetClassDeclaration == nil {
 		err := fmt.Errorf("class named %q not found for static CSS insertion", className)
-		l.ReportError(span, err, "Target class not found")
+		l.ReportError(ctx, span, err, "Target class not found")
 		return err
 	}
 	targetClassDeclaration.Properties = append(targetClassDeclaration.Properties, *getter)
@@ -145,7 +145,7 @@ func recordCSSInsertionMetrics(ctx context.Context, span trace.Span, startTime t
 		attribute.Int64("insertionDurationMs", insertionDuration.Milliseconds()),
 		attribute.Int("minifiedCssLength", cssLength),
 	)
-	l.Trace("Inserted static CSS getter",
+	l.Trace(ctx, "Inserted static CSS getter",
 		logger_domain.String("className", className),
 		logger_domain.Int("cssLength", cssLength),
 	)

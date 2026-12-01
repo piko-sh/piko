@@ -70,7 +70,7 @@ func SubscribeArtefactMetadataInvalidation(
 	})
 
 	if eventBus == nil || (cache == nil && len(invalidators) == 0) {
-		l.Internal("Artefact metadata cache invalidation not wired",
+		l.Internal(ctx, "Artefact metadata cache invalidation not wired",
 			logger_domain.Bool("hasEventBus", eventBus != nil),
 			logger_domain.Bool("hasCache", cache != nil),
 			logger_domain.Int("invalidatorCount", len(invalidators)))
@@ -84,7 +84,7 @@ func SubscribeArtefactMetadataInvalidation(
 		}
 	}
 
-	l.Internal("Artefact metadata cache invalidation subscribed",
+	l.Internal(ctx, "Artefact metadata cache invalidation subscribed",
 		logger_domain.Strings("topics", registry_domain.ArtefactTopics))
 	return nil
 }
@@ -108,7 +108,7 @@ func newArtefactMetadataInvalidationHandler(
 
 		artefactID, ok := event.Payload[eventPayloadKeyArtefactID].(string)
 		if !ok || artefactID == "" {
-			l.Trace("Artefact event without artefact ID, skipping cache invalidation",
+			l.Trace(eventCtx, "Artefact event without artefact ID, skipping cache invalidation",
 				logger_domain.String("eventType", string(event.Type)))
 			return nil
 		}
@@ -122,14 +122,14 @@ func newArtefactMetadataInvalidationHandler(
 		}
 
 		if err := cache.Invalidate(eventCtx, artefactID); err != nil {
-			l.Warn("Failed to invalidate artefact metadata cache entry",
+			l.Warn(eventCtx, "Failed to invalidate artefact metadata cache entry",
 				logger_domain.String("artefactID", artefactID),
 				logger_domain.String("eventType", string(event.Type)),
 				logger_domain.Error(err))
 			return nil
 		}
 
-		l.Trace("Invalidated artefact metadata cache entry",
+		l.Trace(eventCtx, "Invalidated artefact metadata cache entry",
 			logger_domain.String("artefactID", artefactID),
 			logger_domain.String("eventType", string(event.Type)))
 		return nil

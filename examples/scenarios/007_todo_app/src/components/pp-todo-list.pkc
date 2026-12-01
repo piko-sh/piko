@@ -1,7 +1,4 @@
-<!-- Interactive todo list. Demonstrates p-for with p-key for list rendering,
-     p-model for two-way input binding, and p-on:click with arguments.
-     Piko tracks array mutations (push, filter) and updates only affected DOM nodes.
-     See https://piko.sh/docs/guide/client-components -->
+<!-- A stable p-key keeps each list item tied to its task when the array changes. -->
 <template name="pp-todo-list">
     <div class="todo-app">
         <h2>Todo list</h2>
@@ -23,6 +20,7 @@
             <li p-for="(index, item) in state.items" p-key="item.id" class="todo-item">
                 <button
                     class="toggle-button"
+                    aria-label="Toggle done"
                     p-class="{ done: item.done }"
                     p-on:click="toggleItem(item.id)"
                 >
@@ -34,7 +32,7 @@
                     {{ item.text }}
                 </span>
 
-                <button class="delete-button" p-on:click="deleteItem(item.id)">
+                <button class="delete-button" aria-label="Delete" p-on:click="deleteItem(item.id)">
                     &#10005;
                 </button>
             </li>

@@ -40,7 +40,7 @@ func testScenarioSustainedLoad(t *testing.T) {
 	client, cleanup := harness.startSession()
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	type fileInfo struct {
@@ -104,7 +104,7 @@ func testScenarioSustainedLoad(t *testing.T) {
 			idx := rng.IntN(len(files))
 			f := files[idx]
 
-			reqCtx, reqCancel := context.WithTimeout(ctx, requestTimeout)
+			reqCtx, reqCancel := context.WithTimeoutCause(ctx, requestTimeout, errRequestTimedOut)
 
 			switch rng.IntN(3) {
 			case 0:

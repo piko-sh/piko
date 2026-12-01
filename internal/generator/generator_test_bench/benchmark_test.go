@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -42,14 +43,22 @@ import (
 	"piko.sh/piko/internal/generator/generator_adapters"
 	generator_adapters_driven_code_emitter_go_literal "piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 	"piko.sh/safedisk"
 )
+
+type noGeneratedFiles struct{}
+
+func (noGeneratedFiles) ListFiles(string) ([]string, error) {
+	return nil, nil
+}
 
 func newTestCacheService() cache_domain.Service {
 	return cache_domain.NewService("")
@@ -61,7 +70,7 @@ const (
 
 type staticKeyGenerator struct{}
 
-func (*staticKeyGenerator) Generate(_ context.Context, _ inspector_dto.Config, _ map[string][]byte, _ map[string]string) (string, error) {
+func (*staticKeyGenerator) Generate(_ context.Context, _ inspector_dto.TypeBuildRequest) (string, error) {
 	return benchmarkCacheKey, nil
 }
 
@@ -101,10 +110,6 @@ func createServiceStack(
 	require.NoError(tb, err)
 
 	fsReader := &realFSReader{}
-	fsWriter := &generator_domain.MockFSWriter{}
-	testSandbox, _ := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
-	tb.Cleanup(func() { testSandbox.Close() })
-	manifestEmitter := generator_adapters.NewJSONManifestEmitter(testSandbox)
 	cssProcessor := annotator_domain.NewCSSProcessor(
 		esbuildconfig.LoaderLocalCSS,
 		&esbuildconfig.Options{MinifyWhitespace: true, MinifySyntax: true},
@@ -159,15 +164,18 @@ func createServiceStack(
 	)
 
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:            resolver,
-		FSReader:            fsReader,
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		Resolver:      resolver,
+		FSReader:      fsReader,
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         bootstrap.NewAnnotatorPathsConfig(serverConfig),
 		Cache:               annotatorCache,
 		CompilationLogLevel: 0,
 		CollectionService:   nil,
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	coordinatorService := coordinator_domain.NewService(
 		context.Background(), annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
@@ -175,18 +183,24 @@ func createServiceStack(
 	)
 	tb.Cleanup(func() { coordinatorService.Shutdown(context.Background()) })
 
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
-	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
-	registerEmitter := generator_adapters.NewRegisterEmitter(fsWriter)
+	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
+	registerEmitter := generator_adapters.NewRegisterEmitter()
 	generatorService, err := generator_domain.NewGeneratorService(bootstrap.NewGeneratorPathsConfig(serverConfig), "en", generator_domain.GeneratorPorts{
-		FSWriter:           fsWriter,
-		ManifestEmitter:    manifestEmitter,
+		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
 		Resolver:           resolver,
 		RegisterEmitter:    registerEmitter,
 		CodeEmitterFactory: codeEmitterFactory,
-		SEOService:         nil,
-	})
+		StaticRenderer:     staticRenderer,
+		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
+		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
+		PKJSEmitter:        generator_domain.DisabledPKJSEmitter(),
+		I18nEmitter:        generator_domain.DisabledI18nEmitter(),
+		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
+		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
+		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
+	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
 	require.NoError(tb, err)
 	require.NoError(tb, generatorService.EnsureDistPackage(context.Background()))
 
@@ -243,10 +257,6 @@ func createServiceStackWithFileCache(
 	require.NoError(tb, err)
 
 	fsReader := &realFSReader{}
-	fsWriter := &generator_domain.MockFSWriter{}
-	testSandbox, _ := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
-	tb.Cleanup(func() { testSandbox.Close() })
-	manifestEmitter := generator_adapters.NewJSONManifestEmitter(testSandbox)
 	cssProcessor := annotator_domain.NewCSSProcessor(
 		esbuildconfig.LoaderLocalCSS,
 		&esbuildconfig.Options{MinifyWhitespace: true, MinifySyntax: true},
@@ -305,15 +315,18 @@ func createServiceStackWithFileCache(
 	)
 
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:            resolver,
-		FSReader:            fsReader,
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		Resolver:      resolver,
+		FSReader:      fsReader,
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         bootstrap.NewAnnotatorPathsConfig(serverConfig),
 		Cache:               annotatorCache,
 		CompilationLogLevel: 0,
 		CollectionService:   nil,
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	coordinatorService := coordinator_domain.NewService(
 		context.Background(), annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
@@ -321,18 +334,24 @@ func createServiceStackWithFileCache(
 	)
 	tb.Cleanup(func() { coordinatorService.Shutdown(context.Background()) })
 
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
-	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
-	registerEmitter := generator_adapters.NewRegisterEmitter(fsWriter)
+	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
+	registerEmitter := generator_adapters.NewRegisterEmitter()
 	generatorService, err := generator_domain.NewGeneratorService(bootstrap.NewGeneratorPathsConfig(serverConfig), "en", generator_domain.GeneratorPorts{
-		FSWriter:           fsWriter,
-		ManifestEmitter:    manifestEmitter,
+		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
 		Resolver:           resolver,
 		RegisterEmitter:    registerEmitter,
 		CodeEmitterFactory: codeEmitterFactory,
-		SEOService:         nil,
-	})
+		StaticRenderer:     staticRenderer,
+		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
+		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
+		PKJSEmitter:        generator_domain.DisabledPKJSEmitter(),
+		I18nEmitter:        generator_domain.DisabledI18nEmitter(),
+		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
+		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
+		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
+	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
 	require.NoError(tb, err)
 	require.NoError(tb, generatorService.EnsureDistPackage(context.Background()))
 
@@ -364,7 +383,7 @@ func createServiceStackWithFileCache(
 
 func runGeneration(tb testing.TB, stack *serviceStack) {
 	tb.Helper()
-	_, _, err := stack.generatorService.GenerateProject(context.Background(), stack.entryPoints)
+	_, err := stack.generatorService.GenerateProject(tb.Context(), stack.entryPoints)
 	if err != nil {
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
 			formattedDiags := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, stack.allSourceContents)
@@ -617,6 +636,10 @@ func (r *realFSReader) ReadFile(_ context.Context, filePath string) ([]byte, err
 	return os.ReadFile(filePath)
 }
 
+func (r *realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
+}
+
 func BenchmarkGeneratorService_FileCacheWarmInspector(b *testing.B) {
 	testdataRoot := "./testdata"
 	entries, err := os.ReadDir(testdataRoot)
@@ -788,15 +811,18 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 	}
 
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:            resolver,
-		FSReader:            fsReader,
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		Resolver:      resolver,
+		FSReader:      fsReader,
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         bootstrap.NewAnnotatorPathsConfig(serverConfig),
 		Cache:               annotator_adapters.NewComponentCache(),
 		CompilationLogLevel: 0,
 		CollectionService:   nil,
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	genCacheService := newTestCacheService()
 	genCoordinatorCache, err := coordinator_adapters.NewBuildResultCache(context.Background(), genCacheService)
@@ -814,26 +840,30 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 	)
 	defer coordinatorService.Shutdown(context.Background())
 
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
-	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
-	persistSandbox, _ := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
-	defer persistSandbox.Close()
+	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
 	generatorService, err := generator_domain.NewGeneratorService(bootstrap.NewGeneratorPathsConfig(serverConfig), "en", generator_domain.GeneratorPorts{
-		FSWriter:           &generator_domain.MockFSWriter{},
-		ManifestEmitter:    generator_adapters.NewJSONManifestEmitter(persistSandbox),
+		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
 		Resolver:           resolver,
-		RegisterEmitter:    generator_adapters.NewRegisterEmitter(&generator_domain.MockFSWriter{}),
+		RegisterEmitter:    generator_adapters.NewRegisterEmitter(),
 		CodeEmitterFactory: codeEmitterFactory,
-		SEOService:         nil,
-	})
+		StaticRenderer:     staticRenderer,
+		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
+		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
+		PKJSEmitter:        generator_domain.DisabledPKJSEmitter(),
+		I18nEmitter:        generator_domain.DisabledI18nEmitter(),
+		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
+		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
+		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
+	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
 	require.NoError(t, err)
 	require.NoError(t, generatorService.EnsureDistPackage(context.Background()))
 
 	entryPoints := discoverEntryPoints(t, resolver, *serverConfig)
 	require.NotEmpty(t, entryPoints, "No entry points found")
 
-	_, _, err = generatorService.GenerateProject(context.Background(), entryPoints)
+	_, err = generatorService.GenerateProject(t.Context(), entryPoints)
 	if err != nil {
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
 			allSourceContents := make(map[string][]byte)

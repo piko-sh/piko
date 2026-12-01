@@ -15,16 +15,17 @@
             "selector": "#list li:last-child",
             "textContent": "Item D",
             "description": "Last item should be Item D"
+        },
+        {
+            "selector": "#list li:nth-child(2)",
+            "textContent": "Item D",
+            "description": "Item B and Item C should be removed, so Item D follows Item A"
         }
     ],
     "removedNodes": [
         {
-            "selector": "#list li:contains('Item B')",
-            "description": "Item B should be removed"
-        },
-        {
-            "selector": "#list li:contains('Item C')",
-            "description": "Item C should be removed"
+            "selector": "#list li:nth-child(n+3)",
+            "description": "Item B and Item C should be removed, leaving no third item"
         }
     ]
 }

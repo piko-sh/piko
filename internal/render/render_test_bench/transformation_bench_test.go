@@ -462,16 +462,15 @@ func BenchmarkTransformation_Events(b *testing.B) {
 	b.Run("SingleEvent", func(b *testing.B) {
 		ast := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]ast_domain.Directive{
-						"click": {{Type: ast_domain.DirectiveOn, RawExpression: "handleClick"}},
-					},
 					Children: []*ast_domain.TemplateNode{
 						{NodeType: ast_domain.NodeText, TextContent: "Click"},
 					},
-				},
+				}).SetOnEvents(map[string][]ast_domain.Directive{
+					"click": {{Type: ast_domain.DirectiveOn, RawExpression: "handleClick"}},
+				}),
 			},
 		}
 		WarmUpOrchestrator(orchestrator, ast)
@@ -491,27 +490,24 @@ func BenchmarkTransformation_Events(b *testing.B) {
 	b.Run("MultipleEventTypes", func(b *testing.B) {
 		ast := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					OnEvents: map[string][]ast_domain.Directive{
-						"click":      {{Type: ast_domain.DirectiveOn, RawExpression: "handleClick"}},
-						"mouseover":  {{Type: ast_domain.DirectiveOn, RawExpression: "handleHover"}},
-						"mouseout":   {{Type: ast_domain.DirectiveOn, RawExpression: "handleOut"}},
-						"touchstart": {{Type: ast_domain.DirectiveOn, RawExpression: "handleTouch"}},
-					},
-					CustomEvents: map[string][]ast_domain.Directive{
-						"custom-event": {{Type: ast_domain.DirectiveEvent, RawExpression: "handleCustom"}},
-					},
-					DirRef: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveRef,
-						RawExpression: "myElement",
-						Expression:    &ast_domain.StringLiteral{Value: "myElement"},
-					},
 					Children: []*ast_domain.TemplateNode{
 						{NodeType: ast_domain.NodeText, TextContent: "Interactive Element"},
 					},
-				},
+				}).SetOnEvents(map[string][]ast_domain.Directive{
+					"click":      {{Type: ast_domain.DirectiveOn, RawExpression: "handleClick"}},
+					"mouseover":  {{Type: ast_domain.DirectiveOn, RawExpression: "handleHover"}},
+					"mouseout":   {{Type: ast_domain.DirectiveOn, RawExpression: "handleOut"}},
+					"touchstart": {{Type: ast_domain.DirectiveOn, RawExpression: "handleTouch"}},
+				}).SetCustomEvents(map[string][]ast_domain.Directive{
+					"custom-event": {{Type: ast_domain.DirectiveEvent, RawExpression: "handleCustom"}},
+				}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveRef,
+					RawExpression: "myElement",
+					Expression:    &ast_domain.StringLiteral{Value: "myElement"},
+				}),
 			},
 		}
 		WarmUpOrchestrator(orchestrator, ast)

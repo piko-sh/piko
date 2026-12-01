@@ -29,8 +29,8 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_adapters"
 	"piko.sh/piko/internal/templater/templater_domain"
 )
@@ -53,12 +53,12 @@ func (o *InterpretedBuildOrchestrator) executeJITCompilation(
 
 	if !o.isComponentDirty(relPath) {
 		o.stateLock.Unlock()
-		l.Trace("[JIT-COMPILE] Component is clean, skipping compilation",
+		l.Trace(ctx, "[JIT-COMPILE] Component is clean, skipping compilation",
 			logger_domain.String(fieldPath, relPath))
 		return nil
 	}
 
-	l.Internal("[JIT-COMPILE] ========== Compiling Component On-Demand ==========",
+	l.Internal(ctx, "[JIT-COMPILE] ========== Compiling Component On-Demand ==========",
 		logger_domain.String(fieldPath, relPath))
 
 	if err := o.validateJITPrerequisites(ctx); err != nil {
@@ -83,7 +83,7 @@ func (o *InterpretedBuildOrchestrator) executeJITCompilation(
 		return fmt.Errorf("batch re-evaluating components for %q: %w", relPath, err)
 	}
 
-	l.Internal("[JIT-COMPILE] ========== Compilation Complete ==========",
+	l.Internal(ctx, "[JIT-COMPILE] ========== Compilation Complete ==========",
 		logger_domain.String(fieldPath, relPath),
 		logger_domain.Int("compiled_count", len(sortedArtefacts)),
 		logger_domain.Int("remaining_dirty", len(o.dirtyCodeCache)))
@@ -111,7 +111,7 @@ func (o *InterpretedBuildOrchestrator) isComponentDirty(relPath string) bool {
 func (o *InterpretedBuildOrchestrator) validateJITPrerequisites(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
 	if o.cachedManifest == nil {
-		l.Error("[JIT-COMPILE] No cached manifest available")
+		l.Error(ctx, "[JIT-COMPILE] No cached manifest available")
 		return errors.New("no cached manifest available for JIT compilation")
 	}
 	return nil
@@ -122,23 +122,23 @@ func (o *InterpretedBuildOrchestrator) validateJITPrerequisites(ctx context.Cont
 //
 // Takes relPath (string) which specifies the path to the target component.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the sorted dependencies ready
-// for compilation.
+// Returns []*generator_domain.EmittedComponent which contains the sorted dependencies
+// ready for compilation.
 // Returns error when dependency collection or topological sorting fails.
 func (o *InterpretedBuildOrchestrator) collectAndSortDependencies(
 	ctx context.Context,
 	relPath string,
-) ([]*generator_dto.GeneratedArtefact, error) {
+) ([]*generator_domain.EmittedComponent, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[JIT-COMPILE] Step 1: Collecting target component and all dependencies...")
+	l.Internal(ctx, "[JIT-COMPILE] Step 1: Collecting target component and all dependencies...")
 	artefactsToCompile, err := o.collectDependencies(relPath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to collect dependencies: %w", err)
 	}
-	l.Internal("[JIT-COMPILE] Collected components to compile",
+	l.Internal(ctx, "[JIT-COMPILE] Collected components to compile",
 		logger_domain.Int("count", len(artefactsToCompile)))
 
-	l.Internal("[JIT-COMPILE] Step 2: Topologically sorting artefacts...")
+	l.Internal(ctx, "[JIT-COMPILE] Step 2: Topologically sorting artefacts...")
 	sortedArtefacts, err := o.topologicallySortArtefacts(artefactsToCompile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to topologically sort artefacts: %w", err)
@@ -155,7 +155,7 @@ func (o *InterpretedBuildOrchestrator) collectAndSortDependencies(
 // Returns error when the interpreter pool cannot provide an interpreter.
 func (o *InterpretedBuildOrchestrator) getJITInterpreter(ctx context.Context) (templater_domain.InterpreterPort, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[JIT-COMPILE] Step 3: Getting interpreter from pool...")
+	l.Internal(ctx, "[JIT-COMPILE] Step 3: Getting interpreter from pool...")
 	if o.interpreterPool == nil {
 		return nil, errNoInterpreterPool
 	}
@@ -164,7 +164,7 @@ func (o *InterpretedBuildOrchestrator) getJITInterpreter(ctx context.Context) (t
 	if err != nil {
 		return nil, fmt.Errorf("getting interpreter from pool for JIT compilation: %w", err)
 	}
-	l.Internal("[JIT-COMPILE] Pre-warmed interpreter retrieved")
+	l.Internal(ctx, "[JIT-COMPILE] Pre-warmed interpreter retrieved")
 
 	return jitInterpreter, nil
 }
@@ -174,23 +174,23 @@ func (o *InterpretedBuildOrchestrator) getJITInterpreter(ctx context.Context) (t
 // A dirty entry is cleared only when it still holds the code that was compiled, so a save
 // stored by MarkDirty while the lock was released stays dirty for the next compile.
 //
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which contains the artefacts
-// to compile in dependency order.
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which contains the
+// artefacts to compile in dependency order.
 // Takes interpreter (templater_domain.InterpreterPort) which handles compilation and
 // execution.
 //
 // Returns error when batch compilation or linking fails.
 //
-// Not safe for concurrent use. Must be called with stateLock held. Releases and
-// reacquires the lock during discovery and compilation.
+// Concurrency: The caller must hold stateLock. Discovery and compilation temporarily
+// release the lock.
 func (o *InterpretedBuildOrchestrator) reevaluateComponentsBatch(
 	ctx context.Context,
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
+	sortedArtefacts []*generator_domain.EmittedComponent,
 	interpreter templater_domain.InterpreterPort,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Internal("[JIT-COMPILE] Step 4: Batch re-evaluating all components...")
+	l.Internal(ctx, "[JIT-COMPILE] Step 4: Batch re-evaluating all components...")
 
 	packages, compiledDirtyCode := o.collectJITSources(ctx, sortedArtefacts)
 
@@ -215,18 +215,18 @@ func (o *InterpretedBuildOrchestrator) reevaluateComponentsBatch(
 // collectJITSources gathers the source of every artefact in a JIT batch, preferring
 // pending dirty code over the artefact's last built content.
 //
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which are the artefacts in
+// Callers must hold stateLock.
+//
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which are the artefacts in
 // the batch.
 //
 // Returns map[string]map[string]string which maps relative package paths to
 // filename-to-source maps.
 // Returns map[string][]byte which maps each dirty component's relative path to the exact
 // code compiled for it.
-//
-// Must be called with stateLock held.
 func (o *InterpretedBuildOrchestrator) collectJITSources(
 	ctx context.Context,
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
+	sortedArtefacts []*generator_domain.EmittedComponent,
 ) (map[string]map[string]string, map[string][]byte) {
 	packages := make(map[string]map[string]string, len(sortedArtefacts))
 	compiledDirtyCode := make(map[string][]byte)
@@ -274,15 +274,15 @@ func (o *InterpretedBuildOrchestrator) clearCompiledDirtyCode(compiledDirtyCode 
 // linkBatchArtefacts links functions from the registry for each artefact after batch
 // compilation.
 //
-// Takes sortedArtefacts ([]*generator_dto.GeneratedArtefact) which contains the artefacts
-// to link.
+// Callers must hold stateLock.
+//
+// Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which contains the
+// artefacts to link.
 //
 // Returns error when function linking fails for any artefact.
-//
-// Must be called with stateLock held.
 func (o *InterpretedBuildOrchestrator) linkBatchArtefacts(
 	ctx context.Context,
-	sortedArtefacts []*generator_dto.GeneratedArtefact,
+	sortedArtefacts []*generator_domain.EmittedComponent,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
 	for _, artefact := range sortedArtefacts {
@@ -305,7 +305,7 @@ func (o *InterpretedBuildOrchestrator) linkBatchArtefacts(
 			return o.linkFunctionsFromRegistry(ctx, entry, comp, shortPackageName)
 		}
 		if err := o.populateProgCacheForComponent(ctx, o.cachedManifest, component, componentRelativePath, linkFn, o.progCache); err != nil {
-			l.Error("[JIT-COMPILE] Failed to link functions after batch compilation",
+			l.Error(ctx, "[JIT-COMPILE] Failed to link functions after batch compilation",
 				logger_domain.String(fieldPath, componentRelativePath),
 				logger_domain.Error(err))
 			return fmt.Errorf("failed to link %s: %w", componentRelativePath, err)
@@ -317,7 +317,7 @@ func (o *InterpretedBuildOrchestrator) linkBatchArtefacts(
 // getComponentCode returns the code to use for compilation and whether it is dirty. Must
 // be called with stateLock held.
 //
-// Takes artefact (*generator_dto.GeneratedArtefact) which provides the clean source
+// Takes artefact (*generator_domain.EmittedComponent) which provides the clean source
 // content.
 // Takes componentRelativePath (string) which identifies the component's relative path.
 // Takes component (*annotator_dto.VirtualComponent) which provides package metadata.
@@ -326,19 +326,19 @@ func (o *InterpretedBuildOrchestrator) linkBatchArtefacts(
 // Returns bool which is true when the code is dirty, false when clean.
 func (o *InterpretedBuildOrchestrator) getComponentCode(
 	ctx context.Context,
-	artefact *generator_dto.GeneratedArtefact,
+	artefact *generator_domain.EmittedComponent,
 	componentRelativePath string,
 	component *annotator_dto.VirtualComponent,
 ) ([]byte, bool) {
 	_, l := logger_domain.From(ctx, log)
 	if dirtyCode, hasDirty := o.dirtyCodeCache[componentRelativePath]; hasDirty {
-		l.Trace("[JIT-COMPILE] Re-evaluating DIRTY component...",
+		l.Trace(ctx, "[JIT-COMPILE] Re-evaluating DIRTY component...",
 			logger_domain.String(fieldPath, componentRelativePath),
 			logger_domain.String(fieldPackagePath, component.CanonicalGoPackagePath))
 		return dirtyCode, true
 	}
 
-	l.Trace("[JIT-COMPILE] Re-evaluating CLEAN dependency...",
+	l.Trace(ctx, "[JIT-COMPILE] Re-evaluating CLEAN dependency...",
 		logger_domain.String(fieldPath, componentRelativePath),
 		logger_domain.String(fieldPackagePath, component.CanonicalGoPackagePath))
 	return artefact.Content, false
@@ -346,14 +346,14 @@ func (o *InterpretedBuildOrchestrator) getComponentCode(
 
 // createPageEntry creates a PageEntry from the manifest or as a private partial.
 //
-// Takes manifest (*generator_dto.Manifest) which contains page metadata.
+// Takes manifest (*pagecontract_dto.Manifest) which contains page metadata.
 // Takes component (*annotator_dto.VirtualComponent) which provides the source info.
 //
 // Returns *templater_adapters.PageEntry which is either from the manifest or a fallback
 // for private partials.
 func (o *InterpretedBuildOrchestrator) createPageEntry(
 	ctx context.Context,
-	manifest *generator_dto.Manifest,
+	manifest *pagecontract_dto.Manifest,
 	component *annotator_dto.VirtualComponent,
 ) *templater_adapters.PageEntry {
 	ctx, l := logger_domain.From(ctx, log)
@@ -365,7 +365,7 @@ func (o *InterpretedBuildOrchestrator) createPageEntry(
 
 	entry := createPageEntryFromManifest(manifest, relativePath)
 	if entry == nil {
-		l.Trace("Creating PageEntry for private partial from VirtualComponent",
+		l.Trace(ctx, "Creating PageEntry for private partial from VirtualComponent",
 			logger_domain.String("source_path", relativePath),
 			logger_domain.String(fieldPackagePath, component.CanonicalGoPackagePath))
 		entry = templater_adapters.NewComponentPageEntry(component.CanonicalGoPackagePath, relativePath)
@@ -373,7 +373,7 @@ func (o *InterpretedBuildOrchestrator) createPageEntry(
 
 	entry.SetBaseDir(o.projectRoot)
 	entry.SetJSArtefactToPartialNameMap(manifest.PartialScripts)
-	entry.InitialiseLocalStore()
+	entry.InitialiseLocalStore(ctx)
 
 	return entry
 }
@@ -398,13 +398,13 @@ func (*InterpretedBuildOrchestrator) linkFunctionsFromRegistry(
 	ctx, l := logger_domain.From(ctx, log)
 	registryKey := component.CanonicalGoPackagePath
 
-	l.Trace("Extracting BuildAST function from global registry",
+	l.Trace(ctx, "Extracting BuildAST function from global registry",
 		logger_domain.String("canonical_path", component.CanonicalGoPackagePath),
 		logger_domain.String("registry_key", registryKey))
 
 	_, ok := templater_domain.GetASTFunc(registryKey)
 	if !ok {
-		l.Error("BuildAST function NOT FOUND in global registry after evaluation",
+		l.Error(ctx, "BuildAST function NOT FOUND in global registry after evaluation",
 			logger_domain.String("registry_key", registryKey),
 			logger_domain.String("canonical_path", component.CanonicalGoPackagePath),
 			logger_domain.String("short_pkg_name", shortPackageName))
@@ -414,36 +414,33 @@ func (*InterpretedBuildOrchestrator) linkFunctionsFromRegistry(
 
 	entry.LinkFuncsFor(registryKey)
 
-	l.Trace("Component fully linked",
+	l.Trace(ctx, "Component fully linked",
 		logger_domain.String("source_path", component.Source.SourcePath))
 
 	return nil
 }
 
-// populateProgCacheForComponent writes one or more PageEntry records into target for a
-// component that has just been interpreted.
+// populateProgCacheForComponent links the component's entries and adds them to target.
 //
-// For collection-backed components the .pk file itself has no route; the manifest holds a
-// separate entry per virtual instance (for example one per markdown post), each with its
-// own concrete route. Without this expansion the dev-i runner only registers a single
-// entry keyed by the .pk file's relative path, loses the per-instance routes, and leaves
-// /blog/post-slug unreachable in interpreted mode.
+// Collection-backed components and components without virtual instances use their source
+// path. Other components use one entry per nonempty instance key. A linking error leaves
+// target unchanged.
 //
-// Takes manifest (*generator_dto.Manifest) which holds the per-instance manifest entries.
-// Takes component (*annotator_dto.VirtualComponent) whose instances drive the expansion.
+// Takes manifest (*pagecontract_dto.Manifest) which holds the per-instance manifest
+// entries.
+// Takes component (*annotator_dto.VirtualComponent) which identifies the component and
+// its instances.
 // Takes componentRelativePath (string) which is the .pk file's path relative to the
 // project root, used when the component has no instances.
-// Takes linkFn (func(*templater_adapters.PageEntry, *annotator_dto.VirtualComponent)
-// error) which performs the function-pointer wiring. Called once per emitted entry so
-// that instance-specific caches (like the registered AST function) end up attached to
-// each entry.
+// Takes linkFn (func(entry *templater_adapters.PageEntry, component
+// *annotator_dto.VirtualComponent) error) which links functions for each entry.
 // Takes target (map[string]*templater_adapters.PageEntry) which receives the produced
 // entries.
 //
 // Returns error when any instance's link step fails.
 func (o *InterpretedBuildOrchestrator) populateProgCacheForComponent(
 	ctx context.Context,
-	manifest *generator_dto.Manifest,
+	manifest *pagecontract_dto.Manifest,
 	component *annotator_dto.VirtualComponent,
 	componentRelativePath string,
 	linkFn func(entry *templater_adapters.PageEntry, component *annotator_dto.VirtualComponent) error,
@@ -464,7 +461,7 @@ func (o *InterpretedBuildOrchestrator) populateProgCacheForComponent(
 		if manifestKey == "" {
 			continue
 		}
-		entry := o.createInstancePageEntry(manifest, component, instance)
+		entry := o.createInstancePageEntry(ctx, manifest, component, instance)
 		if err := linkFn(entry, component); err != nil {
 			return err
 		}
@@ -474,20 +471,19 @@ func (o *InterpretedBuildOrchestrator) populateProgCacheForComponent(
 	return nil
 }
 
-// createInstancePageEntry builds a per-instance PageEntry using the manifest's
-// pre-computed entry for the instance's ManifestKey, which carries the concrete
-// RoutePatterns. Falls back to a minimal entry when the manifest lookup misses so a
-// broken early-JIT state still produces a usable progCache.
+// createInstancePageEntry prepares a collection instance using its manifest route or a
+// fallback component entry when the manifest key is absent.
 //
-// Takes manifest (*generator_dto.Manifest) which supplies the per- instance page data.
-// Takes component (*annotator_dto.VirtualComponent) the instance belongs to; provides the
-// fallback PackagePath.
-// Takes instance (annotator_dto.VirtualPageInstance) providing the manifest key used for
-// lookup.
+// Takes manifest (*pagecontract_dto.Manifest) which supplies the instance routes and
+// partial scripts.
+// Takes component (*annotator_dto.VirtualComponent) which supplies the fallback package
+// path.
+// Takes instance (annotator_dto.VirtualPageInstance) which identifies the manifest entry.
 //
-// Returns the prepared entry before function-pointer linking.
+// Returns *templater_adapters.PageEntry which is ready for linking.
 func (o *InterpretedBuildOrchestrator) createInstancePageEntry(
-	manifest *generator_dto.Manifest,
+	ctx context.Context,
+	manifest *pagecontract_dto.Manifest,
 	component *annotator_dto.VirtualComponent,
 	instance annotator_dto.VirtualPageInstance,
 ) *templater_adapters.PageEntry {
@@ -497,7 +493,7 @@ func (o *InterpretedBuildOrchestrator) createInstancePageEntry(
 	}
 	entry.SetBaseDir(o.projectRoot)
 	entry.SetJSArtefactToPartialNameMap(manifest.PartialScripts)
-	entry.InitialiseLocalStore()
+	entry.InitialiseLocalStore(ctx)
 	return entry
 }
 
@@ -536,18 +532,16 @@ func isCollectionBacked(component *annotator_dto.VirtualComponent) bool {
 	return component != nil && component.Source != nil && component.Source.HasCollection
 }
 
-// createPageEntryFromManifest builds a PageEntry from manifest data by looking up the
-// source path in the pages, partials, emails, PDFs, or error pages maps, using the same
-// constructors as the compiled manifest store. Error page entries also carry their
-// routing metadata so the interpreted store can dispatch by status code.
+// createPageEntryFromManifest finds a component by source path and preserves the
+// status-code routing metadata for error pages.
 //
-// Takes manifest (*generator_dto.Manifest) which holds the page, partial, email, PDF and
-// error page data to search.
+// Takes manifest (*pagecontract_dto.Manifest) which holds the page, partial, email, PDF
+// and error page data to search.
 // Takes sourcePath (string) which identifies the entry to find.
 //
 // Returns *templater_adapters.PageEntry which wraps the found manifest data, or nil when
 // the source path is not found in any map.
-func createPageEntryFromManifest(manifest *generator_dto.Manifest, sourcePath string) *templater_adapters.PageEntry {
+func createPageEntryFromManifest(manifest *pagecontract_dto.Manifest, sourcePath string) *templater_adapters.PageEntry {
 	if pageData, ok := manifest.Pages[sourcePath]; ok {
 		return templater_adapters.NewPageEntry(pageData)
 	}

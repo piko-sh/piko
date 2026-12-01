@@ -53,7 +53,7 @@ type symbolTarget struct {
 func (w *workspace) FindAllReferences(ctx context.Context, uri protocol.DocumentURI, position protocol.Position) ([]protocol.Location, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Finding all references across workspace", logger_domain.String(keyURI, uri.Filename()))
+	l.Debug(ctx, "Finding all references across workspace", logger_domain.String(keyURI, uri.Filename()))
 
 	target, err := w.identifyTargetSymbol(ctx, uri, position)
 	if err != nil {
@@ -63,18 +63,18 @@ func (w *workspace) FindAllReferences(ctx context.Context, uri protocol.Document
 		return []protocol.Location{}, nil
 	}
 
-	l.Debug("Target symbol identified",
+	l.Debug(ctx, "Target symbol identified",
 		logger_domain.String("name", target.name),
 		logger_domain.String("sourcePath", target.sourcePath),
-		logger_domain.Int("defLine", target.defLocation.Line),
-		logger_domain.Int("defCol", target.defLocation.Column))
+		logger_domain.Int("defLine", int(target.defLocation.Line)),
+		logger_domain.Int("defCol", int(target.defLocation.Column)))
 
 	allLocations, err := w.searchAllDocuments(ctx, target)
 	if err != nil {
 		return nil, fmt.Errorf("searching the workspace for references to %q: %w", target.name, err)
 	}
 
-	l.Debug("Workspace reference search complete",
+	l.Debug(ctx, "Workspace reference search complete",
 		logger_domain.Int("totalReferences", len(allLocations)))
 
 	return allLocations, nil
@@ -94,11 +94,11 @@ func (w *workspace) identifyTargetSymbol(ctx context.Context, uri protocol.Docum
 	if err != nil {
 		return nil, fmt.Errorf("analysing document for reference search: %w", err)
 	}
-	if document == nil || document.AnnotationResult == nil || document.AnnotationResult.AnnotatedAST == nil {
+	if document == nil || document.annotation() == nil || document.annotation().AnnotatedAST == nil {
 		return nil, nil
 	}
 
-	targetExpr, _ := findExpressionAtPosition(ctx, document.AnnotationResult.AnnotatedAST, position, uri.Filename())
+	targetExpr, _ := findExpressionAtPosition(ctx, document.annotation().AnnotatedAST, position, uri.Filename())
 	if targetExpr == nil {
 		return nil, nil
 	}

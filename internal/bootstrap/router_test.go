@@ -33,6 +33,8 @@ import (
 
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
+	"piko.sh/piko/internal/inspector/inspector_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/storage/storage_domain"
@@ -197,6 +199,51 @@ func TestCreateManifestProvider(t *testing.T) {
 			}
 			require.NoError(t, err)
 			assert.NotNil(t, provider)
+		})
+	}
+}
+
+func TestCreateManifestProviderReadsWithinTheConfiguredLimit(t *testing.T) {
+	baseDir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(baseDir, distDirName), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(baseDir, distDirName, manifestFilenameBinary), make([]byte, 64), 0o600))
+	container := NewContainer()
+	container.serverConfig.Paths.BaseDir = new(baseDir)
+	container.serverConfig.Build.ManifestMaxBytes = new(16)
+
+	provider, err := createManifestProvider(t.Context(), container)
+	require.NoError(t, err)
+	_, err = provider.Load(t.Context())
+
+	require.ErrorIs(t, err, pagecontract_adapters.ErrManifestTooLarge)
+}
+
+func TestTypeCacheRetentionPolicy(t *testing.T) {
+	testCases := []struct {
+		maxBytes            *int
+		maxEntriesPerModule *int
+		name                string
+		want                inspector_adapters.TypeCacheRetentionPolicy
+	}{
+		{name: "unset bounds keep the defaults", want: inspector_adapters.DefaultTypeCacheRetentionPolicy()},
+		{
+			name:                "configured bounds replace the defaults",
+			maxBytes:            new(4096),
+			maxEntriesPerModule: new(2),
+			want: inspector_adapters.TypeCacheRetentionPolicy{
+				MaxEntriesPerModule: 2,
+				MaxTotalBytes:       4096,
+				MinPruneInterval:    inspector_adapters.DefaultTypeCacheRetentionPolicy().MinPruneInterval,
+			},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			container := NewContainer()
+			container.serverConfig.Build.TypeCacheMaxBytes = testCase.maxBytes
+			container.serverConfig.Build.TypeCacheMaxEntriesPerModule = testCase.maxEntriesPerModule
+
+			assert.Equal(t, testCase.want, container.typeCacheRetentionPolicy())
 		})
 	}
 }

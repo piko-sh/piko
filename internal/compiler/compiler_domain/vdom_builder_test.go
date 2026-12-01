@@ -436,19 +436,18 @@ func TestBuildForLoopAST(t *testing.T) {
 		registry := NewRegistryContext()
 		events := newEventBindingCollection(registry)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
 			Key:      &ast_domain.StringLiteral{Value: "0"},
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  &ast_domain.Identifier{Name: "item"},
-					IndexVariable: &ast_domain.Identifier{Name: "i"},
-					Collection:    &ast_domain.Identifier{Name: "items"},
-				},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  &ast_domain.Identifier{Name: "item"},
+				IndexVariable: &ast_domain.Identifier{Name: "i"},
+				Collection:    &ast_domain.Identifier{Name: "items"},
 			},
-		}
+		})
 
 		result, err := buildForLoopAST(ctx, node, &nodeBuildContext{events: events, booleanProps: []string{}})
 		require.NoError(t, err)
@@ -465,19 +464,18 @@ func TestBuildForLoopAST(t *testing.T) {
 			"outerItem": true,
 		}
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
 			Key:      &ast_domain.StringLiteral{Value: "0"},
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  &ast_domain.Identifier{Name: "item"},
-					IndexVariable: &ast_domain.Identifier{Name: "i"},
-					Collection:    &ast_domain.Identifier{Name: "items"},
-				},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  &ast_domain.Identifier{Name: "item"},
+				IndexVariable: &ast_domain.Identifier{Name: "i"},
+				Collection:    &ast_domain.Identifier{Name: "items"},
 			},
-		}
+		})
 
 		result, err := buildForLoopAST(ctx, node, &nodeBuildContext{events: events, loopVars: outerVars, booleanProps: []string{}})
 		require.NoError(t, err)
@@ -488,18 +486,17 @@ func TestBuildForLoopAST(t *testing.T) {
 		registry := NewRegistryContext()
 		events := newEventBindingCollection(registry)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
 			Key:      &ast_domain.StringLiteral{Value: "0"},
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
 
-					Collection: &ast_domain.Identifier{Name: "items"},
-				},
+				Collection: &ast_domain.Identifier{Name: "items"},
 			},
-		}
+		})
 
 		result, err := buildForLoopAST(ctx, node, &nodeBuildContext{events: events, booleanProps: []string{}})
 		require.NoError(t, err)
@@ -510,15 +507,14 @@ func TestBuildForLoopAST(t *testing.T) {
 		registry := NewRegistryContext()
 		events := newEventBindingCollection(registry)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
 			Key:      &ast_domain.StringLiteral{Value: "0"},
-			DirFor: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveFor,
-				Expression: &ast_domain.StringLiteral{Value: "not a for expr"},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveFor,
+			Expression: &ast_domain.StringLiteral{Value: "not a for expr"},
+		})
 
 		_, err := buildForLoopAST(ctx, node, &nodeBuildContext{events: events, booleanProps: []string{}})
 		assert.Error(t, err)

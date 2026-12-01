@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -77,7 +76,7 @@ func TestHandleFastPathTrigger(t *testing.T) {
 				Prefix:         "",
 			}
 
-			result := server.handleFastPathTrigger(context.Background(), document, "file:///test.pk", position, triggerCtx)
+			result := server.handleFastPathTrigger(t.Context(), document, "file:///test.pk", position, triggerCtx)
 
 			if tc.expectNil && result != nil {
 				t.Errorf("expected nil, got %+v", result)
@@ -103,7 +102,7 @@ func TestHandleMemberAccessFastPath_NoPrerequisites(t *testing.T) {
 		Prefix:         "",
 	}
 
-	result := server.handleMemberAccessFastPath(context.Background(), document, "file:///test.pk", position, triggerCtx)
+	result := server.handleMemberAccessFastPath(t.Context(), document, "file:///test.pk", position, triggerCtx)
 	if result != nil {
 		t.Errorf("expected nil when no prerequisites, got %+v", result)
 	}
@@ -125,7 +124,7 @@ func TestHandleDirectiveValueFastPath_NoPrerequisites(t *testing.T) {
 		Prefix:      "sta",
 	}
 
-	result := server.handleDirectiveValueFastPath(context.Background(), document, "file:///test.pk", position, triggerCtx)
+	result := server.handleDirectiveValueFastPath(t.Context(), document, "file:///test.pk", position, triggerCtx)
 	if result != nil {
 		t.Errorf("expected nil when no prerequisites, got %+v", result)
 	}

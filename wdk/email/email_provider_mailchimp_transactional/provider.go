@@ -280,7 +280,7 @@ func (p *MailchimpTransactionalProvider) Send(ctx context.Context, params *email
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "MailchimpTransactional.Send"))
-	contextLog.Trace("Sending email via Mailchimp Transactional",
+	contextLog.Trace(ctx, "Sending email via Mailchimp Transactional",
 		logger.Strings(logKeyTo, params.To),
 		logger.String("subject", params.Subject))
 
@@ -298,7 +298,7 @@ func (p *MailchimpTransactionalProvider) Send(ctx context.Context, params *email
 	recordSendMetrics(ctx, startTime, err, metricSendTypeSingle)
 
 	if err != nil {
-		contextLog.ReportError(nil, err, "Failed to send email via Mailchimp Transactional",
+		contextLog.ReportError(ctx, nil, err, "Failed to send email via Mailchimp Transactional",
 			logger.Strings(logKeyTo, params.To),
 			logger.String("subject", params.Subject))
 		return fmt.Errorf("failed to send email via Mailchimp Transactional: %w", err)
@@ -311,7 +311,7 @@ func (p *MailchimpTransactionalProvider) Send(ctx context.Context, params *email
 		}
 	}
 
-	contextLog.Trace("Email sent successfully via Mailchimp Transactional",
+	contextLog.Trace(ctx, "Email sent successfully via Mailchimp Transactional",
 		logger.Strings("message_ids", messageIDs),
 		logger.Strings(logKeyTo, params.To))
 
@@ -340,7 +340,7 @@ func (p *MailchimpTransactionalProvider) SendBulk(ctx context.Context, emails []
 	startTime := time.Now()
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "MailchimpTransactional.SendBulk"))
-	contextLog.Trace("Sending emails via Mailchimp Transactional (individual sends)",
+	contextLog.Trace(ctx, "Sending emails via Mailchimp Transactional (individual sends)",
 		logger.Int("count", len(emails)))
 
 	multiError := p.sendEmailsIndividually(ctx, emails)
@@ -351,7 +351,7 @@ func (p *MailchimpTransactionalProvider) SendBulk(ctx context.Context, emails []
 		return multiError
 	}
 
-	contextLog.Trace("Bulk email send completed successfully",
+	contextLog.Trace(ctx, "Bulk email send completed successfully",
 		logger.Int("total", len(emails)))
 
 	return nil
@@ -384,7 +384,7 @@ func NewMailchimpTransactionalProvider(ctx context.Context, arguments MailchimpT
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "NewMailchimpTransactionalProvider"))
-	contextLog.Internal("Creating Mailchimp Transactional provider")
+	contextLog.Internal(ctx, "Creating Mailchimp Transactional provider")
 
 	httpClient := &http.Client{
 		Timeout: httpClientTimeout,
@@ -663,7 +663,7 @@ func (p *MailchimpTransactionalProvider) sendEmailsIndividually(ctx context.Cont
 
 	for i, emailMessage := range emails {
 		if err := p.Send(ctx, emailMessage); err != nil {
-			l.ReportError(nil, err, "Failed to send email in bulk operation",
+			l.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger.Int("email_index", i),
 				logger.String("subject", emailMessage.Subject),
 				logger.Strings(logKeyTo, emailMessage.To))

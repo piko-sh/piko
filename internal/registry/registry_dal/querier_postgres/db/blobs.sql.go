@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-const decrementblobrefcount = `UPDATE registry_blob_reference
+const decrementBlobRefCount = `UPDATE registry_blob_reference
 SET ref_count = ref_count - 1,
     last_referenced_at = $1
 WHERE storage_key = $2
@@ -25,7 +25,7 @@ type DecrementBlobRefCountRow struct {
 
 func (queries *Queries) DecrementBlobRefCount(ctx context.Context, params DecrementBlobRefCountParams) (DecrementBlobRefCountRow, bool, error) {
 	var row DecrementBlobRefCountRow
-	err := queries.writer.QueryRowContext(ctx, decrementblobrefcount, params.LastReferencedAt, params.StorageKey).Scan(pikoScanNumber(&row.RefCount))
+	err := queries.writer.QueryRowContext(ctx, decrementBlobRefCount, params.LastReferencedAt, params.StorageKey).Scan(pikoScanNumber(&row.RefCount))
 	if errors.Is(err, sql.ErrNoRows) {
 		return DecrementBlobRefCountRow{}, false, nil
 	}
@@ -35,14 +35,14 @@ func (queries *Queries) DecrementBlobRefCount(ctx context.Context, params Decrem
 	return row, true, nil
 }
 
-const deleteblobreferenceifzero = `DELETE FROM registry_blob_reference WHERE storage_key = $1 AND ref_count <= 0;`
+const deleteBlobReferenceIfZero = `DELETE FROM registry_blob_reference WHERE storage_key = $1 AND ref_count <= 0;`
 
 func (queries *Queries) DeleteBlobReferenceIfZero(ctx context.Context, storageKey string) error {
-	_, err := queries.writer.ExecContext(ctx, deleteblobreferenceifzero, storageKey)
+	_, err := queries.writer.ExecContext(ctx, deleteBlobReferenceIfZero, storageKey)
 	return err
 }
 
-const getblobrefcount = `SELECT ref_count FROM registry_blob_reference WHERE storage_key = $1;`
+const getBlobRefCount = `SELECT ref_count FROM registry_blob_reference WHERE storage_key = $1;`
 
 type GetBlobRefCountRow struct {
 	RefCount int32 `json:"ref_count"`
@@ -50,7 +50,7 @@ type GetBlobRefCountRow struct {
 
 func (queries *Queries) GetBlobRefCount(ctx context.Context, storageKey string) (GetBlobRefCountRow, bool, error) {
 	var row GetBlobRefCountRow
-	err := queries.reader.QueryRowContext(ctx, getblobrefcount, storageKey).Scan(pikoScanNumber(&row.RefCount))
+	err := queries.reader.QueryRowContext(ctx, getBlobRefCount, storageKey).Scan(pikoScanNumber(&row.RefCount))
 	if errors.Is(err, sql.ErrNoRows) {
 		return GetBlobRefCountRow{}, false, nil
 	}
@@ -60,7 +60,7 @@ func (queries *Queries) GetBlobRefCount(ctx context.Context, storageKey string) 
 	return row, true, nil
 }
 
-const incrementblobrefcount = `INSERT INTO registry_blob_reference (storage_key, storage_backend_id, content_hash, size_bytes, mime_type, ref_count, created_at, last_referenced_at)
+const incrementBlobRefCount = `INSERT INTO registry_blob_reference (storage_key, storage_backend_id, content_hash, size_bytes, mime_type, ref_count, created_at, last_referenced_at)
 VALUES ($1, $2, $3, $4, $5, 1, $6, $7)
 ON CONFLICT(storage_key) DO UPDATE SET
   ref_count = registry_blob_reference.ref_count + 1,
@@ -82,7 +82,7 @@ type IncrementBlobRefCountRow struct {
 
 func (queries *Queries) IncrementBlobRefCount(ctx context.Context, params IncrementBlobRefCountParams) (IncrementBlobRefCountRow, error) {
 	var row IncrementBlobRefCountRow
-	err := queries.writer.QueryRowContext(ctx, incrementblobrefcount, params.StorageKey, params.StorageBackendID, params.ContentHash, params.SizeBytes, params.MimeType, params.CreatedAt, params.LastReferencedAt).Scan(pikoScanNumber(&row.RefCount))
+	err := queries.writer.QueryRowContext(ctx, incrementBlobRefCount, params.StorageKey, params.StorageBackendID, params.ContentHash, params.SizeBytes, params.MimeType, params.CreatedAt, params.LastReferencedAt).Scan(pikoScanNumber(&row.RefCount))
 	if err != nil {
 		return IncrementBlobRefCountRow{}, err
 	}

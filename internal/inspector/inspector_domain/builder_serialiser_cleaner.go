@@ -18,19 +18,6 @@
 
 package inspector_domain
 
-// This file is dedicated to a very specific and critical workaround: "cleaning" the
-// internal representation of types that the go/types library produces for methods on
-// instantiated generic types.
-//
-// The Problem: The go/types library can represent the type `string` inside a method
-// signature like `func (b Box[string]) Method() string` as a special *types.TypeParam
-// object whose String() method returns "string/* type parameter */".
-//
-// The Solution: This code detects this annotation, extracts the clean type string (e.g.,
-// "string"), and then uses the official go/parser and the full type-checking context to
-// resolve that string back into its proper, canonical *types.Type. This approach handles
-// primitives, named types, and complex composite types.
-
 import (
 	"go/ast"
 	"go/parser"
@@ -193,8 +180,8 @@ func putAstResolver(r *astResolver) {
 	astResolverPool.Put(r)
 }
 
-// cleanAnnotatedSignature walks through a signature and cleans any annotated type
-// parameters within it.
+// cleanAnnotatedSignature replaces annotated type parameters in instantiated signatures
+// with their resolved Go types.
 //
 // Takes sig (*types.Signature) which is the signature to clean.
 // Takes ctx (*cleaningContext) which holds the cleaning state.

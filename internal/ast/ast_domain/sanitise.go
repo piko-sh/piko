@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Sanitises AST structures by removing transient data and normalising paths for
-// serialisation and caching. Strips diagnostics, converts absolute paths to relative
-// paths, and prepares ASTs for storage or transmission.
-
 import (
 	"path/filepath"
 	"reflect"
@@ -112,7 +108,7 @@ func sanitiseAnnotations(item any, basePath string) {
 	case Expression:
 		sanitiseItem(v.GetGoAnnotation(), basePath)
 	case *TemplateNode:
-		v.Diagnostics = nil
+		v.SetDiagnostics(nil)
 		sanitiseItem(v.GoAnnotations, basePath)
 	case *Directive:
 		sanitiseItem(v.GoAnnotations, basePath)
@@ -198,22 +194,22 @@ func sanitiseTemplateNode(v *TemplateNode, basePath string) {
 // Takes v (*TemplateNode) which is the node whose directives will be cleaned.
 // Takes basePath (string) which is the base path used for cleaning.
 func sanitiseNodeDirectives(v *TemplateNode, basePath string) {
-	sanitiseItem(v.DirIf, basePath)
-	sanitiseItem(v.DirElseIf, basePath)
-	sanitiseItem(v.DirElse, basePath)
-	sanitiseItem(v.DirFor, basePath)
-	sanitiseItem(v.DirShow, basePath)
-	sanitiseItem(v.DirModel, basePath)
-	sanitiseItem(v.DirRef, basePath)
-	sanitiseItem(v.DirMemo, basePath)
-	sanitiseItem(v.DirSlot, basePath)
-	sanitiseItem(v.DirClass, basePath)
-	sanitiseItem(v.DirStyle, basePath)
-	sanitiseItem(v.DirText, basePath)
-	sanitiseItem(v.DirHTML, basePath)
-	sanitiseItem(v.DirKey, basePath)
-	sanitiseItem(v.DirContext, basePath)
-	sanitiseItem(v.DirScaffold, basePath)
+	sanitiseItem(v.GetDirective(DirectiveIf), basePath)
+	sanitiseItem(v.GetDirective(DirectiveElseIf), basePath)
+	sanitiseItem(v.GetDirective(DirectiveElse), basePath)
+	sanitiseItem(v.GetDirective(DirectiveFor), basePath)
+	sanitiseItem(v.GetDirective(DirectiveShow), basePath)
+	sanitiseItem(v.GetDirective(DirectiveModel), basePath)
+	sanitiseItem(v.GetDirective(DirectiveRef), basePath)
+	sanitiseItem(v.GetDirective(DirectiveMemo), basePath)
+	sanitiseItem(v.GetDirective(DirectiveSlot), basePath)
+	sanitiseItem(v.GetDirective(DirectiveClass), basePath)
+	sanitiseItem(v.GetDirective(DirectiveStyle), basePath)
+	sanitiseItem(v.GetDirective(DirectiveText), basePath)
+	sanitiseItem(v.GetDirective(DirectiveHTML), basePath)
+	sanitiseItem(v.GetDirective(DirectiveKey), basePath)
+	sanitiseItem(v.GetDirective(DirectiveContext), basePath)
+	sanitiseItem(v.GetDirective(DirectiveScaffold), basePath)
 }
 
 // sanitiseNodeCollections cleans paths in all collections within a template node,
@@ -222,23 +218,23 @@ func sanitiseNodeDirectives(v *TemplateNode, basePath string) {
 // Takes v (*TemplateNode) which is the node whose collections will be cleaned.
 // Takes basePath (string) which is the base path used for cleaning.
 func sanitiseNodeCollections(v *TemplateNode, basePath string) {
-	for i := range v.DynamicAttributes {
-		sanitiseItem(&v.DynamicAttributes[i], basePath)
+	for i := range v.DynamicAttributes() {
+		sanitiseItem(&v.DynamicAttributes()[i], basePath)
 	}
-	for i := range v.RichText {
-		sanitiseItem(&v.RichText[i], basePath)
+	for i := range v.RichText() {
+		sanitiseItem(&v.RichText()[i], basePath)
 	}
-	for _, directives := range v.OnEvents {
+	for _, directives := range v.OnEvents() {
 		for i := range directives {
 			sanitiseItem(&directives[i], basePath)
 		}
 	}
-	for _, directives := range v.CustomEvents {
+	for _, directives := range v.CustomEvents() {
 		for i := range directives {
 			sanitiseItem(&directives[i], basePath)
 		}
 	}
-	for _, directive := range v.Binds {
+	for _, directive := range v.Binds() {
 		sanitiseItem(directive, basePath)
 	}
 }

@@ -20,12 +20,13 @@ package generator_domain
 
 import (
 	"context"
-	"os"
+	"io"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -34,36 +35,44 @@ import (
 // GeneratorService is the primary driving port for the entire compilation process. It
 // orchestrates the annotation and code generation stages.
 type GeneratorService interface {
-	// Generates the full compilation pipeline for a single component.
+	// GenerateProject stages a project build for its caller to commit.
 	//
-	// It runs the annotator to build the dependency graph, then calls the code emitter. This
-	// is the primary method for development servers, single-file builds, and testing.
-	//
-	// Actions are auto-discovered from the actions/ directory during annotation.
-	//
-	// Takes request (GenerateRequest) which details the source file to compile.
-	//
-	// Returns *GeneratedArtefact which contains the final Go code and metadata.
-	// Returns error when compilation fails.
-	Generate(ctx context.Context, request generator_dto.GenerateRequest) (*generator_dto.GeneratedArtefact, error)
-
-	// GenerateProject orchestrates the full compilation pipeline for a project.
-	//
-	// It takes the annotator result, generates all page artefacts in parallel, and produces
-	// a final manifest file. This is the primary method for production builds. Actions are
-	// auto-discovered from the actions/ directory during annotation.
+	// It discovers actions in the actions directory during annotation, emits components as
+	// their annotations finish, and builds a manifest. The caller publishes the staged files
+	// with a GenerationCommitter.
 	//
 	// Takes entryPoints ([]annotator_dto.EntryPoint) which contains the annotated source
 	// files to compile.
+	// Takes opts (...GenerateProjectOption) which configure the call, for example to hand
+	// the annotation result to the caller before emission completes.
 	//
-	// Returns []*generator_dto.GeneratedArtefact which contains all generated page
-	// artefacts.
-	// Returns *generator_dto.Manifest which describes the build output.
+	// Returns *StagedGeneration which holds the artefacts, the manifest, every file to
+	// write, the client scripts and the orphaned directories.
 	// Returns error when compilation or manifest generation fails.
 	GenerateProject(
 		ctx context.Context,
 		entryPoints []annotator_dto.EntryPoint,
-	) ([]*generator_dto.GeneratedArtefact, *generator_dto.Manifest, error)
+		opts ...GenerateProjectOption,
+	) (*StagedGeneration, error)
+
+	// GenerateProjectOnce stages a project for a caller that consumes each annotated tree
+	// once.
+	//
+	// It releases fresh trees after emission and keeps component facts in the staged
+	// results. It neither caches nor publishes the annotation.
+	//
+	// Takes entryPoints ([]annotator_dto.EntryPoint) which contains the annotated source
+	// files to compile.
+	// Takes opts (...GenerateProjectOption) which configure the call.
+	//
+	// Returns *StagedGeneration which holds the artefacts, the manifest, every file to
+	// write, the client scripts and the orphaned directories.
+	// Returns error when compilation or manifest generation fails.
+	GenerateProjectOnce(
+		ctx context.Context,
+		entryPoints []annotator_dto.EntryPoint,
+		opts ...GenerateProjectOption,
+	) (*StagedGeneration, error)
 
 	// AnnotateProject runs only the annotation phase of the compilation pipeline, returning
 	// the project analysis result without generating any code. This is used by assets-only
@@ -80,24 +89,6 @@ type GeneratorService interface {
 		ctx context.Context,
 		entryPoints []annotator_dto.EntryPoint,
 	) (*annotator_dto.ProjectAnnotationResult, error)
-
-	// EmitProject runs the post-annotation emission pipeline: static collections, search
-	// indexes, i18n, actions, parallel code generation, manifest building, and SEO
-	// artefacts. It takes a pre-computed annotation result so the caller can run annotation
-	// once and fan out emission and asset building in parallel.
-	//
-	// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
-	// annotated project data from AnnotateProject.
-	//
-	// Returns []*generator_dto.GeneratedArtefact which contains all generated Go source
-	// files.
-	// Returns *generator_dto.Manifest which describes the project's pages, partials, and
-	// routes.
-	// Returns error when any emission step fails.
-	EmitProject(
-		ctx context.Context,
-		projectResult *annotator_dto.ProjectAnnotationResult,
-	) ([]*generator_dto.GeneratedArtefact, *generator_dto.Manifest, error)
 
 	// Resolver returns the resolver port for cross-reference resolution.
 	//
@@ -126,10 +117,13 @@ type CodeEmitterFactoryPort interface {
 // Go source code representation. It is a simple translator that relies on the metadata
 // provided by the annotator's AnnotationResult.
 type CodeEmitterPort interface {
-	// EmitCode generates output code from the given annotation result.
+	// EmitCode generates output code from the given annotation result, lowering the
+	// optimised template rather than the annotated one.
 	//
 	// Takes annotationResult (*annotator_dto.AnnotationResult) which contains the parsed
 	// annotations to process.
+	// Takes optimised (*optimisation.Result) which holds the optimised template and the rows
+	// selected for it.
 	// Takes request (generator_dto.GenerateRequest) which specifies generation options.
 	//
 	// Returns []byte which contains the generated code.
@@ -138,20 +132,14 @@ type CodeEmitterPort interface {
 	EmitCode(
 		ctx context.Context,
 		annotationResult *annotator_dto.AnnotationResult,
+		optimised *optimisation.Result,
 		request generator_dto.GenerateRequest,
 	) ([]byte, []*ast_domain.Diagnostic, error)
-}
 
-// ManifestEmitterPort defines the contract for generating the final manifest file from
-// the metadata of all compiled pages.
-type ManifestEmitterPort interface {
-	// EmitCode generates source code from the manifest and writes it to the output path.
+	// EmissionStats reports the work of the last EmitCode call.
 	//
-	// Takes manifest (*generator_dto.Manifest) which contains the parsed documentation data.
-	// Takes outputPath (string) which specifies where to write the generated code.
-	//
-	// Returns error when code generation or file writing fails.
-	EmitCode(ctx context.Context, manifest *generator_dto.Manifest, outputPath string) error
+	// Returns generator_dto.EmissionStats which counts the emission's decisions.
+	EmissionStats() generator_dto.EmissionStats
 }
 
 // FSReaderPort defines the contract for reading files from the filesystem. It provides an
@@ -166,55 +154,21 @@ type FSReaderPort interface {
 	ReadFile(ctx context.Context, filePath string) ([]byte, error)
 }
 
-// FSWriterPort defines a way to write files to the filesystem. It provides a simple
-// interface for file output during generation.
-type FSWriterPort interface {
-	// WriteFile writes data to the file at the given path.
+// GeneratedFileListerPort lists generated files for orphan removal and commit recovery.
+type GeneratedFileListerPort interface {
+	// ListFiles lists the files under a directory without following symbolic links.
 	//
-	// Takes filePath (string) which specifies the destination file path.
-	// Takes data ([]byte) which contains the content to write.
+	// Takes path (string) which is the directory to list, relative to the project root. A
+	// missing directory lists nothing.
 	//
-	// Returns error when the write operation fails.
-	WriteFile(ctx context.Context, filePath string, data []byte) error
-
-	// ReadDir reads the directory named by dirname and returns a list of directory entries
-	// sorted by filename.
-	//
-	// Takes dirname (string) which specifies the directory path to read.
-	//
-	// Returns []os.DirEntry which contains the directory entries.
-	// Returns error when the directory cannot be read.
-	ReadDir(dirname string) ([]os.DirEntry, error)
-
-	// RemoveAll removes path and any children it contains.
-	//
-	// Takes path (string) which specifies the path to remove.
-	//
-	// Returns error when the removal fails.
-	RemoveAll(path string) error
-}
-
-// ManifestProviderPort defines the contract for loading a project manifest. It abstracts
-// the source of manifest data, enabling different storage backends.
-type ManifestProviderPort interface {
-	// Load retrieves the manifest data from the underlying source.
-	//
-	// Returns *generator_dto.Manifest which contains the loaded manifest data.
-	// Returns error when the manifest cannot be loaded.
-	Load(ctx context.Context) (*generator_dto.Manifest, error)
+	// Returns []string which holds the slash-separated file paths.
+	// Returns error when the directory cannot be walked.
+	ListFiles(path string) ([]string, error)
 }
 
 // RegisterEmitterPort defines the contract for generating the component registration
 // file. This file aggregates all generated components for runtime discovery.
 type RegisterEmitterPort interface {
-	// Emit writes the collected check results to the specified output path.
-	//
-	// Takes outputPath (string) which is the file path to write results to.
-	// Takes allPackagePaths ([]string) which contains the packages that were checked.
-	//
-	// Returns error when writing the output fails.
-	Emit(ctx context.Context, outputPath string, allPackagePaths []string) error
-
 	// Generates documentation output for the given package paths.
 	//
 	// Takes allPackagePaths ([]string) which lists the packages to document.
@@ -224,9 +178,8 @@ type RegisterEmitterPort interface {
 	Generate(ctx context.Context, allPackagePaths []string) ([]byte, error)
 }
 
-// SEOServicePort defines the contract for generating SEO artefacts such as sitemap.xml
-// and robots.txt from a project view. This is an optional dependency - if nil, SEO
-// artefact generation is skipped.
+// SEOServicePort generates SEO files, including sitemap.xml and robots.txt, from a
+// project view. Builds without SEO output must supply DisabledSEOService.
 type SEOServicePort interface {
 	// GenerateArtefacts creates SEO artefacts for the given project view.
 	//
@@ -236,94 +189,73 @@ type SEOServicePort interface {
 	GenerateArtefacts(ctx context.Context, view *seo_dto.ProjectView) error
 }
 
-// CollectionEmitterPort defines the contract for generating static collection binary
-// artefacts. It is implemented by the collection emitter service.
-//
-// This port is responsible for emitting:
-//  1. Binary data files (data.bin) containing encoded collection items
-//  2. Go wrapper files (generated.go) with //go:embed directives and init() registration
-//
-// The emitted artefacts are placed in dist/collections/{collectionName}/ and are designed
-// to be embedded directly into the compiled binary for zero-copy runtime access.
-//
-// Architecture:
-//   - Called during GenerateProject after annotation but before page generation
-//   - Uses CollectionEncoderPort from collection hexagon to encode data
-//   - Generates minimal Go code (just embedding + registration, no business logic)
-//   - Output location: dist/collections/{collectionName}/
-type CollectionEmitterPort interface {
-	// EmitCollection creates the binary and Go wrapper files for a static collection.
+// SEOViewTranslatorPort builds the project view used to generate SEO files. Builds
+// without SEO output must pair DisabledSEOViewTranslator with DisabledSEOService.
+type SEOViewTranslatorPort interface {
+	// Translate extracts the SEO project view from an annotation result.
 	//
-	// Workflow:
-	//  1. Encodes all items into a FlatBuffer binary using CollectionSerialiserPort.
-	//  2. Writes the binary to dist/collections/{collectionName}/data.bin.
-	//  3. Creates a Go file with //go:embed directive and init() registration.
-	//  4. Writes the Go file to dist/collections/{collectionName}/generated.go.
+	// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the annotated
+	// project.
+	//
+	// Returns *seo_dto.ProjectView which lists the project's components for SEO output.
+	Translate(result *annotator_dto.ProjectAnnotationResult) *seo_dto.ProjectView
+}
+
+// CollectionEmitterPort encodes static collection items and generates their Go wrapper.
+// The generation stages data.bin and generated.go under dist/collections/{package}/.
+type CollectionEmitterPort interface {
+	// EmitCollection produces the binary and Go wrapper files for a static collection.
 	//
 	// Takes collectionName (string) which is the name of the collection (for example "docs"
 	// or "blog").
 	// Takes items ([]collection_dto.ContentItem) which is the slice of items to encode.
-	// Takes outputDir (string) which is the base output folder (for example "dist").
 	//
-	// Returns packagePath (string) which is the Go package path for the created collection
-	// package.
-	// Returns err (error) when encoding or file writing fails.
+	// Returns EmittedCollection which holds the Go package path and the staged files. An
+	// empty package path means no package was generated (DisabledCollectionEmitter).
+	// Returns error when encoding fails.
 	EmitCollection(
 		ctx context.Context,
 		collectionName string,
 		items []collection_dto.ContentItem,
-		outputDir string,
-	) (packagePath string, err error)
+	) (EmittedCollection, error)
 }
 
-// SearchIndexEmitterPort defines the contract for generating search index binary
-// artefacts. It implements generator_domain.SearchIndexEmitterPort.
-//
-// This port emits search indexes for static collections:
-//   - Fast mode index (search_fast.bin) - basic tokenisation + BM25
-//   - Smart mode index (search_smart.bin) - full NLP pipeline with stemming
-//
-// The emitted artefacts are placed in dist/collections/{collectionName}/ alongside the
-// collection data and are designed to be embedded for zero-copy runtime access.
+// EmittedCollection is the staged output of one static collection.
+type EmittedCollection struct {
+	// PackagePath is the Go package path of the generated collection package, or empty when
+	// no package was generated.
+	PackagePath string
+
+	// Files holds the collection's data and wrapper files, relative to the project root.
+	Files []StagedFile
+}
+
+// SearchIndexEmitterPort stages fast and smart search indexes with the collection package
+// that embeds them.
 type SearchIndexEmitterPort interface {
-	// EmitSearchIndex generates search index binaries for a collection.
-	//
-	// Builds inverted indexes from collection items, writes Fast and Smart mode index files
-	// to dist/collections/{collectionName}/, and updates the collection's generated.go to
-	// embed and register the indexes.
+	// EmitSearchIndex produces the search index binaries of a collection and the collection
+	// wrapper that embeds and registers them, which replaces the wrapper the collection
+	// emitter staged.
 	//
 	// Takes collectionName (string) which identifies the collection to index.
-	// Takes items ([]ContentItem) which contains the content to index.
-	// Takes outputDir (string) which specifies the base output directory.
+	// Takes items ([]collection_dto.ContentItem) which contains the content to index.
 	// Takes modes ([]string) which specifies search modes ("fast", "smart", or both).
 	//
-	// Returns error when index building or file writing fails.
+	// Returns []StagedFile which holds the index files and the wrapper, relative to the
+	// project root.
+	// Returns error when index building fails or a mode is unknown.
 	EmitSearchIndex(
 		ctx context.Context,
 		collectionName string,
 		items []collection_dto.ContentItem,
-		outputDir string,
 		modes []string,
-	) error
+	) ([]StagedFile, error)
 }
 
-// PKJSEmitterPort defines the contract for emitting client-side JavaScript from PK files.
-//
-// This port is responsible for:
-//  1. Transpiling TypeScript to JavaScript (stripping type annotations)
-//  2. Storing the output in the registry with appropriate profiles
-//
-// The emitted JavaScript is stored in the registry and served via
-// /_piko/assets/{artefactID}. The registry's capabilities pipeline handles minification
-// (PriorityNeed) and compression.
-//
-// Architecture:
-//   - Called during GenerateProject for each PK file with a client script
-//   - Uses JSTranspiler to convert TypeScript to JavaScript
-//   - Stores in registry with pk-js/ prefix for profile matching
-//   - Orchestrator processes profiles: minified (NEED), gzip (WANT), br (WANT)
+// PKJSEmitterPort compiles PK client scripts without storing them. The generation stores
+// compiled scripts only after it succeeds.
 type PKJSEmitterPort interface {
-	// EmitJS transpiles and stores JavaScript for a PK page in the registry.
+	// CompileJS compiles the client script of a PK page.
 	//
 	// Takes source (string) which is the TypeScript/JavaScript source code from the PK
 	// <script> block.
@@ -333,96 +265,208 @@ type PKJSEmitterPort interface {
 	// to a page, a partial or a plain module, and names the partial.
 	// Takes moduleName (string) which is the Go module name for @/ alias resolution in
 	// imports.
-	// Takes outputDir (string) which is ignored (registry handles storage).
-	// Takes minify (bool) which is ignored (capabilities pipeline handles minification).
 	//
-	// Returns artefactID (string) which is the registry key (e.g. "pk-js/pages/checkout.js")
-	// for storage in the manifest.
-	// Returns error when the target is not valid, or transpilation or registry storage
-	// fails.
-	EmitJS(
+	// Returns CompiledScript which carries the artefact ID (e.g. "pk-js/pages/checkout.js")
+	// for the manifest, or empty when the source is blank.
+	// Returns error when the page path or target is not valid, or compilation fails.
+	CompileJS(
 		ctx context.Context,
 		source string,
 		pagePath string,
 		target generator_dto.ClientScriptTarget,
 		moduleName string,
-		outputDir string,
-		minify bool,
-	) (artefactID string, err error)
+	) (CompiledScript, error)
 }
 
-// I18nEmitterPort defines the contract for emitting i18n FlatBuffer binaries.
+// PKScriptStorePort publishes a generation's compiled client scripts.
 //
-// This port emits a binary FlatBuffer file containing all global translations. The binary
-// is designed for zero-copy loading at runtime.
-//
-// Architecture:
-//   - Called during GenerateProject after annotation
-//   - Reads translations from the i18n directory configured in the project
-//   - Encodes translations to dist/i18n.bin using FlatBuffer schema
-//   - The runtime loads this file for Store-based translation lookups
+// A sink tracks the last stored generation per artefact ID so an older generation cannot
+// replace a newer script.
+type PKScriptStorePort interface {
+	// StoreScripts stores the scripts of one generation.
+	//
+	// Takes generation (uint64) which numbers the generation. Zero is not a generation.
+	// Takes scripts ([]CompiledScript) which are the scripts to store.
+	//
+	// Returns error when the generation is zero or a script cannot be stored.
+	StoreScripts(ctx context.Context, generation uint64, scripts []CompiledScript) error
+}
+
+// StoredScriptsPort tells ScriptGenerationStamps which client scripts a sink already
+// holds, so a process that never stored a script itself still skips storing code the sink
+// has.
+type StoredScriptsPort interface {
+	// UnchangedScripts reads, in one batched lookup, which scripts the sink already holds
+	// with the same code.
+	//
+	// Takes scripts ([]CompiledScript) which are the scripts about to be stored.
+	//
+	// Returns map[string]struct{} which holds the artefact IDs of the scripts held
+	// unchanged.
+	// Returns error when the lookup fails.
+	UnchangedScripts(ctx context.Context, scripts []CompiledScript) (map[string]struct{}, error)
+}
+
+// I18nEmitterPort encodes global translations as a FlatBuffer for the generation to stage
+// at dist/i18n.bin.
 type I18nEmitterPort interface {
-	// EmitI18n encodes translations to a FlatBuffer binary file.
+	// EmitI18n encodes the project's translations to a FlatBuffer binary.
 	//
-	// Takes outputPath (string) which is the full path for the output file (e.g.
-	// "dist/i18n.bin").
-	//
-	// Returns error when loading translations or file writing fails.
-	EmitI18n(ctx context.Context, outputPath string) error
+	// Returns []byte which is the encoded binary, or nil when there are no translations and
+	// nothing is staged.
+	// Returns error when the translations cannot be loaded.
+	EmitI18n(ctx context.Context) ([]byte, error)
 }
 
-// ActionGeneratorPort defines the contract for generating action code artefacts from an
-// ActionManifest.
-//
-// This port is responsible for generating:
-//   - Registry code (dist/actions/registry.go) - maps action names to handlers
-//   - Wrapper code (dist/actions/wrappers.go) - type-safe wrapper functions
-//   - TypeScript types (dist/ts/actions.gen.ts) - client-side type definitions
-//
-// Architecture:
-//   - Called during GenerateProject after annotation phase completes
-//   - Receives ActionManifest from VirtualModule (auto-discovered actions)
-//   - Uses emitter adapters from generator_adapters and typegen_adapters
+// ActionGeneratorPort generates Go action registries, wrappers and TypeScript client
+// definitions for the staged generation.
 type ActionGeneratorPort interface {
-	// GenerateActions generates all action code artefacts from the manifest.
+	// GenerateActions generates the action code from the manifest.
 	//
 	// Takes manifest (*annotator_dto.ActionManifest) which contains the discovered actions
 	// from the actions/ directory.
 	// Takes moduleName (string) which is the Go module name for imports.
-	// Takes outputDir (string) which is the project root directory for output.
 	//
-	// Returns error when code generation or file writing fails.
+	// Returns GeneratedActions which holds the generated code. Every field is empty when the
+	// manifest has no actions.
+	// Returns error when code generation fails.
 	GenerateActions(
 		ctx context.Context,
 		manifest *annotator_dto.ActionManifest,
 		moduleName string,
-		outputDir string,
-	) error
+	) (GeneratedActions, error)
 }
 
-// StaticPrerenderer renders fully-static AST nodes to HTML bytes at generation time. This
-// enables precomputing HTML for static subtrees, avoiding recursive AST walking at render
-// time.
-//
-// The renderer implements StaticPrerenderer. The generator uses it during code emission
-// to prerender nodes marked with IsFullyPrerenderable=true.
-//
-// Architecture:
-//   - Interface defined here (generator owns) to maintain clean dependency direction
-//   - Renderer implements StaticPrerenderer with minimal context (no registry, no CSRF)
-//   - Generator calls it for nodes where entire subtree has no piko:* tags
-type StaticPrerenderer interface {
-	// RenderStaticNode renders a static node subtree to HTML bytes.
+// GeneratedActions holds the code generated for a project's actions.
+type GeneratedActions struct {
+	// RegistryCode is the Go source of dist/actions/registry.go, or nil.
+	RegistryCode []byte
+
+	// WrapperCode is the Go source of dist/actions/wrappers.go, or nil.
+	WrapperCode []byte
+
+	// TypeScriptCode is the TypeScript of dist/ts/actions.gen.ts, or nil.
+	TypeScriptCode []byte
+}
+
+// GenerationFileStorePort is the file system a GenerationCommitter applies a generation
+// to. Every path is slash-separated and relative to the project root.
+type GenerationFileStorePort interface {
+	GeneratedFileListerPort
+
+	// LockCommits takes the exclusive lock that serialises generation commits to the
+	// project, across processes, waiting until it is free.
 	//
-	// The node must have IsFullyPrerenderable=true, meaning its entire subtree contains no
-	// piko:svg, piko:img, piko:a, or piko:video tags that require runtime processing.
+	// Returns io.Closer which releases the lock.
+	// Returns error when ctx ends before the lock is free or the lock cannot be taken.
+	LockCommits(ctx context.Context) (io.Closer, error)
+
+	// WriteFile writes a new file with the generated file mode and syncs it, creating
+	// missing parent directories. It never replaces an existing file.
 	//
-	// Takes node (*ast_domain.TemplateNode) which is the root of the static subtree to
-	// render.
+	// Takes path (string) which is the file to write.
+	// Takes data ([]byte) which is its content.
 	//
-	// Returns []byte which contains the rendered HTML.
-	// Returns error when rendering fails, which should not happen for valid static nodes.
-	RenderStaticNode(node *ast_domain.TemplateNode) ([]byte, error)
+	// Returns error when the path already exists or the file cannot be written. A partly
+	// written file is removed.
+	WriteFile(ctx context.Context, path string, data []byte) error
+
+	// KeepCopy preserves the source file at a second path using a hard link when available
+	// or a synced copy otherwise.
+	//
+	// Takes from (string) which is the file to keep.
+	// Takes to (string) which is the new path. It must not exist.
+	//
+	// Returns error when the copy cannot be made.
+	KeepCopy(from, to string) error
+
+	// Rename moves a file over another, replacing it atomically.
+	//
+	// Takes from (string) which is the file to move.
+	// Takes to (string) which is its new path.
+	//
+	// Returns error when the rename fails.
+	Rename(from, to string) error
+
+	// SyncDirectory makes the entries of a directory durable after renames into it.
+	//
+	// Takes path (string) which is the directory to sync.
+	//
+	// Returns error when the directory cannot be synced.
+	SyncDirectory(path string) error
+
+	// Remove removes a file or an empty directory.
+	//
+	// Takes path (string) which is the entry to remove.
+	//
+	// Returns error when the entry cannot be removed.
+	Remove(path string) error
+
+	// RemoveAll removes a directory and everything in it without following symbolic links,
+	// refusing a path reached through one.
+	//
+	// Takes path (string) which is the directory to remove.
+	//
+	// Returns error when the removal fails or the path passes through a symbolic link.
+	RemoveAll(path string) error
+
+	// Exists reports whether an entry exists.
+	//
+	// Takes path (string) which is the entry to check.
+	//
+	// Returns bool which is true when the entry exists.
+	// Returns error when existence cannot be decided.
+	Exists(path string) (bool, error)
+
+	// ReadFile reads a small file the commit keeps beside the generation, such as its
+	// journal or the committed generation number.
+	//
+	// Takes path (string) which is the file to read.
+	// Takes limit (int64) which bounds the bytes read. A larger file is an error.
+	//
+	// Returns []byte which is the file's content.
+	// Returns error when the file is missing (wrapping fs.ErrNotExist), is larger than limit
+	// or cannot be read.
+	ReadFile(path string, limit int64) ([]byte, error)
+
+	// HoldsContent reports whether a committed file already holds exactly the given bytes
+	// with the generated file mode, so the transaction neither rewrites nor syncs it and the
+	// file keeps its modification time.
+	//
+	// Takes path (string) which is the file to compare.
+	// Takes data ([]byte) which is the content it must hold.
+	//
+	// Returns bool which is true when the file exists as a regular file holding data.
+	// Returns error when the file exists but cannot be read.
+	HoldsContent(path string, data []byte) (bool, error)
+}
+
+// PageOutputStorePort persists the page output ledger and identifies generated files on
+// disk.
+type PageOutputStorePort interface {
+	// ReadLedger returns the persisted ledger.
+	//
+	// Returns []byte which is the ledger.
+	// Returns error which wraps fs.ErrNotExist when there is none.
+	ReadLedger(ctx context.Context) ([]byte, error)
+
+	// WriteLedger replaces the persisted ledger atomically.
+	//
+	// Takes data ([]byte) which is the new ledger.
+	//
+	// Returns error when the ledger cannot be written.
+	WriteLedger(ctx context.Context, data []byte) error
+
+	// DigestOutput reads a generated file and checks its size and modification time across
+	// the read.
+	//
+	// Takes path (string) which is slash-separated and relative to the project root.
+	//
+	// Returns PageOutputFileStat which describes the file.
+	// Returns uint64 which is the xxhash of its content.
+	// Returns error when the read fails or its byte count, file size or modification time is
+	// inconsistent.
+	DigestOutput(path string) (PageOutputFileStat, uint64, error)
 }
 
 // AnnotationProvider retrieves project annotation, building on a cold start.

@@ -140,13 +140,10 @@ func (h *ExamplesHarness) BuildServer() error {
 
 	goModString := string(goModContent)
 
-	pikoReplacePattern := regexp.MustCompile(`replace (piko\.sh/piko(?:/[^\s]+)?)\s+=>\s+\.\./[^\n]+`)
-	updatedGoModContent := pikoReplacePattern.ReplaceAllStringFunc(goModString, func(match string) string {
-		submatches := pikoReplacePattern.FindStringSubmatch(match)
-		moduleName := submatches[1]
-		subPath := strings.TrimPrefix(moduleName, "piko.sh/piko")
-		localPath := filepath.Join(pikoProjectRoot, subPath)
-		return fmt.Sprintf("replace %s => %s", moduleName, localPath)
+	relativeReplacePattern := regexp.MustCompile(`(=>\s+)(\.\.?/[^\s]*)`)
+	updatedGoModContent := relativeReplacePattern.ReplaceAllStringFunc(goModString, func(match string) string {
+		submatches := relativeReplacePattern.FindStringSubmatch(match)
+		return submatches[1] + filepath.Join(absSrcDir, submatches[2])
 	})
 
 	if err := os.WriteFile(goModPath, []byte(updatedGoModContent), 0644); err != nil {
@@ -158,7 +155,7 @@ func (h *ExamplesHarness) BuildServer() error {
 		return fmt.Errorf("creating go.work: %w", err)
 	}
 
-	buildSrvCmd := exec.Command("go", "build", "-o", "server", "./cmd/main/")
+	buildSrvCmd := exec.Command("go", "build", "-buildvcs=false", "-o", "server", "./cmd/main/")
 	buildSrvCmd.Dir = h.TempDir
 	buildSrvCmd.Env = append(os.Environ(), "GOWORK=off")
 	if output, err := buildSrvCmd.CombinedOutput(); err != nil {
@@ -205,7 +202,7 @@ func (h *ExamplesHarness) StartServer() error {
 func (h *ExamplesHarness) StopServer() {
 	if h.ServerCmd != nil && h.ServerCmd.Process != nil {
 		_ = h.ServerCmd.Process.Kill()
-		_, _ = h.ServerCmd.Process.Wait()
+		_ = h.ServerCmd.Wait()
 	}
 }
 

@@ -23,8 +23,8 @@ type I18nConfig struct {
 	// DefaultLocale is the locale used when no locale is specified.
 	DefaultLocale string `json:"defaultLocale" yaml:"defaultLocale"`
 
-	// Strategy specifies how locale is determined in URLs. Valid values are "query-only",
-	// "prefix", or "prefix_except_default".
+	// Strategy selects "query-only" (the default when empty), "prefix",
+	// "prefix_except_default" or "disabled". Other values fail validation.
 	Strategy string `json:"strategy" yaml:"strategy"`
 
 	// Locales lists the locale codes that the site supports.

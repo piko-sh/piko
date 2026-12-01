@@ -28,7 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/daemon/daemon_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func prepareDirtyComponent(t *testing.T, moduleName string, interpreter *fakeInterpreter, timeout time.Duration) (*InterpretedBuildOrchestrator, string) {
@@ -36,7 +36,7 @@ func prepareDirtyComponent(t *testing.T, moduleName string, interpreter *fakeInt
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: interpreter}, nil)
 	orchestrator.jitCompileTimeout = timeout
 	artefact := newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")
-	orchestrator.cachedManifest = &generator_dto.Manifest{Pages: map[string]generator_dto.ManifestPageEntry{}}
+	orchestrator.cachedManifest = &pagecontract_dto.Manifest{Pages: map[string]pagecontract_dto.ManifestPageEntry{}}
 	orchestrator.artefactByPackagePath[artefact.Component.CanonicalGoPackagePath] = artefact
 	orchestrator.dirtyCodeCache["pages/a.pk"] = []byte("package a // v1\n")
 	return orchestrator, "pages/a.pk"

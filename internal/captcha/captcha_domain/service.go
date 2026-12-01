@@ -459,14 +459,14 @@ func (s *captchaService) checkVerifyRateLimit(ctx context.Context, remoteIP stri
 	}
 	ctx, l := logger_domain.From(ctx, log)
 	if strings.TrimSpace(remoteIP) == "" {
-		l.Warn("Captcha verify could not tell where the request came from, so it is refused")
+		l.Warn(ctx, "Captcha verify could not tell where the request came from, so it is refused")
 		return fmt.Errorf("captcha verify caller has no known address: %w", captcha_dto.ErrRateLimited)
 	}
 	keyIP := s.rateLimitKey(remoteIP)
 	allowed, err := s.rateLimiter.IsAllowed(ctx,
 		"captcha:verify:"+keyIP, s.config.VerifyRateLimit, time.Minute)
 	if err != nil {
-		l.Warn("Captcha verify rate limiter unavailable; failing closed",
+		l.Warn(ctx, "Captcha verify rate limiter unavailable; failing closed",
 			logger_domain.String("remote_ip", remoteIP),
 			logger_domain.Error(err),
 		)
@@ -497,14 +497,14 @@ func (s *captchaService) wrapChallengeRateLimit(next http.Handler) http.Handler 
 		ctx, l := logger_domain.From(r.Context(), log)
 		clientIP := s.challengeClientAddress(r)
 		if clientIP == "" {
-			l.Warn("Captcha challenge could not tell where the request came from, so it is refused")
+			l.Warn(ctx, "Captcha challenge could not tell where the request came from, so it is refused")
 			writeChallengeRateLimited(w)
 			return
 		}
 		allowed, err := s.rateLimiter.IsAllowed(ctx,
 			"captcha:challenge:"+s.rateLimitKey(clientIP), s.config.ChallengeRateLimit, time.Minute)
 		if err != nil {
-			l.Warn("Captcha challenge rate limiter unavailable; failing closed",
+			l.Warn(ctx, "Captcha challenge rate limiter unavailable; failing closed",
 				logger_domain.String("remote_ip", clientIP),
 				logger_domain.Error(err),
 			)
@@ -615,7 +615,7 @@ func (*captchaService) evaluateResponse(
 
 	if expectedAction != "" && actionMismatch(response.Action, expectedAction, providerType) {
 		recordMetrics(ctx, providerType, statusError, durationMS)
-		l.Trace("Captcha action mismatch",
+		l.Trace(ctx, "Captcha action mismatch",
 			logger_domain.String("expected", expectedAction),
 			logger_domain.String("actual", response.Action),
 			logger_domain.String(attributeKeyProvider, providerType),
@@ -625,7 +625,7 @@ func (*captchaService) evaluateResponse(
 
 	if scoreThreshold > 0 && response.Score != nil && *response.Score < scoreThreshold {
 		recordMetrics(ctx, providerType, statusError, durationMS)
-		l.Trace("Captcha score below threshold",
+		l.Trace(ctx, "Captcha score below threshold",
 			logger_domain.Float64("score", *response.Score),
 			logger_domain.Float64("threshold", scoreThreshold),
 			logger_domain.String(attributeKeyProvider, providerType),
@@ -635,7 +635,7 @@ func (*captchaService) evaluateResponse(
 
 	recordMetrics(ctx, providerType, statusSuccess, durationMS)
 
-	l.Trace("Captcha verification completed",
+	l.Trace(ctx, "Captcha verification completed",
 		logger_domain.Int64(attributeKeyDurationMS, durationMS),
 		logger_domain.String(attributeKeyProvider, providerType),
 	)
@@ -707,14 +707,22 @@ func writeChallengeRateLimited(w http.ResponseWriter) {
 // Score-based reCAPTCHA v3 always reports the action, so an omitted action from it means
 // the token was not issued for this form. Other providers may omit the action.
 //
+// reCAPTCHA v3 accepts only A-Z, a-z, 0-9, "/" and "_" in an action, so both names are
+// sanitised with captcha_dto.SanitiseRecaptchaAction before they are compared. The client
+// applies the same rule, which lets an action named "contact.Submit" match.
+//
 // Takes reported (string) which is the action the provider reported.
 // Takes expected (string) which is the action the caller expects.
 // Takes providerType (string) which identifies the provider.
 //
 // Returns bool which is true when the action does not match.
 func actionMismatch(reported, expected, providerType string) bool {
+	isRecaptcha := providerType == string(captcha_dto.ProviderTypeRecaptchaV3)
 	if reported == "" {
-		return providerType == string(captcha_dto.ProviderTypeRecaptchaV3)
+		return isRecaptcha
+	}
+	if isRecaptcha {
+		return captcha_dto.SanitiseRecaptchaAction(reported) != captcha_dto.SanitiseRecaptchaAction(expected)
 	}
 	return reported != expected
 }

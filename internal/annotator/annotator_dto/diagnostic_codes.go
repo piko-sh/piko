@@ -241,4 +241,12 @@ const (
 	// CodeUnresolvedModalSelector indicates a literal [modal=name] selector matches no
 	// element with that modal attribute on the page or in any partial.
 	CodeUnresolvedModalSelector = "T158"
+
+	// CodeReservedGeneratedName indicates a component's script binds an import qualifier or
+	// package-level name that the code generated for the component reserves.
+	CodeReservedGeneratedName = "T159"
+
+	// CodeUnclosedBlock indicates a comment, start tag or top-level block in a component
+	// file reaches the end of the file without being closed.
+	CodeUnclosedBlock = "T160"
 )

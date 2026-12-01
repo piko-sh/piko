@@ -41,7 +41,7 @@ func newTypeResolverTestHarness() *typeResolverTestHarness {
 		GetImportsForFileFunc: func(_, _ string) map[string]string {
 			return map[string]string{}
 		},
-		ResolveToUnderlyingASTFunc: func(expression goast.Expr, _ string) goast.Expr {
+		ResolveToUnderlyingASTFunc: func(_ context.Context, expression goast.Expr, _ string) goast.Expr {
 			return expression
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {

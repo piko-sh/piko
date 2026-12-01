@@ -186,6 +186,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												BaseCodeGenVarName: new("__pikoLoopIdx"),
 												OriginalSourcePath: new("pages/main.pk"),
+												Stringability:      1,
 											},
 										},
 										ItemVariable: &ast_domain.Identifier{
@@ -205,7 +206,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Name: "address",
 													ReferenceLocation: ast_domain.Location{
 														Line:   25,
-														Column: 51,
+														Column: 18,
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   0,
@@ -266,8 +267,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 18,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   52,
-																Column: 23,
+																Line:   54,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("pageData"),
@@ -295,8 +296,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 18,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   52,
-															Column: 23,
+															Line:   54,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("pageData"),
@@ -485,7 +486,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Name: "address",
 														ReferenceLocation: ast_domain.Location{
 															Line:   25,
-															Column: 51,
+															Column: 18,
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   0,
@@ -558,20 +559,19 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Stringability:      1,
 													},
 													Expression: &ast_domain.Identifier{
-														Name: "address",
+														Name: "__pikoLoopIdx",
 														RelativeLocation: ast_domain.Location{
-															Line:   1,
-															Column: 1,
+															Line:   0,
+															Column: 0,
 														},
 														GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 															ResolvedType: &ast_domain.ResolvedTypeInfo{
-																TypeExpression:       typeExprFromString("dto.Address"),
-																PackageAlias:         "dto",
-																CanonicalPackagePath: "testcase_054_conflicting_dto_packages/pkg/1/dto",
-																UnderlyingTypeString: "struct{Street string; City string}",
+																TypeExpression:       typeExprFromString("int"),
+																PackageAlias:         "",
+																CanonicalPackagePath: "",
 															},
 															Symbol: &ast_domain.ResolvedSymbol{
-																Name: "address",
+																Name: "__pikoLoopIdx",
 																ReferenceLocation: ast_domain.Location{
 																	Line:   25,
 																	Column: 51,
@@ -581,8 +581,9 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 0,
 																},
 															},
-															BaseCodeGenVarName: new("address"),
+															BaseCodeGenVarName: new("__pikoLoopIdx"),
 															OriginalSourcePath: new("pages/main.pk"),
+															Stringability:      1,
 														},
 													},
 												},
@@ -1009,6 +1010,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												BaseCodeGenVarName: new("__pikoLoopIdx"),
 												OriginalSourcePath: new("pages/main.pk"),
+												Stringability:      1,
 											},
 										},
 										ItemVariable: &ast_domain.Identifier{
@@ -1028,7 +1030,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Name: "contact",
 													ReferenceLocation: ast_domain.Location{
 														Line:   30,
-														Column: 50,
+														Column: 18,
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   0,
@@ -1089,8 +1091,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 18,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   52,
-																Column: 23,
+																Line:   54,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("pageData"),
@@ -1118,8 +1120,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 18,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   52,
-															Column: 23,
+															Line:   54,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("pageData"),
@@ -1308,7 +1310,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Name: "contact",
 														ReferenceLocation: ast_domain.Location{
 															Line:   30,
-															Column: 50,
+															Column: 18,
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   0,
@@ -1381,20 +1383,19 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Stringability:      1,
 													},
 													Expression: &ast_domain.Identifier{
-														Name: "contact",
+														Name: "__pikoLoopIdx",
 														RelativeLocation: ast_domain.Location{
-															Line:   1,
-															Column: 1,
+															Line:   0,
+															Column: 0,
 														},
 														GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 															ResolvedType: &ast_domain.ResolvedTypeInfo{
-																TypeExpression:       typeExprFromString("dto.Contact"),
-																PackageAlias:         "dto",
-																CanonicalPackagePath: "testcase_054_conflicting_dto_packages/pkg/2/dto",
-																UnderlyingTypeString: "struct{Email string; Phone string}",
+																TypeExpression:       typeExprFromString("int"),
+																PackageAlias:         "",
+																CanonicalPackagePath: "",
 															},
 															Symbol: &ast_domain.ResolvedSymbol{
-																Name: "contact",
+																Name: "__pikoLoopIdx",
 																ReferenceLocation: ast_domain.Location{
 																	Line:   30,
 																	Column: 50,
@@ -1404,8 +1405,9 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 0,
 																},
 															},
-															BaseCodeGenVarName: new("contact"),
+															BaseCodeGenVarName: new("__pikoLoopIdx"),
 															OriginalSourcePath: new("pages/main.pk"),
+															Stringability:      1,
 														},
 													},
 												},
@@ -1895,8 +1897,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 44,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   52,
-																		Column: 23,
+																		Line:   54,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName:  new("pageData"),
@@ -1924,8 +1926,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 44,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   52,
-																	Column: 23,
+																	Line:   54,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("pageData"),
@@ -2247,8 +2249,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 54,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   52,
-																		Column: 23,
+																		Line:   54,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName:  new("pageData"),
@@ -2276,8 +2278,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 54,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   52,
-																	Column: 23,
+																	Line:   54,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("pageData"),
@@ -2661,8 +2663,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 44,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   52,
-																		Column: 23,
+																		Line:   54,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName:  new("pageData"),
@@ -2690,8 +2692,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 44,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   52,
-																	Column: 23,
+																	Line:   54,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("pageData"),
@@ -3013,8 +3015,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 54,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   52,
-																		Column: 23,
+																		Line:   54,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName:  new("pageData"),
@@ -3042,8 +3044,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 54,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   52,
-																	Column: 23,
+																	Line:   54,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("pageData"),

@@ -66,7 +66,7 @@ func (w *Watchdog) captureRoutineProfiles(ctx context.Context) {
 
 	stats := w.systemCollector.GetStats()
 	if int(stats.NumGoroutines) >= w.config.GoroutineSafetyCeiling {
-		l.Warn("Skipping routine profile capture: goroutine count exceeds safety ceiling",
+		l.Warn(ctx, "Skipping routine profile capture: goroutine count exceeds safety ceiling",
 			logger_domain.Int("goroutine_count", int(stats.NumGoroutines)),
 			logger_domain.Int("safety_ceiling", w.config.GoroutineSafetyCeiling),
 		)
@@ -74,7 +74,7 @@ func (w *Watchdog) captureRoutineProfiles(ctx context.Context) {
 	}
 
 	if len(w.config.ContinuousProfilingTypes) == 0 {
-		l.Warn("Routine profiling enabled but ContinuousProfilingTypes is empty; no captures will run")
+		l.Warn(ctx, "Routine profiling enabled but ContinuousProfilingTypes is empty; no captures will run")
 		return
 	}
 
@@ -83,14 +83,14 @@ func (w *Watchdog) captureRoutineProfiles(ctx context.Context) {
 	w.mu.Unlock()
 
 	if !controllerReady {
-		l.Warn("Skipping routine profile capture: profiling controller is not installed; " +
+		l.Warn(ctx, "Skipping routine profile capture: profiling controller is not installed; "+
 			"pass piko.WithMonitoringProfiling() at bootstrap")
 		return
 	}
 
 	for _, profileType := range w.config.ContinuousProfilingTypes {
 		if w.heapProfilingDisabled && requiresMemProfileRate(profileType) {
-			l.Warn("Skipping routine profile capture: runtime.MemProfileRate is 0",
+			l.Warn(ctx, "Skipping routine profile capture: runtime.MemProfileRate is 0",
 				String(logFieldProfileType, profileType),
 			)
 			continue
@@ -151,7 +151,7 @@ func (w *Watchdog) captureAndStoreRoutineProfile(ctx context.Context, profileTyp
 	prefixed := routineProfilePrefix + profileType
 	timestamp, err := w.profileStore.writeWithRetention(prefixed, profileData, w.config.ContinuousProfilingRetention)
 	if err != nil {
-		l.Warn("Routine profile store write failed",
+		l.Warn(ctx, "Routine profile store write failed",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -188,7 +188,7 @@ func (w *Watchdog) captureRoutineProfileBytes(
 
 	var buffer bytes.Buffer
 	if _, err := controller.CaptureProfile(ctx, profileType, 0, &buffer); err != nil {
-		l.Warn("Routine profile capture failed",
+		l.Warn(ctx, "Routine profile capture failed",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -198,7 +198,7 @@ func (w *Watchdog) captureRoutineProfileBytes(
 
 	profileData := buffer.Bytes()
 	if int64(len(profileData)) > w.config.MaxProfileSizeBytes {
-		l.Warn("Routine profile capture exceeded MaxProfileSizeBytes; dropping",
+		l.Warn(ctx, "Routine profile capture exceeded MaxProfileSizeBytes; dropping",
 			String(logFieldProfileType, profileType),
 			logger_domain.Int("captured_bytes", len(profileData)),
 			logger_domain.Int64("max_profile_size_bytes", w.config.MaxProfileSizeBytes),

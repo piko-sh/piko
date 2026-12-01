@@ -229,3 +229,29 @@ func TestActionMockEmitter_QuotesPropertyNames(t *testing.T) {
 	assert.Contains(t, result, `default: { "a b": '', plain: false }`)
 	assert.Contains(t, result, "_2faEcho: createMock<EchoOutput>")
 }
+
+func TestActionMockEmitter_ImportsEveryTypeAGenericReturnNames(t *testing.T) {
+	t.Parallel()
+
+	user := &annotator_dto.TypeSpec{
+		Name: "User", PackagePath: "app/dto",
+		Fields: []annotator_dto.FieldSpec{{Name: "Name", GoType: "string", TSType: "string", JSONName: "name"}},
+	}
+	page := &annotator_dto.TypeSpec{
+		Name: "Page", PackagePath: "app/dto", TypeParams: []string{"T"},
+		Fields: []annotator_dto.FieldSpec{{Name: "Items", GoType: "[]T", TSType: "T[]", JSONName: "items"}},
+	}
+
+	output, err := NewActionMockEmitter().EmitMocks(t.Context(), []annotator_dto.ActionSpec{{
+		Name: "users.List", TSFunctionName: "usersList",
+		PackagePath: "app/actions/users", PackageName: "users", StructName: "ListAction",
+		ReturnType: &annotator_dto.TypeSpec{
+			Name: "dto.Page[dto.User]", Generic: page, TypeArguments: []*annotator_dto.TypeSpec{user},
+		},
+	}})
+
+	require.NoError(t, err)
+	result := string(output)
+	assert.Contains(t, result, "import type { Page, User } from './actions';")
+	assert.Contains(t, result, "Page<User>")
+}

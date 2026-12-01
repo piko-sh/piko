@@ -18,11 +18,6 @@
 
 package inspector_domain
 
-// This file provides functionality for generating TypeData containing standard library
-// and Piko framework types. This is used by: 1. The lite builder tests (generates stdlib
-// at test suite startup) 2. The WASM stdlib FBS generator tool (generates embedded
-// stdlib.fbs)
-
 import (
 	"context"
 	"fmt"
@@ -112,7 +107,7 @@ func GenerateStdlibTypeDataWithPackages(ctx context.Context, stdlibPackages, pik
 	defer span.End()
 
 	startTime := time.Now()
-	l.Internal("Starting stdlib TypeData generation...")
+	l.Internal(ctx, "Starting stdlib TypeData generation...")
 
 	patterns := make([]string, 0, len(stdlibPackages)+len(pikoPackages))
 	patterns = append(patterns, stdlibPackages...)
@@ -123,12 +118,12 @@ func GenerateStdlibTypeDataWithPackages(ctx context.Context, stdlibPackages, pik
 		return nil, fmt.Errorf("failed to load stdlib packages: %w", err)
 	}
 
-	l.Internal("Loaded stdlib packages",
+	l.Internal(ctx, "Loaded stdlib packages",
 		logger_domain.Int("loaded_count", len(loadedPackages)),
 		logger_domain.Int64("duration_ms", time.Since(startTime).Milliseconds()),
 	)
 
-	typeData, err := extractAndEncode(loadedPackages, "")
+	typeData, err := extractAndEncode(ctx, nil, loadedPackages, "")
 	if err != nil {
 		return nil, fmt.Errorf("failed to encode stdlib packages: %w", err)
 	}
@@ -139,7 +134,7 @@ func GenerateStdlibTypeDataWithPackages(ctx context.Context, stdlibPackages, pik
 		return nil, fmt.Errorf("generated stdlib TypeData failed validation: %w", err)
 	}
 
-	l.Internal("Stdlib TypeData generation complete",
+	l.Internal(ctx, "Stdlib TypeData generation complete",
 		logger_domain.Int("package_count", len(typeData.Packages)),
 		logger_domain.Int64("total_duration_ms", time.Since(startTime).Milliseconds()),
 	)
@@ -157,7 +152,7 @@ func GenerateStdlibTypeDataWithPackages(ctx context.Context, stdlibPackages, pik
 // Returns error when packages.Load fails.
 func loadStdlibPackages(ctx context.Context, patterns []string) ([]*packages.Package, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Loading stdlib packages...",
+	l.Internal(ctx, "Loading stdlib packages...",
 		logger_domain.Int("pattern_count", len(patterns)),
 	)
 
@@ -185,7 +180,7 @@ func loadStdlibPackages(ctx context.Context, patterns []string) ([]*packages.Pac
 	var errorCount int
 	packages.Visit(loadedPackages, nil, func(pkg *packages.Package) {
 		for _, err := range pkg.Errors {
-			l.Warn("Package loading warning",
+			l.Warn(ctx, "Package loading warning",
 				logger_domain.String("package", pkg.PkgPath),
 				logger_domain.String("error", err.Error()),
 			)
@@ -194,7 +189,7 @@ func loadStdlibPackages(ctx context.Context, patterns []string) ([]*packages.Pac
 	})
 
 	if errorCount > 0 {
-		l.Warn("Some packages had errors during loading",
+		l.Warn(ctx, "Some packages had errors during loading",
 			logger_domain.Int("error_count", errorCount),
 		)
 	}

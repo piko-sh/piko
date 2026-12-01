@@ -161,11 +161,11 @@ func TestLoopVariableManager_ValidateLoopVariable(t *testing.T) {
 			manager := newLoopVariableManager(ctx)
 			directive := &ast_domain.Directive{
 				Type:     ast_domain.DirectiveFor,
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location: ast_domain.Location{Line: 1, Column: 1},
 			}
 			identifier := &ast_domain.Identifier{
 				Name:             tt.variableName,
-				RelativeLocation: ast_domain.Location{Line: 0, Column: 5, Offset: 0},
+				RelativeLocation: ast_domain.Location{Line: 0, Column: 5},
 			}
 
 			manager.ValidateLoopVariable(identifier, directive)
@@ -208,7 +208,7 @@ func TestLoopVariableManager_ValidateLoopVariable_NilCases(t *testing.T) {
 
 	directive := &ast_domain.Directive{
 		Type:     ast_domain.DirectiveFor,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	manager.ValidateLoopVariable(nil, directive)

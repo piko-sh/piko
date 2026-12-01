@@ -33,7 +33,6 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/formatter/formatter_domain"
-	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/typegen/typegen_adapters"
@@ -51,12 +50,32 @@ const (
 	// applies to bulk operations like DidChangeWatchedFiles and ExecuteCommand.
 	maxConcurrentAnalysis = 4
 
+	// defaultEditAnalysisDelay sets the quiet period before a new edit is analysed.
+	defaultEditAnalysisDelay = 75 * time.Millisecond
+
+	// DefaultMaxEditAnalysisWait caps how long continuous edits can delay analysis after the
+	// first edit in a burst.
+	DefaultMaxEditAnalysisWait = 400 * time.Millisecond
+
 	// defaultServerVersion is the serverInfo version reported when the composition root does
 	// not supply one.
 	defaultServerVersion = "dev"
 
 	// serverName is the serverInfo name reported to clients.
 	serverName = "pikopls"
+)
+
+var (
+	// errServerShuttingDown cancels outstanding work on shutdown and wraps context.Canceled.
+	errServerShuttingDown = fmt.Errorf("LSP server shutting down: %w", context.Canceled)
+
+	// errServerReinitialised is the cancellation cause of a session's work when the client
+	// initialises the server again.
+	errServerReinitialised = fmt.Errorf("LSP server re-initialised: %w", context.Canceled)
+
+	// errServerClosed is returned when a client initialises a server whose connection has
+	// already ended.
+	errServerClosed = errors.New("LSP server connection closed")
 )
 
 // Server holds the state for the language server. It implements the protocol.Server
@@ -109,8 +128,18 @@ type Server struct {
 	// workspace manages document tracking and analysis.
 	workspace *workspace
 
-	// typeInspectorManager provides Go type lookup and analysis.
-	typeInspectorManager *inspector_domain.TypeBuilder
+	// typeFacts provides a type inspector for each analysis.
+	typeFacts TypeFactsInspectorPort
+
+	// componentFacts identifies edits confined to Go function bodies.
+	componentFacts ComponentFactsPort
+
+	// memory connects the server to the process's memory management.
+	memory MemoryHooks
+
+	// memoryBudget is this connection's share of the memory limiter, opened at Initialize
+	// and closed at teardown, or nil. Guarded by mu.
+	memoryBudget *memoryBudget
 
 	// goplsManager owns the shared gopls child processes used to answer Go-block requests.
 	// It is shared across connections and may be disabled.
@@ -124,6 +153,10 @@ type Server struct {
 	// the VirtualModule generation it was synced for, so the O(components) satellite walk
 	// runs only when analysis advances, not on every keystroke. Guarded by mu.
 	goplsSatellites map[string]*goplsSatelliteState
+
+	// teardownDone is nil until session teardown starts and closes when teardown finishes.
+	// The server reads and sets the channel under mu.
+	teardownDone chan struct{}
 
 	// pathsConfig holds the workspace path settings.
 	pathsConfig *config.PathsConfig
@@ -143,9 +176,16 @@ type Server struct {
 	// Manager so reference-counted overlays know which connection holds them.
 	goplsConnectionID uint64
 
-	// goplsShutdownOnce guards per-connection teardown so an abrupt disconnect and an
-	// explicit LSP shutdown cannot double-run (and double-unsubscribe) it.
-	goplsShutdownOnce sync.Once
+	// connectionID identifies this connection's watched folders in the shared document
+	// cache.
+	connectionID uint64
+
+	// editAnalysisDelay is how long a didChange analysis waits for a newer edit before it
+	// starts.
+	editAnalysisDelay time.Duration
+
+	// maxEditAnalysisWait bounds the delay during continuous edits when positive.
+	maxEditAnalysisWait time.Duration
 
 	// watchedMu guards watchedPending and watchedRunning.
 	watchedMu sync.Mutex
@@ -167,6 +207,10 @@ type Server struct {
 	// watchedRunning is true while a single background goroutine is draining watchedPending,
 	// so concurrent notifications add to the set instead of starting competing analyses.
 	watchedRunning bool
+
+	// closed is set under mu once the connection has ended, after which Initialize refuses
+	// to start a new session.
+	closed bool
 }
 
 // NewServer creates a new language server with the given dependencies.
@@ -180,14 +224,23 @@ func NewServer(dependencies ServerDependencies) *Server {
 	if clk == nil {
 		clk = clock.RealClock()
 	}
+	editAnalysisDelay := dependencies.EditAnalysisDelay
+	if editAnalysisDelay == 0 {
+		editAnalysisDelay = defaultEditAnalysisDelay
+	}
+	maxEditAnalysisWait := dependencies.MaxEditAnalysisWait
+	if maxEditAnalysisWait == 0 {
+		maxEditAnalysisWait = DefaultMaxEditAnalysisWait
+	}
 	serverVersion := dependencies.ServerVersion
 	if serverVersion == "" {
 		serverVersion = defaultServerVersion
 	}
 	return &Server{
-		coordinator:              dependencies.Coordinator,
+		coordinator:              trackAnalysisActivity(dependencies.Coordinator, dependencies.Memory.Activity),
 		resolver:                 dependencies.Resolver,
-		typeInspectorManager:     dependencies.TypeInspectorManager,
+		typeFacts:                dependencies.TypeFacts,
+		componentFacts:           dependencies.ComponentFacts,
 		docCache:                 dependencies.DocCache,
 		fsReader:                 dependencies.FSReader,
 		pathsConfig:              dependencies.PathsConfig,
@@ -195,7 +248,11 @@ func NewServer(dependencies ServerDependencies) *Server {
 		formattingEnabled:        dependencies.FormattingEnabled,
 		goplsManager:             dependencies.GoplsManager,
 		goplsBridgeEnabled:       dependencies.GoplsBridgeEnabled,
+		memory:                   dependencies.Memory,
+		memoryBudget:             nil,
 		clock:                    clk,
+		editAnalysisDelay:        max(editAnalysisDelay, 0),
+		maxEditAnalysisWait:      maxEditAnalysisWait,
 		analysisSemaphore:        make(chan struct{}, maxConcurrentAnalysis),
 		conn:                     nil,
 		serverCtx:                nil,
@@ -210,11 +267,13 @@ func NewServer(dependencies ServerDependencies) *Server {
 		serverVersion:            serverVersion,
 		backgroundWg:             sync.WaitGroup{},
 		goplsConnectionID:        0,
-		goplsShutdownOnce:        sync.Once{},
+		connectionID:             dependencies.DocCache.newConnectionID(),
+		teardownDone:             nil,
 		watchedMu:                sync.Mutex{},
 		mu:                       sync.Mutex{},
 		shuttingDown:             false,
 		watchedRunning:           false,
+		closed:                   false,
 	}
 }
 
@@ -226,8 +285,12 @@ type ServerDependencies struct {
 	// Resolver provides symbol lookup for the server.
 	Resolver resolver_domain.ResolverPort
 
-	// TypeInspectorManager builds type data used for checking documentation.
-	TypeInspectorManager *inspector_domain.TypeBuilder
+	// TypeFacts provides a type inspector for each analysis.
+	TypeFacts TypeFactsInspectorPort
+
+	// ComponentFacts identifies edits confined to Go function bodies that may skip the
+	// analysis delay.
+	ComponentFacts ComponentFactsPort
 
 	// DocCache stores parsed documentation to avoid repeated parsing.
 	DocCache *DocumentCache
@@ -248,9 +311,20 @@ type ServerDependencies struct {
 	// disabled the server behaves as if the bridge is off.
 	GoplsManager *gopls_bridge.Manager
 
+	// Memory supplies optional hooks for memory management.
+	Memory MemoryHooks
+
 	// ServerVersion is the version reported to clients in serverInfo. Empty falls back to
 	// defaultServerVersion.
 	ServerVersion string
+
+	// EditAnalysisDelay sets the quiet period before analysis. Zero selects the default and
+	// a negative delay starts analysis immediately.
+	EditAnalysisDelay time.Duration
+
+	// MaxEditAnalysisWait caps the delay during continuous edits. Zero selects the default
+	// and a negative duration removes the cap.
+	MaxEditAnalysisWait time.Duration
 
 	// FormattingEnabled controls whether formatting features are shown to clients.
 	FormattingEnabled bool
@@ -291,20 +365,24 @@ func (s *Server) SetConn(conn jsonrpc2.Conn) {
 	}
 }
 
-// Initialize initialises the server in response to the first request from the client,
-// configuring capabilities and the workspace root.
+// Initialize configures the workspace and reports the server's capabilities.
+//
+// Shutdown cancels the session's background work.
 //
 // Takes params (*protocol.InitializeParams) which contains the client's initialisation
 // settings and workspace information.
 //
 // Returns *protocol.InitializeResult which contains the server's capabilities and version
 // information.
-// Returns error when workspace path configuration fails.
+// Returns error when the server's connection has already closed.
 //
-// Safe for concurrent use; protected by mutex. Creates a server-scoped context that is
-// cancelled during Shutdown to stop background goroutines.
+// Concurrency: Holds mu while installing the session.
 func (s *Server) Initialize(ctx context.Context, params *protocol.InitializeParams) (*protocol.InitializeResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
+
+	if s.isClosed() {
+		return nil, errServerClosed
+	}
 
 	s.releasePriorGoplsSession(ctx)
 
@@ -316,17 +394,23 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if s.closed {
+		return nil, errServerClosed
+	}
+
 	s.shuttingDown = false
-	s.serverCtx, s.serverCancel = context.WithCancelCause(context.Background())
+	s.serverCtx, s.serverCancel = context.WithCancelCause(context.WithoutCancel(ctx))
 
 	rootURI := s.extractRootURI(params)
-	l.Debug("Setup request received", logger_domain.String("rootURI", string(rootURI)))
+	l.Debug(ctx, "Setup request received", logger_domain.String("rootURI", string(rootURI)))
 
 	s.initialisationParameters = params
 	s.applyGoplsInitOptions(params)
+	s.memoryBudget = s.memory.Budget.newBudget()
+	s.applyMemoryInitOptions(ctx, params)
 
 	if err := s.configureWorkspacePaths(ctx, rootURI); err != nil {
-		l.Warn("Error configuring workspace paths", logger_domain.Error(err))
+		l.Warn(ctx, "Error configuring workspace paths", logger_domain.Error(err))
 	}
 
 	rootPath, _ := uriToPath(rootURI)
@@ -334,23 +418,19 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 	moduleManager := NewModuleContextManager(s.pathsConfig, rootPath, nil)
 
 	s.workspace = newWorkspace(workspaceDependencies{
-		Coordinator:          s.coordinator,
-		TypeInspectorManager: s.typeInspectorManager,
-		ModuleManager:        moduleManager,
-		Client:               s.client,
-		Conn:                 s.conn,
-		DocCache:             s.docCache,
+		Coordinator:    s.coordinator,
+		TypeFacts:      s.typeFacts,
+		ModuleManager:  moduleManager,
+		Client:         s.client,
+		Conn:           s.conn,
+		DocCache:       s.docCache,
+		MemoryBudget:   s.memoryBudget,
+		ComponentFacts: s.componentFacts,
+		ConnectionID:   s.connectionID,
 	}, rootURI)
-	l.Debug("Workspace created")
+	l.Debug(ctx, "Workspace created")
 
-	if s.goplsManager != nil {
-		s.goplsConnectionID = s.goplsManager.NewConnectionID()
-		s.goplsUnsubscribe = s.goplsManager.Subscribe(gopls_bridge.Subscriber{
-			Diagnostics: s.workspace.handleGoplsDiagnostics,
-			ChildDied:   s.workspace.onGoplsChildDeath,
-		})
-	}
-
+	s.subscribeToGoplsLocked()
 	s.maybeStartGopls(s.serverCtx, rootPath)
 
 	return &protocol.InitializeResult{
@@ -361,31 +441,38 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 
 // Initialized handles the notification that the client has finished its initialisation.
 //
-// Returns error when the notification cannot be processed.
+// Returns error which is nil even if watcher registration fails.
 //
-// Concurrency: takes s.mu to read the client and registration support, then registers
-// watchers in a tracked background goroutine using the server context. Shutdown cancels
-// that context and waits for background tasks to finish.
+// Concurrency: Registers watchers in the background. Shutdown coordinates registration
+// and withdrawal under s.mu so coverage ends with the connection.
 func (s *Server) Initialized(ctx context.Context, _ *protocol.InitializedParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Client is initialised")
+	l.Debug(ctx, "Client is initialised")
 
 	s.mu.Lock()
 	client := s.client
 	register := clientSupportsWatchedFilesRegistration(s.initialisationParameters)
+	workspaceRoots := workspaceFolderPaths(s.initialisationParameters, s.moduleRoot)
 	s.mu.Unlock()
 
 	if !register {
 		return nil
 	}
 	if client == nil {
-		l.Warn("Skipping workspace file watcher registration: no client connection is set")
+		l.Warn(ctx, "Skipping workspace file watcher registration: no client connection is set")
 		return nil
 	}
 
 	s.goBackground(func(backgroundCtx context.Context) {
-		registerWatchedFiles(backgroundCtx, client)
+		if !registerWatchedFiles(backgroundCtx, client) {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if !s.shuttingDown {
+			s.docCache.declareWatchedCoverage(s.connectionID, workspaceRoots)
+		}
 	})
 	return nil
 }
@@ -398,7 +485,7 @@ func (s *Server) Initialized(ctx context.Context, _ *protocol.InitializedParams)
 func (*Server) SetTrace(ctx context.Context, params *protocol.SetTraceParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("SetTrace", logger_domain.Field("value", params.Value))
+	l.Debug(ctx, "SetTrace", logger_domain.Field("value", params.Value))
 	return nil
 }
 
@@ -411,7 +498,7 @@ func (*Server) SetTrace(ctx context.Context, params *protocol.SetTraceParams) er
 func (*Server) LogTrace(ctx context.Context, params *protocol.LogTraceParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("LogTrace", logger_domain.String("message", params.Message), logger_domain.Field("verbose", params.Verbose))
+	l.Debug(ctx, "LogTrace", logger_domain.String("message", params.Message), logger_domain.Field("verbose", params.Verbose))
 	return nil
 }
 
@@ -424,7 +511,7 @@ func (*Server) LogTrace(ctx context.Context, params *protocol.LogTraceParams) er
 func (*Server) WorkDoneProgressCancel(ctx context.Context, params *protocol.WorkDoneProgressCancelParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("WorkDoneProgressCancel", logger_domain.Field("token", params.Token))
+	l.Debug(ctx, "WorkDoneProgressCancel", logger_domain.Field("token", params.Token))
 	return nil
 }
 
@@ -439,7 +526,7 @@ func (*Server) WorkDoneProgressCancel(ctx context.Context, params *protocol.Work
 func (s *Server) Request(ctx context.Context, method string, params any) (any, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Non-standard request", logger_domain.String("method", method))
+	l.Debug(ctx, "Non-standard request", logger_domain.String("method", method))
 
 	switch method {
 	case "textDocument/inlayHint":
@@ -455,21 +542,58 @@ func (s *Server) Request(ctx context.Context, method string, params any) (any, e
 	}
 }
 
-// Shutdown stops the server in a controlled way.
+// Shutdown cancels the server's background work and closes the workspace.
 //
-// Returns error when the shutdown fails.
+// The server waits up to shutdownGracePeriod for its background goroutines before closing
+// the workspace, which drains its own goroutines.
 //
-// Cancels the server context to signal all background goroutines to stop, then waits up
-// to the shutdown grace period for them to finish. Workspace goroutines are drained via
-// workspace.Close so diagnostics-publishing goroutines spawned via context.WithoutCancel
-// cannot leak past shutdown.
+// Returns error which wraps the cancellation cause if the wait for another teardown is
+// cancelled.
+//
+// Concurrency: The first caller tears the session down. Other callers wait for that
+// teardown or their own cancellation.
 func (s *Server) Shutdown(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Shutdown request received")
+	l.Trace(ctx, "Shutdown request received")
 
-	s.goplsShutdownOnce.Do(func() {
+	s.mu.Lock()
+	teardownDone := s.teardownDone
+	first := teardownDone == nil
+	if first {
+		teardownDone = make(chan struct{})
+		s.teardownDone = teardownDone
+	}
+	s.mu.Unlock()
+
+	if first {
+		defer close(teardownDone)
 		s.teardownConnection(ctx)
-	})
+		return nil
+	}
+	select {
+	case <-teardownDone:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for the LSP server teardown: %w", context.Cause(ctx))
+	}
+}
+
+// Close permanently closes the connection's session and rejects later initialisation.
+//
+// After teardown finishes, Close releases the connection's open documents.
+//
+// Returns error which wraps the cancellation cause if the wait for another teardown is
+// cancelled.
+//
+// Concurrency: Safe for concurrent use.
+func (s *Server) Close(ctx context.Context) error {
+	s.mu.Lock()
+	s.closed = true
+	s.mu.Unlock()
+	if err := s.Shutdown(ctx); err != nil {
+		return fmt.Errorf("closing the LSP server: %w", err)
+	}
+	s.docCache.releaseConnection(s.connectionID)
 	return nil
 }
 
@@ -479,65 +603,263 @@ func (s *Server) Shutdown(ctx context.Context) error {
 func (*Server) Exit(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Exit notification received")
+	l.Debug(ctx, "Exit notification received")
 	return nil
 }
 
-// runDocumentAnalysisBounded analyses one document generation on the tracked background
-// executor.
+// runEditAnalysis schedules analysis for an edit and supersedes older, unforced work.
+//
+// An isolated cache hit can start immediately. Script-only bursts use an adaptive delay.
+// A bounded wait forces analysis to start even if typing continues.
+//
+// Takes uri (protocol.DocumentURI) which identifies the edited document.
+// Takes gen (uint64) which is the content generation of the edit.
+// Takes content ([]byte) which is the edited content.
+// Takes after (func(ctx context.Context, document *document)) which receives the analysed
+// document when set.
+func (s *Server) runEditAnalysis(uri protocol.DocumentURI, gen uint64, content []byte, after func(ctx context.Context, document *document)) {
+	s.workspace.supersede(uri, gen)
+	if s.editAnalysisDelay > 0 {
+		s.workspace.scheduleEdit(uri, gen)
+	}
+	previous := s.workspace.recordEditGap(uri, s.now())
+	s.goBackground(func(ctx context.Context) {
+		if s.workspace.currentGeneration(uri) > gen {
+			return
+		}
+		delay, forced := s.boundEditDelay(previous.burstStart, s.editAnalysisDelayFor(ctx, uri, gen, content, previous))
+		s.analyseGenerationAfter(ctx, uri, "didChange", analysisRequest{generation: gen, forced: forced}, delay, after)
+	})
+}
+
+// boundEditDelay caps a wait at the deadline for the burst's first pending edit.
+//
+// Takes burstStart (time.Time) which is when the burst's first edit arrived.
+// Takes delay (time.Duration) which is the wait the edit would otherwise take.
+//
+// Returns time.Duration which is the capped wait.
+// Returns bool which is true when the cap applied, so the analysis is forced.
+func (s *Server) boundEditDelay(burstStart time.Time, delay time.Duration) (time.Duration, bool) {
+	if s.maxEditAnalysisWait <= 0 || delay <= 0 {
+		return delay, false
+	}
+	remaining := burstStart.Add(s.maxEditAnalysisWait).Sub(s.now())
+	if delay < remaining {
+		return delay, false
+	}
+	return max(remaining, 0), true
+}
+
+// now reads the server's clock, defaulting to real time.
+//
+// Returns time.Time which is the current time.
+func (s *Server) now() time.Time {
+	if s.clock == nil {
+		return time.Now()
+	}
+	return s.clock.Now()
+}
+
+// editGap is the gap between an edit and the previous edit of the same document.
+type editGap struct {
+	// burstStart is when the first edit not yet covered by a started analysis arrived.
+	burstStart time.Time
+
+	// gap is the time since the previous edit.
+	gap time.Duration
+
+	// seen is false when no earlier edit of the document is recorded.
+	seen bool
+}
+
+// editAnalysisDelayFor returns how long the analysis of an edit waits for a newer edit.
+//
+// Takes uri (protocol.DocumentURI) which identifies the edited document.
+// Takes gen (uint64) which is the content generation of the edit.
+// Takes content ([]byte) which is the edited content.
+// Takes previous (editGap) which is the gap since the document's previous edit.
+//
+// Returns time.Duration which is zero for an isolated cache hit, a cadence-based delay
+// for a script-only burst, or the configured edit delay otherwise.
+func (s *Server) editAnalysisDelayFor(ctx context.Context, uri protocol.DocumentURI, gen uint64, content []byte, previous editGap) time.Duration {
+	if s.editAnalysisDelay <= 0 {
+		return s.editAnalysisDelay
+	}
+	if previous.seen && previous.gap < s.editAnalysisDelay {
+		if s.workspace.scriptOnlyEdit(uri, content) {
+			return scriptBurstDelay(previous.gap, s.editAnalysisDelay)
+		}
+		return s.editAnalysisDelay
+	}
+	if !s.workspace.answerableFromCache(ctx, uri, content) {
+		return s.editAnalysisDelay
+	}
+	s.workspace.finishScheduledEdit(uri, gen)
+	return 0
+}
+
+// runDocumentAnalysisAfter analyses one document generation on the tracked background
+// executor after an optional delay, skipping it when a newer generation arrives first.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to analyse.
 // Takes operation (string) which names the originating request for logging.
 // Takes gen (uint64) which is the content generation this analysis targets.
-// Takes after (func) which, when non-nil, runs with the freshly analysed document.
-func (s *Server) runDocumentAnalysisBounded(uri protocol.DocumentURI, operation string, gen uint64, after func(ctx context.Context, document *document)) {
+// Takes delay (time.Duration) which sets the wait before analysis. A nonpositive delay
+// skips the wait.
+// Takes after (func(ctx context.Context, document *document)) which receives the analysed
+// document when set.
+func (s *Server) runDocumentAnalysisAfter(uri protocol.DocumentURI, operation string, gen uint64, delay time.Duration, after func(ctx context.Context, document *document)) {
 	s.goBackground(func(ctx context.Context) {
-		ctx, l := logger_domain.From(ctx, log)
-
-		if s.workspace.currentGeneration(uri) > gen {
-			return
-		}
-
-		s.workspace.supersede(uri, gen)
-
-		document, acquired, err := s.analyseWithinSlot(ctx, uri, gen)
-		if !acquired {
-			return
-		}
-
-		if err != nil {
-			l.Trace("Analysis did not complete (superseded or cancelled, expected during rapid edits)",
-				logger_domain.String(keyOperation, operation),
-				logger_domain.String(keyURI, uri.Filename()),
-				logger_domain.Error(err))
-		} else if after != nil {
-			after(ctx, document)
-		}
-
-		if pending := s.workspace.settleGeneration(uri, gen); pending != 0 {
-			s.runDocumentAnalysisBounded(uri, operation+"(re-arm)", pending, after)
-		}
+		s.analyseGenerationAfter(ctx, uri, operation, analysisRequest{generation: gen, forced: false}, delay, after)
 	})
+}
+
+// analyseGenerationAfter analyses a document generation after the edit delay unless
+// superseded. It waits up to the forced-analysis timeout for an earlier forced build.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document to analyse.
+// Takes operation (string) which names the originating request for logging.
+// Takes request (analysisRequest) which is the content generation this analysis targets
+// and whether the bounded edit wait forced it.
+// Takes delay (time.Duration) which sets the wait before analysis. A nonpositive delay
+// skips the wait.
+// Takes after (func(ctx context.Context, document *document)) which receives the analysed
+// document when set.
+func (s *Server) analyseGenerationAfter(
+	ctx context.Context,
+	uri protocol.DocumentURI,
+	operation string,
+	request analysisRequest,
+	delay time.Duration,
+	after func(ctx context.Context, document *document),
+) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	if !s.waitForQuietEdits(ctx, uri, request.generation, delay) {
+		return
+	}
+
+	if !s.awaitForcedAnalysis(ctx, uri) || s.workspace.currentGeneration(uri) > request.generation {
+		return
+	}
+
+	if delay > 0 && s.joinInFlightAnalysis(ctx, uri, request.generation, after) {
+		return
+	}
+
+	s.workspace.supersede(uri, request.generation)
+
+	document, acquired, err := s.analyseWithinSlot(ctx, uri, request)
+	if !acquired {
+		return
+	}
+
+	if err != nil {
+		l.Trace(ctx, "Analysis did not complete (superseded or cancelled, expected during rapid edits)",
+			logger_domain.String(keyOperation, operation),
+			logger_domain.String(keyURI, uri.Filename()),
+			logger_domain.Error(err))
+	} else if after != nil {
+		after(ctx, document)
+	}
+
+	if pending := s.workspace.settleGeneration(uri, request.generation); pending != 0 {
+		s.runDocumentAnalysisAfter(uri, operation+"(re-arm)", pending, 0, after)
+	}
+}
+
+// waitForQuietEdits waits out the edit delay and releases the edit's schedule.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document.
+// Takes gen (uint64) which is the generation waiting to be analysed.
+// Takes delay (time.Duration) which sets the wait. A nonpositive delay skips the wait.
+//
+// Returns bool which is false when a newer generation superseded the wait or ctx ended.
+func (s *Server) waitForQuietEdits(ctx context.Context, uri protocol.DocumentURI, gen uint64, delay time.Duration) bool {
+	defer s.workspace.finishScheduledEdit(uri, gen)
+	if delay <= 0 {
+		return true
+	}
+	timer := s.clock.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C():
+	case <-ctx.Done():
+		return false
+	}
+	return s.workspace.currentGeneration(uri) <= gen
+}
+
+// awaitForcedAnalysis waits for a forced analysis to finish or for the maximum edit wait
+// to expire. After that deadline, a later edit may supersede the stalled analysis.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document.
+//
+// Returns bool which is false when ctx ended first.
+func (s *Server) awaitForcedAnalysis(ctx context.Context, uri protocol.DocumentURI) bool {
+	done, running := s.workspace.forcedInFlight(uri)
+	if !running {
+		return true
+	}
+	timer := s.clock.NewTimer(max(s.maxEditAnalysisWait, 0))
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C():
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// joinInFlightAnalysis waits for an existing analysis of the same or a newer generation.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document.
+// Takes gen (uint64) which is the edit's generation.
+// Takes after (func(ctx context.Context, document *document)) which receives a clean
+// document when set.
+//
+// Returns bool which is false when no such analysis was running, or when it ended without
+// a result for the edit's still current generation, so the caller analyses it.
+func (s *Server) joinInFlightAnalysis(ctx context.Context, uri protocol.DocumentURI, gen uint64, after func(ctx context.Context, document *document)) bool {
+	done, running := s.workspace.inFlightAnalysis(uri, gen)
+	if !running {
+		return false
+	}
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return true
+	}
+	document := s.workspace.getCachedCleanDocument(ctx, uri)
+	if document == nil {
+		return s.workspace.currentGeneration(uri) > gen
+	}
+	if after != nil {
+		after(ctx, document)
+	}
+	return true
 }
 
 // analyseWithinSlot runs the piko analysis for a generation while holding one analysis
 // slot.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to analyse.
-// Takes gen (uint64) which is the content generation this analysis targets.
+// Takes request (analysisRequest) which is the content generation this analysis targets.
 //
 // Returns *document which is the freshly analysed document.
 // Returns bool which is false when the context was cancelled before a slot was acquired.
 // Returns error when the analysis itself failed.
-func (s *Server) analyseWithinSlot(ctx context.Context, uri protocol.DocumentURI, gen uint64) (*document, bool, error) {
+func (s *Server) analyseWithinSlot(ctx context.Context, uri protocol.DocumentURI, request analysisRequest) (*document, bool, error) {
 	select {
 	case s.analysisSemaphore <- struct{}{}:
 		defer func() { <-s.analysisSemaphore }()
 	case <-ctx.Done():
-		return nil, false, ctx.Err()
+		return nil, false, context.Cause(ctx)
 	}
 
-	document, err := s.workspace.runAnalysisForGeneration(ctx, uri, gen)
+	document, err := s.workspace.runAnalysisForGeneration(ctx, uri, request)
 	return document, true, err
 }
 
@@ -551,13 +873,16 @@ func (s *Server) releasePriorGoplsSession(ctx context.Context) {
 	unsubscribe := s.goplsUnsubscribe
 	hadPriorSession := s.serverCancel != nil || s.workspace != nil
 	s.goplsUnsubscribe = nil
+	priorBudget := s.memoryBudget
+	s.memoryBudget = nil
 	s.mu.Unlock()
+	priorBudget.Close()
 
 	if !hadPriorSession {
 		return
 	}
 	if cancel != nil {
-		cancel(errors.New("LSP server re-initialised"))
+		cancel(errServerReinitialised)
 	}
 	if unsubscribe != nil {
 		unsubscribe()
@@ -565,7 +890,7 @@ func (s *Server) releasePriorGoplsSession(ctx context.Context) {
 	s.releaseGoplsOverlays(ctx)
 
 	s.mu.Lock()
-	s.goplsShutdownOnce = sync.Once{}
+	s.teardownDone = nil
 	s.mu.Unlock()
 }
 
@@ -579,14 +904,18 @@ func (s *Server) teardownConnection(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	s.mu.Lock()
 	s.shuttingDown = true
+	s.docCache.withdrawWatchedCoverage(s.connectionID)
 	if s.serverCancel != nil {
-		l.Trace("Cancelling server context")
-		s.serverCancel(errors.New("LSP server shutting down"))
+		l.Trace(ctx, "Cancelling server context")
+		s.serverCancel(errServerShuttingDown)
 	}
 	workspace := s.workspace
 	unsubscribe := s.goplsUnsubscribe
 	s.goplsUnsubscribe = nil
+	budget := s.memoryBudget
+	s.memoryBudget = nil
 	s.mu.Unlock()
+	budget.Close()
 
 	if unsubscribe != nil {
 		unsubscribe()
@@ -607,19 +936,43 @@ func (s *Server) teardownConnection(ctx context.Context) {
 
 	select {
 	case <-done:
-		l.Trace("All background goroutines stopped cleanly")
+		l.Trace(ctx, "All background goroutines stopped cleanly")
 	case <-clk.NewTimer(shutdownGracePeriod).C():
-		l.Warn("Shutdown timed out waiting for background goroutines",
+		l.Warn(ctx, "Shutdown timed out waiting for background goroutines",
 			logger_domain.String("gracePeriod", shutdownGracePeriod.String()))
 	}
 
 	if workspace != nil {
 		if err := workspace.Close(context.WithoutCancel(ctx)); err != nil {
-			l.Warn("Workspace drain timed out during shutdown", logger_domain.Error(err))
+			l.Warn(ctx, "Workspace drain timed out during shutdown", logger_domain.Error(err))
 		}
 	}
 
-	l.Trace("LSP server shutdown complete")
+	l.Trace(ctx, "LSP server shutdown complete")
+}
+
+// subscribeToGoplsLocked registers the new workspace for the shared gopls children's
+// diagnostics and deaths. The caller holds mu.
+func (s *Server) subscribeToGoplsLocked() {
+	if s.goplsManager == nil {
+		return
+	}
+	s.goplsConnectionID = s.goplsManager.NewConnectionID()
+	s.goplsUnsubscribe = s.goplsManager.Subscribe(gopls_bridge.Subscriber{
+		Diagnostics: s.workspace.handleGoplsDiagnostics,
+		ChildDied:   s.workspace.onGoplsChildDeath,
+	})
+}
+
+// isClosed reports whether the server's connection has ended.
+//
+// Returns bool which is true once Close has run.
+//
+// Concurrency: Takes mu to read the flag.
+func (s *Server) isClosed() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.closed
 }
 
 // maybeStartGopls warms a gopls child for the workspace root in the background when the
@@ -631,7 +984,7 @@ func (s *Server) teardownConnection(ctx context.Context) {
 // Must be called while holding s.mu (it reads serverCtx and tracks the spawn in
 // backgroundWg without re-locking).
 func (s *Server) maybeStartGopls(serverCtx context.Context, moduleRoot string) {
-	if s.shuttingDown || moduleRoot == "" || !s.goplsBridgeEnabled || s.goplsManager == nil || !s.goplsManager.Enabled() {
+	if s.shuttingDown || moduleRoot == "" || !s.goplsBridgeEnabled || s.goplsManager == nil || !s.goplsManager.Enabled(serverCtx) {
 		return
 	}
 
@@ -683,7 +1036,7 @@ func (s *Server) runBoundedAnalysis(ctx context.Context, uris []protocol.Documen
 		return
 	}
 
-	l.Debug("Starting bounded analysis",
+	l.Debug(ctx, "Starting bounded analysis",
 		logger_domain.String(keyOperation, operationName),
 		logger_domain.Int("uris", len(uris)))
 
@@ -696,8 +1049,16 @@ func (s *Server) runBoundedAnalysis(ctx context.Context, uris []protocol.Documen
 			if gCtx.Err() != nil {
 				return gCtx.Err()
 			}
-			if _, err := s.workspace.RunAnalysisForURI(gCtx, uri); err != nil {
-				l.Error("Failed to run analysis",
+			_, err := s.workspace.RunAnalysisForURI(gCtx, uri)
+			switch {
+			case err == nil:
+			case errors.Is(err, context.Canceled):
+				l.Debug(ctx, "Analysis superseded or cancelled",
+					logger_domain.Error(err),
+					logger_domain.String(keyOperation, operationName),
+					logger_domain.String(keyURI, uri.Filename()))
+			default:
+				l.Error(ctx, "Failed to run analysis",
 					logger_domain.Error(err),
 					logger_domain.String(keyOperation, operationName),
 					logger_domain.String(keyURI, uri.Filename()))
@@ -707,11 +1068,11 @@ func (s *Server) runBoundedAnalysis(ctx context.Context, uris []protocol.Documen
 	}
 
 	if err := g.Wait(); err != nil {
-		l.Debug("Bounded analysis stopped",
+		l.Debug(ctx, "Bounded analysis stopped",
 			logger_domain.Error(err),
 			logger_domain.String(keyOperation, operationName))
 	} else {
-		l.Debug("Bounded analysis completed",
+		l.Debug(ctx, "Bounded analysis completed",
 			logger_domain.String(keyOperation, operationName),
 			logger_domain.Int("uris", len(uris)))
 	}
@@ -784,6 +1145,28 @@ func (s *Server) openURIs(uris []protocol.DocumentURI) []protocol.DocumentURI {
 	return open
 }
 
+// workspaceFolderPaths returns the absolute paths of the client's workspace folders, the
+// directories its watched-file globs apply to.
+//
+// Takes params (*protocol.InitializeParams) which holds the workspace folders, or nil.
+// Takes rootPath (string) which is the root used when the client names no folders.
+//
+// Returns []string which lists the folder paths.
+func workspaceFolderPaths(params *protocol.InitializeParams, rootPath string) []string {
+	var paths []string
+	if params != nil {
+		for _, folder := range params.WorkspaceFolders {
+			if path, err := uriToPath(protocol.DocumentURI(folder.URI)); err == nil && path != "" {
+				paths = append(paths, path)
+			}
+		}
+	}
+	if len(paths) == 0 && rootPath != "" {
+		paths = append(paths, rootPath)
+	}
+	return paths
+}
+
 // extractRootURI gets the root URI from the given parameters. It prefers WorkspaceFolders
 // over the older RootURI field.
 //
@@ -812,7 +1195,7 @@ func (s *Server) configureWorkspacePaths(ctx context.Context, rootURI protocol.D
 		return fmt.Errorf("converting root URI to path: %w", err)
 	}
 
-	l.Debug("Workspace root path", logger_domain.String("path", rootPath))
+	l.Debug(ctx, "Workspace root path", logger_domain.String("path", rootPath))
 
 	s.pathsConfig.BaseDir = &rootPath
 	s.pathsConfig.ComponentsSourceDir = new("components")
@@ -822,7 +1205,7 @@ func (s *Server) configureWorkspacePaths(ctx context.Context, rootURI protocol.D
 
 	s.ensureTypeDefinitionsIfNotExists(ctx, rootPath)
 
-	l.Debug("Configuration updated with workspace root")
+	l.Debug(ctx, "Configuration updated with workspace root")
 	return nil
 }
 
@@ -847,12 +1230,12 @@ func (*Server) ensureTypeDefinitionsIfNotExists(ctx context.Context, rootPath st
 	}
 
 	if err := typegenService.EnsureTypeDefinitionsWithOptions(ctx, distTsDir, opts); err != nil {
-		l.Warn("Failed to write TypeScript type definitions",
+		l.Warn(ctx, "Failed to write TypeScript type definitions",
 			logger_domain.Error(err),
 			logger_domain.String("dist_ts_dir", distTsDir),
 		)
 		return
 	}
 
-	l.Internal("TypeScript type definitions ensured for IDE (only if not present)")
+	l.Internal(ctx, "TypeScript type definitions ensured for IDE (only if not present)")
 }

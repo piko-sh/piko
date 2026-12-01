@@ -37,7 +37,7 @@ import (
 )
 
 const (
-	nullableSentinel = "nullable-sentinel"
+	nullableSentinel        = "nullable-sentinel"
 	nullableTimestamp int64 = 1700000500
 )
 

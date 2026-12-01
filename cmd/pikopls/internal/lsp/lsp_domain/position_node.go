@@ -197,18 +197,18 @@ func findNodeAtPartialInvocationSite(ctx context.Context, tree *ast_domain.Templ
 		for k := range pInfo.PassedProps {
 			passedPropNames = append(passedPropNames, k)
 		}
-		l.Debug("findNodeAtPartialInvocationSite: Checking partial node",
+		l.Debug(ctx, "findNodeAtPartialInvocationSite: Checking partial node",
 			logger_domain.String("tagName", node.TagName),
 			logger_domain.String("partialAlias", pInfo.PartialAlias),
 			logger_domain.Int("numAttrs", len(node.Attributes)),
-			logger_domain.Int("numDynAttrs", len(node.DynamicAttributes)),
+			logger_domain.Int("numDynAttrs", len(node.DynamicAttributes())),
 			logger_domain.Int("numPassedProps", len(pInfo.PassedProps)),
 			logger_domain.Strings("passedPropNames", passedPropNames),
-			logger_domain.Int("invocationLine", pInfo.Location.Line),
-			logger_domain.Int("invocationCol", pInfo.Location.Column))
+			logger_domain.Int("invocationLine", int(pInfo.Location.Line)),
+			logger_domain.Int("invocationCol", int(pInfo.Location.Column)))
 
 		if hasAttributeAtPosition(ctx, node, position) {
-			l.Debug("findNodeAtPartialInvocationSite: Found matching partial",
+			l.Debug(ctx, "findNodeAtPartialInvocationSite: Found matching partial",
 				logger_domain.String("tagName", node.TagName))
 			result = node
 			return false
@@ -248,8 +248,8 @@ func hasAttributeAtPosition(ctx context.Context, node *ast_domain.TemplateNode, 
 		}
 	}
 
-	for i := range node.DynamicAttributes {
-		attribute := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attribute := &node.DynamicAttributes()[i]
 		if checkAttrRangeMatch(ctx, attribute.Name, &attribute.AttributeRange, position, "dynamic attr") {
 			return true
 		}
@@ -278,16 +278,16 @@ func hasAttributeAtPosition(ctx context.Context, node *ast_domain.TemplateNode, 
 func checkAttrRangeMatch(ctx context.Context, name string, attributeRange *ast_domain.Range, position protocol.Position, attributeType string) bool {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("hasAttributeAtPosition: Checking "+attributeType,
+	l.Debug(ctx, "hasAttributeAtPosition: Checking "+attributeType,
 		logger_domain.String(logKeyName, name),
-		logger_domain.Int(logKeyRangeStartLine, attributeRange.Start.Line),
-		logger_domain.Int(logKeyRangeStartCol, attributeRange.Start.Column),
-		logger_domain.Int(logKeyRangeEndLine, attributeRange.End.Line),
-		logger_domain.Int(logKeyRangeEndCol, attributeRange.End.Column),
+		logger_domain.Int(logKeyRangeStartLine, int(attributeRange.Start.Line)),
+		logger_domain.Int(logKeyRangeStartCol, int(attributeRange.Start.Column)),
+		logger_domain.Int(logKeyRangeEndLine, int(attributeRange.End.Line)),
+		logger_domain.Int(logKeyRangeEndCol, int(attributeRange.End.Column)),
 		logger_domain.Int(logKeyPosLine, int(position.Line)),
 		logger_domain.Int(logKeyPosChar, int(position.Character)))
 	if isPositionInAttributeRange(position, attributeRange) {
-		l.Debug("hasAttributeAtPosition: Match found on "+attributeType, logger_domain.String(logKeyName, name))
+		l.Debug(ctx, "hasAttributeAtPosition: Match found on "+attributeType, logger_domain.String(logKeyName, name))
 		return true
 	}
 	return false
@@ -314,17 +314,17 @@ func hasPassedPropAtPosition(ctx context.Context, node *ast_domain.TemplateNode,
 			continue
 		}
 
-		propLine := safeconv.IntToUint32(nameLocation.Line - 1)
+		propLine := safeconv.Int32ToUint32(nameLocation.Line - 1)
 		if position.Line != propLine {
 			continue
 		}
 
-		propCol := safeconv.IntToUint32(nameLocation.Column - 1)
+		propCol := safeconv.Int32ToUint32(nameLocation.Column - 1)
 		if position.Character >= propCol {
-			l.Debug("hasPassedPropAtPosition: Match found",
+			l.Debug(ctx, "hasPassedPropAtPosition: Match found",
 				logger_domain.String("propName", propName),
-				logger_domain.Int("propLine", nameLocation.Line),
-				logger_domain.Int("propCol", nameLocation.Column),
+				logger_domain.Int("propLine", int(nameLocation.Line)),
+				logger_domain.Int("propCol", int(nameLocation.Column)),
 				logger_domain.Int(logKeyPosLine, int(position.Line)),
 				logger_domain.Int(logKeyPosChar, int(position.Character)))
 			return true
@@ -344,10 +344,10 @@ func hasDirectiveAtPosition(ctx context.Context, node *ast_domain.TemplateNode, 
 	if hasStandardDirectiveAtPosition(ctx, node, position) {
 		return true
 	}
-	if hasBindDirectiveAtPosition(ctx, node.Binds, position) {
+	if hasBindDirectiveAtPosition(ctx, node.Binds(), position) {
 		return true
 	}
-	return hasEventDirectiveAtPosition(ctx, node.OnEvents, position)
+	return hasEventDirectiveAtPosition(ctx, node.OnEvents(), position)
 }
 
 // hasStandardDirectiveAtPosition checks standard directives (if, for, etc.) for a
@@ -361,25 +361,26 @@ func hasStandardDirectiveAtPosition(ctx context.Context, node *ast_domain.Templa
 	_, l := logger_domain.From(ctx, log)
 
 	directives := []*ast_domain.Directive{
-		node.DirIf, node.DirElseIf, node.DirFor, node.DirShow, node.DirModel,
-		node.DirText, node.DirHTML, node.DirClass, node.DirStyle,
-		node.DirKey, node.DirContext, node.DirScaffold,
+		node.GetDirective(ast_domain.DirectiveIf), node.GetDirective(ast_domain.DirectiveElseIf), node.GetDirective(ast_domain.DirectiveFor),
+		node.GetDirective(ast_domain.DirectiveShow), node.GetDirective(ast_domain.DirectiveModel),
+		node.GetDirective(ast_domain.DirectiveText), node.GetDirective(ast_domain.DirectiveHTML), node.GetDirective(ast_domain.DirectiveClass), node.GetDirective(ast_domain.DirectiveStyle),
+		node.GetDirective(ast_domain.DirectiveKey), node.GetDirective(ast_domain.DirectiveContext), node.GetDirective(ast_domain.DirectiveScaffold),
 	}
 
 	for index, directive := range directives {
 		if directive == nil || directive.AttributeRange.Start.IsSynthetic() {
 			continue
 		}
-		l.Debug("hasDirectiveAtPosition: Checking directive",
+		l.Debug(ctx, "hasDirectiveAtPosition: Checking directive",
 			logger_domain.Int("index", index),
-			logger_domain.Int(logKeyRangeStartLine, directive.AttributeRange.Start.Line),
-			logger_domain.Int(logKeyRangeStartCol, directive.AttributeRange.Start.Column),
-			logger_domain.Int(logKeyRangeEndLine, directive.AttributeRange.End.Line),
-			logger_domain.Int(logKeyRangeEndCol, directive.AttributeRange.End.Column),
+			logger_domain.Int(logKeyRangeStartLine, int(directive.AttributeRange.Start.Line)),
+			logger_domain.Int(logKeyRangeStartCol, int(directive.AttributeRange.Start.Column)),
+			logger_domain.Int(logKeyRangeEndLine, int(directive.AttributeRange.End.Line)),
+			logger_domain.Int(logKeyRangeEndCol, int(directive.AttributeRange.End.Column)),
 			logger_domain.Int(logKeyPosLine, int(position.Line)),
 			logger_domain.Int(logKeyPosChar, int(position.Character)))
 		if isPositionInAttributeRange(position, &directive.AttributeRange) {
-			l.Debug("hasDirectiveAtPosition: Match found on directive", logger_domain.Int("index", index))
+			l.Debug(ctx, "hasDirectiveAtPosition: Match found on directive", logger_domain.Int("index", index))
 			return true
 		}
 	}
@@ -402,7 +403,7 @@ func hasBindDirectiveAtPosition(ctx context.Context, binds map[string]*ast_domai
 			continue
 		}
 		if isPositionInAttributeRange(position, &directive.AttributeRange) {
-			l.Debug("hasDirectiveAtPosition: Match found on bind directive", logger_domain.String("arg", directive.Arg))
+			l.Debug(ctx, "hasDirectiveAtPosition: Match found on bind directive", logger_domain.String("arg", directive.Arg))
 			return true
 		}
 	}
@@ -427,7 +428,7 @@ func hasEventDirectiveAtPosition(ctx context.Context, onEvents map[string][]ast_
 				continue
 			}
 			if isPositionInAttributeRange(position, &directive.AttributeRange) {
-				l.Debug("hasDirectiveAtPosition: Match found on event directive", logger_domain.String("arg", directive.Arg))
+				l.Debug(ctx, "hasDirectiveAtPosition: Match found on event directive", logger_domain.String("arg", directive.Arg))
 				return true
 			}
 		}
@@ -469,12 +470,12 @@ func astRangeToLSPRange(astRange ast_domain.Range) protocol.Range {
 
 	return protocol.Range{
 		Start: protocol.Position{
-			Line:      safeconv.IntToUint32(astRange.Start.Line - 1),
-			Character: safeconv.IntToUint32(astRange.Start.Column - 1),
+			Line:      safeconv.Int32ToUint32(astRange.Start.Line - 1),
+			Character: safeconv.Int32ToUint32(astRange.Start.Column - 1),
 		},
 		End: protocol.Position{
-			Line:      safeconv.IntToUint32(end.Line - 1),
-			Character: safeconv.IntToUint32(end.Column - 1),
+			Line:      safeconv.Int32ToUint32(end.Line - 1),
+			Character: safeconv.Int32ToUint32(end.Column - 1),
 		},
 	}
 }

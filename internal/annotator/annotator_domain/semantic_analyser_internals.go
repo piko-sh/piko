@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Provides internal helper functions for semantic analysis including text content
-// validation and node processing. Contains utility methods used by the semantic analyser
-// to validate template structure and content during AST traversal.
-
 import (
 	"context"
 
@@ -55,11 +51,11 @@ func (ia *InternalsAnalyser) AnalyseInternalExpressions(
 		return
 	}
 
-	resolveAndValidate(ctx, node.DirText, analysisContext, ia.resolver, validateTextContentDirective)
-	resolveAndValidate(ctx, node.DirHTML, analysisContext, ia.resolver, validateTextContentDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveText), analysisContext, ia.resolver, validateTextContentDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveHTML), analysisContext, ia.resolver, validateTextContentDirective)
 
-	for i := range node.RichText {
-		part := &node.RichText[i]
+	for i := range node.RichText() {
+		part := &node.RichText()[i]
 		if !part.IsLiteral {
 			if containsEventPlaceholder(part.Expression) {
 				analysisContext.addDiagnostic(

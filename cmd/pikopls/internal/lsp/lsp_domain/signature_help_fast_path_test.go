@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	goast "go/ast"
 	"testing"
 
@@ -42,7 +41,7 @@ func TestHasSignatureHelpPrerequisites(t *testing.T) {
 				WithAnnotationResult(&annotator_dto.AnnotationResult{
 					AnnotatedAST: newTestAnnotatedAST(),
 				}).
-				WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+				WithScope(&annotator_dto.EditorScope{}).
 				WithTypeInspector(&mockTypeInspector{}).
 				Build(),
 			expected: true,
@@ -50,7 +49,7 @@ func TestHasSignatureHelpPrerequisites(t *testing.T) {
 		{
 			name: "nil annotation result returns false",
 			document: newTestDocumentBuilder().
-				WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+				WithScope(&annotator_dto.EditorScope{}).
 				WithTypeInspector(&mockTypeInspector{}).
 				Build(),
 			expected: false,
@@ -59,7 +58,7 @@ func TestHasSignatureHelpPrerequisites(t *testing.T) {
 			name: "nil annotated AST returns false",
 			document: newTestDocumentBuilder().
 				WithAnnotationResult(&annotator_dto.AnnotationResult{}).
-				WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+				WithScope(&annotator_dto.EditorScope{}).
 				WithTypeInspector(&mockTypeInspector{}).
 				Build(),
 			expected: false,
@@ -80,7 +79,7 @@ func TestHasSignatureHelpPrerequisites(t *testing.T) {
 				WithAnnotationResult(&annotator_dto.AnnotationResult{
 					AnnotatedAST: newTestAnnotatedAST(),
 				}).
-				WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+				WithScope(&annotator_dto.EditorScope{}).
 				Build(),
 			expected: false,
 		},
@@ -108,7 +107,7 @@ func TestGetSignatureHelpFast_NilTargetNode(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
@@ -117,7 +116,7 @@ func TestGetSignatureHelpFast_NilTargetNode(t *testing.T) {
 		ActiveParameter: 0,
 	}
 	position := protocol.Position{Line: 10, Character: 5}
-	result := document.getSignatureHelpFast(context.Background(), callCtx, position)
+	result := document.getSignatureHelpFast(t.Context(), callCtx, position)
 	if result != nil {
 		t.Errorf("expected nil when no target node found, got %+v", result)
 	}
@@ -131,7 +130,7 @@ func TestGetSignatureHelpFast_NoAnalysisContext(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
@@ -141,7 +140,7 @@ func TestGetSignatureHelpFast_NoAnalysisContext(t *testing.T) {
 	}
 
 	position := protocol.Position{Line: 2, Character: 3}
-	result := document.getSignatureHelpFast(context.Background(), callCtx, position)
+	result := document.getSignatureHelpFast(t.Context(), callCtx, position)
 	if result != nil {
 		t.Errorf("expected nil when no analysis context, got %+v", result)
 	}
@@ -157,7 +156,7 @@ func TestResolveFunctionSignatureFast_NoSymbolTable(t *testing.T) {
 	callCtx := &signatureCallContext{
 		FunctionName: "unknownFunc",
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  nil,
 		CurrentGoFullPackagePath: "test/pkg",
 		CurrentGoSourcePath:      "/test/pkg/main.go",
@@ -203,7 +202,7 @@ func TestResolveFunctionSignatureFast_WithSymbolTable(t *testing.T) {
 	callCtx := &signatureCallContext{
 		FunctionName: "formatDate",
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  symTable,
 		CurrentGoFullPackagePath: "test/pkg",
 		CurrentGoSourcePath:      "/test/pkg/main.go",
@@ -234,7 +233,7 @@ func TestResolveFunctionSignatureFast_SymbolFoundButNoTypeInfo(t *testing.T) {
 	callCtx := &signatureCallContext{
 		FunctionName: "myFunc",
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  symTable,
 		CurrentGoFullPackagePath: "test/pkg",
 		CurrentGoSourcePath:      "/test/pkg/main.go",
@@ -268,7 +267,7 @@ func TestResolveFunctionSignatureFast_FallbackWithoutSymbolTable(t *testing.T) {
 	callCtx := &signatureCallContext{
 		FunctionName: "myFunc",
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  nil,
 		CurrentGoFullPackagePath: "test/pkg",
 		CurrentGoSourcePath:      "/test/pkg/main.go",
@@ -292,7 +291,7 @@ func TestGetSignatureHelpFast_ResolvesFunction(t *testing.T) {
 		Results: []string{"bool"},
 	}
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		Symbols:                  nil,
 		CurrentGoFullPackagePath: "test/pkg",
 		CurrentGoSourcePath:      "/test/pkg/main.go",
@@ -303,9 +302,7 @@ func TestGetSignatureHelpFast_ResolvesFunction(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
 			FindFuncSignatureFunc: func(_, functionName, _, _ string) *inspector_dto.FunctionSignature {
 				if functionName == "myHelper" {
@@ -322,7 +319,7 @@ func TestGetSignatureHelpFast_ResolvesFunction(t *testing.T) {
 	}
 
 	position := protocol.Position{Line: 2, Character: 3}
-	result := document.getSignatureHelpFast(context.Background(), callCtx, position)
+	result := document.getSignatureHelpFast(t.Context(), callCtx, position)
 	if result == nil {
 		t.Fatal("expected non-nil SignatureHelp")
 	}
@@ -344,7 +341,7 @@ func TestResolveMethodSignatureFast_NilBaseType(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
@@ -353,13 +350,13 @@ func TestResolveMethodSignatureFast_NilBaseType(t *testing.T) {
 		BaseExpression: "unknownVar",
 		IsMethodCall:   true,
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "test/pkg",
 		CurrentGoSourcePath:      "/test/pkg/main.go",
 	}
 	position := protocol.Position{}
 
-	result := document.resolveMethodSignatureFast(context.Background(), callCtx, analysisCtx, position)
+	result := document.resolveMethodSignatureFast(t.Context(), callCtx, analysisCtx, position)
 	if result != nil {
 		t.Errorf("expected nil when base type resolution fails, got %+v", result)
 	}

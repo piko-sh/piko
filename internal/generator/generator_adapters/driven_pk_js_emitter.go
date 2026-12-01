@@ -21,25 +21,30 @@ package generator_adapters
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"path/filepath"
-	"strings"
+	"path"
 
 	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/registry/registry_domain"
+	"piko.sh/piko/internal/registry/registry_dto"
 )
 
-// PKJSEmitter implements PKJSEmitterPort to transpile and emit JavaScript from PK client
-// scripts. It uses JSTranspiler to convert TypeScript to JavaScript and stores output in
-// the registry for minification and compression.
+// PKJSEmitter compiles PK client scripts and stores them in the registry.
+//
+// A script from an older generation cannot overwrite a newer script with the same
+// artefact ID.
 type PKJSEmitter struct {
-	// transpiler converts TypeScript source code to JavaScript.
-	transpiler *generator_domain.JSTranspiler
+	// compiler transforms, transpiles and names PK client scripts.
+	compiler *generator_domain.PKScriptCompiler
 
-	// registryService stores and retrieves JS artefacts; nil disables output.
+	// registryService stores and retrieves JS artefacts.
 	registryService registry_domain.RegistryService
+
+	// stamps records the generation that last stored each artefact ID.
+	stamps *generator_domain.ScriptGenerationStamps
 
 	// blobStoreID is the identifier for the blob store where compiled JS is stored.
 	blobStoreID string
@@ -47,92 +52,126 @@ type PKJSEmitter struct {
 
 var (
 	_ generator_domain.PKJSEmitterPort = (*PKJSEmitter)(nil)
+
+	_ generator_domain.PKScriptStorePort = (*PKJSEmitter)(nil)
+
+	_ generator_domain.StoredScriptsPort = (*PKJSEmitter)(nil)
+
+	// errNoPKJSRegistry reports a PK JavaScript emitter constructed without a registry,
+	// which would otherwise drop every client script silently.
+	errNoPKJSRegistry = errors.New("PK JavaScript emitter needs a registry service")
 )
 
 // NewPKJSEmitter creates a new PK JavaScript emitter.
 //
-// When registryService is nil, the emitter will be disabled and returns empty artefact
-// IDs.
-//
 // Takes registryService (registry_domain.RegistryService) which provides access to the
 // registry for artefact storage.
+// Takes compilerOptions (...generator_domain.PKScriptCompilerOption) which bound the
+// compiler's memo of compiled scripts.
 //
 // Returns *PKJSEmitter which is the configured emitter ready for use.
-func NewPKJSEmitter(registryService registry_domain.RegistryService) *PKJSEmitter {
-	return &PKJSEmitter{
-		transpiler:      generator_domain.NewJSTranspiler(),
-		registryService: registryService,
-		blobStoreID:     "local_disk_cache",
+// Returns error which wraps errNoPKJSRegistry when registryService is nil.
+func NewPKJSEmitter(registryService registry_domain.RegistryService, compilerOptions ...generator_domain.PKScriptCompilerOption) (*PKJSEmitter, error) {
+	if registryService == nil {
+		return nil, errNoPKJSRegistry
 	}
+	return &PKJSEmitter{
+		compiler:        generator_domain.NewPKScriptCompiler(compilerOptions...),
+		registryService: registryService,
+		stamps:          generator_domain.NewScriptGenerationStamps(),
+		blobStoreID:     "local_disk_cache",
+	}, nil
 }
 
-// EmitJS transpiles TypeScript/JavaScript source and stores it in the registry. The
-// artefact ID uses the pk-js/ prefix to trigger PK-specific profile handling.
+// CompileJS compiles a PK client script without storing it.
 //
-// For example: pagePath: "pages/checkout" -> artefact ID: "pk-js/pages/checkout.js" ->
-// profiles: minified (PriorityNeed), gzip, br The outputDir and minify parameters are
-// ignored - registry handles storage and the capabilities pipeline handles
-// minification/compression.
-//
-// Takes source (string) which is the TypeScript/JavaScript source code to transpile.
+// Takes source (string) which is the TypeScript/JavaScript source code to compile.
 // Takes pagePath (string) which identifies the page this script belongs to.
 // Takes target (generator_dto.ClientScriptTarget) which says what the script belongs to.
 // Takes moduleName (string) which identifies the module used to resolve JavaScript
 // imports.
 //
-// Returns string which is the artefact ID for the stored script.
-// Returns error when the target is not valid, or transpilation or registry storage fails.
-func (e *PKJSEmitter) EmitJS(
+// Returns generator_domain.CompiledScript which is the compiled script, with an empty ID
+// when the source is blank.
+// Returns error when compilation fails.
+func (e *PKJSEmitter) CompileJS(
 	ctx context.Context,
 	source string,
 	pagePath string,
 	target generator_dto.ClientScriptTarget,
 	moduleName string,
-	_ string,
-	_ bool,
-) (string, error) {
-	if strings.TrimSpace(source) == "" {
-		return "", nil
-	}
-
-	if e.registryService == nil {
-		return "", nil
-	}
-
-	cleanPath := strings.TrimSuffix(pagePath, ".pk")
-
-	transformedSource, err := generator_domain.TransformPKSource(ctx, source, target)
-	if err != nil {
-		return "", fmt.Errorf("preparing PK JS for %s: %w", pagePath, err)
-	}
-
-	filename := filepath.Base(cleanPath) + ".ts"
-	result, err := e.transpiler.Transpile(ctx, transformedSource, generator_domain.TranspileOptions{
-		Filename:   filename,
-		Minify:     false,
+) (generator_domain.CompiledScript, error) {
+	return e.compiler.Compile(ctx, generator_domain.PKScriptSource{
+		Target:     target,
+		Source:     source,
+		PagePath:   pagePath,
 		ModuleName: moduleName,
 	})
-	if err != nil {
-		return "", fmt.Errorf("transpiling PK JS for %s: %w", pagePath, err)
+}
+
+// StoreScripts serialises publication of compiled scripts to the registry.
+//
+// Takes generation (uint64) which numbers the generation.
+// Takes scripts ([]generator_domain.CompiledScript) which are the scripts to store.
+//
+// Returns error when the generation is zero or the registry refuses a script.
+func (e *PKJSEmitter) StoreScripts(ctx context.Context, generation uint64, scripts []generator_domain.CompiledScript) error {
+	return e.stamps.Store(ctx, generation, scripts, e, e.upsert)
+}
+
+// UnchangedScripts reads the registry's artefacts for every script in one batched call
+// and reports the scripts whose stored source has the same content hash and whose
+// artefact wants the same profiles, so storing them again would change nothing.
+//
+// Takes scripts ([]generator_domain.CompiledScript) which are the scripts about to be
+// stored.
+//
+// Returns map[string]struct{} which holds the artefact IDs of the unchanged scripts.
+// Returns error when the registry cannot be read.
+func (e *PKJSEmitter) UnchangedScripts(ctx context.Context, scripts []generator_domain.CompiledScript) (map[string]struct{}, error) {
+	artefactIDs := make([]string, len(scripts))
+	for index := range scripts {
+		artefactIDs[index] = scripts[index].ID
 	}
+	artefacts, err := e.registryService.GetMultipleArtefacts(ctx, artefactIDs)
+	if err != nil {
+		return nil, fmt.Errorf("reading stored PK JS artefacts: %w", err)
+	}
+	stored := make(map[string]*registry_dto.ArtefactMeta, len(artefacts))
+	for _, artefact := range artefacts {
+		if artefact != nil {
+			stored[artefact.ID] = artefact
+		}
+	}
+	unchanged := make(map[string]struct{}, len(stored))
+	for index := range scripts {
+		script := &scripts[index]
+		if registry_domain.HoldsUnchangedSource(stored[script.ID], script.Code, assetprofile_domain.GetProfilesForFile(script.ID, "")) {
+			unchanged[script.ID] = struct{}{}
+		}
+	}
+	return unchanged, nil
+}
 
-	artefactID := fmt.Sprintf("pk-js/%s.js", cleanPath)
+// upsert stores one compiled script in the registry.
+//
+// Takes script (generator_domain.CompiledScript) which is the script to store.
+//
+// Returns error when the registry refuses the script.
+func (e *PKJSEmitter) upsert(ctx context.Context, script generator_domain.CompiledScript) error {
+	desiredProfiles := assetprofile_domain.GetProfilesForFile(script.ID, "")
+	blobSourcePath := "pk/" + path.Base(script.ID)
 
-	desiredProfiles := assetprofile_domain.GetProfilesForFile(artefactID, moduleName)
-
-	blobSourcePath := "pk/" + filepath.Base(cleanPath) + ".js"
-
-	_, err = e.registryService.UpsertArtefact(
+	_, err := e.registryService.UpsertArtefact(
 		ctx,
-		artefactID,
+		script.ID,
 		blobSourcePath,
-		bytes.NewReader([]byte(result.Code)),
+		bytes.NewReader(script.Code),
 		e.blobStoreID,
 		desiredProfiles,
 	)
 	if err != nil {
-		return "", fmt.Errorf("storing PK JS artefact %s in registry: %w", artefactID, err)
+		return fmt.Errorf("storing PK JS artefact %s in registry: %w", script.ID, err)
 	}
-
-	return artefactID, nil
+	return nil
 }

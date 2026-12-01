@@ -35,7 +35,7 @@ func TestFindAvailablePort(t *testing.T) {
 			t.Errorf("FindAvailablePort() returned invalid port: %d", port)
 		}
 
-		listener, err := net.Listen("tcp", "localhost:"+string(rune(port)))
+		listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "localhost:"+string(rune(port)))
 		if err == nil {
 			_ = listener.Close()
 		}
@@ -62,7 +62,7 @@ func TestFindAvailablePort(t *testing.T) {
 func TestWaitForServerReady(t *testing.T) {
 	t.Run("succeeds when server is running", func(t *testing.T) {
 
-		listener, err := net.Listen("tcp", "localhost:0")
+		listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "localhost:0")
 		if err != nil {
 			t.Fatalf("creating listener: %v", err)
 		}
@@ -80,7 +80,7 @@ func TestWaitForServerReady(t *testing.T) {
 
 		port := 59999
 
-		listener, err := net.Listen("tcp", "localhost:59999")
+		listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "localhost:59999")
 		if err == nil {
 			_ = listener.Close()
 		}

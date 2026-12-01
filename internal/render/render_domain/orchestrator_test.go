@@ -36,7 +36,9 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
 	"piko.sh/piko/internal/pml/pml_domain"
+	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/security/security_domain"
+	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
@@ -763,6 +765,25 @@ func TestGetCSRFIfNeeded_CachesResult(t *testing.T) {
 	assert.Equal(t, int64(1), mockCSRF.GenerateCSRFPairCallCount.Load())
 }
 
+func TestEnsureCSRFForMeta_KeepsThePairInThePooledContext(t *testing.T) {
+	rctx := NewTestRenderContextBuilder().
+		WithCSRFService(newTestCSRFMockWithTokens("pooled-ephemeral", []byte("pooled-action"))).
+		WithHTTPRequest(testHTTPRequest()).
+		Build()
+	ro := NewTestOrchestratorBuilder().Build()
+
+	var pair *security_dto.CSRFPair
+	allocations := testing.AllocsPerRun(100, func() {
+		rctx.resetDiagnosticsAndCSRF()
+		pair = ro.ensureCSRFForMeta(rctx)
+	})
+
+	require.NotNil(t, pair)
+	assert.Equal(t, "pooled-ephemeral", pair.RawEphemeralToken)
+	assert.Equal(t, []byte("pooled-action"), pair.ActionToken)
+	assert.Zero(t, allocations, "every full page generates a CSRF pair, so holding it must not allocate")
+}
+
 func TestIsVoidElement_AllVoidElements(t *testing.T) {
 	voidElements := []string{
 		"area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -1068,6 +1089,94 @@ func TestRenderNode_FragmentPassesAttributesToChildren(t *testing.T) {
 	assert.Contains(t, output, "Content")
 }
 
+func TestRenderNode_FragmentChildWithPrerenderedHTML(t *testing.T) {
+	prerendered := []byte(`<div class="simple-component"><p>Hello</p></div>`)
+	fragmentAttributes := []ast_domain.HTMLAttribute{
+		{Name: "partial", Value: "partials_layout"},
+		{Name: "class", Value: "main-content"},
+	}
+
+	testCases := []struct {
+		wantErr            error
+		child              *ast_domain.TemplateNode
+		name               string
+		want               string
+		fragmentAttributes []ast_domain.HTMLAttribute
+		emailMode          bool
+	}{
+		{
+			name:               "stub element child writes its bytes under a fragment with attributes",
+			fragmentAttributes: fragmentAttributes,
+			child:              &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, PrerenderedHTML: prerendered},
+			want:               string(prerendered),
+		},
+		{
+			name:  "stub element child writes its bytes under a fragment without attributes",
+			child: &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, PrerenderedHTML: prerendered},
+			want:  string(prerendered),
+		},
+		{
+			name: "stub text child writes its bytes",
+			child: &ast_domain.TemplateNode{
+				NodeType:        ast_domain.NodeText,
+				TextContent:     "ignored",
+				PrerenderedHTML: []byte("Hello"),
+			},
+			want: "Hello",
+		},
+		{
+			name:               "an email render meeting prerendered bytes is an internal error",
+			fragmentAttributes: fragmentAttributes,
+			emailMode:          true,
+			child: &ast_domain.TemplateNode{
+				NodeType:        ast_domain.NodeElement,
+				TagName:         "p",
+				PrerenderedHTML: prerendered,
+				Children:        []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "Walked"}},
+			},
+			wantErr: errPrerenderedHTMLInEmail,
+		},
+		{
+			name:      "an email render walks an element without bytes",
+			emailMode: true,
+			child: &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "p",
+				Children: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "Walked"}},
+			},
+			want: `<p>Walked</p>`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			rctx := NewTestRenderContextBuilder().Build()
+			rctx.isEmailMode = tc.emailMode
+			ro := NewTestOrchestratorBuilder().Build()
+			node := &ast_domain.TemplateNode{
+				NodeType:   ast_domain.NodeFragment,
+				Attributes: tc.fragmentAttributes,
+				Children:   []*ast_domain.TemplateNode{tc.child},
+			}
+
+			var buffer bytes.Buffer
+			qw := qt.AcquireWriter(&buffer)
+			defer qt.ReleaseWriter(qw)
+
+			err := ro.renderNode(context.Background(), node, qw, rctx)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+
+			assert.Equal(t, tc.want, buffer.String())
+			assert.NotContains(t, buffer.String(), "< ")
+			assert.NotContains(t, buffer.String(), "</>")
+		})
+	}
+}
+
 func TestPopulateTagMap_PopulatesTags(t *testing.T) {
 	dest := make(map[string]struct{})
 	tags := []string{"my-component", "another-component", "third-component"}
@@ -1105,15 +1214,6 @@ func TestRenderOrchestrator_Name(t *testing.T) {
 	name := ro.Name()
 
 	assert.Equal(t, "RenderService", name)
-}
-
-func TestGetLastEmailAssetRequests_ReturnsEmptySliceByDefault(t *testing.T) {
-	ro := NewTestOrchestratorBuilder().Build()
-
-	requests := ro.GetLastEmailAssetRequests()
-
-	assert.NotNil(t, requests)
-	assert.Empty(t, requests)
 }
 
 func TestNewRenderOrchestrator_CreatesOrchestrator(t *testing.T) {
@@ -1885,6 +1985,7 @@ func TestRenderStaticNode(t *testing.T) {
 		name              string
 		wantOutput        string
 		wantContains      []string
+		options           render_dto.StaticRenderOptions
 		useExact          bool
 		wantErr           bool
 	}{
@@ -1919,6 +2020,21 @@ func TestRenderStaticNode(t *testing.T) {
 			useExact:   true,
 		},
 		{
+			name: "element with a p-ref directive and no parsed expression renders the raw ref",
+			buildOrchestrator: func() *RenderOrchestrator {
+				return NewTestOrchestratorBuilder().Build()
+			},
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+			}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+				Type:          ast_domain.DirectiveRef,
+				RawExpression: "panel",
+			}),
+			wantOutput: `<div p-ref="panel"></div>`,
+			useExact:   true,
+		},
+		{
 			name: "void element renders self-closing",
 			buildOrchestrator: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
@@ -1943,15 +2059,28 @@ func TestRenderStaticNode(t *testing.T) {
 			useExact:   true,
 		},
 		{
-			name: "comment stripped when orchestrator built with WithStripHTMLComments",
+			name: "comment stripped when the call strips comments",
 			buildOrchestrator: func() *RenderOrchestrator {
-				return NewTestOrchestratorBuilder().WithStripHTMLComments(true).Build()
+				return NewTestOrchestratorBuilder().Build()
 			},
 			node: &ast_domain.TemplateNode{
 				NodeType:    ast_domain.NodeComment,
 				TextContent: "stripped comment",
 			},
+			options:    render_dto.StaticRenderOptions{StripHTMLComments: true},
 			wantOutput: "",
+			useExact:   true,
+		},
+		{
+			name: "comment kept when the call keeps comments, whatever the page render strips",
+			buildOrchestrator: func() *RenderOrchestrator {
+				return NewTestOrchestratorBuilder().WithStripHTMLComments(true).Build()
+			},
+			node: &ast_domain.TemplateNode{
+				NodeType:    ast_domain.NodeComment,
+				TextContent: "kept comment",
+			},
+			wantOutput: "<!--kept comment-->",
 			useExact:   true,
 		},
 		{
@@ -2027,7 +2156,7 @@ func TestRenderStaticNode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			ro := tc.buildOrchestrator()
 
-			result, err := ro.RenderStaticNode(tc.node)
+			result, err := ro.RenderStaticNode(t.Context(), tc.node, tc.options)
 
 			if tc.wantErr {
 				require.Error(t, err)
@@ -2138,7 +2267,7 @@ func TestEnsureCSRFForMeta(t *testing.T) {
 			buildContext: func() *renderContext {
 				return NewTestRenderContextBuilder().
 					WithCSRFService(newTestCSRFMock()).
-					WithHTTPRequest(httptest.NewRequest(http.MethodGet, "/test", nil)).
+					WithHTTPRequest(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)).
 					Build()
 			},
 			expectNil:      false,
@@ -2149,7 +2278,7 @@ func TestEnsureCSRFForMeta(t *testing.T) {
 			name: "nil CSRF service returns nil",
 			buildContext: func() *renderContext {
 				return NewTestRenderContextBuilder().
-					WithHTTPRequest(httptest.NewRequest(http.MethodGet, "/test", nil)).
+					WithHTTPRequest(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)).
 					WithHTTPResponse(httptest.NewRecorder()).
 					Build()
 			},
@@ -2172,7 +2301,7 @@ func TestEnsureCSRFForMeta(t *testing.T) {
 			buildContext: func() *renderContext {
 				rctx := NewTestRenderContextBuilder().
 					WithCSRFService(newTestCSRFMock()).
-					WithHTTPRequest(httptest.NewRequest(http.MethodGet, "/test", nil)).
+					WithHTTPRequest(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)).
 					Build()
 
 				rctx.httpResponse = nil
@@ -2185,7 +2314,7 @@ func TestEnsureCSRFForMeta(t *testing.T) {
 			buildContext: func() *renderContext {
 				return NewTestRenderContextBuilder().
 					WithCSRFService(newTestCSRFMockWithError(errors.New("csrf failure"))).
-					WithHTTPRequest(httptest.NewRequest(http.MethodGet, "/test", nil)).
+					WithHTTPRequest(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)).
 					Build()
 			},
 			expectNil:     true,
@@ -2222,7 +2351,7 @@ func TestEnsureCSRFForMeta_CalledTwiceOnlyGeneratesOnce(t *testing.T) {
 	mockCSRF := newTestCSRFMock()
 	rctx := NewTestRenderContextBuilder().
 		WithCSRFService(mockCSRF).
-		WithHTTPRequest(httptest.NewRequest(http.MethodGet, "/test", nil)).
+		WithHTTPRequest(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)).
 		Build()
 	ro := NewTestOrchestratorBuilder().Build()
 
@@ -2289,4 +2418,11 @@ func TestFilterValidJSON(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSiteThemeVariables(t *testing.T) {
+	assert.Nil(t, SiteThemeVariables(nil))
+	assert.Equal(t,
+		map[string]string{"g-colour-primary": "#ff0000"},
+		SiteThemeVariables(map[string]string{"colour-primary": "#ff0000"}))
 }

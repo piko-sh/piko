@@ -1,7 +1,4 @@
-<!-- SSE streaming demo. The client calls action.task.Process().withOnProgress().call()
-     to open an SSE connection. The server sends progress events in real time,
-     and the client updates the progress bar as each event arrives.
-     See https://piko.sh/docs/guide/server-actions -->
+<!-- The progress callback updates the bar as each server-sent event arrives. -->
 <template>
   <div id="app">
     <h1 class="heading">Progress tracker</h1>

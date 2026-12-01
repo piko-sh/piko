@@ -305,7 +305,7 @@ func TestDecomposeCallExpr(t *testing.T) {
 					X:   cachedIdent("strconv"),
 					Sel: cachedIdent("FormatFloat"),
 				},
-				Args: []goast.Expr{cachedIdent("f")},
+				Args: []goast.Expr{cachedIdent("f"), &goast.BasicLit{Kind: token.CHAR, Value: "'f'"}, &goast.BasicLit{Kind: token.INT, Value: "-1"}, &goast.BasicLit{Kind: token.INT, Value: "64"}},
 			},
 			ctx:        decomposeContextAttribute,
 			wantMethod: "AppendFloat",
@@ -383,7 +383,7 @@ func TestTryEmitStrconvOptimisation(t *testing.T) {
 			name: "format_int_returns_append_int",
 			call: &goast.CallExpr{
 				Fun:  &goast.SelectorExpr{X: cachedIdent("strconv"), Sel: cachedIdent("FormatInt")},
-				Args: []goast.Expr{cachedIdent("x")},
+				Args: []goast.Expr{cachedIdent("x"), &goast.BasicLit{Kind: token.INT, Value: "10"}},
 			},
 			ctx:        decomposeContextAttribute,
 			wantMethod: "AppendInt",
@@ -401,7 +401,7 @@ func TestTryEmitStrconvOptimisation(t *testing.T) {
 			name: "format_uint_returns_append_uint",
 			call: &goast.CallExpr{
 				Fun:  &goast.SelectorExpr{X: cachedIdent("strconv"), Sel: cachedIdent("FormatUint")},
-				Args: []goast.Expr{cachedIdent("u")},
+				Args: []goast.Expr{cachedIdent("u"), &goast.BasicLit{Kind: token.INT, Value: "10"}},
 			},
 			ctx:        decomposeContextAttribute,
 			wantMethod: "AppendUint",
@@ -410,7 +410,7 @@ func TestTryEmitStrconvOptimisation(t *testing.T) {
 			name: "format_float_returns_append_float_in_attr_ctx",
 			call: &goast.CallExpr{
 				Fun:  &goast.SelectorExpr{X: cachedIdent("strconv"), Sel: cachedIdent("FormatFloat")},
-				Args: []goast.Expr{cachedIdent("f")},
+				Args: []goast.Expr{cachedIdent("f"), &goast.BasicLit{Kind: token.CHAR, Value: "'f'"}, &goast.BasicLit{Kind: token.INT, Value: "-1"}, &goast.BasicLit{Kind: token.INT, Value: "64"}},
 			},
 			ctx:        decomposeContextAttribute,
 			wantMethod: "AppendFloat",
@@ -432,6 +432,29 @@ func TestTryEmitStrconvOptimisation(t *testing.T) {
 			},
 			ctx:        decomposeContextAttribute,
 			wantMethod: "AppendBool",
+		},
+		{
+			name: "a float32 conversion keeps its shorter 32-bit string",
+			call: &goast.CallExpr{
+				Fun: &goast.SelectorExpr{X: cachedIdent("strconv"), Sel: cachedIdent("FormatFloat")},
+				Args: []goast.Expr{
+					&goast.CallExpr{Fun: cachedIdent("float64"), Args: []goast.Expr{cachedIdent("f")}},
+					&goast.BasicLit{Kind: token.CHAR, Value: "'f'"},
+					&goast.BasicLit{Kind: token.INT, Value: "-1"},
+					&goast.BasicLit{Kind: token.INT, Value: "32"},
+				},
+			},
+			ctx:     decomposeContextAttribute,
+			wantNil: true,
+		},
+		{
+			name: "an integer in another base keeps its string",
+			call: &goast.CallExpr{
+				Fun:  &goast.SelectorExpr{X: cachedIdent("strconv"), Sel: cachedIdent("FormatInt")},
+				Args: []goast.Expr{cachedIdent("x"), &goast.BasicLit{Kind: token.INT, Value: "16"}},
+			},
+			ctx:     decomposeContextAttribute,
+			wantNil: true,
 		},
 		{
 			name: "unknown_strconv_func_returns_nil",
@@ -491,7 +514,7 @@ func TestTryEmitStrconvOptimisation(t *testing.T) {
 	}
 }
 
-func TestGetStrconvFuncName(t *testing.T) {
+func TestStrconvFunctionName(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
@@ -543,9 +566,7 @@ func TestGetStrconvFuncName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			ae := setupDecomposeEmitter(t)
-
-			got := ae.getStrconvFuncName(tc.call)
+			got := strconvFunctionName(tc.call)
 
 			assert.Equal(t, tc.wantName, got)
 		})
@@ -610,28 +631,6 @@ func TestEmitAppendInt(t *testing.T) {
 	assert.Equal(t, "myInt", argIdent.Name)
 }
 
-func TestEmitAppendUint(t *testing.T) {
-	t.Parallel()
-
-	ae := setupDecomposeEmitter(t)
-	dwVar := cachedIdent("dw")
-	uintExpr := cachedIdent("myUint")
-
-	statement := ae.emitAppendUint(dwVar, uintExpr)
-
-	require.NotNil(t, statement)
-	verifyAppendCall(t, statement, "dw", "AppendUint")
-
-	expressionStatement, ok := statement.(*goast.ExprStmt)
-	require.True(t, ok, "expected *goast.ExprStmt")
-	callExpr, ok := expressionStatement.X.(*goast.CallExpr)
-	require.True(t, ok, "expected *goast.CallExpr")
-	require.Len(t, callExpr.Args, 1)
-	argIdent, ok := callExpr.Args[0].(*goast.Ident)
-	require.True(t, ok)
-	assert.Equal(t, "myUint", argIdent.Name)
-}
-
 func TestEmitAppendFloat(t *testing.T) {
 	t.Parallel()
 
@@ -652,28 +651,6 @@ func TestEmitAppendFloat(t *testing.T) {
 	argIdent, ok := callExpr.Args[0].(*goast.Ident)
 	require.True(t, ok)
 	assert.Equal(t, "myFloat", argIdent.Name)
-}
-
-func TestEmitAppendBool(t *testing.T) {
-	t.Parallel()
-
-	ae := setupDecomposeEmitter(t)
-	dwVar := cachedIdent("dw")
-	boolExpr := cachedIdent("myBool")
-
-	statement := ae.emitAppendBool(dwVar, boolExpr)
-
-	require.NotNil(t, statement)
-	verifyAppendCall(t, statement, "dw", "AppendBool")
-
-	expressionStatement, ok := statement.(*goast.ExprStmt)
-	require.True(t, ok, "expected *goast.ExprStmt")
-	callExpr, ok := expressionStatement.X.(*goast.CallExpr)
-	require.True(t, ok, "expected *goast.CallExpr")
-	require.Len(t, callExpr.Args, 1)
-	argIdent, ok := callExpr.Args[0].(*goast.Ident)
-	require.True(t, ok)
-	assert.Equal(t, "myBool", argIdent.Name)
 }
 
 func TestEmitAppendString(t *testing.T) {
@@ -764,62 +741,37 @@ func TestEmitAppendFNVFloat(t *testing.T) {
 	assert.Equal(t, "precisionFloat", argIdent.Name)
 }
 
-func TestStrconvHandlersIntegration(t *testing.T) {
+func TestTypedAppend_ReplacesOnlyConversionsItWritesIdentically(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		functionName string
-		wantMethod   string
-		wantConvert  bool
-		wantIsFloat  bool
+		typeName   string
+		wantMethod string
 	}{
-		{
-			functionName: "FormatInt",
-			wantConvert:  false,
-			wantIsFloat:  false,
-			wantMethod:   "AppendInt",
-		},
-		{
-			functionName: "Itoa",
-			wantConvert:  true,
-			wantIsFloat:  false,
-			wantMethod:   "AppendInt",
-		},
-		{
-			functionName: "FormatUint",
-			wantConvert:  false,
-			wantIsFloat:  false,
-			wantMethod:   "AppendUint",
-		},
-		{
-			functionName: "FormatFloat",
-			wantConvert:  false,
-			wantIsFloat:  true,
-			wantMethod:   "AppendFloat",
-		},
-		{
-			functionName: "FormatBool",
-			wantConvert:  false,
-			wantIsFloat:  false,
-			wantMethod:   "AppendBool",
-		},
+		{typeName: "int", wantMethod: "AppendInt"},
+		{typeName: "int64", wantMethod: "AppendInt"},
+		{typeName: "uint8", wantMethod: "AppendUint"},
+		{typeName: "uint64", wantMethod: "AppendUint"},
+		{typeName: "float64", wantMethod: "AppendFloat"},
+		{typeName: "float32", wantMethod: ""},
+		{typeName: "bool", wantMethod: "AppendBool"},
 	}
 
 	for _, tc := range testCases {
-		t.Run(tc.functionName, func(t *testing.T) {
+		t.Run(tc.typeName, func(t *testing.T) {
 			t.Parallel()
 
-			handler, ok := strconvHandlers[tc.functionName]
-			require.True(t, ok, "handler should exist for %s", tc.functionName)
+			conversion, ok := primitiveToString(cachedIdent("value"), tc.typeName)
+			require.True(t, ok)
+			call, ok := conversion.(*goast.CallExpr)
+			require.True(t, ok, "a %s converts through strconv", tc.typeName)
 
-			assert.Equal(t, tc.wantConvert, handler.convertToInt)
-			assert.Equal(t, tc.wantIsFloat, handler.isFloat)
+			statement := typedAppend(cachedIdent("dw"), call)
 
-			ae := setupDecomposeEmitter(t)
-			dwVar := cachedIdent("dw")
-			arg := cachedIdent("x")
-
-			statement := handler.emitter(ae, dwVar, arg)
+			if tc.wantMethod == "" {
+				assert.Nil(t, statement, "the typed append would print a different string")
+				return
+			}
 			require.NotNil(t, statement)
 			verifyAppendCall(t, statement, "dw", tc.wantMethod)
 		})

@@ -13,6 +13,8 @@
           "defined_in_file_path": "10_generics_promoted_method/src/main.go",
           "type_string": "main.StringBox",
           "underlying_type_string": "struct{models.Box[string]}",
+          "canonical_type_string": "testcase_10_generics_promoted_method.StringBox",
+          "canonical_underlying_type_string": "struct{testcase_10_generics_promoted_method/models.Box[string]}",
           "fields": [
             {
               "definition_file_path": "10_generics_promoted_method/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "StringBox",
               "name": "Box",
               "type_string": "models.Box[string]",
+              "canonical_type_string": "testcase_10_generics_promoted_method/models.Box[string]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "generic_arg_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -56,6 +60,9 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 25,
@@ -76,7 +83,10 @@
                 "param_names": [
                   "val"
                 ],
-                "results": null
+                "results": null,
+                "canonical_params": [
+                  "string"
+                ]
               },
               "definition_line": 29,
               "definition_column": 18,
@@ -105,6 +115,8 @@
           "defined_in_file_path": "10_generics_promoted_method/src/models/box.go",
           "type_string": "models.Box[T]",
           "underlying_type_string": "struct{value T}",
+          "canonical_type_string": "testcase_10_generics_promoted_method/models.Box[T]",
+          "canonical_underlying_type_string": "struct{value T}",
           "fields": [],
           "methods": [
             {
@@ -117,6 +129,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -138,7 +153,10 @@
                 "param_names": [
                   "val"
                 ],
-                "results": null
+                "results": null,
+                "canonical_params": [
+                  "T"
+                ]
               },
               "definition_line": 29,
               "definition_column": 18,

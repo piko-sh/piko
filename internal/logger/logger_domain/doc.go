@@ -16,53 +16,13 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package logger_domain defines the [Logger] interface and implements structured logging
-// with OpenTelemetry integration.
+// Package logger_domain provides structured logging with slog and OpenTelemetry.
 //
-// It handles automatic trace correlation, span lifecycle management, configurable log
-// levels, error notification batching, and a pluggable integration system for third-party
-// observability services. Context propagation helpers ([WithLogger], [From], [MustFrom])
-// thread loggers through call chains.
+// [From] retrieves a request's logger or falls back to the supplied logger. Pass the
+// context of each call to log methods to associate records with the current span.
 //
-// # Log levels
-//
-// Piko uses a seven-level hierarchy with clear separation between framework internals and
-// user application logs. TRACE (-8) covers framework loop internals and per-node
-// processing. INTERNAL (-6) is for service registration, cache ops, and adapter
-// lifecycle. DEBUG (-4) is for user application debugging. INFO (0) is the production
-// default for normal operational events. NOTICE (2) marks critical lifecycle events. WARN
-// (4) covers recoverable issues and deprecated features. ERROR (8) indicates failures
-// requiring attention.
-//
-// # Usage
-//
-// Obtain a logger for a package using [GetLogger]:
-//
-//	var log = logger_domain.GetLogger("piko.sh/piko/internal/mypkg")
-//
-//	func DoWork(ctx context.Context) error {
-//	    return log.RunInSpan(ctx, "DoWork", func(ctx context.Context, l logger_domain.Logger) error {
-//	        l.Info("Processing request", logger_domain.String("id", "123"))
-//	        return nil
-//	    })
-//	}
-//
-// Retrieve a logger from context using [From]:
-//
-//	func HandleRequest(ctx context.Context) {
-//	    ctx, l := logger_domain.From(ctx, log) // Falls back to package logger
-//	    l.Info("Handling request")
-//	}
-//
-// # Environment configuration
-//
-// The PIKO_LOG_LEVEL environment variable overrides the log level. It accepts level names
-// (e.g. "trace") or numeric values (e.g. "-8").
-//
-// # Thread safety
-//
-// All [Logger] methods are safe for concurrent use. The LogFactory and [lifecycleManager]
-// use appropriate synchronisation for their mutable state. The [NotificationHandler] uses
-// mutex-protected shared state across handler instances created by WithAttrs and
-// WithGroup.
+// In addition to the standard slog levels, TRACE (-8) records fine-grained activity,
+// INTERNAL (-6) records framework operations and NOTICE (2) marks significant events.
+// PIKO_LOG_LEVEL accepts level names and numeric values. [Logger] methods support
+// concurrent use.
 package logger_domain

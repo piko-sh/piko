@@ -18,11 +18,6 @@
 
 package annotator_domain
 
-// Implements the per-component annotation pipeline that processes individual components
-// through expansion, analysis, and linking. Executes the annotation phase for each
-// component including partial expansion, semantic analysis, CSS processing, and prop
-// linking.
-
 import (
 	"context"
 	"fmt"
@@ -60,6 +55,10 @@ type componentAnnotationPipeline struct {
 	// pipeline stages.
 	options *annotationOptions
 
+	// analysis holds the facts derived once for the whole run, or nil to derive them per
+	// component.
+	analysis *buildAnalysisContext
+
 	// diagnostics collects issues found during pipeline processing.
 	diagnostics []*ast_domain.Diagnostic
 
@@ -75,6 +74,8 @@ type componentAnnotationPipeline struct {
 // Returns []*ast_domain.Diagnostic which contains any warnings or errors.
 // Returns error when a pipeline stage fails.
 func (p *componentAnnotationPipeline) run(ctx context.Context) (*annotator_dto.AnnotationResult, []*ast_domain.Diagnostic, error) {
+	p.diagnostics = append(p.diagnostics, analyseCodegenConstraints(p.vc)...)
+
 	expansionResult, err := p.runExpansionStage(ctx)
 	if err != nil || expansionResult == nil || expansionResult.FlattenedAST == nil {
 		return p.earlyResult(expansionResult), p.diagnostics, err
@@ -120,6 +121,7 @@ func (p *componentAnnotationPipeline) runExpansionStage(ctx context.Context) (*a
 	effectiveResolver := p.service.getEffectiveResolver(p.options)
 	cssProc := p.service.cssProcessor.WithResolver(effectiveResolver)
 	partialExpander := NewPartialExpander(effectiveResolver, cssProc, p.service.fsReader)
+	partialExpander.analysis = p.analysis
 	result, diagnostics, err := partialExpander.Expand(ctx, p.componentGraph, p.vc.HashedName, p.vc.IsPage, p.vc.IsEmail)
 	p.importedStylePaths = partialExpander.ImportedStylePaths()
 	if err != nil {
@@ -141,6 +143,7 @@ func (p *componentAnnotationPipeline) runExpansionStage(ctx context.Context) (*a
 // Returns error when linking fails.
 func (p *componentAnnotationPipeline) runLinkingStage(ctx context.Context, expansionResult *annotator_dto.ExpansionResult) (*annotator_dto.LinkingResult, error) {
 	componentLinker := NewComponentLinker(p.typeResolver)
+	componentLinker.analysis = p.analysis
 	result, diagnostics, err := componentLinker.Link(ctx, expansionResult, p.virtualModule, p.vc.Source.SourcePath)
 	if err != nil {
 		return nil, p.handleStageError(ctx, err, "linking", expansionResult.FlattenedAST)
@@ -160,7 +163,7 @@ func (p *componentAnnotationPipeline) runLinkingStage(ctx context.Context, expan
 // Returns *annotator_dto.AnnotationResult which contains the annotated AST.
 // Returns error when annotation fails.
 func (p *componentAnnotationPipeline) runAnnotationStage(ctx context.Context, linkingResult *annotator_dto.LinkingResult) (*annotator_dto.AnnotationResult, error) {
-	result, diagnostics, err := Annotate(ctx, linkingResult, p.typeResolver, p.vc.Source.SourcePath, p.actions, p.service.globalTranslationKeys)
+	result, diagnostics, err := Annotate(ctx, linkingResult, p.typeResolver, p.vc.Source.SourcePath, p.actions, p.service.globalTranslationKeys, p.options.recordEditorScopes)
 	if err != nil {
 		return nil, p.handleStageError(ctx, err, "annotation", linkingResult.LinkedAST)
 	}
@@ -176,8 +179,8 @@ func (p *componentAnnotationPipeline) runAnnotationStage(ctx context.Context, li
 // Takes analysisResult (*annotator_dto.AnnotationResult) which contains the annotated AST
 // to process.
 func (p *componentAnnotationPipeline) runPropDataSourceLinking(ctx context.Context, analysisResult *annotator_dto.AnnotationResult) {
-	diagnostics := LinkAllPropDataSources(ctx, analysisResult.AnnotatedAST, p.virtualModule, p.typeResolver)
-	p.diagnostics = append(p.diagnostics, diagnostics...)
+	p.diagnostics = append(p.diagnostics,
+		linkAllPropDataSources(ctx, analysisResult.AnnotatedAST, p.virtualModule, p.typeResolver, p.analysis)...)
 	if analysisResult.AnnotatedAST != nil {
 		analysisResult.AnnotatedAST.Diagnostics = nil
 	}
@@ -189,9 +192,11 @@ func (p *componentAnnotationPipeline) runPropDataSourceLinking(ctx context.Conte
 // transform and receives the computed asset dependencies and custom tags.
 func (p *componentAnnotationPipeline) runFinalTransformations(ctx context.Context, analysisResult *annotator_dto.AnnotationResult) {
 	resolver := p.service.getEffectiveResolver(p.options)
+	assetReader := newRecordingAssetReader(p.service.fsReader)
 	assetDependencies, customTags, usesCaptcha, diagnostics := performFinalTransformations(
-		ctx, analysisResult.AnnotatedAST, resolver, p.service.pathsConfig, &p.service.assetsConfig, p.service.fsReader, p.componentRegistry)
+		ctx, analysisResult.AnnotatedAST, resolver, p.service.pathsConfig, &p.service.assetsConfig, assetReader, p.componentRegistry)
 	analysisResult.AssetDependencies = assetDependencies
+	analysisResult.CheckedAssets = assetReader.recordedChecks()
 	analysisResult.SitemapImageURLs = collectSitemapImageURLs(assetDependencies, p.service.pathsConfig)
 	analysisResult.CustomTags = customTags
 	analysisResult.UsesCaptcha = usesCaptcha
@@ -216,11 +221,13 @@ func (p *componentAnnotationPipeline) handleStageError(ctx context.Context, err 
 		return fmt.Errorf("annotator stage %q failed: %w", stage, err)
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Error(fmt.Sprintf("Fatal error during %s, continuing with partial results", stage), logger_domain.Error(err))
+	l.Error(ctx, "Fatal error during an annotator stage, continuing with partial results",
+		logger_domain.String("stage", stage),
+		logger_domain.Error(err))
 	diagnostic := ast_domain.NewDiagnosticWithCode(
 		ast_domain.Error, fmt.Sprintf("Fatal %s error: %v", stage, err), "",
 		annotator_dto.CodeFatalAnnotationError,
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0}, p.vc.Source.SourcePath,
+		ast_domain.Location{Line: 1, Column: 1}, p.vc.Source.SourcePath,
 	)
 	p.diagnostics = append(p.diagnostics, diagnostic)
 	return nil

@@ -11,6 +11,8 @@
           "defined_in_file_path": "61_map_with_generic_interface_value/src/main.go",
           "type_string": "main.Producer[T]",
           "underlying_type_string": "interface{Produce() T}",
+          "canonical_type_string": "testcase_61_map_with_generic_interface_value.Producer[T]",
+          "canonical_underlying_type_string": "interface{Produce() T}",
           "fields": null,
           "methods": [
             {
@@ -23,6 +25,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -45,6 +50,8 @@
           "defined_in_file_path": "61_map_with_generic_interface_value/src/main.go",
           "type_string": "main.Report",
           "underlying_type_string": "struct{IntProducers map[string]main.Producer[int]}",
+          "canonical_type_string": "testcase_61_map_with_generic_interface_value.Report",
+          "canonical_underlying_type_string": "struct{IntProducers map[string]testcase_61_map_with_generic_interface_value.Producer[int]}",
           "fields": [
             {
               "definition_file_path": "61_map_with_generic_interface_value/src/main.go",
@@ -54,11 +61,13 @@
               "declaring_type_name": "Report",
               "name": "IntProducers",
               "type_string": "map[string]main.Producer[int]",
+              "canonical_type_string": "map[string]testcase_61_map_with_generic_interface_value.Producer[int]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -70,6 +79,7 @@
                 {
                   "type": "value",
                   "type_string": "main.Producer[int]",
+                  "canonical_type_string": "testcase_61_map_with_generic_interface_value.Producer[int]",
                   "role": "value",
                   "underlying_type_string": "interface{Produce() int}",
                   "pkg_path": "testcase_61_map_with_generic_interface_value",
@@ -77,6 +87,7 @@
                     {
                       "type": "generic_arg",
                       "type_string": "int",
+                      "canonical_type_string": "int",
                       "role": "generic_arg_0",
                       "underlying_type_string": "int",
                       "pkg_path": "",

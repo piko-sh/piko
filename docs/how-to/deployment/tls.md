@@ -10,11 +10,13 @@ nav:
 
 # How to terminate TLS directly
 
-Piko can serve HTTPS on the main application port without a reverse proxy. This guide covers basic TLS, certificate hot reload, mutual TLS, and an independently configured TLS listener for the health probe. For every TLS option see [`internal/bootstrap/options_tls.go`](https://github.com/piko-sh/piko/blob/master/internal/bootstrap/options_tls.go).
+Piko can serve HTTPS on the main application port without a reverse proxy. Direct TLS suits Kubernetes with cert-manager, service meshes that expect TLS between services, and service-to-service authentication with mTLS, and it leaves fewer moving parts in the deployment. A reverse proxy such as nginx, Caddy or Cloudflare is the better choice when you need advanced load balancing, path-based routing across several services on one domain, certificate management outside the binary, or proxy features such as buffering and a WAF.
+
+This guide covers basic TLS, certificate hot reload, mutual TLS and a separately configured TLS listener for the health probe. The [bootstrap options reference](../../reference/bootstrap-options.md#tls-options) lists every option you can pass to `piko.WithTLS`.
 
 ## Basic TLS
 
-Point Piko at a certificate and key file:
+Point Piko at a certificate file and a key file:
 
 ```go
 ssr := piko.New(
@@ -25,11 +27,11 @@ ssr := piko.New(
 )
 ```
 
-With TLS on, Piko sets HSTS headers automatically, switches CORS to secure origins, and negotiates HTTP/2 natively via ALPN (skipping the h2c cleartext wrapper).
+With TLS on, Piko sends HSTS headers automatically, restricts CORS to secure origins and negotiates HTTP/2 through ALPN, so it does not need the h2c cleartext wrapper.
 
 ## Certificate hot reload
 
-Rotate certificates without restarting the server:
+Turn on hot reload so that you can rotate certificates without restarting the server:
 
 ```go
 ssr := piko.New(
@@ -41,19 +43,19 @@ ssr := piko.New(
 )
 ```
 
-The loader watches the directories containing the certificate and key (not the files directly) so it catches symlink swaps. That matters for Kubernetes and cert-manager, which renew mounted Secrets by replacing symlinks.
+The loader watches the directories that contain the certificate and key rather than the files themselves, so it also catches symlink swaps. This matters for Kubernetes and cert-manager, which renew mounted Secrets by replacing symlinks.
 
-The reload flow:
+When a file changes, the reload runs in five steps:
 
 1. The filesystem watcher detects a change.
 2. A 500 ms debounce waits for both files to settle.
-3. The new certificate loads and validates.
-4. An atomic swap happens: the next TLS handshake uses the new certificate.
-5. If the new certificate fails validation, the old one stays in place and a warning logs.
+3. Piko loads and validates the new certificate.
+4. Piko swaps the certificate atomically, so the next TLS handshake uses the new one.
+5. If the new certificate fails validation, the old one stays in place and Piko logs a warning.
 
 ### Kubernetes volume mount
 
-Mount the certificate from a Secret:
+Mount the certificate from a Secret into the directory that the options point at:
 
 ```yaml
 apiVersion: v1
@@ -71,7 +73,7 @@ spec:
         secretName: app-tls
 ```
 
-With `hotReload: true`, cert-manager renewals propagate without a rolling restart.
+With `piko.WithTLSHotReload(true)` set, cert-manager renewals take effect without a rolling restart.
 
 ## Mutual TLS
 
@@ -88,7 +90,7 @@ ssr := piko.New(
 )
 ```
 
-Client authentication modes:
+`WithTLSClientAuth` accepts five modes, which decide whether Piko asks for a client certificate and whether it checks it:
 
 | Mode | Behaviour |
 |---|---|
@@ -98,11 +100,11 @@ Client authentication modes:
 | `verify` | Verified against the CA if provided. |
 | `require_and_verify` | Required and verified against the CA. |
 
-Rejected clients fail at the TLS layer. No HTTP handler runs.
+A rejected client fails during the TLS handshake, so no HTTP handler ever runs for it.
 
 ## Minimum TLS version
 
-Piko defaults to TLS 1.2. To require TLS 1.3:
+Piko accepts TLS 1.2 and later by default. To require TLS 1.3, set the minimum version:
 
 ```go
 piko.WithTLS(
@@ -114,7 +116,7 @@ piko.WithTLS(
 
 ## TLS for the health probe
 
-The health probe runs on a separate port. Its TLS configuration is independent:
+The health probe runs on a separate port, so it has its own TLS configuration that does not depend on `piko.WithTLS`:
 
 ```go
 ssr := piko.New(
@@ -125,11 +127,11 @@ ssr := piko.New(
 )
 ```
 
-Useful when the health probe is reachable on a different trust boundary than the main application, or when the orchestrator requires HTTPS for probes.
+Configure this when the health probe sits on a different trust boundary from the main application, or when the orchestrator requires HTTPS for probes.
 
 ## Redirect HTTP to HTTPS
 
-Run an HTTP-to-HTTPS redirector on a second port:
+Add `WithTLSRedirectHTTP` to run an HTTP-to-HTTPS redirector on a second port:
 
 ```go
 piko.WithTLS(
@@ -141,21 +143,9 @@ piko.WithTLS(
 
 Requests to port 80 receive a 301 redirect to the HTTPS equivalent.
 
-## TLS options reference
+## Read certificate paths from the environment
 
-Configure every TLS setting through `With*` options inside `piko.WithTLS(...)`:
-
-| Option | Purpose |
-|---|---|
-| `piko.WithTLSCertFile(path)` | Certificate path. |
-| `piko.WithTLSKeyFile(path)` | Private key path. |
-| `piko.WithTLSClientCA(path)` | Client CA bundle for mTLS. |
-| `piko.WithTLSClientAuth(mode)` | Client auth mode (`"none"`, `"request"`, `"require"`, `"verify"`, `"require_and_verify"`). |
-| `piko.WithTLSMinVersion(version)` | Minimum TLS version (`"1.2"` or `"1.3"`). |
-| `piko.WithTLSHotReload(enabled)` | Watch cert files and reload on change. |
-| `piko.WithTLSRedirectHTTP(port)` | Run an HTTP-to-HTTPS redirector on the given port. |
-
-If you need to source any of these from environment variables, read them in your own `func main` and pass the values to the corresponding option. This is common when paths differ per environment.
+Piko does not read TLS settings from the environment, so when the paths differ between environments, read them yourself in `func main` and pass the values to the matching option:
 
 ```go
 ssr := piko.New(
@@ -166,27 +156,10 @@ ssr := piko.New(
 )
 ```
 
-## Direct TLS or a reverse proxy
-
-Use direct TLS when:
-
-- Running in Kubernetes with cert-manager.
-- Deploying into a service mesh that expects TLS between services.
-- You need mTLS for service-to-service authentication.
-- You want fewer moving parts in the deployment.
-
-Use a reverse proxy (nginx, Caddy, Cloudflare) when:
-
-- You need advanced load balancing or path-based routing.
-- Multiple services share a single domain.
-- You want centralised certificate management outside the binary.
-- You need buffering, WAF, or other proxy-layer features.
-
 ## See also
 
-- [How to production build](production-build.md).
-- [Configuration philosophy](../../explanation/about-configuration.md).
-- [How to troubleshooting deployment](troubleshooting.md).
-- [Bootstrap options reference](../../reference/bootstrap-options.md).
-- Source: [`internal/bootstrap/options_tls.go`](https://github.com/piko-sh/piko/blob/master/internal/bootstrap/options_tls.go).
+- [How to build for production](production-build.md).
+- [About configuration](../../explanation/about-configuration.md).
+- [How to troubleshoot a deployment](troubleshooting.md).
+- [Bootstrap options reference](../../reference/bootstrap-options.md#tls-options).
 - [Scenario 013: TLS and HTTPS](../../../examples/scenarios/013_tls_https/).

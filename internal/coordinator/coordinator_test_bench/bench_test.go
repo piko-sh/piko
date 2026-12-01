@@ -25,6 +25,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -40,6 +41,7 @@ import (
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/cssinliner"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
@@ -58,7 +60,7 @@ type mockAnnotator struct {
 	Calls          atomic.Int64
 }
 
-func (m *mockAnnotator) AnnotateProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint, scriptHashes map[string]string, opts ...annotator_domain.AnnotationOption) (*annotator_dto.ProjectAnnotationResult, *annotator_domain.CompilationLogStore, error) {
+func (m *mockAnnotator) AnnotateProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...annotator_domain.AnnotationOption) (*annotator_dto.ProjectAnnotationResult, *annotator_domain.CompilationLogStore, error) {
 	m.Calls.Add(1)
 
 	if m.BuildDelay > 0 {
@@ -70,14 +72,9 @@ func (m *mockAnnotator) AnnotateProject(ctx context.Context, entryPoints []annot
 	return m.ResultToReturn, nil, m.ErrorToReturn
 }
 
-func (m *mockAnnotator) Annotate(_ context.Context, _ string, _ bool) (*annotator_dto.AnnotationResult, *annotator_domain.CompilationLogStore, error) {
-	return nil, nil, errors.New("Annotate not implemented in mock")
-}
-
 func (m *mockAnnotator) RunPhase1IntrospectionAndAnnotate(
 	ctx context.Context,
 	_ []annotator_dto.EntryPoint,
-	_ map[string]string,
 	_ ...annotator_domain.AnnotationOption,
 ) (*annotator_domain.Phase1Result, error) {
 	m.Calls.Add(1)
@@ -152,6 +149,14 @@ func (m *mockFSReader) ReadFile(ctx context.Context, path string) ([]byte, error
 		return nil, os.ErrNotExist
 	}
 	return content, nil
+}
+
+func (m *mockFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := m.Files[filePath]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, content), nil
 }
 
 type benchmarkHarness struct {

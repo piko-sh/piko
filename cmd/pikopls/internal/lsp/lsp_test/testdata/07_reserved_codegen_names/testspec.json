@@ -1,0 +1,19 @@
+{
+  "description": "Tests that a script binding a name or import qualifier the generated code reserves is reported by the annotator, so the LSP shows it before emission.",
+  "lsp": {
+    "actions": [
+      {
+        "action": "didOpen",
+        "file": "pages/main.pk"
+      },
+      {
+        "action": "expectDiagnostics",
+        "file": "pages/main.pk",
+        "expectContains": [
+          "Script import \"strings\" uses the name \"fmt\"",
+          "Script declares \"tempVar1\""
+        ]
+      }
+    ]
+  }
+}

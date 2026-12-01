@@ -383,37 +383,33 @@ func TestASTCacheService_ComplexASTDiskRoundTrip(t *testing.T) {
 						{Name: "class", Value: "container mx-auto"},
 					},
 					Children: []*ast_domain.TemplateNode{
-						{
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "h1",
-							DirText: &ast_domain.Directive{
-								Type:          ast_domain.DirectiveText,
-								RawExpression: "state.Title",
-							},
-						},
-						{
+						}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+							Type:          ast_domain.DirectiveText,
+							RawExpression: "state.Title",
+						}),
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "p",
-							DirIf: &ast_domain.Directive{
-								Type:          ast_domain.DirectiveIf,
-								RawExpression: "state.ShowDescription",
-							},
-							RichText: []ast_domain.TextPart{
-								{IsLiteral: true, Literal: "Welcome, "},
-								{IsLiteral: false, RawExpression: "state.UserName"},
-								{IsLiteral: true, Literal: "!"},
-							},
-						},
-						{
+						}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+							Type:          ast_domain.DirectiveIf,
+							RawExpression: "state.ShowDescription",
+						}).SetRichText([]ast_domain.TextPart{
+							{IsLiteral: true, Literal: "Welcome, "},
+							{IsLiteral: false, RawExpression: "state.UserName"},
+							{IsLiteral: true, Literal: "!"},
+						}),
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "p",
-							DirElse: &ast_domain.Directive{
-								Type: ast_domain.DirectiveElse,
-							},
 							Children: []*ast_domain.TemplateNode{
 								{NodeType: ast_domain.NodeText, TextContent: "No description available"},
 							},
-						},
+						}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+							Type: ast_domain.DirectiveElse,
+						}),
 						{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "ul",
@@ -421,91 +417,80 @@ func TestASTCacheService_ComplexASTDiskRoundTrip(t *testing.T) {
 								{Name: "class", Value: "item-list"},
 							},
 							Children: []*ast_domain.TemplateNode{
-								{
+								(&ast_domain.TemplateNode{
 									NodeType: ast_domain.NodeElement,
 									TagName:  "li",
-									DirFor: &ast_domain.Directive{
-										Type:          ast_domain.DirectiveFor,
-										Arg:           "item",
-										RawExpression: "item in state.Items",
-									},
-									DirKey: &ast_domain.Directive{
-										Type:          ast_domain.DirectiveKey,
-										RawExpression: "item.ID",
-									},
-									DirShow: &ast_domain.Directive{
-										Type:          ast_domain.DirectiveShow,
-										RawExpression: "item.Visible",
-									},
-									RichText: []ast_domain.TextPart{
-										{IsLiteral: false, RawExpression: "item.Name"},
-									},
-									DynamicAttributes: []ast_domain.DynamicAttribute{
-										{Name: "data-id", RawExpression: "item.ID"},
-									},
-								},
+								}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+									Type:          ast_domain.DirectiveFor,
+									Arg:           "item",
+									RawExpression: "item in state.Items",
+								}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{
+									Type:          ast_domain.DirectiveKey,
+									RawExpression: "item.ID",
+								}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+									Type:          ast_domain.DirectiveShow,
+									RawExpression: "item.Visible",
+								}).SetRichText([]ast_domain.TextPart{
+									{IsLiteral: false, RawExpression: "item.Name"},
+								}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+									{Name: "data-id", RawExpression: "item.ID"},
+								}),
 							},
 						},
-						{
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "button",
-							OnEvents: map[string][]ast_domain.Directive{
-								"click": {
-									{Type: ast_domain.DirectiveOn, Arg: "click", RawExpression: "handleClick", EventModifiers: []string{"prevent"}},
-								},
-								"mouseover": {
-									{Type: ast_domain.DirectiveOn, Arg: "mouseover", RawExpression: "handleHover", IsStaticEvent: true},
-								},
-							},
-							Binds: map[string]*ast_domain.Directive{
-								"disabled": {Type: ast_domain.DirectiveBind, Arg: "disabled", RawExpression: "state.IsLoading"},
-								"class":    {Type: ast_domain.DirectiveBind, Arg: "class", RawExpression: "state.BtnClass"},
-							},
 							Children: []*ast_domain.TemplateNode{
 								{NodeType: ast_domain.NodeText, TextContent: "Submit"},
 							},
-						},
-						{
+						}).SetOnEvents(map[string][]ast_domain.Directive{
+							"click": {
+								{Type: ast_domain.DirectiveOn, Arg: "click", RawExpression: "handleClick", EventModifiers: []string{"prevent"}},
+							},
+							"mouseover": {
+								{Type: ast_domain.DirectiveOn, Arg: "mouseover", RawExpression: "handleHover", IsStaticEvent: true},
+							},
+						}).SetBinds(map[string]*ast_domain.Directive{
+							"disabled": {Type: ast_domain.DirectiveBind, Arg: "disabled", RawExpression: "state.IsLoading"},
+							"class":    {Type: ast_domain.DirectiveBind, Arg: "class", RawExpression: "state.BtnClass"},
+						}),
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "input",
 							Attributes: []ast_domain.HTMLAttribute{
 								{Name: "type", Value: "text"},
 								{Name: "name", Value: "search"},
 							},
-							DirModel: &ast_domain.Directive{
-								Type:          ast_domain.DirectiveModel,
-								RawExpression: "state.SearchQuery",
-							},
-						},
-						{
+						}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+							Type:          ast_domain.DirectiveModel,
+							RawExpression: "state.SearchQuery",
+						}),
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "span",
-							DirHTML: &ast_domain.Directive{
-								Type:          ast_domain.DirectiveHTML,
-								RawExpression: "state.RichContent",
-							},
-						},
-						{
+						}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+							Type:          ast_domain.DirectiveHTML,
+							RawExpression: "state.RichContent",
+						}),
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "div",
-							DirRef: &ast_domain.Directive{
-								Type:          ast_domain.DirectiveRef,
-								RawExpression: "container",
-							},
 							Children: []*ast_domain.TemplateNode{
-								{
+								(&ast_domain.TemplateNode{
 									NodeType: ast_domain.NodeElement,
 									TagName:  "section",
-									DirSlot: &ast_domain.Directive{
-										Type:          ast_domain.DirectiveSlot,
-										RawExpression: "header",
-									},
 									Children: []*ast_domain.TemplateNode{
 										{NodeType: ast_domain.NodeText, TextContent: "Slot content"},
 									},
-								},
+								}).SetDirective(ast_domain.DirectiveSlot, &ast_domain.Directive{
+									Type:          ast_domain.DirectiveSlot,
+									RawExpression: "header",
+								}),
 							},
-						},
+						}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+							Type:          ast_domain.DirectiveRef,
+							RawExpression: "container",
+						}),
 						{NodeType: ast_domain.NodeComment, TextContent: "End of dashboard"},
 					},
 				},
@@ -545,23 +530,23 @@ func TestASTCacheService_ComplexASTDiskRoundTrip(t *testing.T) {
 
 	h1 := root.Children[0]
 	assert.Equal(t, "h1", h1.TagName)
-	require.NotNil(t, h1.DirText)
-	assert.Equal(t, "state.Title", h1.DirText.RawExpression)
+	require.NotNil(t, h1.GetDirective(ast_domain.DirectiveText))
+	assert.Equal(t, "state.Title", h1.GetDirective(ast_domain.DirectiveText).RawExpression)
 
 	pIf := root.Children[1]
 	assert.Equal(t, "p", pIf.TagName)
-	require.NotNil(t, pIf.DirIf)
-	assert.Equal(t, "state.ShowDescription", pIf.DirIf.RawExpression)
-	require.Len(t, pIf.RichText, 3)
-	assert.True(t, pIf.RichText[0].IsLiteral)
-	assert.Equal(t, "Welcome, ", pIf.RichText[0].Literal)
-	assert.False(t, pIf.RichText[1].IsLiteral)
-	assert.Equal(t, "state.UserName", pIf.RichText[1].RawExpression)
-	assert.True(t, pIf.RichText[2].IsLiteral)
-	assert.Equal(t, "!", pIf.RichText[2].Literal)
+	require.NotNil(t, pIf.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "state.ShowDescription", pIf.GetDirective(ast_domain.DirectiveIf).RawExpression)
+	require.Len(t, pIf.RichText(), 3)
+	assert.True(t, pIf.RichText()[0].IsLiteral)
+	assert.Equal(t, "Welcome, ", pIf.RichText()[0].Literal)
+	assert.False(t, pIf.RichText()[1].IsLiteral)
+	assert.Equal(t, "state.UserName", pIf.RichText()[1].RawExpression)
+	assert.True(t, pIf.RichText()[2].IsLiteral)
+	assert.Equal(t, "!", pIf.RichText()[2].Literal)
 
 	pElse := root.Children[2]
-	require.NotNil(t, pElse.DirElse)
+	require.NotNil(t, pElse.GetDirective(ast_domain.DirectiveElse))
 	require.Len(t, pElse.Children, 1)
 	assert.Equal(t, "No description available", pElse.Children[0].TextContent)
 
@@ -569,49 +554,49 @@ func TestASTCacheService_ComplexASTDiskRoundTrip(t *testing.T) {
 	assert.Equal(t, "ul", ul.TagName)
 	require.Len(t, ul.Children, 1)
 	li := ul.Children[0]
-	require.NotNil(t, li.DirFor)
-	assert.Equal(t, "item", li.DirFor.Arg)
-	assert.Equal(t, "item in state.Items", li.DirFor.RawExpression)
-	require.NotNil(t, li.DirKey)
-	assert.Equal(t, "item.ID", li.DirKey.RawExpression)
-	require.NotNil(t, li.DirShow)
-	assert.Equal(t, "item.Visible", li.DirShow.RawExpression)
-	require.Len(t, li.DynamicAttributes, 1)
-	assert.Equal(t, "data-id", li.DynamicAttributes[0].Name)
-	assert.Equal(t, "item.ID", li.DynamicAttributes[0].RawExpression)
+	require.NotNil(t, li.GetDirective(ast_domain.DirectiveFor))
+	assert.Equal(t, "item", li.GetDirective(ast_domain.DirectiveFor).Arg)
+	assert.Equal(t, "item in state.Items", li.GetDirective(ast_domain.DirectiveFor).RawExpression)
+	require.NotNil(t, li.GetDirective(ast_domain.DirectiveKey))
+	assert.Equal(t, "item.ID", li.GetDirective(ast_domain.DirectiveKey).RawExpression)
+	require.NotNil(t, li.GetDirective(ast_domain.DirectiveShow))
+	assert.Equal(t, "item.Visible", li.GetDirective(ast_domain.DirectiveShow).RawExpression)
+	require.Len(t, li.DynamicAttributes(), 1)
+	assert.Equal(t, "data-id", li.DynamicAttributes()[0].Name)
+	assert.Equal(t, "item.ID", li.DynamicAttributes()[0].RawExpression)
 
 	button := root.Children[4]
 	assert.Equal(t, "button", button.TagName)
-	require.Contains(t, button.OnEvents, "click")
-	require.Len(t, button.OnEvents["click"], 1)
-	assert.Equal(t, "handleClick", button.OnEvents["click"][0].RawExpression)
-	assert.Equal(t, []string{"prevent"}, button.OnEvents["click"][0].EventModifiers)
-	require.Contains(t, button.OnEvents, "mouseover")
-	require.Len(t, button.OnEvents["mouseover"], 1)
-	assert.True(t, button.OnEvents["mouseover"][0].IsStaticEvent)
-	require.Contains(t, button.Binds, "disabled")
-	assert.Equal(t, "state.IsLoading", button.Binds["disabled"].RawExpression)
-	require.Contains(t, button.Binds, "class")
-	assert.Equal(t, "state.BtnClass", button.Binds["class"].RawExpression)
+	require.Contains(t, button.OnEvents(), "click")
+	require.Len(t, button.OnEvents()["click"], 1)
+	assert.Equal(t, "handleClick", button.OnEvents()["click"][0].RawExpression)
+	assert.Equal(t, []string{"prevent"}, button.OnEvents()["click"][0].EventModifiers)
+	require.Contains(t, button.OnEvents(), "mouseover")
+	require.Len(t, button.OnEvents()["mouseover"], 1)
+	assert.True(t, button.OnEvents()["mouseover"][0].IsStaticEvent)
+	require.Contains(t, button.Binds(), "disabled")
+	assert.Equal(t, "state.IsLoading", button.Binds()["disabled"].RawExpression)
+	require.Contains(t, button.Binds(), "class")
+	assert.Equal(t, "state.BtnClass", button.Binds()["class"].RawExpression)
 	require.Len(t, button.Children, 1)
 	assert.Equal(t, "Submit", button.Children[0].TextContent)
 
 	input := root.Children[5]
 	assert.Equal(t, "input", input.TagName)
-	require.NotNil(t, input.DirModel)
-	assert.Equal(t, "state.SearchQuery", input.DirModel.RawExpression)
+	require.NotNil(t, input.GetDirective(ast_domain.DirectiveModel))
+	assert.Equal(t, "state.SearchQuery", input.GetDirective(ast_domain.DirectiveModel).RawExpression)
 
 	span := root.Children[6]
-	require.NotNil(t, span.DirHTML)
-	assert.Equal(t, "state.RichContent", span.DirHTML.RawExpression)
+	require.NotNil(t, span.GetDirective(ast_domain.DirectiveHTML))
+	assert.Equal(t, "state.RichContent", span.GetDirective(ast_domain.DirectiveHTML).RawExpression)
 
 	refDiv := root.Children[7]
-	require.NotNil(t, refDiv.DirRef)
-	assert.Equal(t, "container", refDiv.DirRef.RawExpression)
+	require.NotNil(t, refDiv.GetDirective(ast_domain.DirectiveRef))
+	assert.Equal(t, "container", refDiv.GetDirective(ast_domain.DirectiveRef).RawExpression)
 	require.Len(t, refDiv.Children, 1)
 	section := refDiv.Children[0]
-	require.NotNil(t, section.DirSlot)
-	assert.Equal(t, "header", section.DirSlot.RawExpression)
+	require.NotNil(t, section.GetDirective(ast_domain.DirectiveSlot))
+	assert.Equal(t, "header", section.GetDirective(ast_domain.DirectiveSlot).RawExpression)
 
 	comment := root.Children[8]
 	assert.Equal(t, ast_domain.NodeComment, comment.NodeType)

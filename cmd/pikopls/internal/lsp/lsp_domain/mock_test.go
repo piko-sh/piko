@@ -33,10 +33,23 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/sfcparser"
+	"piko.sh/piko/internal/symboltable"
+	"piko.sh/safeconv"
 )
 
+const (
+	testPageHash    = "index_hash"
+	testPartialHash = "card_hash"
+)
+
+func testModuleSnapshot(result *annotator_dto.ProjectAnnotationResult) *editorModuleSnapshot {
+	return newEditorModuleSnapshot(annotator_domain.AssembleEditorAnalysis(result, annotator_domain.EditorAnalysisScope{}))
+}
+
 type testDocumentBuilder struct {
-	document *document
+	document   *document
+	annotation *annotator_dto.AnnotationResult
+	scope      *annotator_dto.EditorScope
 }
 
 func newTestDocumentBuilder() *testDocumentBuilder {
@@ -65,13 +78,30 @@ func (b *testDocumentBuilder) WithDirty(dirty bool) *testDocumentBuilder {
 	return b
 }
 
+func testComponent(annotation *annotator_dto.AnnotationResult, scope *annotator_dto.EditorScope) *annotator_dto.EditorComponent {
+	if annotation == nil && scope == nil {
+		return nil
+	}
+	if annotation == nil {
+		annotation = &annotator_dto.AnnotationResult{}
+	}
+	if scope != nil {
+		annotation.EditorScopes = testScopeFrames(scope)
+	}
+	return &annotator_dto.EditorComponent{Annotation: annotation}
+}
+
+func testScopeFrames(scope *annotator_dto.EditorScope) *annotator_dto.EditorScopeFrames {
+	return annotator_dto.NewEditorScopeFrames(annotator_dto.EditorScopeFrameKey{Component: "test"}, scope)
+}
+
 func (b *testDocumentBuilder) WithAnnotationResult(result *annotator_dto.AnnotationResult) *testDocumentBuilder {
-	b.document.AnnotationResult = result
+	b.annotation = result
 	return b
 }
 
-func (b *testDocumentBuilder) WithAnalysisMap(m map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext) *testDocumentBuilder {
-	b.document.AnalysisMap = m
+func (b *testDocumentBuilder) WithScope(scope *annotator_dto.EditorScope) *testDocumentBuilder {
+	b.scope = scope
 	return b
 }
 
@@ -86,7 +116,7 @@ func (b *testDocumentBuilder) WithResolver(r resolver_domain.ResolverPort) *test
 }
 
 func (b *testDocumentBuilder) WithProjectResult(pr *annotator_dto.ProjectAnnotationResult) *testDocumentBuilder {
-	b.document.ProjectResult = pr
+	b.document.module = testModuleSnapshot(pr)
 	return b
 }
 
@@ -100,6 +130,7 @@ func (b *testDocumentBuilder) WithSFCResult(sfc *sfcparser.ParseResult) *testDoc
 }
 
 func (b *testDocumentBuilder) Build() *document {
+	b.document.component = testComponent(b.annotation, b.scope)
 	return b.document
 }
 
@@ -108,20 +139,20 @@ func newTestNode(tagName string, line, column int) *ast_domain.TemplateNode {
 		TagName:  tagName,
 		NodeType: ast_domain.NodeElement,
 		Location: ast_domain.Location{
-			Line:   line,
-			Column: column,
+			Line:   safeconv.IntToInt32(line),
+			Column: safeconv.IntToInt32(column),
 		},
 		OpeningTagRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: line, Column: column},
-			End:   ast_domain.Location{Line: line, Column: column + len(tagName) + 2},
+			Start: ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column)},
+			End:   ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column + len(tagName) + 2)},
 		},
 		NodeRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: line, Column: column},
-			End:   ast_domain.Location{Line: line, Column: column + len(tagName)*2 + 5},
+			Start: ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column)},
+			End:   ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column + len(tagName)*2 + 5)},
 		},
 		ClosingTagRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: line, Column: column + len(tagName) + 3},
-			End:   ast_domain.Location{Line: line, Column: column + len(tagName)*2 + 5},
+			Start: ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column + len(tagName) + 3)},
+			End:   ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column + len(tagName)*2 + 5)},
 		},
 	}
 }
@@ -132,7 +163,7 @@ func addAttribute(node *ast_domain.TemplateNode, name, value string) {
 		Value: value,
 		Location: ast_domain.Location{
 			Line:   node.Location.Line,
-			Column: node.Location.Column + len(node.TagName) + 2,
+			Column: node.Location.Column + safeconv.IntToInt32(len(node.TagName)) + 2,
 		},
 	})
 }
@@ -200,19 +231,35 @@ func (*mockClient) Progress(_ context.Context, _ *protocol.ProgressParams) error
 
 type mockTypeInspector struct {
 	FindFieldInfoFunc          func(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo
-	FindMethodInfoFunc         func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
+	FindMethodInfoFunc         func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
 	FindFuncSignatureFunc      func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
-	FindMethodSignatureFunc    func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+	FindMethodSignatureFunc    func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 	GetImplementationIndexFunc func() *inspector_domain.ImplementationIndex
 	GetTypeHierarchyIndexFunc  func() *inspector_domain.TypeHierarchyIndex
 	GetAllPackagesFunc         func() map[string]*inspector_dto.Package
+	LookupNamedFunc            func(packagePath, typeName string) *inspector_dto.Type
 }
 
 func (m *mockTypeInspector) ResolveExprToNamedType(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 	return nil, ""
 }
 
-func (m *mockTypeInspector) ResolveToUnderlyingAST(typeExpr goast.Expr, _ string) goast.Expr {
+func (m *mockTypeInspector) LookupNamed(packagePath, typeName string) *inspector_dto.Type {
+	if m.LookupNamedFunc != nil {
+		return m.LookupNamedFunc(packagePath, typeName)
+	}
+	return nil
+}
+
+func (*mockTypeInspector) ResolveCanonicalNamedType(_ goast.Expr, _ string) (*inspector_dto.Type, string, bool) {
+	return nil, "", false
+}
+
+func (m *mockTypeInspector) FindFieldInfoCanonical(ctx context.Context, baseType goast.Expr, _, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo {
+	return m.FindFieldInfo(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
+}
+
+func (m *mockTypeInspector) ResolveToUnderlyingAST(_ context.Context, typeExpr goast.Expr, _ string) goast.Expr {
 	return typeExpr
 }
 
@@ -223,9 +270,13 @@ func (m *mockTypeInspector) FindFieldInfo(ctx context.Context, baseType goast.Ex
 	return nil
 }
 
-func (m *mockTypeInspector) FindMethodInfo(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
+func (m *mockTypeInspector) FindMethodInfoCanonical(ctx context.Context, baseType goast.Expr, _, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
+	return m.FindMethodInfo(ctx, baseType, methodName, importerPackagePath, importerFilePath)
+}
+
+func (m *mockTypeInspector) FindMethodInfo(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
 	if m.FindMethodInfoFunc != nil {
-		return m.FindMethodInfoFunc(baseType, methodName, importerPackagePath, importerFilePath)
+		return m.FindMethodInfoFunc(ctx, baseType, methodName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -241,9 +292,9 @@ func (m *mockTypeInspector) FindFuncSignature(pkgAlias, functionName, importerPa
 	return nil
 }
 
-func (m *mockTypeInspector) FindMethodSignature(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+func (m *mockTypeInspector) FindMethodSignature(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 	if m.FindMethodSignatureFunc != nil {
-		return m.FindMethodSignatureFunc(baseType, methodName, importerPackagePath, importerFilePath)
+		return m.FindMethodSignatureFunc(ctx, baseType, methodName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -288,20 +339,54 @@ func newTestNodeMultiLine(tagName string, startLine, startCol, endLine, endCol i
 		TagName:  tagName,
 		NodeType: ast_domain.NodeElement,
 		Location: ast_domain.Location{
-			Line:   startLine,
-			Column: startCol,
+			Line:   safeconv.IntToInt32(startLine),
+			Column: safeconv.IntToInt32(startCol),
 		},
 		OpeningTagRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: startLine, Column: startCol},
-			End:   ast_domain.Location{Line: startLine, Column: startCol + len(tagName) + 2},
+			Start: ast_domain.Location{Line: safeconv.IntToInt32(startLine), Column: safeconv.IntToInt32(startCol)},
+			End:   ast_domain.Location{Line: safeconv.IntToInt32(startLine), Column: safeconv.IntToInt32(startCol + len(tagName) + 2)},
 		},
 		NodeRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: startLine, Column: startCol},
-			End:   ast_domain.Location{Line: endLine, Column: endCol},
+			Start: ast_domain.Location{Line: safeconv.IntToInt32(startLine), Column: safeconv.IntToInt32(startCol)},
+			End:   ast_domain.Location{Line: safeconv.IntToInt32(endLine), Column: safeconv.IntToInt32(endCol)},
 		},
 		ClosingTagRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: endLine, Column: 1},
-			End:   ast_domain.Location{Line: endLine, Column: endCol},
+			Start: ast_domain.Location{Line: safeconv.IntToInt32(endLine), Column: 1},
+			End:   ast_domain.Location{Line: safeconv.IntToInt32(endLine), Column: safeconv.IntToInt32(endCol)},
 		},
 	}
+}
+
+func testPageAndPartialComponents() (*annotator_dto.VirtualComponent, *annotator_dto.VirtualComponent) {
+	return &annotator_dto.VirtualComponent{HashedName: testPageHash, CanonicalGoPackagePath: "mod/pages", VirtualGoFilePath: "/v/index.go"},
+		&annotator_dto.VirtualComponent{HashedName: testPartialHash, CanonicalGoPackagePath: "mod/partials", VirtualGoFilePath: "/v/card.go"}
+}
+
+func withTestComponents(virtualModule *annotator_dto.VirtualModule) *annotator_dto.VirtualModule {
+	page, partial := testPageAndPartialComponents()
+	virtualModule.ComponentsByHash = map[string]*annotator_dto.VirtualComponent{page.HashedName: page, partial.HashedName: partial}
+	virtualModule.ComponentsByGoPath = map[string]*annotator_dto.VirtualComponent{page.CanonicalGoPackagePath: page, partial.CanonicalGoPackagePath: partial}
+	return virtualModule
+}
+
+func testPageAndPartialFrames(pageSymbols, partialSymbols *symboltable.Table) *annotator_dto.EditorScopeFrames {
+	page, partial := testPageAndPartialComponents()
+	frames := annotator_dto.NewEditorScopeFrames(annotator_dto.EditorScopeFrameKey{Component: page.HashedName},
+		&annotator_dto.EditorScope{Symbols: pageSymbols, CurrentGoFullPackagePath: page.CanonicalGoPackagePath, CurrentGoSourcePath: page.VirtualGoFilePath})
+	frames.Record(annotator_dto.EditorScopeFrameKey{Component: partial.HashedName, InvocationKey: "inv"},
+		&annotator_dto.EditorScope{Symbols: partialSymbols, CurrentGoFullPackagePath: partial.CanonicalGoPackagePath, CurrentGoSourcePath: partial.VirtualGoFilePath})
+	return frames
+}
+
+func markTestOrigin(node *ast_domain.TemplateNode, hashedName, sourcePath string) *ast_domain.TemplateNode {
+	node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
+	node.GoAnnotations.OriginalPackageAlias = new(hashedName)
+	node.GoAnnotations.OriginalSourcePath = new(sourcePath)
+	return node
+}
+
+func markTestPartialRoot(node *ast_domain.TemplateNode, sourcePath string) *ast_domain.TemplateNode {
+	markTestOrigin(node, testPartialHash, sourcePath)
+	node.GoAnnotations.PartialInfo = &ast_domain.PartialInvocationInfo{PartialPackageName: testPartialHash, InvocationKey: "inv"}
+	return node
 }

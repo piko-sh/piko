@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Aggregates static asset dependencies from multiple page results into a single
-// project-wide manifest. Merges transformation parameters, de-duplicates entries, and
-// produces deterministic sorted output for build consistency.
-
 import (
 	"cmp"
 	"slices"

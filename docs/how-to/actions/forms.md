@@ -10,11 +10,11 @@ nav:
 
 # How to handle form submissions with actions
 
-This guide walks through writing a server action for a form that accepts validated input, emits client-side feedback, and updates related partials. See the [server-actions reference](../../reference/server-actions.md) for the full API.
+This guide shows how to write a server action for a form that accepts validated input, sends feedback to the browser and refreshes related partials.
 
 ## Create the action file
 
-Place action files in sub-packages under `actions/`. The generator maps the package name to the URL segment and the struct name to the action method.
+Place action files in sub-packages under `actions/`, because the generator maps the package name to the URL segment and the struct name to the action method:
 
 ```
 actions/
@@ -23,7 +23,7 @@ actions/
         delete.go      # DeleteAction -> /_piko/actions/customer.Delete
 ```
 
-The action name is `<package>.<StructName minus the trailing "Action">`. `UpsertAction` in package `customer` becomes `customer.Upsert`. If you name the struct `CustomerUpsertAction` the action name is `customer.CustomerUpsert`. The generator strips only the trailing `Action` suffix.
+The action name is the package name, a dot and the struct name without its trailing `Action`, so `UpsertAction` in package `customer` becomes `customer.Upsert`. The generator strips only that suffix, which means a struct named `CustomerUpsertAction` becomes `customer.CustomerUpsert`.
 
 Create `actions/customer/upsert.go`:
 
@@ -77,13 +77,13 @@ func (a *UpsertAction) Call(input UpsertInput) (UpsertResponse, error) {
 }
 ```
 
-`ID` is a pointer so the caller can omit it to mean "create". The `validate:"required"` tags run automatically: the input is bound and validated before `Call`, and a failure answers `422` with a field-keyed `errors` map without `Call` ever running. Enforcement requires a validator, which you register with `piko.WithValidator`; without one the tags stay inert metadata.
+`ID` is a pointer so the caller can omit it to mean "create". The `validate` tags run automatically, because Piko binds and validates the input before `Call` runs. A failure returns `422` with an `errors` map keyed by field, and `Call` never runs. The tags only take effect once you register a validator with `piko.WithValidator`, and without one Piko ignores them.
 
-For the checks struct tags cannot express, such as "this email is already registered", validate inside `Call` and return `piko.ValidationField` / `piko.NewValidationError` (see [Return field-level validation errors](#return-field-level-validation-errors) below). Both routes produce the same response shape, so the client renders them identically.
+For the checks struct tags cannot express, such as "this email is already registered", validate inside `Call` and return `piko.ValidationField` or `piko.NewValidationError` (see [Return field-level validation errors](#return-field-level-validation-errors) below). Both routes produce the same response shape, so the client renders them identically.
 
-### Alternative: Individual `Call` parameters
+### Take individual parameters for short calls
 
-For short calls, drop the struct: `Call(id *int64, name string, email string)`. Use the input struct for forms (TS type matches the form shape, tags document fields, adding a field is local). Use individual parameters for one or two arguments such as `Delete(id int64)`. `Call` cannot take a `context.Context`. Reach for the request context with `a.Ctx()` inside the body. See [about the action protocol](../../explanation/about-the-action-protocol.md) and [server actions reference](../../reference/server-actions.md) for the full discussion.
+For a call with one or two arguments, such as `Delete(id int64)`, you can take parameters instead of a struct, as in `Call(id *int64, name string, email string)`. Keep the input struct for forms, because its TypeScript type matches the form and each field carries its validation tags. `Call` cannot take a `context.Context`, so use `a.Ctx()` inside the body when you need the request context. See [about the action protocol](../../explanation/about-the-action-protocol.md) and the [server actions reference](../../reference/server-actions.md) for the full discussion.
 
 ## Return field-level validation errors
 
@@ -108,11 +108,11 @@ return SignupResponse{}, piko.NewValidationError(map[string]string{
 })
 ```
 
-The dispatch layer returns HTTP 422 (Unprocessable Content) and the frontend maps each error to the matching form input.
+Piko returns HTTP 422 (Unprocessable Content), and the frontend shows each error next to the matching form input.
 
 ## Regenerate after adding an action
 
-Run your project's scaffolded generator so the dispatch code picks up the new struct. `piko new` creates a `cmd/generator/main.go` entry point inside each scaffolded project. Piko itself does not ship a top-level `generate` command.
+Run your project's generator so the generated dispatch code picks up the new struct. `piko new` creates a `cmd/generator/main.go` entry point in each scaffolded project, because Piko itself does not ship a top-level `generate` command:
 
 ```bash
 go run ./cmd/generator/main.go all
@@ -122,7 +122,7 @@ Adjust the path to match wherever your project keeps its generator entry point. 
 
 ## Submit from a PK template
 
-Bind `p-on:submit.prevent` on the form to a handler function, and call the action from that handler. The `$form` expression passes the current form's data handle to the handler:
+Bind `p-on:submit.prevent` on the form to a handler function, and call the action from that handler. The `$form` expression passes the current form's data to the handler:
 
 ```html
 <template>
@@ -172,7 +172,7 @@ A handler that calls `.call()` itself, as in the example above, is not guarded.
 
 ## Enable toasts and modals
 
-`redirect` ships in the frontend core and works without any extra wiring. `showToast` lives in the toasts module. `closeModal` and `reloadPartial` both live in the modals module. Enable them at bootstrap when you use those helpers:
+`redirect` ships in the frontend core and works without any extra set-up, but `showToast` lives in the toasts module, and `closeModal` and `reloadPartial` live in the modals module. Enable those modules when you create the server if you use their helpers:
 
 ```go
 ssr := piko.New(
@@ -183,9 +183,11 @@ ssr := piko.New(
 
 Without those modules, calls to `showToast`, `closeModal`, and `reloadPartial` are silently ignored on the client.
 
-Note that `reloadPartial` takes a CSS selector, not a bare ID. Pass `"#customer-list"` to target an element with `id="customer-list"`, or use any other selector such as `[data-table="products"]`.
+`reloadPartial` takes a CSS selector rather than a bare ID, so pass `"#customer-list"` to target an element with `id="customer-list"`, or use any other selector such as `[data-table="products"]`.
 
-## Authentication: set a session cookie
+## Set a session cookie on login
+
+To sign a user in, create a session, set its cookie on the response and then redirect:
 
 ```go
 func (a LoginAction) Call(email string, password string) (LoginResponse, error) {
@@ -216,16 +218,16 @@ a.Response().AddHelper("redirect", "/")
 
 During local development over HTTP, use `piko.SessionCookieInsecure` and `piko.ClearCookieInsecure` to avoid the browser rejecting cookies without the `Secure` flag.
 
-## Handling application errors
+## Handle application errors
 
-Wrap internal errors with context so logs are informative. The dispatch layer returns a generic failure response to the client:
+Wrap internal errors with context so your logs say what failed. Piko sends the client a generic failure response rather than the error text, and you can still return a field error for a problem the user can fix:
 
 ```go
 func (a SaveAction) Call(email string, data string) (SaveResponse, error) {
     if err := saveToDatabase(data); err != nil {
         if isUniqueConstraintError(err) {
-            a.Response().AddHelper("showToast", "Item already exists", "error")
-            return SaveResponse{}, piko.ValidationField("email", "This email is already registered")
+            a.Response().AddHelper("showToast", "An item with this email already exists", "error")
+            return SaveResponse{}, piko.ValidationField("email", "An item with this email already exists")
         }
         return SaveResponse{}, fmt.Errorf("saving to database: %w", err)
     }
@@ -238,9 +240,9 @@ func (a SaveAction) Call(email string, data string) (SaveResponse, error) {
 ## See also
 
 - [Server actions reference](../../reference/server-actions.md) for the full API.
-- [How to streaming with SSE](streaming-with-sse.md) for long-running actions.
+- [How to stream action responses with SSE](streaming-with-sse.md) for long-running actions.
 - [How to cache action responses](caching.md) for response caching.
 - [How to rate-limit an action](rate-limiting.md) for per-IP and per-user limits.
-- [How to set resource limits on an action](resource-limits.md) for body-size, timeout, and concurrency caps.
-- [How to testing](../testing.md) for unit-testing actions.
+- [How to set resource limits on an action](resource-limits.md) for body-size, timeout, concurrency and SSE lifetime limits.
+- [How to test pages, components and actions](../testing.md) for unit-testing actions.
 - [Scenario 002: contact form](../../../examples/scenarios/002_contact_form/) for a runnable end-to-end example.

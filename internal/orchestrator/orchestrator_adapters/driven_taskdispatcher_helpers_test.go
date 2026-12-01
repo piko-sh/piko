@@ -19,14 +19,17 @@
 package orchestrator_adapters
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 )
 
@@ -98,7 +101,7 @@ func Test_taskFromPayload_ValidPayload(t *testing.T) {
 		"updatedAt":          now,
 	}
 
-	task, err := d.taskFromPayload(payload)
+	task, err := d.taskFromPayload(t.Context(), payload)
 	require.NoError(t, err)
 
 	assert.Equal(t, "task-123", task.ID)
@@ -130,7 +133,7 @@ func Test_taskFromPayload_MissingID(t *testing.T) {
 		"executor":   "test-executor",
 	}
 
-	_, err := d.taskFromPayload(payload)
+	_, err := d.taskFromPayload(t.Context(), payload)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing or invalid task ID")
 }
@@ -146,7 +149,7 @@ func Test_taskFromPayload_InvalidIDType(t *testing.T) {
 		"id": 42,
 	}
 
-	_, err := d.taskFromPayload(payload)
+	_, err := d.taskFromPayload(t.Context(), payload)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "missing or invalid task ID")
 }
@@ -162,7 +165,7 @@ func Test_taskFromPayload_MinimalPayload(t *testing.T) {
 		"id": "task-only",
 	}
 
-	task, err := d.taskFromPayload(payload)
+	task, err := d.taskFromPayload(t.Context(), payload)
 	require.NoError(t, err)
 
 	assert.Equal(t, "task-only", task.ID)
@@ -241,26 +244,53 @@ func Test_payloadTime(t *testing.T) {
 		t.Parallel()
 		now := time.Now()
 		payload := map[string]any{"key": now}
-		assert.Equal(t, now, payloadTime(payload, "key"))
+		assert.Equal(t, now, payloadTime(t.Context(), payload, "key"))
 	})
 
 	t.Run("missing key returns zero time", func(t *testing.T) {
 		t.Parallel()
 		payload := map[string]any{}
-		assert.True(t, payloadTime(payload, "missing").IsZero())
+		assert.True(t, payloadTime(t.Context(), payload, "missing").IsZero())
 	})
 
 	t.Run("non-time value returns zero time", func(t *testing.T) {
 		t.Parallel()
 		payload := map[string]any{"key": "not-a-time"}
-		assert.True(t, payloadTime(payload, "key").IsZero())
+		assert.True(t, payloadTime(t.Context(), payload, "key").IsZero())
 	})
 
 	t.Run("nil value returns zero time", func(t *testing.T) {
 		t.Parallel()
 		payload := map[string]any{"key": nil}
-		assert.True(t, payloadTime(payload, "key").IsZero())
+		assert.True(t, payloadTime(t.Context(), payload, "key").IsZero())
 	})
+}
+
+func Test_payloadTime_WarnsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		value       any
+		wantMessage string
+	}{
+		{name: "an unparseable string is reported", value: "not-a-time", wantMessage: "payloadTime received unparseable RFC3339 string"},
+		{name: "an unsupported type is reported", value: 42, wantMessage: "payloadTime received unsupported type"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			handler := slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(handler), "test"))
+
+			assert.True(t, payloadTime(ctx, map[string]any{"createdAt": tc.value}, "createdAt").IsZero())
+			assert.Contains(t, buffer.String(), tc.wantMessage)
+			assert.Contains(t, buffer.String(), `"key":"createdAt"`)
+		})
+	}
 }
 
 func Test_parseTaskStatusField(t *testing.T) {
@@ -447,13 +477,13 @@ func Test_refPayload_RoundTrip(t *testing.T) {
 		Attempt: 1,
 	}
 
-	restored, err := d.taskFromPayload(refPayload(orchestrator_domain.RefOf(original)))
+	restored, err := d.taskFromPayload(t.Context(), refPayload(orchestrator_domain.RefOf(original)))
 	require.NoError(t, err)
 	assert.Equal(t, original.ID, restored.ID)
 	assert.Equal(t, original.Attempt, restored.Attempt)
 	assert.Equal(t, original.Config.Priority, restored.Config.Priority)
 
-	decoded, err := d.taskFromPayload(map[string]any{"id": "json", "attempt": float64(3), "priority": float64(2)})
+	decoded, err := d.taskFromPayload(t.Context(), map[string]any{"id": "json", "attempt": float64(3), "priority": float64(2)})
 	require.NoError(t, err, "a reference that crossed a JSON bus decodes")
 	assert.Equal(t, 3, decoded.Attempt)
 	assert.Equal(t, orchestrator_domain.TaskPriority(2), decoded.Config.Priority)

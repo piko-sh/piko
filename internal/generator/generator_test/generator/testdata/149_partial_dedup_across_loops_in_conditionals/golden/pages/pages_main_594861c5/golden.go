@@ -97,18 +97,16 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar5 := arena.GetNode()
 			tempVar5.NodeType = pikoruntime.NodeElement
 			tempVar5.TagName = "li"
-			_, tempVar6Slice := arena.GetAttrSlice(1)
-			tempVar5.Attributes = tempVar6Slice
-			_, tempVar7Slice := arena.GetAttrWriterSlice(1)
-			tempVar5.AttributeWriters = tempVar7Slice
-			_, tempVar8Slice := arena.GetChildSlice(1)
-			tempVar5.Children = tempVar8Slice
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-			tempVar9 := arena.GetDirectWriter()
-			tempVar9.SetName("p-key")
-			tempVar9.AppendString("r.0:1:0.")
-			tempVar9.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar9)
+			tempVar5.Attributes = staticAttrs_3
+			_, tempVar6Slice := arena.GetAttrWriterSlice(1)
+			tempVar5.AttributeWriters = tempVar6Slice
+			_, tempVar7Slice := arena.GetChildSlice(1)
+			tempVar5.Children = tempVar7Slice
+			tempVar8 := arena.GetDirectWriter()
+			tempVar8.SetName("p-key")
+			tempVar8.AppendString("r.0:1:0.")
+			tempVar8.AppendInt(int64(__pikoLoopIdx))
+			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar8)
 			// line partials/badge.pk:26:23
 			if item.Featured {
 				props_badge_label_item_name_23d808a2 := partials_badge_63370d86.Props{Label: item.Name}
@@ -121,30 +119,26 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 				_ = partials_badge_63370d86Meta_badge_label_item_name_23d808a2
 				_ = partials_badge_63370d86Err_badge_label_item_name_23d808a2
 				// line partials/badge.pk:22
-				tempVar10 := arena.GetNode()
-				tempVar10.NodeType = pikoruntime.NodeElement
-				tempVar10.TagName = "span"
-				_, tempVar11Slice := arena.GetAttrSlice(4)
-				tempVar10.Attributes = tempVar11Slice
-				_, tempVar12Slice := arena.GetAttrWriterSlice(2)
-				tempVar10.AttributeWriters = tempVar12Slice
-				tempVar10.Attributes = append(tempVar10.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"})
-				tempVar10.Attributes = append(tempVar10.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"})
+				tempVar9 := arena.GetNode()
+				tempVar9.NodeType = pikoruntime.NodeElement
+				tempVar9.TagName = "span"
+				tempVar9.Attributes = staticAttrs_4
+				_, tempVar10Slice := arena.GetAttrWriterSlice(2)
+				tempVar9.AttributeWriters = tempVar10Slice
+				tempVar11 := arena.GetDirectWriter()
+				tempVar11.SetName("p-key")
+				tempVar11.AppendString("r.0:1:0.")
+				tempVar11.AppendInt(int64(__pikoLoopIdx))
+				tempVar11.AppendString(":0")
+				tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar11)
+				tempVar12 := arena.GetDirectWriter()
+				tempVar12.SetName("label")
+				tempVar12.AppendEscapeString(item.Name)
+				tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar12)
 				tempVar13 := arena.GetDirectWriter()
-				tempVar13.SetName("label")
-				tempVar13.AppendEscapeString(item.Name)
-				tempVar10.AttributeWriters = append(tempVar10.AttributeWriters, tempVar13)
-				tempVar10.Attributes = append(tempVar10.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"})
-				tempVar14 := arena.GetDirectWriter()
-				tempVar14.SetName("p-key")
-				tempVar14.AppendString("r.0:1:0.")
-				tempVar14.AppendFNVString(pikoruntime.ValueToString(item))
-				tempVar14.AppendString(":0")
-				tempVar10.AttributeWriters = append(tempVar10.AttributeWriters, tempVar14)
-				tempVar15 := arena.GetDirectWriter()
-				tempVar15.AppendEscapeString(partials_badge_63370d86Data_badge_label_item_name_23d808a2.Label)
-				tempVar10.TextContentWriter = tempVar15
-				tempVar5.Children = append(tempVar5.Children, tempVar10)
+				tempVar13.AppendEscapeString(partials_badge_63370d86Data_badge_label_item_name_23d808a2.Label)
+				tempVar9.TextContentWriter = tempVar13
+				tempVar5.Children = append(tempVar5.Children, tempVar9)
 			}
 			tempVar3.Children = append(tempVar3.Children, tempVar5)
 		}
@@ -152,32 +146,30 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	tempVar1.Children = append(tempVar1.Children, staticNode_2)
 	// line pages/main.pk:30
-	tempVar16 := arena.GetNode()
-	tempVar16.NodeType = pikoruntime.NodeElement
-	tempVar16.TagName = "ul"
+	tempVar14 := arena.GetNode()
+	tempVar14.NodeType = pikoruntime.NodeElement
+	tempVar14.TagName = "ul"
 	loopIter_2 := pageData.Secondary
-	tempVar16.Attributes = staticAttrs_3
-	_, tempVar17Slice := arena.GetChildSlice(len(loopIter_2))
-	tempVar16.Children = tempVar17Slice
+	tempVar14.Attributes = staticAttrs_5
+	_, tempVar15Slice := arena.GetChildSlice(len(loopIter_2))
+	tempVar14.Children = tempVar15Slice
 	// line pages/main.pk:31:11
 	if loopIter_2 != nil {
 		for __pikoLoopIdx, item := range loopIter_2 {
 			// line pages/main.pk:31
-			tempVar18 := arena.GetNode()
-			tempVar18.NodeType = pikoruntime.NodeElement
-			tempVar18.TagName = "li"
-			_, tempVar19Slice := arena.GetAttrSlice(1)
-			tempVar18.Attributes = tempVar19Slice
-			_, tempVar20Slice := arena.GetAttrWriterSlice(1)
-			tempVar18.AttributeWriters = tempVar20Slice
-			_, tempVar21Slice := arena.GetChildSlice(1)
-			tempVar18.Children = tempVar21Slice
-			tempVar18.Attributes = append(tempVar18.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-			tempVar22 := arena.GetDirectWriter()
-			tempVar22.SetName("p-key")
-			tempVar22.AppendString("r.0:3:0.")
-			tempVar22.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-			tempVar18.AttributeWriters = append(tempVar18.AttributeWriters, tempVar22)
+			tempVar16 := arena.GetNode()
+			tempVar16.NodeType = pikoruntime.NodeElement
+			tempVar16.TagName = "li"
+			tempVar16.Attributes = staticAttrs_3
+			_, tempVar17Slice := arena.GetAttrWriterSlice(1)
+			tempVar16.AttributeWriters = tempVar17Slice
+			_, tempVar18Slice := arena.GetChildSlice(1)
+			tempVar16.Children = tempVar18Slice
+			tempVar19 := arena.GetDirectWriter()
+			tempVar19.SetName("p-key")
+			tempVar19.AppendString("r.0:3:0.")
+			tempVar19.AppendInt(int64(__pikoLoopIdx))
+			tempVar16.AttributeWriters = append(tempVar16.AttributeWriters, tempVar19)
 			// line partials/badge.pk:32:23
 			if item.Featured {
 				props_badge_label_item_name_23d808a2 := partials_badge_63370d86.Props{Label: item.Name}
@@ -190,35 +182,31 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 				_ = partials_badge_63370d86Meta_badge_label_item_name_23d808a2
 				_ = partials_badge_63370d86Err_badge_label_item_name_23d808a2
 				// line partials/badge.pk:22
-				tempVar23 := arena.GetNode()
-				tempVar23.NodeType = pikoruntime.NodeElement
-				tempVar23.TagName = "span"
-				_, tempVar24Slice := arena.GetAttrSlice(4)
-				tempVar23.Attributes = tempVar24Slice
-				_, tempVar25Slice := arena.GetAttrWriterSlice(2)
-				tempVar23.AttributeWriters = tempVar25Slice
-				tempVar23.Attributes = append(tempVar23.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"})
-				tempVar23.Attributes = append(tempVar23.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"})
-				tempVar26 := arena.GetDirectWriter()
-				tempVar26.SetName("label")
-				tempVar26.AppendEscapeString(item.Name)
-				tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar26)
-				tempVar23.Attributes = append(tempVar23.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"})
-				tempVar27 := arena.GetDirectWriter()
-				tempVar27.SetName("p-key")
-				tempVar27.AppendString("r.0:3:0.")
-				tempVar27.AppendFNVString(pikoruntime.ValueToString(item))
-				tempVar27.AppendString(":0")
-				tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar27)
-				tempVar28 := arena.GetDirectWriter()
-				tempVar28.AppendEscapeString(partials_badge_63370d86Data_badge_label_item_name_23d808a2.Label)
-				tempVar23.TextContentWriter = tempVar28
-				tempVar18.Children = append(tempVar18.Children, tempVar23)
+				tempVar20 := arena.GetNode()
+				tempVar20.NodeType = pikoruntime.NodeElement
+				tempVar20.TagName = "span"
+				tempVar20.Attributes = staticAttrs_4
+				_, tempVar21Slice := arena.GetAttrWriterSlice(2)
+				tempVar20.AttributeWriters = tempVar21Slice
+				tempVar22 := arena.GetDirectWriter()
+				tempVar22.SetName("p-key")
+				tempVar22.AppendString("r.0:3:0.")
+				tempVar22.AppendInt(int64(__pikoLoopIdx))
+				tempVar22.AppendString(":0")
+				tempVar20.AttributeWriters = append(tempVar20.AttributeWriters, tempVar22)
+				tempVar23 := arena.GetDirectWriter()
+				tempVar23.SetName("label")
+				tempVar23.AppendEscapeString(item.Name)
+				tempVar20.AttributeWriters = append(tempVar20.AttributeWriters, tempVar23)
+				tempVar24 := arena.GetDirectWriter()
+				tempVar24.AppendEscapeString(partials_badge_63370d86Data_badge_label_item_name_23d808a2.Label)
+				tempVar20.TextContentWriter = tempVar24
+				tempVar16.Children = append(tempVar16.Children, tempVar20)
 			}
-			tempVar16.Children = append(tempVar16.Children, tempVar18)
+			tempVar14.Children = append(tempVar14.Children, tempVar16)
 		}
 	}
-	tempVar1.Children = append(tempVar1.Children, tempVar16)
+	tempVar1.Children = append(tempVar1.Children, tempVar14)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
 	_ = pageMeta
@@ -228,41 +216,27 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 24
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
-	staticNode_2_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 24
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 25
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: partials/badge.pk, LINE: 22
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h2"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Primary"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Primary</h2>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"}, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "h2"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Secondary"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
-	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}}
+	staticNode_2.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:2\">Secondary</h2>")
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_149_partial_dedup_across_loops_in_conditionals/dist/pages/pages_main_594861c5", BuildAST)

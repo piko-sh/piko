@@ -48,7 +48,7 @@ func TestServerHandler_StatusIncludesRollingTraceDetails(t *testing.T) {
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	response, err := server.Client().Get(server.URL + ProfilerStatusPath)
+	response, err := getFromServer(t, server, server.URL+ProfilerStatusPath)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 
@@ -76,7 +76,7 @@ func TestServerHandler_RollingTraceDownloadsSnapshot(t *testing.T) {
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	response, err := server.Client().Get(server.URL + RollingTracePath)
+	response, err := getFromServer(t, server, server.URL+RollingTracePath)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 
@@ -94,7 +94,7 @@ func TestServerHandler_RollingTraceReturnsNotFoundWhenDisabled(t *testing.T) {
 	server := httptest.NewServer(newServerHandler(nil))
 	defer server.Close()
 
-	response, err := server.Client().Get(server.URL + RollingTracePath)
+	response, err := getFromServer(t, server, server.URL+RollingTracePath)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 
@@ -111,7 +111,7 @@ func TestServerHandler_RollingTraceWriteErrorReturnsOKWithEmptyBody(t *testing.T
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
-	response, err := server.Client().Get(server.URL + RollingTracePath)
+	response, err := getFromServer(t, server, server.URL+RollingTracePath)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 
@@ -187,14 +187,14 @@ func TestProfilerServer_PanicInHandlerIsContained(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
-	panicResponse, err := server.Client().Get(server.URL + "/panic")
+	panicResponse, err := getFromServer(t, server, server.URL+"/panic")
 	if err == nil {
 		_ = panicResponse.Body.Close()
 		assert.NotEqual(t, http.StatusOK, panicResponse.StatusCode,
 			"panicking handler should not produce a 200 OK")
 	}
 
-	healthyResponse, err := server.Client().Get(server.URL + "/healthy")
+	healthyResponse, err := getFromServer(t, server, server.URL+"/healthy")
 	require.NoError(t, err, "subsequent requests must continue to be served after a handler panic")
 	defer func() { _ = healthyResponse.Body.Close() }()
 	require.Equal(t, http.StatusOK, healthyResponse.StatusCode)
@@ -267,7 +267,7 @@ func captureStdout(t *testing.T, fn func()) string {
 func TestStartServer_ReportsABindFailureSynchronously(t *testing.T) {
 	t.Parallel()
 
-	held, err := net.Listen("tcp", net.JoinHostPort(DefaultBindAddress, "0"))
+	held, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort(DefaultBindAddress, "0"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = held.Close() })
 
@@ -285,7 +285,7 @@ func TestStartServer_ReportsABindFailureSynchronously(t *testing.T) {
 func TestStartServer_AdvancesToTheNextPortWhenAutoNextPortIsSet(t *testing.T) {
 	t.Parallel()
 
-	held, err := net.Listen("tcp", net.JoinHostPort(DefaultBindAddress, "0"))
+	held, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort(DefaultBindAddress, "0"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = held.Close() })
 
@@ -364,7 +364,7 @@ func TestListenForServer_ReportsABindFailureThatIsNotAPortCollision(t *testing.T
 func TestListenForServer_GivesUpAtTheEndOfThePortRange(t *testing.T) {
 	t.Parallel()
 
-	held, err := net.Listen("tcp", net.JoinHostPort(DefaultBindAddress, strconv.Itoa(maxTCPPort)))
+	held, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort(DefaultBindAddress, strconv.Itoa(maxTCPPort)))
 	if err != nil {
 		t.Skip("the last TCP port is not available on this machine")
 	}
@@ -383,7 +383,7 @@ func TestListenForServer_GivesUpAtTheEndOfThePortRange(t *testing.T) {
 func TestListenForServer_StopsWhenTheCallerGoesAway(t *testing.T) {
 	t.Parallel()
 
-	held, err := net.Listen("tcp", net.JoinHostPort(DefaultBindAddress, "0"))
+	held, err := new(net.ListenConfig).Listen(t.Context(), "tcp", net.JoinHostPort(DefaultBindAddress, "0"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = held.Close() })
 
@@ -398,4 +398,13 @@ func TestListenForServer_StopsWhenTheCallerGoesAway(t *testing.T) {
 
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, listener)
+}
+
+func getFromServer(t *testing.T, server *httptest.Server, target string) (*http.Response, error) {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	require.NoError(t, err)
+
+	return server.Client().Do(request)
 }

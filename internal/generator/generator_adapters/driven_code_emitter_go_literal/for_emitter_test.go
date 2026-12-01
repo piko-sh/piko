@@ -19,8 +19,10 @@
 package driven_code_emitter_go_literal
 
 import (
+	"bytes"
 	"context"
 	goast "go/ast"
+	"go/printer"
 	"go/token"
 	"testing"
 
@@ -53,33 +55,32 @@ func TestEmit_BasicRangeLoop(t *testing.T) {
 	idxVar := "i"
 	itemVar := "item"
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.ForInExpression{
-				IndexVariable: &ast_domain.Identifier{Name: idxVar},
-				ItemVariable:  &ast_domain.Identifier{Name: itemVar},
-				Collection: &ast_domain.Identifier{
-					Name: "items",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &collectionVar,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: &goast.ArrayType{
-								Elt: cachedIdent("string"),
-							},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.ForInExpression{
+			IndexVariable: &ast_domain.Identifier{Name: idxVar},
+			ItemVariable:  &ast_domain.Identifier{Name: itemVar},
+			Collection: &ast_domain.Identifier{
+				Name: "items",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &collectionVar,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: &goast.ArrayType{
+							Elt: cachedIdent("string"),
 						},
 					},
 				},
 			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
-			},
 		},
-		Children: []*ast_domain.TemplateNode{
-			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
 		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, diagnostics := forEmitter.emit(context.Background(), node, parentSlice, "", "")
@@ -93,9 +94,7 @@ func TestEmit_BasicRangeLoop(t *testing.T) {
 		for _, statement := range statements {
 			if rangeStmt, ok := statement.(*goast.RangeStmt); ok {
 				foundRange = true
-				assert.Equal(t, token.DEFINE, rangeStmt.Tok)
-				assert.NotNil(t, rangeStmt.Key)
-				assert.NotNil(t, rangeStmt.Value)
+				assert.NotNil(t, rangeStmt.X)
 				assert.NotNil(t, rangeStmt.Body)
 				return true
 			}
@@ -135,44 +134,41 @@ func TestEmit_UnusedLoopVars(t *testing.T) {
 	idxVar := "i"
 	itemVar := "item"
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.ForInExpression{
-				IndexVariable: &ast_domain.Identifier{Name: idxVar},
-				ItemVariable:  &ast_domain.Identifier{Name: itemVar},
-				Collection: &ast_domain.Identifier{
-					Name: "items",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &collectionVar,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: &goast.ArrayType{
-								Elt: cachedIdent("string"),
-							},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Static"},
+		},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.ForInExpression{
+			IndexVariable: &ast_domain.Identifier{Name: idxVar},
+			ItemVariable:  &ast_domain.Identifier{Name: itemVar},
+			Collection: &ast_domain.Identifier{
+				Name: "items",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &collectionVar,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: &goast.ArrayType{
+							Elt: cachedIdent("string"),
 						},
 					},
 				},
 			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
-			},
 		},
-		Children: []*ast_domain.TemplateNode{
-			{NodeType: ast_domain.NodeText, TextContent: "Static"},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
 		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, _ := forEmitter.emit(context.Background(), node, parentSlice, "", "")
 
 	for _, statement := range statements {
 		if rangeStmt, ok := statement.(*goast.RangeStmt); ok {
-			keyIdent := requireIdent(t, rangeStmt.Key, "range statement key")
-			valueIdent := requireIdent(t, rangeStmt.Value, "range statement value")
-
-			assert.Equal(t, "_", keyIdent.Name, "Unused index should be _")
-			assert.Equal(t, "_", valueIdent.Name, "Unused item should be _")
+			assert.Nil(t, rangeStmt.Key, "an unused index is not bound")
+			assert.Nil(t, rangeStmt.Value, "an unused item is not bound")
+			assert.Equal(t, token.ILLEGAL, rangeStmt.Tok)
 			break
 		}
 	}
@@ -200,36 +196,35 @@ func TestEmit_NilCheckForSlice(t *testing.T) {
 	idxVar := "i"
 	itemVar := "item"
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.ForInExpression{
-				IndexVariable: &ast_domain.Identifier{Name: idxVar},
-				ItemVariable:  &ast_domain.Identifier{Name: itemVar},
-				Collection: &ast_domain.Identifier{
-					Name: "items",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &collectionVar,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.ForInExpression{
+			IndexVariable: &ast_domain.Identifier{Name: idxVar},
+			ItemVariable:  &ast_domain.Identifier{Name: itemVar},
+			Collection: &ast_domain.Identifier{
+				Name: "items",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &collectionVar,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
 
-							TypeExpression: &goast.StarExpr{
-								X: &goast.ArrayType{
-									Elt: cachedIdent("string"),
-								},
+						TypeExpression: &goast.StarExpr{
+							X: &goast.ArrayType{
+								Elt: cachedIdent("string"),
 							},
 						},
 					},
 				},
 			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
-			},
 		},
-		Children: []*ast_domain.TemplateNode{
-			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
 		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, diagnostics := forEmitter.emit(context.Background(), node, parentSlice, "", "")
@@ -276,34 +271,33 @@ func TestEmit_MapIteration(t *testing.T) {
 	keyVar := "key"
 	valueVar := "value"
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.ForInExpression{
-				IndexVariable: &ast_domain.Identifier{Name: keyVar},
-				ItemVariable:  &ast_domain.Identifier{Name: valueVar},
-				Collection: &ast_domain.Identifier{
-					Name: "data",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &mapVar,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: &goast.MapType{
-								Key:   cachedIdent("string"),
-								Value: cachedIdent("int"),
-							},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Value"},
+		},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.ForInExpression{
+			IndexVariable: &ast_domain.Identifier{Name: keyVar},
+			ItemVariable:  &ast_domain.Identifier{Name: valueVar},
+			Collection: &ast_domain.Identifier{
+				Name: "data",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &mapVar,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: &goast.MapType{
+							Key:   cachedIdent("string"),
+							Value: cachedIdent("int"),
 						},
 					},
 				},
 			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
-			},
 		},
-		Children: []*ast_domain.TemplateNode{
-			{NodeType: ast_domain.NodeText, TextContent: "Value"},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
 		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, diagnostics := forEmitter.emit(context.Background(), node, parentSlice, "", "")
@@ -346,44 +340,42 @@ func TestEmit_LoopWithConditional(t *testing.T) {
 	idxVar := "i"
 	itemVar := "item"
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.ForInExpression{
-				IndexVariable: &ast_domain.Identifier{Name: idxVar},
-				ItemVariable:  &ast_domain.Identifier{Name: itemVar},
-				Collection: &ast_domain.Identifier{
-					Name: "items",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &collectionVar,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: &goast.ArrayType{
-								Elt: cachedIdent("string"),
-							},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.ForInExpression{
+			IndexVariable: &ast_domain.Identifier{Name: idxVar},
+			ItemVariable:  &ast_domain.Identifier{Name: itemVar},
+			Collection: &ast_domain.Identifier{
+				Name: "items",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &collectionVar,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: &goast.ArrayType{
+							Elt: cachedIdent("string"),
 						},
 					},
 				},
 			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
-			},
 		},
-		DirIf: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "isVisible",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &conditionVar,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
+		},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "isVisible",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &conditionVar,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-		Children: []*ast_domain.TemplateNode{
-			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
-		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, diagnostics := forEmitter.emit(context.Background(), node, parentSlice, "", "")
@@ -440,22 +432,21 @@ func TestEmit_InvalidExpression(t *testing.T) {
 	forEmitter := newForEmitter(mockEmitter, expressionEmitter, mockAstBuilder)
 
 	varName := "items"
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "items",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &varName,
-				},
-			},
-			RawExpression: "items",
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "items",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
+				BaseCodeGenVarName: &varName,
 			},
 		},
-	}
+		RawExpression: "items",
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
+		},
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, diagnostics := forEmitter.emit(context.Background(), node, parentSlice, "", "")
@@ -577,227 +568,6 @@ func TestIsInvocationLoopDependentRecursive(t *testing.T) {
 	}
 }
 
-func TestCanHoistLoopBody(t *testing.T) {
-	t.Parallel()
-
-	mockEmitter := &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}
-	stringConv := newStringConverter()
-	binaryEmitter := newBinaryOpEmitter(mockEmitter, nil)
-	expressionEmitter := newExpressionEmitter(mockEmitter, binaryEmitter, stringConv)
-	mockAstBuilder := &mockAstBuilder{}
-	forEmitter := newForEmitter(mockEmitter, expressionEmitter, mockAstBuilder)
-
-	testCases := []struct {
-		node      *ast_domain.TemplateNode
-		forExpr   *ast_domain.ForInExpression
-		name      string
-		reason    string
-		wantHoist bool
-	}{
-		{
-			name: "structurally static, no loop var dependency (CAN HOIST)",
-			node: &ast_domain.TemplateNode{
-				NodeType:    ast_domain.NodeElement,
-				TagName:     "div",
-				TextContent: "Static text",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					IsStructurallyStatic: true,
-				},
-				Children: []*ast_domain.TemplateNode{},
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable:  &ast_domain.Identifier{Name: "item"},
-				IndexVariable: &ast_domain.Identifier{Name: "i"},
-			},
-			wantHoist: true,
-			reason:    "Static content with no loop dependencies should be hoisted",
-		},
-		{
-			name: "not structurally static (CANNOT HOIST)",
-			node: &ast_domain.TemplateNode{
-				NodeType:      ast_domain.NodeElement,
-				TagName:       "div",
-				TextContent:   "Dynamic",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable: &ast_domain.Identifier{Name: "item"},
-			},
-			wantHoist: false,
-			reason:    "Non-static nodes cannot be hoisted",
-		},
-		{
-			name: "depends on loop variable (CANNOT HOIST)",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					IsStructurallyStatic: true,
-				},
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name: "data-index",
-						Expression: &ast_domain.Identifier{
-							Name: "i",
-						},
-					},
-				},
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable:  &ast_domain.Identifier{Name: "item"},
-				IndexVariable: &ast_domain.Identifier{Name: "i"},
-			},
-			wantHoist: false,
-			reason:    "Nodes depending on loop variables cannot be hoisted",
-		},
-		{
-			name: "contains nested for loop (CANNOT HOIST)",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "ul",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					IsStructurallyStatic: true,
-				},
-				Children: []*ast_domain.TemplateNode{
-					{
-						NodeType: ast_domain.NodeElement,
-						TagName:  "li",
-						DirFor:   &ast_domain.Directive{},
-					},
-				},
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable: &ast_domain.Identifier{Name: "item"},
-			},
-			wantHoist: false,
-			reason:    "Nodes containing nested loops cannot be hoisted",
-		},
-		{
-			name: "no GoAnnotations (CANNOT HOIST)",
-			node: &ast_domain.TemplateNode{
-				NodeType:      ast_domain.NodeElement,
-				TagName:       "div",
-				GoAnnotations: nil,
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable: &ast_domain.Identifier{Name: "item"},
-			},
-			wantHoist: false,
-			reason:    "Nodes without annotations cannot be hoisted",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := forEmitter.canHoistLoopBody(tc.node, tc.forExpr)
-
-			assert.Equal(t, tc.wantHoist, got, tc.reason)
-		})
-	}
-}
-
-func TestSubtreeDependsOnLoopVars(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node        *ast_domain.TemplateNode
-		forExpr     *ast_domain.ForInExpression
-		name        string
-		reason      string
-		wantDepends bool
-	}{
-		{
-			name: "no loop variable usage",
-			node: &ast_domain.TemplateNode{
-				NodeType:    ast_domain.NodeText,
-				TextContent: "Static text",
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable: &ast_domain.Identifier{Name: "item"},
-			},
-			wantDepends: false,
-			reason:      "Static text has no dependencies",
-		},
-		{
-			name: "direct loop variable in attribute",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name: "data-value",
-						Expression: &ast_domain.Identifier{
-							Name: "item",
-						},
-					},
-				},
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable: &ast_domain.Identifier{Name: "item"},
-			},
-			wantDepends: true,
-			reason:      "Attributes using loop variables create dependencies",
-		},
-		{
-			name: "loop variable in nested child attribute",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				Children: []*ast_domain.TemplateNode{
-					{
-						NodeType: ast_domain.NodeElement,
-						TagName:  "span",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name: "data-index",
-								Expression: &ast_domain.Identifier{
-									Name: "i",
-								},
-							},
-						},
-					},
-				},
-			},
-			forExpr: &ast_domain.ForInExpression{
-				ItemVariable:  &ast_domain.Identifier{Name: "item"},
-				IndexVariable: &ast_domain.Identifier{Name: "i"},
-			},
-			wantDepends: true,
-			reason:      "Nested children using loop variables create dependencies",
-		},
-		{
-			name: "no loop variables defined",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name: "id",
-						Expression: &ast_domain.Identifier{
-							Name: "item",
-						},
-					},
-				},
-			},
-			forExpr:     &ast_domain.ForInExpression{},
-			wantDepends: false,
-			reason:      "If no loop variables are defined, nothing can depend on them",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := subtreeDependsOnLoopVars(tc.node, tc.forExpr)
-
-			assert.Equal(t, tc.wantDepends, got, tc.reason)
-		})
-	}
-}
-
 func BenchmarkEmit_BasicLoop(b *testing.B) {
 	mockEmitter := &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}
 	stringConv := newStringConverter()
@@ -818,33 +588,32 @@ func BenchmarkEmit_BasicLoop(b *testing.B) {
 	idxVar := "i"
 	itemVar := "item"
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.ForInExpression{
-				IndexVariable: &ast_domain.Identifier{Name: idxVar},
-				ItemVariable:  &ast_domain.Identifier{Name: itemVar},
-				Collection: &ast_domain.Identifier{
-					Name: "items",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &collectionVar,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: &goast.ArrayType{
-								Elt: cachedIdent("string"),
-							},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.ForInExpression{
+			IndexVariable: &ast_domain.Identifier{Name: idxVar},
+			ItemVariable:  &ast_domain.Identifier{Name: itemVar},
+			Collection: &ast_domain.Identifier{
+				Name: "items",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &collectionVar,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: &goast.ArrayType{
+							Elt: cachedIdent("string"),
 						},
 					},
 				},
 			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				OriginalSourcePath: new("/test/file.pp"),
-			},
 		},
-		Children: []*ast_domain.TemplateNode{
-			{NodeType: ast_domain.NodeText, TextContent: "Hello"},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			OriginalSourcePath: new("/test/file.pp"),
 		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	ctx := context.Background()
@@ -853,216 +622,6 @@ func BenchmarkEmit_BasicLoop(b *testing.B) {
 	for b.Loop() {
 		_, _ = forEmitter.emit(ctx, node, parentSlice, "", "")
 	}
-}
-
-func TestVisitEventsMap(t *testing.T) {
-	t.Parallel()
-
-	t.Run("empty map calls visitor zero times", func(t *testing.T) {
-		t.Parallel()
-
-		callCount := 0
-		visitEventsMap(map[string][]ast_domain.Directive{}, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 0, callCount)
-	})
-
-	t.Run("single event with non-nil expression calls visitor once", func(t *testing.T) {
-		t.Parallel()
-
-		var collected []ast_domain.Expression
-		eventsMap := map[string][]ast_domain.Directive{
-			"click": {
-				{
-					Expression: &ast_domain.Identifier{Name: "handleClick"},
-				},
-			},
-		}
-
-		visitEventsMap(eventsMap, func(expression ast_domain.Expression) {
-			collected = append(collected, expression)
-		})
-
-		require.Len(t, collected, 1)
-		identifier, ok := collected[0].(*ast_domain.Identifier)
-		require.True(t, ok)
-		assert.Equal(t, "handleClick", identifier.Name)
-	})
-
-	t.Run("multiple events with some nil expressions", func(t *testing.T) {
-		t.Parallel()
-
-		callCount := 0
-		eventsMap := map[string][]ast_domain.Directive{
-			"click": {
-				{Expression: &ast_domain.Identifier{Name: "handler1"}},
-				{Expression: nil},
-			},
-			"submit": {
-				{Expression: &ast_domain.Identifier{Name: "handler2"}},
-			},
-		}
-
-		visitEventsMap(eventsMap, func(_ ast_domain.Expression) {
-			callCount++
-		})
-
-		assert.Equal(t, 2, callCount, "Should visit only non-nil expressions")
-	})
-}
-
-func TestVisitBindExpressions(t *testing.T) {
-	t.Parallel()
-
-	t.Run("empty binds calls visitor zero times", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{},
-		}
-
-		callCount := 0
-		visitBindExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 0, callCount)
-	})
-
-	t.Run("single non-nil bind calls visitor once", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": {
-					Expression: &ast_domain.Identifier{Name: "titleVar"},
-				},
-			},
-		}
-
-		var collected []ast_domain.Expression
-		visitBindExpressions(node, func(expression ast_domain.Expression) {
-			collected = append(collected, expression)
-		})
-
-		require.Len(t, collected, 1)
-		identifier, ok := collected[0].(*ast_domain.Identifier)
-		require.True(t, ok)
-		assert.Equal(t, "titleVar", identifier.Name)
-	})
-
-	t.Run("nil directive is skipped", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": nil,
-				"href": {
-					Expression: &ast_domain.Identifier{Name: "hrefVar"},
-				},
-			},
-		}
-
-		callCount := 0
-		visitBindExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 1, callCount, "Should skip nil directive")
-	})
-
-	t.Run("nil expression inside directive is skipped", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": {
-					Expression: nil,
-				},
-			},
-		}
-
-		callCount := 0
-		visitBindExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 0, callCount, "Should skip directive with nil expression")
-	})
-}
-
-func TestVisitDynamicContentExpressions(t *testing.T) {
-	t.Parallel()
-
-	t.Run("empty node calls visitor zero times", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{},
-			RichText:          []ast_domain.TextPart{},
-		}
-
-		callCount := 0
-		visitDynamicContentExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 0, callCount, "Empty node should not call visitor")
-	})
-
-	t.Run("dynamic attributes with non-nil expressions are visited", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: &ast_domain.Identifier{Name: "titleVal"}},
-				{Name: "href", Expression: &ast_domain.Identifier{Name: "hrefVal"}},
-				{Name: "empty", Expression: nil},
-			},
-			RichText: []ast_domain.TextPart{},
-		}
-
-		callCount := 0
-		visitDynamicContentExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 2, callCount, "Should visit only non-nil dynamic attribute expressions")
-	})
-
-	t.Run("rich text parts with non-nil non-literal expressions are visited", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{},
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: true, Expression: &ast_domain.StringLiteral{Value: "literal"}},
-				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "dynamicText"}},
-				{IsLiteral: false, Expression: nil},
-			},
-		}
-
-		callCount := 0
-		visitDynamicContentExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 1, callCount, "Should visit only non-literal, non-nil rich text expressions")
-	})
-
-	t.Run("mixed dynamic attributes and rich text are all visited", func(t *testing.T) {
-		t.Parallel()
-
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: &ast_domain.Identifier{Name: "titleVal"}},
-			},
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "dynamicText"}},
-			},
-		}
-
-		callCount := 0
-		visitDynamicContentExpressions(node, func(_ ast_domain.Expression) {
-			callCount++
-		})
-		assert.Equal(t, 2, callCount, "Should visit both dynamic attributes and rich text expressions")
-	})
 }
 
 func TestDetermineLoopVarNames(t *testing.T) {
@@ -1091,16 +650,15 @@ func TestDetermineLoopVarNames(t *testing.T) {
 		},
 		{
 			name: "index variable used in dynamic attribute",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "data-index",
-						Expression: &ast_domain.Identifier{Name: "i"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "data-index",
+					Expression: &ast_domain.Identifier{Name: "i"},
 				},
-			},
+			}),
 			forExpr: &ast_domain.ForInExpression{
 				IndexVariable: &ast_domain.Identifier{Name: "i"},
 				ItemVariable:  &ast_domain.Identifier{Name: "item"},
@@ -1110,16 +668,15 @@ func TestDetermineLoopVarNames(t *testing.T) {
 		},
 		{
 			name: "item variable used in dynamic attribute",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "data-value",
-						Expression: &ast_domain.Identifier{Name: "item"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "data-value",
+					Expression: &ast_domain.Identifier{Name: "item"},
 				},
-			},
+			}),
 			forExpr: &ast_domain.ForInExpression{
 				IndexVariable: &ast_domain.Identifier{Name: "i"},
 				ItemVariable:  &ast_domain.Identifier{Name: "item"},
@@ -1129,20 +686,19 @@ func TestDetermineLoopVarNames(t *testing.T) {
 		},
 		{
 			name: "both vars used in subtree",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "data-index",
-						Expression: &ast_domain.Identifier{Name: "i"},
-					},
-					{
-						Name:       "data-value",
-						Expression: &ast_domain.Identifier{Name: "item"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "data-index",
+					Expression: &ast_domain.Identifier{Name: "i"},
 				},
-			},
+				{
+					Name:       "data-value",
+					Expression: &ast_domain.Identifier{Name: "item"},
+				},
+			}),
 			forExpr: &ast_domain.ForInExpression{
 				IndexVariable: &ast_domain.Identifier{Name: "i"},
 				ItemVariable:  &ast_domain.Identifier{Name: "item"},
@@ -1152,16 +708,15 @@ func TestDetermineLoopVarNames(t *testing.T) {
 		},
 		{
 			name: "nil index variable produces blank identifier",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "data-value",
-						Expression: &ast_domain.Identifier{Name: "item"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "data-value",
+					Expression: &ast_domain.Identifier{Name: "item"},
 				},
-			},
+			}),
 			forExpr: &ast_domain.ForInExpression{
 				IndexVariable: nil,
 				ItemVariable:  &ast_domain.Identifier{Name: "item"},
@@ -1171,21 +726,89 @@ func TestDetermineLoopVarNames(t *testing.T) {
 		},
 		{
 			name: "nil item variable produces blank identifier",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "data-index",
-						Expression: &ast_domain.Identifier{Name: "i"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "data-index",
+					Expression: &ast_domain.Identifier{Name: "i"},
 				},
-			},
+			}),
 			forExpr: &ast_domain.ForInExpression{
 				IndexVariable: &ast_domain.Identifier{Name: "i"},
 				ItemVariable:  nil,
 			},
 			wantIdxVar:  "i",
+			wantItemVar: "_",
+		},
+		{
+			name: "item read only by p-scaffold is bound",
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+			}).SetDirective(ast_domain.DirectiveScaffold, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "item"}}),
+			forExpr: &ast_domain.ForInExpression{
+				IndexVariable: &ast_domain.Identifier{Name: "i"},
+				ItemVariable:  &ast_domain.Identifier{Name: "item"},
+			},
+			wantIdxVar:  "_",
+			wantItemVar: "item",
+		},
+		{
+			name: "item read only by a nested p-for collection is bound",
+			node: &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+				Children: []*ast_domain.TemplateNode{(&ast_domain.TemplateNode{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "span",
+				}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Expression: &ast_domain.ForInExpression{
+					ItemVariable: &ast_domain.Identifier{Name: "child"},
+					Collection: &ast_domain.MemberExpression{
+						Base:     &ast_domain.Identifier{Name: "item"},
+						Property: &ast_domain.Identifier{Name: "Children"},
+					},
+				}})},
+			},
+			forExpr: &ast_domain.ForInExpression{
+				ItemVariable: &ast_domain.Identifier{Name: "item"},
+			},
+			wantIdxVar:  "_",
+			wantItemVar: "item",
+		},
+		{
+			name: "member property named like the item is not a read",
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+			}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{Expression: &ast_domain.MemberExpression{
+				Base:     &ast_domain.Identifier{Name: "state"},
+				Property: &ast_domain.Identifier{Name: "Heading"},
+			}}),
+			forExpr: &ast_domain.ForInExpression{
+				ItemVariable: &ast_domain.Identifier{Name: "Heading"},
+			},
+			wantIdxVar:  "_",
+			wantItemVar: "_",
+		},
+		{
+			name: "item shadowed by a nested p-for is not a read",
+			node: &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+				Children: []*ast_domain.TemplateNode{(&ast_domain.TemplateNode{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "span",
+				}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Expression: &ast_domain.ForInExpression{
+					ItemVariable: &ast_domain.Identifier{Name: "item"},
+					Collection:   &ast_domain.Identifier{Name: "names"},
+				}}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "item"}})},
+			},
+			forExpr: &ast_domain.ForInExpression{
+				ItemVariable: &ast_domain.Identifier{Name: "item"},
+			},
+			wantIdxVar:  "_",
 			wantItemVar: "_",
 		},
 	}
@@ -1205,6 +828,31 @@ func TestDetermineLoopVarNames(t *testing.T) {
 
 			assert.Equal(t, tc.wantIdxVar, idxVar, "index variable name")
 			assert.Equal(t, tc.wantItemVar, itemVar, "item variable name")
+		})
+	}
+}
+
+func TestRangeStatement(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		key   string
+		value string
+		want  string
+	}{
+		{name: "both variables read", key: "index", value: "item", want: "for index, item := range items {\n}"},
+		{name: "only the item read", key: BlankIdentifier, value: "item", want: "for _, item := range items {\n}"},
+		{name: "only the index read", key: "index", value: BlankIdentifier, want: "for index, _ := range items {\n}"},
+		{name: "neither read, as in a hoisted body", key: BlankIdentifier, value: BlankIdentifier, want: "for range items {\n}"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			require.NoError(t, printer.Fprint(&buffer, token.NewFileSet(), rangeStatement(testCase.key, testCase.value, cachedIdent("items"), nil)))
+			assert.Equal(t, testCase.want, buffer.String())
 		})
 	}
 }

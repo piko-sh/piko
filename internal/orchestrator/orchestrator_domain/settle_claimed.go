@@ -74,7 +74,7 @@ func (c *TaskProcessingCore) finishAttempt(ctx context.Context, settle pendingSe
 	outcome, err := c.writeSettlement(ctx, settle.task, settle.next)
 	if err != nil && settle.next != nil && !errors.Is(err, ErrObsoleteDelivery) {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Settling without the recurring successor, which its re-seed recreates",
+		l.Warn(ctx, "Settling without the recurring successor, which its re-seed recreates",
 			logger_domain.String(attributeKeyTaskID, settle.task.ID),
 			logger_domain.Error(err))
 		settle.next = nil
@@ -86,14 +86,14 @@ func (c *TaskProcessingCore) finishAttempt(ctx context.Context, settle pendingSe
 		c.TasksDispatched.Add(-1)
 		StaleWriteCount.Add(ctx, 1)
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Attempt was superseded before it settled",
+		l.Trace(ctx, "Attempt was superseded before it settled",
 			logger_domain.String(attributeKeyTaskID, settle.task.ID),
 			logger_domain.Int(attributeKeyAttempt, settle.task.Attempt))
 		return false
 	default:
 		c.keepPendingSettle(new(settle))
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to settle task; retrying on the next sweep",
+		l.Warn(ctx, "Failed to settle task; retrying on the next sweep",
 			logger_domain.String(attributeKeyTaskID, settle.task.ID),
 			logger_domain.Error(err))
 		return false
@@ -123,7 +123,7 @@ func (c *TaskProcessingCore) accountCompleted(ctx context.Context, settle *pendi
 		successor.persisted = true
 		if err := c.DelayedPublisher.Schedule(context.WithoutCancel(ctx), successor); err != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Successor remains scheduled for recovery", logger_domain.Error(err))
+			l.Warn(ctx, "Successor remains scheduled for recovery", logger_domain.Error(err))
 		}
 	}
 	c.publishRerun(ctx, outcome.Rerun)
@@ -160,7 +160,7 @@ func (c *TaskProcessingCore) accountRetry(ctx context.Context, settle *pendingSe
 	}
 	if err := c.DelayedPublisher.Schedule(context.WithoutCancel(ctx), task); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to schedule retry, task may be lost", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to schedule retry, task may be lost", logger_domain.Error(err))
 	}
 }
 

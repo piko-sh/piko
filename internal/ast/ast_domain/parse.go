@@ -26,6 +26,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"math"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -33,12 +34,16 @@ import (
 	nethtml "golang.org/x/net/html"
 
 	"piko.sh/piko/internal/htmllexer"
+	"piko.sh/safeconv"
 )
 
 const (
 	// lowerBufferSize is the size of the parser's scratch buffer for lowercasing tag and
 	// attribute names. 64 bytes covers all standard HTML names.
 	lowerBufferSize = 64
+
+	// maxPooledElementScratch is the largest element buffer capacity returned to the pool.
+	maxPooledElementScratch = 64
 
 	// textPartPreallocCapacity is the initial slice capacity for TextPart slices.
 	textPartPreallocCapacity = 4
@@ -54,6 +59,14 @@ const (
 
 	// directivePrefixTimeline is the attribute prefix for timeline directives.
 	directivePrefixTimeline = "p-timeline:"
+
+	// maxSourceBytes limits template size so source positions fit in 32 bits.
+	maxSourceBytes = math.MaxInt32 - 1
+)
+
+var (
+	// ErrSourceTooLarge identifies a template of math.MaxInt32 bytes or more.
+	ErrSourceTooLarge = errors.New("template source is too large for 32-bit positions")
 )
 
 var (
@@ -160,7 +173,24 @@ var (
 			return &interpolationScanner{}
 		},
 	}
+
+	// elementScratchPool reuses buffers for directive and dynamic attributes during parsing.
+	elementScratchPool = sync.Pool{
+		New: func() any {
+			return &elementScratch{}
+		},
+	}
 )
+
+// elementScratch holds the directives and dynamic attributes of the element being read,
+// until they are copied to the node at exact size.
+type elementScratch struct {
+	// directives holds the element's directives in source order.
+	directives []Directive
+
+	// dynamicAttributes holds the element's :attr="expr" attributes.
+	dynamicAttributes []DynamicAttribute
+}
 
 // ParseOptions configures the behaviour of the HTML parser.
 type ParseOptions struct {
@@ -178,6 +208,9 @@ type ParseOptions struct {
 type Parser struct {
 	// tree holds the template AST being built during parsing.
 	tree *TemplateAST
+
+	// scratch holds the directives and dynamic attributes of the element being read.
+	scratch *elementScratch
 
 	// opts holds the parse options. Nil means default behaviour.
 	opts *ParseOptions
@@ -228,7 +261,7 @@ func (p *Parser) toLower(src []byte) []byte {
 // Takes line (int) which is the line number within the template.
 // Takes column (int) which is the column number within the template.
 //
-// Returns Location which holds the line, column, and offset in the original source file.
+// Returns Location which holds the line and column in the original source file.
 func (p *Parser) adjustLocation(line, column int) Location {
 	finalLine := p.startLine + line - 1
 
@@ -237,7 +270,7 @@ func (p *Parser) adjustLocation(line, column int) Location {
 		finalColumn = p.startCol + column - 1
 	}
 
-	return Location{Line: finalLine, Column: finalColumn, Offset: 0}
+	return Location{Line: safeconv.IntToInt32(finalLine), Column: safeconv.IntToInt32(finalColumn)}
 }
 
 // run executes the main parsing loop, reading tokens from the lexer.
@@ -246,6 +279,8 @@ func (p *Parser) adjustLocation(line, column int) Location {
 func (p *Parser) run() error {
 	head := new(TemplateNode)
 	p.nodeStack = []*TemplateNode{head}
+	p.scratch = acquireElementScratch()
+	defer releaseElementScratch(p.scratch)
 
 	for {
 		tt := p.lexer.Next()
@@ -533,13 +568,16 @@ func (p *Parser) processElement() {
 	line, column := p.lexer.TokenLine(), p.lexer.TokenCol()
 	startLocation := p.adjustLocation(line, column)
 
-	node := newElementNode(tagName, startLocation)
+	element := newElementNode(tagName, startLocation)
 
-	isVoid := p.collectDirectivesAndAttrs(node)
+	isVoid := p.collectDirectivesAndAttrs(element)
 
-	if tagName == "fragment" || (tagName == "template" && !hasAttribute(node, "shadowrootmode")) {
-		node.NodeType = NodeFragment
+	if tagName == "fragment" || (tagName == "template" && !hasAttribute(element, "shadowrootmode")) {
+		element.NodeType = NodeFragment
 	}
+
+	node := placeBuiltNode(element, p.scratch.directives, p.scratch.dynamicAttributes)
+	p.scratch.reset()
 
 	p.currentParent().Children = append(p.currentParent().Children, node)
 
@@ -702,7 +740,8 @@ func (p *Parser) collectDirectivesAndAttrs(tn *TemplateNode) (isVoidTag bool) {
 	}
 }
 
-// processAttribute parses a single attribute and stores it in the node.
+// processAttribute parses a single attribute and stores it in the node, or in the
+// parser's element scratch when it is a directive or dynamic attribute.
 //
 // Takes tn (*TemplateNode) which receives the parsed attribute data.
 func (p *Parser) processAttribute(tn *TemplateNode) {
@@ -738,9 +777,9 @@ func (p *Parser) processAttribute(tn *TemplateNode) {
 	if d, found := interpretDirective(keyBytes, rawVal, valLocation); found {
 		d.NameLocation = keyLocation
 		d.AttributeRange = attributeRange
-		tn.Directives = append(tn.Directives, d)
+		p.scratch.directives = append(p.scratch.directives, d)
 	} else if bytes.HasPrefix(keyBytes, []byte(":")) {
-		tn.DynamicAttributes = append(tn.DynamicAttributes, DynamicAttribute{
+		p.scratch.dynamicAttributes = append(p.scratch.dynamicAttributes, DynamicAttribute{
 			Expression:     nil,
 			GoAnnotations:  nil,
 			Name:           internBytes(keyBytes[1:]),
@@ -819,7 +858,7 @@ func ParseAndTransform(ctx context.Context, raw string, sourcePath string) (*Tem
 // Returns *TemplateAST which contains the tidied tree, or nil if parsing fails.
 // Returns error when the parser cannot finish.
 func ParseAndTransformWithOptions(ctx context.Context, raw string, sourcePath string, opts *ParseOptions) (*TemplateAST, error) {
-	newAst, err := ParseWithOptions(ctx, raw, sourcePath, &Location{Line: 1, Column: 1, Offset: 0}, opts)
+	newAst, err := ParseWithOptions(ctx, raw, sourcePath, &Location{Line: 1, Column: 1}, opts)
 	if err != nil {
 		return newAst, fmt.Errorf("parsing template: %w", err)
 	}
@@ -848,16 +887,21 @@ func Parse(ctx context.Context, raw string, sourcePath string, startLocation *Lo
 // Takes opts (*ParseOptions) which configures parser behaviour. Nil uses defaults.
 //
 // Returns *TemplateAST which contains the parsed template structure.
-// Returns error when parsing fails due to invalid syntax.
+// Returns error when parsing fails due to invalid syntax, when the source exceeds
+// maxSourceBytes, or when the context ends before every expression is parsed.
 func ParseWithOptions(ctx context.Context, raw string, sourcePath string, startLocation *Location, opts *ParseOptions) (*TemplateAST, error) {
+	if err := checkSourceSize(len(raw)); err != nil {
+		return nil, fmt.Errorf("parsing %s: %w", sourcePath, err)
+	}
 	var location Location
 	if startLocation != nil {
 		location = *startLocation
 	} else {
-		location = Location{Line: 1, Column: 1, Offset: 0}
+		location = Location{Line: 1, Column: 1}
 	}
 
 	p := &Parser{
+		scratch: nil,
 		tree: &TemplateAST{
 			SourcePath:        &sourcePath,
 			ExpiresAtUnixNano: nil,
@@ -872,8 +916,8 @@ func ParseWithOptions(ctx context.Context, raw string, sourcePath string, startL
 		},
 		sourcePath: sourcePath,
 		nodeStack:  nil,
-		startLine:  location.Line,
-		startCol:   location.Column,
+		startLine:  int(location.Line),
+		startCol:   int(location.Column),
 		opts:       opts,
 		lexer:      htmllexer.Lexer{},
 		lowerBuf:   [lowerBufferSize]byte{},
@@ -885,7 +929,9 @@ func ParseWithOptions(ctx context.Context, raw string, sourcePath string, startL
 		return nil, fmt.Errorf("running parser: %w", err)
 	}
 
-	applyTemplateTransformations(ctx, p.tree)
+	if err := applyTemplateTransformations(ctx, p.tree); err != nil {
+		return nil, fmt.Errorf("transforming template: %w", err)
+	}
 	return p.tree, nil
 }
 
@@ -903,6 +949,37 @@ func normaliseForeignAttrName(raw string) string {
 	return strings.ToLower(raw)
 }
 
+// acquireElementScratch gets empty element buffers from the pool.
+//
+// Returns *elementScratch which is ready for the first element.
+func acquireElementScratch() *elementScratch {
+	scratch, ok := elementScratchPool.Get().(*elementScratch)
+	if !ok {
+		return &elementScratch{}
+	}
+	return scratch
+}
+
+// releaseElementScratch returns the buffers to the pool unless a capacity exceeds
+// maxPooledElementScratch.
+//
+// Takes scratch (*elementScratch) which is the buffers to release.
+func releaseElementScratch(scratch *elementScratch) {
+	scratch.reset()
+	if cap(scratch.directives) > maxPooledElementScratch || cap(scratch.dynamicAttributes) > maxPooledElementScratch {
+		return
+	}
+	elementScratchPool.Put(scratch)
+}
+
+// reset empties the buffers for the next element, dropping their references.
+func (s *elementScratch) reset() {
+	clear(s.directives)
+	s.directives = s.directives[:0]
+	clear(s.dynamicAttributes)
+	s.dynamicAttributes = s.dynamicAttributes[:0]
+}
+
 // releaseScanner clears references and returns the scanner to the pool.
 //
 // Takes scanner (*interpolationScanner) which is the scanner to release.
@@ -917,13 +994,15 @@ func releaseScanner(scanner *interpolationScanner) {
 // Takes parts ([]TextPart) which holds the rich text segments to include.
 // Takes location (Location) which sets the source location for the node.
 //
-// Returns *TemplateNode which is a text node with the RichText field set.
+// Returns *TemplateNode which is a text node with the RichText field set, allocated
+// together with its extras.
 func newRichTextNode(parts []TextPart, location Location) *TemplateNode {
-	node := TemplateNode{}
-	node.RichText = parts
+	node := newNodeWithExtras()
+	node.extras.richText = parts
+	node.dropEmptyExtras()
 	node.Location = location
 	node.NodeType = NodeText
-	return &node
+	return node
 }
 
 // newTextNode creates a text TemplateNode with the given content and location.
@@ -1045,9 +1124,9 @@ func classifyForeignAttribute(node *TemplateNode, attr xml.Attr, baseLocation Lo
 
 	if d, found := interpretDirective(keyBytes, attributeValue, baseLocation); found {
 		d.NameLocation = baseLocation
-		node.Directives = append(node.Directives, d)
+		node.buildingExtras().directives = append(node.Directives(), d)
 	} else if len(attributeName) > 0 && attributeName[0] == ':' {
-		node.DynamicAttributes = append(node.DynamicAttributes, DynamicAttribute{
+		node.buildingExtras().dynamicAttributes = append(node.DynamicAttributes(), DynamicAttribute{
 			Name:           internBytes([]byte(attributeName[1:])),
 			RawExpression:  attributeValue,
 			Location:       baseLocation,
@@ -1211,4 +1290,16 @@ func parsePrefixedDirective(key []byte, value string, location Location) (Direct
 	}
 
 	return Directive{}, false
+}
+
+// checkSourceSize refuses a source too large for 32-bit positions.
+//
+// Takes size (int) which is the source length in bytes.
+//
+// Returns error which wraps ErrSourceTooLarge when size is math.MaxInt32 or more.
+func checkSourceSize(size int) error {
+	if size > maxSourceBytes {
+		return fmt.Errorf("%d bytes: %w", size, ErrSourceTooLarge)
+	}
+	return nil
 }

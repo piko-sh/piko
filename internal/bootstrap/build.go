@@ -24,18 +24,17 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"runtime/debug"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_adapters"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/sqldb/sqldb_adapters/generated_writer"
 	"piko.sh/piko/internal/sqldb/sqldb_dto"
 	"piko.sh/safedisk"
@@ -79,8 +78,8 @@ type buildOperation struct {
 	// container provides access to services through dependency injection.
 	container *Container
 
-	// manifest holds the generated build manifest for writing to disk.
-	manifest *generator_dto.Manifest
+	// manifest holds the generated build manifest, committed with the generation.
+	manifest *pagecontract_dto.Manifest
 
 	// runMode specifies which build mode to use, such as "all" for full builds.
 	runMode string
@@ -89,7 +88,7 @@ type buildOperation struct {
 	entryPoints []annotator_dto.EntryPoint
 
 	// artefacts holds the generated Go source files.
-	artefacts []*generator_dto.GeneratedArtefact
+	artefacts []*generator_domain.EmittedComponent
 
 	// sqlQueryCount tracks how many SQL queries had Go code generated.
 	sqlQueryCount int
@@ -110,7 +109,7 @@ type buildOperation struct {
 // Returns error when any step fails.
 func (op *buildOperation) execute(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Notice("Starting Piko project build...", logger_domain.String("mode", op.runMode))
+	l.Notice(ctx, "Starting Piko project build...", logger_domain.String("mode", op.runMode))
 
 	if op.runMode == GenerateModeSQL {
 		return op.generateSQL(ctx)
@@ -181,32 +180,29 @@ func (op *buildOperation) discoverEntryPointsWithFallback(ctx context.Context) (
 		if op.runMode == GenerateModeAssets {
 			return false, op.buildStaticAssets(ctx)
 		}
-		l.Notice("No pages found. Build is complete with nothing to do.")
+		l.Notice(ctx, "No pages found. Build is complete with nothing to do.")
 		return false, nil
 	}
-	l.Internal("Pages found for compilation", logger_domain.Int("page_count", len(op.entryPoints)))
+	l.Internal(ctx, "Pages found for compilation", logger_domain.Int("page_count", len(op.entryPoints)))
 	return true, nil
 }
 
-// generateAndWriteArtefacts runs code generation, writes the output files and manifest,
-// and prints the build summary.
+// generateAndWriteArtefacts runs code generation, commits the staged generation and
+// prints the build summary.
 //
-// Returns error when any generation or write step fails.
+// Returns error when generation or the commit fails.
 func (op *buildOperation) generateAndWriteArtefacts(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
 
 	genStart := time.Now()
-	if err := op.runGeneration(ctx); err != nil {
+	staged, err := op.runGeneration(ctx)
+	if err != nil {
 		return fmt.Errorf("running generation: %w", err)
 	}
 	genDuration := time.Since(genStart)
 
-	if err := op.writeArtefacts(ctx); err != nil {
-		return fmt.Errorf("writing artefacts: %w", err)
-	}
-
-	if err := op.writeManifest(ctx); err != nil {
-		return fmt.Errorf("writing manifest: %w", err)
+	if err := op.commitGeneration(ctx, staged); err != nil {
+		return fmt.Errorf("committing the generation: %w", err)
 	}
 
 	genSummary := lifecycle_adapters.FormatGeneratorSummary(&lifecycle_adapters.GeneratorResult{
@@ -220,7 +216,7 @@ func (op *buildOperation) generateAndWriteArtefacts(ctx context.Context) error {
 	})
 	_, _ = fmt.Fprint(os.Stderr, genSummary)
 
-	l.Internal("Build successful",
+	l.Internal(ctx, "Build successful",
 		logger_domain.Int("artefact_count", len(op.artefacts)),
 		logger_domain.String("dist_dir", distDirName))
 
@@ -237,12 +233,12 @@ func (op *buildOperation) generateAndWriteArtefacts(ctx context.Context) error {
 // Returns error when the orchestrator service fails to initialise.
 func (op *buildOperation) initialiseOrchestratorEarly(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Initialising orchestrator early for static asset processing...")
+	l.Internal(ctx, "Initialising orchestrator early for static asset processing...")
 	_, err := op.container.GetOrchestratorService()
 	if err != nil {
 		return fmt.Errorf("failed to initialise orchestrator service: %w", err)
 	}
-	l.Internal("Orchestrator subscriptions established, ready for artefact events")
+	l.Internal(ctx, "Orchestrator subscriptions established, ready for artefact events")
 	return nil
 }
 
@@ -290,10 +286,8 @@ func (op *buildOperation) processAnnotationForAssets(
 	return pipeline.ProcessBuildResult(ctx, annotationResult)
 }
 
-// runAnnotationEmitAndBuildAssets runs annotation first, then fans out code emission
-// (with artefact writing) and asset building in parallel. This is the GenerateModeAll
-// fast path: the expensive code formatting in EmitProject runs concurrently with image
-// processing and other asset tasks.
+// runAnnotationEmitAndBuildAssets streams annotated components to code emission and
+// starts building assets when annotation finishes.
 //
 // Returns error when annotation, emission, or asset building fails.
 func (op *buildOperation) runAnnotationEmitAndBuildAssets(ctx context.Context) error {
@@ -304,27 +298,30 @@ func (op *buildOperation) runAnnotationEmitAndBuildAssets(ctx context.Context) e
 
 	totalStart := time.Now()
 
-	annotationResult, err := generatorService.AnnotateProject(ctx, op.entryPoints)
-	if err != nil {
-		return fmt.Errorf("running annotation: %w", err)
-	}
-	annotationDuration := time.Since(totalStart)
-
+	var annotationDuration time.Duration
 	var genDuration time.Duration
 	var buildResult *lifecycle_domain.BuildResult
 
 	g, gctx := errgroup.WithContext(ctx)
 
+	annotated := make(chan *annotator_dto.ProjectAnnotationResult, 1)
 	emitted := make(chan struct{})
 
 	g.Go(func() error {
 		defer close(emitted)
 		var legErr error
-		genDuration, legErr = op.runEmissionLeg(gctx, generatorService, annotationResult)
+		genDuration, legErr = op.runEmissionLeg(gctx, generatorService, func(result *annotator_dto.ProjectAnnotationResult) {
+			annotationDuration = time.Since(totalStart)
+			annotated <- result
+		})
 		return legErr
 	})
 
 	g.Go(func() error {
+		annotationResult, ok := awaitAnnotation(annotated, emitted)
+		if !ok {
+			return nil
+		}
 		var legErr error
 		buildResult, legErr = op.runAssetLeg(gctx, annotationResult, emitted)
 		return legErr
@@ -335,6 +332,25 @@ func (op *buildOperation) runAnnotationEmitAndBuildAssets(ctx context.Context) e
 	}
 	totalDuration := time.Since(totalStart)
 
+	op.printCombinedSummary(genDuration, buildResult, annotationDuration, totalDuration)
+
+	if buildResult != nil && buildResult.HasFailures() {
+		return fmt.Errorf("%w: %s", lifecycle_domain.ErrBuildHasFailures, buildResult.FailureSummary())
+	}
+	return nil
+}
+
+// printCombinedSummary prints the summary of a GenerateModeAll build.
+//
+// Takes genDuration (time.Duration) which is the emission time after annotation.
+// Takes buildResult (*lifecycle_domain.BuildResult) which is the asset build result.
+// Takes annotationDuration (time.Duration) which is the annotation time.
+// Takes totalDuration (time.Duration) which is the whole build's time.
+func (op *buildOperation) printCombinedSummary(
+	genDuration time.Duration,
+	buildResult *lifecycle_domain.BuildResult,
+	annotationDuration, totalDuration time.Duration,
+) {
 	summary := lifecycle_adapters.FormatCombinedSummary(
 		&lifecycle_adapters.GeneratorResult{
 			Pages:      len(op.manifest.Pages),
@@ -350,60 +366,84 @@ func (op *buildOperation) runAnnotationEmitAndBuildAssets(ctx context.Context) e
 		totalDuration,
 	)
 	_, _ = fmt.Fprint(os.Stderr, summary)
-
-	if buildResult != nil && buildResult.HasFailures() {
-		return fmt.Errorf("%w: %s", lifecycle_domain.ErrBuildHasFailures, buildResult.FailureSummary())
-	}
-	return nil
 }
 
-// runEmissionLeg runs code emission, artefact writes, and manifest writing. It is the
-// first leg of the parallel GenerateModeAll build.
+// awaitAnnotation waits for the emission leg to hand over the annotation result.
 //
-// Takes generatorService (generator_domain.GeneratorService) which drives code emission.
-// Takes annotationResult (*annotator_dto.ProjectAnnotationResult) which contains the
-// pre-computed annotation output.
+// Takes annotated (<-chan *annotator_dto.ProjectAnnotationResult) which receives the
+// result once annotation finishes.
+// Takes emitted (<-chan struct{}) which is closed when the emission leg ends.
 //
-// Returns the time taken for the emission phase and any error.
+// Returns *annotator_dto.ProjectAnnotationResult which is the annotation result.
+// Returns bool which is false when the emission leg ended without one.
+func awaitAnnotation(
+	annotated <-chan *annotator_dto.ProjectAnnotationResult,
+	emitted <-chan struct{},
+) (*annotator_dto.ProjectAnnotationResult, bool) {
+	select {
+	case result := <-annotated:
+		return result, true
+	case <-emitted:
+		select {
+		case result := <-annotated:
+			return result, true
+		default:
+			return nil, false
+		}
+	}
+}
+
+// runEmissionLeg emits annotated components and commits the staged generation.
+//
+// Takes generatorService (generator_domain.GeneratorService) which drives annotation and
+// code emission.
+// Takes annotationReady (func(result *annotator_dto.ProjectAnnotationResult)) which
+// receives the annotation result as soon as annotation finishes.
+//
+// Returns time.Duration which measures emission after annotation and excludes commit
+// time.
+// Returns error when generation or commit fails.
 func (op *buildOperation) runEmissionLeg(
 	ctx context.Context,
 	generatorService generator_domain.GeneratorService,
-	annotationResult *annotator_dto.ProjectAnnotationResult,
+	annotationReady func(result *annotator_dto.ProjectAnnotationResult),
 ) (time.Duration, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	genStart := time.Now()
-	artefacts, manifest, err := generatorService.EmitProject(ctx, annotationResult)
+	var genStart time.Time
+	staged, err := generatorService.GenerateProjectOnce(ctx, op.entryPoints,
+		generator_domain.WithAnnotationReady(func(result *annotator_dto.ProjectAnnotationResult) {
+			genStart = time.Now()
+			annotationReady(result)
+		}))
 	if err != nil {
 		return 0, fmt.Errorf("emitting project: %w", err)
 	}
 	genDuration := time.Since(genStart)
 
-	op.artefacts = artefacts
-	op.manifest = manifest
+	op.artefacts = staged.Artefacts
+	op.manifest = staged.Manifest
 
-	if err := op.writeArtefacts(ctx); err != nil {
-		return 0, fmt.Errorf("writing artefacts: %w", err)
-	}
-	if err := op.writeManifest(ctx); err != nil {
-		return 0, fmt.Errorf("writing manifest: %w", err)
+	if err := op.commitGeneration(ctx, staged); err != nil {
+		return 0, fmt.Errorf("committing the generation: %w", err)
 	}
 
-	l.Internal("Emission and write complete",
+	l.Internal(ctx, "Emission and write complete",
 		logger_domain.Int("artefact_count", len(op.artefacts)),
 		logger_domain.String("dist_dir", distDirName))
 	return genDuration, nil
 }
 
-// runAssetLeg processes annotation-derived asset profiles and then runs the static asset
-// build. It is the second leg of the parallel GenerateModeAll build.
+// runAssetLeg processes the assets referenced by templates and builds the static assets.
 //
 // Takes annotationResult (*annotator_dto.ProjectAnnotationResult) which contains the
 // FinalAssetManifest.
-// Takes emitted (<-chan struct{}) which is closed once the emission leg has finished
-// upserting artefacts.
+// Takes emitted (<-chan struct{}) which closes when emission finishes and releases the
+// asset seeding barrier.
 //
-// Returns the build result and any error.
+// Returns *lifecycle_domain.BuildResult which includes individual asset failures.
+// Returns error when processing asset profiles or running the build fails for another
+// reason.
 func (op *buildOperation) runAssetLeg(
 	ctx context.Context,
 	annotationResult *annotator_dto.ProjectAnnotationResult,
@@ -433,7 +473,7 @@ func (op *buildOperation) discoverEntryPoints(ctx context.Context) error {
 		return fmt.Errorf("getting resolver for directory discovery: %w", err)
 	}
 	if deref(op.container.serverConfig.Build.E2EMode, false) {
-		l.Notice("E2E mode enabled - including test pages and partials from e2e/ directory")
+		l.Notice(ctx, "E2E mode enabled - including test pages and partials from e2e/ directory")
 	}
 
 	entryPoints, err := op.container.newSourceDiscoverer(resolver.GetModuleName()).DiscoverForBuild(ctx)
@@ -462,80 +502,49 @@ func (op *buildOperation) hasPublicEntryPoint() bool {
 
 // runGeneration gets the generator service and runs the main compilation pipeline.
 //
+// Returns *generator_domain.StagedGeneration which is the staged output to commit.
 // Returns error when the generator service cannot be obtained or generation fails.
-func (op *buildOperation) runGeneration(ctx context.Context) error {
+func (op *buildOperation) runGeneration(ctx context.Context) (*generator_domain.StagedGeneration, error) {
 	generatorService, err := op.container.GetGeneratorService()
 	if err != nil {
-		return fmt.Errorf("failed to get generator service for build: %w", err)
+		return nil, fmt.Errorf("failed to get generator service for build: %w", err)
 	}
 
-	artefacts, manifest, err := generatorService.GenerateProject(ctx, op.entryPoints)
+	staged, err := generatorService.GenerateProjectOnce(ctx, op.entryPoints)
 	if err != nil {
-		return fmt.Errorf("generating project: %w", err)
+		return nil, fmt.Errorf("generating project: %w", err)
 	}
 
-	op.artefacts = artefacts
-	op.manifest = manifest
-	return nil
+	op.artefacts = staged.Artefacts
+	op.manifest = staged.Manifest
+	return staged, nil
 }
 
-// writeArtefacts writes all generated Go files to disk.
+// commitGeneration writes generated files and commits the manifest before removing
+// orphans and publishing scripts and SEO artefacts.
 //
-// Returns error when sandbox creation fails or a file cannot be written.
-func (op *buildOperation) writeArtefacts(ctx context.Context) error {
-	serverConfig := op.container.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-
-	factory, err := op.container.GetSandboxFactory()
-	if err != nil {
-		return fmt.Errorf("failed to get sandbox factory: %w", err)
-	}
-	outputDir := filepath.Join(baseDir, distDirName)
-	outputSandbox, err := factory.Create("build-output", outputDir, safedisk.ModeReadWrite)
-	if err != nil {
-		return fmt.Errorf("failed to create output sandbox: %w", err)
-	}
-
-	fsWriter := generator_adapters.NewFSWriter(outputSandbox)
-	for _, artefact := range op.artefacts {
-		if err := fsWriter.WriteFile(ctx, artefact.SuggestedPath, artefact.Content); err != nil {
-			return fmt.Errorf("failed to write artefact %s: %w", artefact.SuggestedPath, err)
-		}
-	}
-	return nil
-}
-
-// writeManifest writes the final project manifest file to the dist folder.
+// Failure before the manifest commit preserves the previous generation.
 //
-// Returns error when sandbox creation fails or the manifest cannot be written.
-func (op *buildOperation) writeManifest(ctx context.Context) error {
-	serverConfig := op.container.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-
-	factory, err := op.container.GetSandboxFactory()
+// Takes staged (*generator_domain.StagedGeneration) which is the generation to commit.
+//
+// Returns error when the commit fails or a step after it could not be published.
+func (op *buildOperation) commitGeneration(ctx context.Context, staged *generator_domain.StagedGeneration) error {
+	committer, err := op.container.getGenerationCommitter()
 	if err != nil {
-		return fmt.Errorf("failed to get sandbox factory: %w", err)
+		return err
 	}
-	distDir := filepath.Join(baseDir, distDirName)
-	outputSandbox, err := factory.Create("manifest-output", distDir, safedisk.ModeReadWrite)
-	if err != nil {
-		return fmt.Errorf("failed to create output sandbox: %w", err)
+	manifest := generator_domain.StagedFile{
+		Path:    distDirName + "/" + manifestFilenameBinary,
+		Content: pagecontract_adapters.EncodeFlatBufferManifest(staged.Manifest),
 	}
-
-	manifestEmitter, err := createManifestEmitterFromConfig(outputSandbox)
-	if err != nil {
-		return fmt.Errorf("creating manifest emitter: %w", err)
-	}
-
-	manifestFilename := manifestFilenameBinary
-	manifestPath := filepath.Join(distDir, manifestFilename)
-
-	if err := manifestEmitter.EmitCode(ctx, op.manifest, manifestPath); err != nil {
-		return fmt.Errorf("failed to write manifest: %w", err)
+	if err := committer.Commit(ctx, staged, manifest); err != nil {
+		return err
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Wrote manifest", logger_domain.String("path", manifestPath))
+	l.Internal(ctx, "Committed generation",
+		logger_domain.Int("file_count", len(staged.Files)),
+		logger_domain.String("manifest", manifest.Path))
 	return nil
 }
 
@@ -565,7 +574,7 @@ func (op *buildOperation) runStaticAssetBuild(
 	opts ...lifecycle_adapters.BuildServiceOption,
 ) (*lifecycle_domain.BuildResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Building static assets...")
+	l.Internal(ctx, "Building static assets...")
 
 	registryService, err := op.container.GetRegistryService()
 	if err != nil {
@@ -621,7 +630,7 @@ func (op *buildOperation) generateSQL(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
 
 	if len(op.container.dbRegistrations) == 0 {
-		l.Internal("No databases registered, skipping SQL generation")
+		l.Internal(ctx, "No databases registered, skipping SQL generation")
 		return nil
 	}
 
@@ -641,7 +650,7 @@ func (op *buildOperation) generateSQL(ctx context.Context) error {
 	}
 
 	if generatedCount > 0 {
-		l.Notice("SQL code generation complete",
+		l.Notice(ctx, "SQL code generation complete",
 			logger_domain.Int("databases", generatedCount))
 	}
 
@@ -657,13 +666,13 @@ func (op *buildOperation) generateSQL(ctx context.Context) error {
 // Returns error when code generation or file writing fails.
 func (op *buildOperation) generateSQLForDatabase(ctx context.Context, name string, reg *DatabaseRegistration) (int, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Generating SQL code", logger_domain.String("database", name))
+	l.Internal(ctx, "Generating SQL code", logger_domain.String("database", name))
 
 	result, genErr := reg.EngineConfig.Engine.Toolchain().Generate(ctx, sqldb_dto.GenerateRequest{
 		Files:              reg.QueryFS,
 		PackageName:        stringOrDefault(reg.GeneratedPackageName, "generated"),
-		MigrationDirectory: stringOrDefault(reg.MigrationDirectory, "migrations"),
-		QueryDirectory:     stringOrDefault(reg.QueryDirectory, "queries"),
+		MigrationDirectory: stringOrDefault(reg.MigrationDirectory, defaultMigrationDirectory),
+		QueryDirectory:     stringOrDefault(reg.QueryDirectory, defaultQueryDirectory),
 		TypeOverrides:      nil,
 		CustomFunctions:    nil,
 		Driver:             sqldb_dto.DriverDatabaseSQL,
@@ -689,7 +698,7 @@ func (op *buildOperation) generateSQLForDatabase(ctx context.Context, name strin
 
 	queryCount := result.QueryCount
 
-	l.Internal("SQL code generated",
+	l.Internal(ctx, "SQL code generated",
 		logger_domain.String("database", name),
 		logger_domain.Int("queries", queryCount),
 		logger_domain.String("output", outputDir))
@@ -746,7 +755,7 @@ func checkSQLDiagnostics(ctx context.Context, name string, diagnostics []sqldb_d
 		if diagnostic.Severity == sqldb_dto.SeverityError {
 			return fmt.Errorf("SQL generation error in %q: %s:%d: %s", name, diagnostic.Filename, diagnostic.Line, diagnostic.Message)
 		}
-		l.Warn("SQL generation warning",
+		l.Warn(ctx, "SQL generation warning",
 			logger_domain.String("database", name),
 			logger_domain.String("file", diagnostic.Filename),
 			logger_domain.String("message", diagnostic.Message))

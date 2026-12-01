@@ -125,8 +125,8 @@ func NewSecureBytesFromSlice(source []byte, opts ...Option) (*SecureBytes, error
 //
 // Takes argument (*secureBytesCleanupData) which contains the data to clear.
 func secureBytesCleanup(argument *secureBytesCleanupData) {
-	_, l := logger_domain.From(context.Background(), log)
-	l.Warn("SecureBytes finaliser called - Close() was not called explicitly",
+	ctx, l := logger_domain.From(context.Background(), log)
+	l.Warn(ctx, "SecureBytes finaliser called - Close() was not called explicitly",
 		logger_domain.String("id", argument.id),
 		logger_domain.Int("size", argument.size))
 

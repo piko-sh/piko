@@ -16,10 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package crypto_signer_mldsa provides a post-quantum detached signer over ML-DSA-65.
-//
-// The scheme is ML-DSA-65 (FIPS 204, NIST security category 3) backed by
-// cloudflare/circl. It mirrors crypto_signer_ed25519's shape (GenerateKeyPair, NewSigner
-// / NewVerifier from raw bytes, Sign, Verify) so a host can compose the two into a hybrid
-// classical+post-quantum signature that stays secure while either algorithm is unbroken.
+// Package crypto_signer_mldsa signs and verifies detached signatures using ML-DSA-65
+// (FIPS 204, NIST security category 3).
 package crypto_signer_mldsa

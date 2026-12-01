@@ -72,7 +72,7 @@ func TestBuildManagedOllamaEnv_PreservesOnlyRelevantVariables(t *testing.T) {
 func TestNewManagedOllamaCommand_UsesExplicitEnvironmentAndExplicitIO(t *testing.T) {
 	t.Parallel()
 
-	command := newManagedOllamaCommand("/usr/bin/ollama", "http://127.0.0.1:11434", []string{
+	command := newManagedOllamaCommand(t.Context(), "/usr/bin/ollama", "http://127.0.0.1:11434", []string{
 		"PATH=/usr/bin",
 		"HOME=/home/test",
 		"AWS_SECRET_ACCESS_KEY=super-secret",

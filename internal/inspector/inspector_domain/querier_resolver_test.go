@@ -19,7 +19,6 @@
 package inspector_domain_test
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -62,10 +61,10 @@ func setupResolverInspectorWithCode(t *testing.T, sources map[string]string) *in
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
 
-	err = manager.Build(context.Background(), sourceContents, map[string]string{})
+	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
 	require.NoError(t, err, "Inspector manager failed to build")
 
-	inspector, ok := manager.GetQuerier()
+	inspector, ok := prepared.Querier(), prepared.Querier() != nil
 	require.True(t, ok, "Failed to get querier from manager")
 	require.NotNil(t, inspector, "Inspector should not be nil")
 
@@ -272,7 +271,7 @@ type Item struct {
 			fullFilePath := filepath.Join(baseDir, tc.filePath)
 
 			startAST := goastutil.TypeStringToAST(tc.startType)
-			resolvedAST := inspector.ResolveToUnderlyingAST(startAST, fullFilePath)
+			resolvedAST := inspector.ResolveToUnderlyingAST(t.Context(), startAST, fullFilePath)
 
 			assert.Equal(t, tc.expectedType, goastutil.ASTToTypeString(resolvedAST))
 		})
@@ -369,7 +368,7 @@ func TestResolveExprToNamedType(t *testing.T) {
 
 		startExpr := goastutil.TypeStringToAST("LocalUser")
 
-		resolvedExpr := inspector.ResolveToUnderlyingAST(startExpr, mainFilePath)
+		resolvedExpr := inspector.ResolveToUnderlyingAST(t.Context(), startExpr, mainFilePath)
 
 		namedType, _ := inspector.ResolveExprToNamedType(resolvedExpr, mainPackagePath, mainFilePath)
 

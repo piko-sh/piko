@@ -958,7 +958,7 @@ func TestValidateActionCandidate(t *testing.T) {
 			assert.Equal(t, ast_domain.Error, diagnostic.Severity)
 			assert.Contains(t, diagnostic.Message, testCase.wantMessage)
 			assert.Equal(t, candidate.RelativePath, diagnostic.SourcePath)
-			assert.Equal(t, candidate.StructLine, diagnostic.Location.Line)
+			assert.Equal(t, candidate.StructLine, int(diagnostic.Location.Line))
 		})
 	}
 

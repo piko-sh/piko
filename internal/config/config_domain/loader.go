@@ -243,9 +243,6 @@ type LoadContext struct {
 
 	// Target is the struct pointer after it has been filled in and checked.
 	Target any
-
-	// Context is the context for the load operation, passed to resolvers.
-	Context context.Context
 }
 
 // Loader manages the process of loading and resolving configuration values.
@@ -273,6 +270,11 @@ type Loader struct {
 	// breaker wraps resolver calls to prevent failures from spreading.
 	breaker *gobreaker.CircuitBreaker[any]
 
+	// defaultResolvers holds the built-in resolvers added by WithDefaultResolvers. They are
+	// registered before any other resolver, so a user resolver with the same prefix replaces
+	// them.
+	defaultResolvers []Resolver
+
 	// opts holds the configuration settings for this loader.
 	opts LoaderOptions
 }
@@ -298,6 +300,7 @@ func NewLoader(opts LoaderOptions, options ...LoaderOption) *Loader {
 		flagCoordinator:  getFlagCoordinator(opts.FlagCoordinator),
 		resolverRegistry: getResolverRegistry(opts.ResolverRegistry),
 		breaker:          newResolverCircuitBreaker(),
+		defaultResolvers: nil,
 	}
 
 	for _, option := range options {
@@ -339,10 +342,9 @@ func (l *Loader) Load(ctx context.Context, ptr any) (*LoadContext, error) {
 	loadCtx := &LoadContext{
 		FieldSources: make(map[string]string),
 		Target:       ptr,
-		Context:      ctx,
 	}
 
-	passes, err := l.buildPasses()
+	passes, err := l.buildPasses(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("building pass order: %w", err)
 	}
@@ -371,14 +373,20 @@ func (l *Loader) shouldUseFlagCoordinator() bool {
 }
 
 // buildResolverMap fills the resolver map using the options and the global registry.
+//
+// Built-in resolvers go in first, then globally registered resolvers, then the resolvers
+// in LoaderOptions, so for a shared prefix the later source wins and a user resolver
+// replaces the built-in one.
 func (l *Loader) buildResolverMap() {
 	if l.opts.UseGlobalResolvers {
 		globalResolvers := l.resolverRegistry.GetAll()
 		l.opts.Resolvers = append(globalResolvers, l.opts.Resolvers...)
 	}
-	for _, r := range l.opts.Resolvers {
-		if prefix := r.GetPrefix(); prefix != "" {
-			l.resolverMap[prefix] = r
+	for _, resolvers := range [][]Resolver{l.defaultResolvers, l.opts.Resolvers} {
+		for _, r := range resolvers {
+			if prefix := r.GetPrefix(); prefix != "" {
+				l.resolverMap[prefix] = r
+			}
 		}
 	}
 }
@@ -392,18 +400,18 @@ type passDefinition struct {
 	name string
 }
 
-// buildPasses creates the list of passes to run based on LoaderOptions.
+// buildPasses orders the configuration passes selected by LoaderOptions.
 //
 // Returns []passDefinition which contains the passes in their run order.
 // Returns error when PassOrder contains an unknown pass name.
-func (l *Loader) buildPasses() ([]passDefinition, error) {
+func (l *Loader) buildPasses(ctx context.Context) ([]passDefinition, error) {
 	passMap := map[Pass]passDefinition{
 		PassDefaults:              {operation: l.applyDefaults, name: PassDefaults.String()},
 		PassFiles:                 {operation: l.loadFiles, name: PassFiles.String()},
 		PassDotEnv:                {operation: l.applyDotEnv, name: PassDotEnv.String()},
 		PassEnv:                   {operation: l.applyEnvVars, name: PassEnv.String()},
 		PassFlags:                 {operation: l.parseFlags, name: PassFlags.String()},
-		PassResolvers:             {operation: l.resolvePlaceholders, name: PassResolvers.String()},
+		PassResolvers:             {operation: func(ptr any, loadCtx *LoadContext) error { return l.resolvePlaceholders(ctx, ptr, loadCtx) }, name: PassResolvers.String()},
 		PassProgrammaticOverrides: {operation: l.applyProgrammaticOverrides, name: PassProgrammaticOverrides.String()},
 		PassValidation:            {operation: l.validateConfig, name: PassValidation.String()},
 		PassProgrammatic:          {operation: l.applyProgrammaticDefaults, name: PassProgrammatic.String()},
@@ -514,16 +522,25 @@ func Load(ctx context.Context, ptr any, opts LoaderOptions) (*LoadContext, error
 }
 
 // WithDefaultResolvers returns an option that adds all built-in resolvers which have no
-// external dependencies.
+// external dependencies. A resolver supplied through LoaderOptions or the global registry
+// with the same prefix takes precedence over the built-in one.
 //
 // Returns LoaderOption which sets up the default resolvers on a Loader.
 func WithDefaultResolvers() LoaderOption {
 	return func(l *Loader) {
-		l.opts.Resolvers = append(l.opts.Resolvers,
-			&EnvResolver{},
-			&Base64Resolver{},
-			NewFileResolver(nil),
-		)
+		l.defaultResolvers = append(l.defaultResolvers, builtinResolvers()...)
+	}
+}
+
+// builtinResolvers returns new instances of the resolvers that have no external
+// dependencies (env:, base64: and file:).
+//
+// Returns []Resolver which holds one resolver per built-in prefix.
+func builtinResolvers() []Resolver {
+	return []Resolver{
+		&EnvResolver{},
+		&Base64Resolver{},
+		NewFileResolver(nil),
 	}
 }
 

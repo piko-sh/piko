@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -35,6 +36,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/cssinliner"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
 )
@@ -79,7 +81,7 @@ func (m *mockAnnotator) setError(err error) {
 	m.ErrorToReturn = err
 }
 
-func (m *mockAnnotator) AnnotateProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint, scriptHashes map[string]string, _ ...annotator_domain.AnnotationOption) (*annotator_dto.ProjectAnnotationResult, *annotator_domain.CompilationLogStore, error) {
+func (m *mockAnnotator) AnnotateProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint, _ ...annotator_domain.AnnotationOption) (*annotator_dto.ProjectAnnotationResult, *annotator_domain.CompilationLogStore, error) {
 	m.mu.Lock()
 	m.Calls++
 	buildDelay := m.BuildDelay
@@ -99,14 +101,9 @@ func (m *mockAnnotator) AnnotateProject(ctx context.Context, entryPoints []annot
 	return result, logStore, errToReturn
 }
 
-func (m *mockAnnotator) Annotate(_ context.Context, _ string, _ bool) (*annotator_dto.AnnotationResult, *annotator_domain.CompilationLogStore, error) {
-	return nil, nil, errors.New("annotate not implemented in mock")
-}
-
 func (m *mockAnnotator) RunPhase1IntrospectionAndAnnotate(
 	ctx context.Context,
 	entryPoints []annotator_dto.EntryPoint,
-	_ map[string]string,
 	opts ...annotator_domain.AnnotationOption,
 ) (*annotator_domain.Phase1Result, error) {
 	m.mu.Lock()
@@ -239,6 +236,16 @@ func (m *mockFSReader) ReadFile(ctx context.Context, path string) ([]byte, error
 		return nil, os.ErrNotExist
 	}
 	return content, nil
+}
+
+func (m *mockFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	m.mu.RLock()
+	content, ok := m.Files[filePath]
+	m.mu.RUnlock()
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, content), nil
 }
 
 func (m *mockFSReader) setFile(path string, content []byte) {
@@ -542,7 +549,7 @@ func TestCoordinatorService(t *testing.T) {
 			h := newTestHarness(t)
 			h.service.debounceDuration = 500 * time.Millisecond
 
-			h.service.lastTriggerTime = time.Now()
+			h.service.lanes.primary.lastTriggerTime = time.Now()
 
 			h.service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			h.service.Shutdown(t.Context())

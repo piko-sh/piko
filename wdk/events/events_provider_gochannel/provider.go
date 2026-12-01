@@ -122,9 +122,6 @@ type GoChannelProvider struct {
 	// logger adapts logging for the Watermill router.
 	logger watermill.LoggerAdapter
 
-	// pikoLogger handles internal logging for provider state changes and errors.
-	pikoLogger logger.Logger
-
 	// ctx controls the lifetime of the router goroutine.
 	ctx context.Context
 
@@ -167,9 +164,7 @@ func NewGoChannelProvider(config Config) (*GoChannelProvider, error) {
 	if err != nil {
 		return nil, err
 	}
-	pikoLogger := logger.GetLogger("piko/wdk/events/events_provider_gochannel")
-
-	wmLogger := watermilllogger.NewAdapter(pikoLogger)
+	wmLogger := watermilllogger.NewAdapter(log)
 
 	pubsub := gochannel.NewGoChannel(gochannel.Config{
 		OutputChannelBuffer:            config.OutputChannelBuffer,
@@ -182,7 +177,6 @@ func NewGoChannelProvider(config Config) (*GoChannelProvider, error) {
 		config:       config,
 		pubsub:       pubsub,
 		logger:       wmLogger,
-		pikoLogger:   pikoLogger,
 		ctx:          nil,
 		router:       nil,
 		cancel:       nil,
@@ -204,6 +198,7 @@ func NewGoChannelProvider(config Config) (*GoChannelProvider, error) {
 // Safe for concurrent use. Spawns a goroutine for the router which runs until Stop is
 // called.
 func (p *GoChannelProvider) Start(ctx context.Context) error {
+	ctx, l := logger.From(ctx, log)
 	startTime := time.Now()
 
 	p.startMutex.Lock()
@@ -216,11 +211,11 @@ func (p *GoChannelProvider) Start(ctx context.Context) error {
 	alreadyRunning := p.running
 	p.runningMutex.RUnlock()
 	if alreadyRunning {
-		p.pikoLogger.Internal("GoChannel provider already running")
+		l.Internal(ctx, "GoChannel provider already running")
 		return nil
 	}
 
-	p.pikoLogger.Internal("Starting GoChannel provider",
+	l.Internal(ctx, "Starting GoChannel provider",
 		logger.Int64("outputChannelBuffer", p.config.OutputChannelBuffer),
 		logger.Bool("blockPublishUntilSubscriberAck", p.config.BlockPublishUntilSubscriberAck),
 		logger.Bool("persistent", p.config.Persistent))
@@ -291,7 +286,7 @@ func (p *GoChannelProvider) Running() bool {
 //
 // Safe for concurrent use. Uses a mutex to guard against multiple close calls.
 func (p *GoChannelProvider) Close() error {
-	ctx := context.Background()
+	ctx, l := logger.From(context.Background(), log)
 	startTime := time.Now()
 
 	p.startMutex.Lock()
@@ -301,7 +296,7 @@ func (p *GoChannelProvider) Close() error {
 	p.runningMutex.Lock()
 	if !p.running {
 		p.runningMutex.Unlock()
-		p.pikoLogger.Internal("GoChannel provider already closed")
+		l.Internal(ctx, "GoChannel provider already closed")
 		if p.bounded != nil {
 			return p.bounded.Close()
 		}
@@ -310,7 +305,7 @@ func (p *GoChannelProvider) Close() error {
 	p.running = false
 	p.runningMutex.Unlock()
 
-	p.pikoLogger.Internal("Closing GoChannel provider")
+	l.Internal(ctx, "Closing GoChannel provider")
 
 	if p.cancel != nil {
 		p.cancel(errors.New("goChannel event provider closed"))
@@ -321,13 +316,13 @@ func (p *GoChannelProvider) Close() error {
 	}
 	if p.router != nil {
 		if err := p.router.Close(); err != nil {
-			p.pikoLogger.Error("Error closing Watermill router", logger.Error(err))
+			l.Error(ctx, "Error closing Watermill router", logger.Error(err))
 			providerCloseErrorCount.Add(ctx, 1)
 		}
 	}
 
 	if err := p.pubsub.Close(); err != nil {
-		p.pikoLogger.Error("Error closing GoChannel pub/sub", logger.Error(err))
+		l.Error(ctx, "Error closing GoChannel pub/sub", logger.Error(err))
 		providerCloseErrorCount.Add(ctx, 1)
 	}
 
@@ -335,7 +330,7 @@ func (p *GoChannelProvider) Close() error {
 	providerCloseDuration.Record(ctx, float64(duration.Milliseconds()))
 	providerCloseCount.Add(ctx, 1)
 
-	p.pikoLogger.Internal("GoChannel provider closed",
+	l.Internal(ctx, "GoChannel provider closed",
 		logger.Int64("durationMs", duration.Milliseconds()))
 
 	return nil
@@ -356,13 +351,14 @@ func (p *GoChannelProvider) PublicationStats() PublicationStats {
 //
 // Returns error when the router cannot be created.
 func (p *GoChannelProvider) initialiseRouter(ctx context.Context) error {
+	ctx, l := logger.From(ctx, log)
 	routerConfig := message.RouterConfig{
 		CloseTimeout: time.Duration(p.config.RouterConfig.CloseTimeout) * time.Second,
 	}
 
 	router, err := message.NewRouter(routerConfig, p.logger)
 	if err != nil {
-		p.pikoLogger.Error("Failed to create Watermill router", logger.Error(err))
+		l.Error(ctx, "Failed to create Watermill router", logger.Error(err))
 		providerStartErrorCount.Add(ctx, 1)
 		return fmt.Errorf("creating watermill router: %w", err)
 	}
@@ -381,14 +377,15 @@ func (p *GoChannelProvider) initialiseRouter(ctx context.Context) error {
 func (p *GoChannelProvider) startRouterGoroutine() {
 	go func() {
 		defer goroutine.RecoverPanic(p.ctx, "events.goChannelRouter")
+		ctx, l := logger.From(p.ctx, log)
 
-		p.pikoLogger.Internal("Watermill router starting")
+		l.Internal(ctx, "Watermill router starting")
 		if err := p.router.Run(p.ctx); err != nil {
 			if p.ctx.Err() == nil {
-				p.pikoLogger.Error("Watermill router exited with error", logger.Error(err))
+				l.Error(ctx, "Watermill router exited with error", logger.Error(err))
 			}
 		}
-		p.pikoLogger.Internal("Watermill router stopped")
+		l.Internal(ctx, "Watermill router stopped")
 
 		p.runningMutex.Lock()
 		p.running = false
@@ -399,12 +396,13 @@ func (p *GoChannelProvider) startRouterGoroutine() {
 // recordStartMetrics records metrics for provider startup.
 //
 // Takes startTime (time.Time) which is the time when startup began.
-func (p *GoChannelProvider) recordStartMetrics(ctx context.Context, startTime time.Time) {
+func (*GoChannelProvider) recordStartMetrics(ctx context.Context, startTime time.Time) {
+	ctx, l := logger.From(ctx, log)
 	duration := time.Since(startTime)
 	providerStartDuration.Record(ctx, float64(duration.Milliseconds()))
 	providerStartCount.Add(ctx, 1)
 
-	p.pikoLogger.Internal("GoChannel provider started",
+	l.Internal(ctx, "GoChannel provider started",
 		logger.Int64("durationMs", duration.Milliseconds()))
 }
 

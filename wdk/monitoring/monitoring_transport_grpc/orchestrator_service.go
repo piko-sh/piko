@@ -155,13 +155,13 @@ func (s *OrchestratorInspectorService) sendTasksUpdate(ctx context.Context, stre
 	ctx, l := logger_domain.From(ctx, log)
 	summaries, err := s.inspector.ListTaskSummary(ctx)
 	if err != nil {
-		l.Error("Failed to list task summary in WatchTasks", Error(err))
+		l.Error(ctx, "Failed to list task summary in WatchTasks", Error(err))
 		return nil
 	}
 
 	tasks, err := s.inspector.ListRecentTasks(ctx, defaultListLimit)
 	if err != nil {
-		l.Error("Failed to list recent tasks in WatchTasks", Error(err))
+		l.Error(ctx, "Failed to list recent tasks in WatchTasks", Error(err))
 		return nil
 	}
 

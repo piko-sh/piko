@@ -24,12 +24,12 @@ import (
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/safeconv"
 )
 
 func TestVisitExpressionChildrenWithContext_IndexExpr(t *testing.T) {
@@ -47,14 +47,14 @@ func TestVisitExpressionChildrenWithContext_IndexExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: indexExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -63,7 +63,7 @@ func TestVisitExpressionChildrenWithContext_IndexExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside IndexExpr")
 	}
@@ -87,14 +87,14 @@ func TestVisitExpressionChildrenWithContext_CallExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("span", 1, 1, 3, 20)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: callExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -103,7 +103,7 @@ func TestVisitExpressionChildrenWithContext_CallExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside CallExpr")
 	}
@@ -119,14 +119,14 @@ func TestVisitExpressionChildrenWithContext_BinaryExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("p", 1, 1, 3, 20)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: binaryExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -135,7 +135,7 @@ func TestVisitExpressionChildrenWithContext_BinaryExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside BinaryExpr")
 	}
@@ -150,14 +150,14 @@ func TestVisitExpressionChildrenWithContext_UnaryExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: unaryExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -166,7 +166,7 @@ func TestVisitExpressionChildrenWithContext_UnaryExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside UnaryExpr")
 	}
@@ -182,14 +182,14 @@ func TestVisitExpressionChildrenWithContext_TernaryExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 30)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: ternaryExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 30},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -198,7 +198,7 @@ func TestVisitExpressionChildrenWithContext_TernaryExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 5}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside TernaryExpr")
 	}
@@ -222,14 +222,14 @@ func TestVisitExpressionChildrenWithContext_TemplateLiteral(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirText = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
 		Expression: templateLit,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -238,7 +238,7 @@ func TestVisitExpressionChildrenWithContext_TemplateLiteral(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside TemplateLiteral")
 	}
@@ -254,14 +254,14 @@ func TestVisitExpressionChildrenWithContext_ObjectLiteral(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirClass = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
 		Expression: objLit,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -270,7 +270,7 @@ func TestVisitExpressionChildrenWithContext_ObjectLiteral(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside ObjectLiteral")
 	}
@@ -286,14 +286,14 @@ func TestVisitExpressionChildrenWithContext_ArrayLiteral(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirClass = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
 		Expression: arrLit,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -302,7 +302,7 @@ func TestVisitExpressionChildrenWithContext_ArrayLiteral(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside ArrayLiteral")
 	}
@@ -318,14 +318,14 @@ func TestVisitExpressionChildrenWithContext_ForInExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 30)
-	node.DirFor = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
 		Expression: forInExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 30},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -334,7 +334,7 @@ func TestVisitExpressionChildrenWithContext_ForInExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside ForInExpr")
 	}
@@ -352,14 +352,14 @@ func TestVisitExpressionChildrenWithContext_LinkedMessageExpr(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirText = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
 		Expression: linkedMessage,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -368,7 +368,7 @@ func TestVisitExpressionChildrenWithContext_LinkedMessageExpr(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 0, Character: 6}, "/test.pk")
 	if expression == nil {
 		t.Fatal("expected to find expression at position inside LinkedMessageExpr")
 	}
@@ -377,26 +377,25 @@ func TestVisitExpressionChildrenWithContext_LinkedMessageExpr(t *testing.T) {
 func TestFindExprInTextChildren_MatchesRichTextChild(t *testing.T) {
 
 	parent := newTestNodeMultiLine("div", 1, 1, 5, 10)
-	textChild := &ast_domain.TemplateNode{
+	textChild := (&ast_domain.TemplateNode{
 		TagName:  "",
 		NodeType: ast_domain.NodeText,
 		Location: ast_domain.Location{Line: 2, Column: 1},
-		RichText: []ast_domain.TextPart{
-			{
-				IsLiteral: false,
-				Expression: &ast_domain.Identifier{
-					Name:             "greeting",
-					RelativeLocation: ast_domain.Location{},
-					SourceLength:     8,
-				},
-				Location: ast_domain.Location{Line: 2, Column: 5},
-			},
-		},
 		NodeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 2, Column: 1},
 			End:   ast_domain.Location{Line: 2, Column: 20},
 		},
-	}
+	}).SetRichText([]ast_domain.TextPart{
+		{
+			IsLiteral: false,
+			Expression: &ast_domain.Identifier{
+				Name:             "greeting",
+				RelativeLocation: ast_domain.Location{},
+				SourceLength:     8,
+			},
+			Location: ast_domain.Location{Line: 2, Column: 5},
+		},
+	})
 	parent.Children = append(parent.Children, textChild)
 
 	document := newTestDocumentBuilder().
@@ -406,7 +405,7 @@ func TestFindExprInTextChildren_MatchesRichTextChild(t *testing.T) {
 		}).
 		Build()
 
-	expression, _ := findExpressionAtPosition(context.Background(), document.AnnotationResult.AnnotatedAST, protocol.Position{Line: 1, Character: 5}, "/test.pk")
+	expression, _ := findExpressionAtPosition(t.Context(), document.annotation().AnnotatedAST, protocol.Position{Line: 1, Character: 5}, "/test.pk")
 
 	_ = expression
 }
@@ -424,7 +423,7 @@ func TestFindExprInTextChildren_SkipsNonTextNodes(t *testing.T) {
 	}
 	parent.Children = append(parent.Children, elementChild)
 
-	expression, _ := findExprInTextChildren(context.Background(), parent, protocol.Position{Line: 1, Character: 5})
+	expression, _ := findExprInTextChildren(t.Context(), parent, protocol.Position{Line: 1, Character: 5})
 	if expression != nil {
 		t.Error("expected nil expression when there are no text children with RichText")
 	}
@@ -457,7 +456,7 @@ func TestFindExprInPassedProps_MatchingPositionWithInvokerAnnotation(t *testing.
 		},
 	}
 
-	expression, _ := findExprInPassedProps(context.Background(), node, protocol.Position{Line: 1, Character: 5})
+	expression, _ := findExprInPassedProps(t.Context(), node, protocol.Position{Line: 1, Character: 5})
 	if expression == nil {
 		t.Fatal("expected to find expression in passed props")
 	}
@@ -465,7 +464,7 @@ func TestFindExprInPassedProps_MatchingPositionWithInvokerAnnotation(t *testing.
 
 func TestFindExprInPassedProps_NoPartialInfo(t *testing.T) {
 	node := newTestNode("div", 1, 1)
-	expression, _ := findExprInPassedProps(context.Background(), node, protocol.Position{Line: 0, Character: 5})
+	expression, _ := findExprInPassedProps(t.Context(), node, protocol.Position{Line: 0, Character: 5})
 	if expression != nil {
 		t.Error("expected nil when node has no PartialInfo")
 	}
@@ -600,7 +599,7 @@ func TestGetDocumentHighlights_FindsMatchingSymbols(t *testing.T) {
 	node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
 		OriginalSourcePath: &docPath,
 	}
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "count",
 			RelativeLocation: ast_domain.Location{},
@@ -618,7 +617,7 @@ func TestGetDocumentHighlights_FindsMatchingSymbols(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 15},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -627,7 +626,7 @@ func TestGetDocumentHighlights_FindsMatchingSymbols(t *testing.T) {
 		}).
 		Build()
 
-	highlights, err := document.GetDocumentHighlights(context.Background(), protocol.Position{Line: 0, Character: 5})
+	highlights, err := document.GetDocumentHighlights(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -639,7 +638,7 @@ func TestGetDocumentHighlights_FindsMatchingSymbols(t *testing.T) {
 func TestGetImplementations_FullPath(t *testing.T) {
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "reader",
 			RelativeLocation: ast_domain.Location{},
@@ -656,7 +655,7 @@ func TestGetImplementations_FullPath(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 15},
 		},
-	}
+	})
 
 	typeData := &inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
@@ -705,7 +704,7 @@ func TestGetImplementations_FullPath(t *testing.T) {
 		}).
 		Build()
 
-	locations, err := document.GetImplementations(context.Background(), protocol.Position{Line: 0, Character: 5})
+	locations, err := document.GetImplementations(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -717,7 +716,7 @@ func TestGetImplementations_FullPath(t *testing.T) {
 
 func TestGetImplementations_NilImplementationIndex(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "w",
 			RelativeLocation: ast_domain.Location{},
@@ -734,7 +733,7 @@ func TestGetImplementations_NilImplementationIndex(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 10},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -748,7 +747,7 @@ func TestGetImplementations_NilImplementationIndex(t *testing.T) {
 		}).
 		Build()
 
-	locations, err := document.GetImplementations(context.Background(), protocol.Position{Line: 0, Character: 5})
+	locations, err := document.GetImplementations(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -759,7 +758,7 @@ func TestGetImplementations_NilImplementationIndex(t *testing.T) {
 
 func TestGetMonikers_ReturnsMoniker(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "UserService",
 			RelativeLocation: ast_domain.Location{},
@@ -777,7 +776,7 @@ func TestGetMonikers_ReturnsMoniker(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -786,7 +785,7 @@ func TestGetMonikers_ReturnsMoniker(t *testing.T) {
 		}).
 		Build()
 
-	monikers, err := document.GetMonikers(context.Background(), protocol.Position{Line: 0, Character: 5})
+	monikers, err := document.GetMonikers(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -809,7 +808,7 @@ func TestGetMonikers_ReturnsMoniker(t *testing.T) {
 
 func TestGetMonikers_NoAnnotation(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "localVar",
 			RelativeLocation: ast_domain.Location{},
@@ -820,7 +819,7 @@ func TestGetMonikers_NoAnnotation(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 15},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -829,7 +828,7 @@ func TestGetMonikers_NoAnnotation(t *testing.T) {
 		}).
 		Build()
 
-	monikers, err := document.GetMonikers(context.Background(), protocol.Position{Line: 0, Character: 5})
+	monikers, err := document.GetMonikers(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -840,7 +839,7 @@ func TestGetMonikers_NoAnnotation(t *testing.T) {
 
 func TestGetMonikers_LocalSymbol(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "localCount",
 			RelativeLocation: ast_domain.Location{},
@@ -852,7 +851,7 @@ func TestGetMonikers_LocalSymbol(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -861,7 +860,7 @@ func TestGetMonikers_LocalSymbol(t *testing.T) {
 		}).
 		Build()
 
-	monikers, err := document.GetMonikers(context.Background(), protocol.Position{Line: 0, Character: 5})
+	monikers, err := document.GetMonikers(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -891,7 +890,7 @@ func TestLookupFunctionSignature_IdentCallee(t *testing.T) {
 			PackageAlias: "mypkg",
 		},
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/src/app.go",
 	}
@@ -911,7 +910,7 @@ func TestLookupFunctionSignature_IdentCallee(t *testing.T) {
 		}).
 		Build()
 
-	got := document.lookupFunctionSignature(callExpr, calleeAnn, analysisCtx)
+	got := document.lookupFunctionSignature(t.Context(), callExpr, calleeAnn, analysisCtx)
 	if got != wantSig {
 		t.Errorf("expected wantSig, got %v", got)
 	}
@@ -947,7 +946,7 @@ func TestLookupFunctionSignature_MemberCallee(t *testing.T) {
 			PackageAlias: "service",
 		},
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/src/app.go",
 	}
@@ -958,7 +957,7 @@ func TestLookupFunctionSignature_MemberCallee(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			FindMethodSignatureFunc: func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+			FindMethodSignatureFunc: func(_ context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				if methodName == "Run" {
 					return wantSig
 				}
@@ -967,7 +966,7 @@ func TestLookupFunctionSignature_MemberCallee(t *testing.T) {
 		}).
 		Build()
 
-	got := document.lookupFunctionSignature(callExpr, calleeAnn, analysisCtx)
+	got := document.lookupFunctionSignature(t.Context(), callExpr, calleeAnn, analysisCtx)
 	if got != wantSig {
 		t.Errorf("expected wantSig, got %v", got)
 	}
@@ -989,13 +988,13 @@ func TestLookupFunctionSignature_UnknownCalleeType(t *testing.T) {
 	calleeAnn := &ast_domain.GoGeneratorAnnotation{
 		ResolvedType: &ast_domain.ResolvedTypeInfo{},
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{}
+	analysisCtx := &annotator_dto.EditorScope{}
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
-	got := document.lookupFunctionSignature(callExpr, calleeAnn, analysisCtx)
+	got := document.lookupFunctionSignature(t.Context(), callExpr, calleeAnn, analysisCtx)
 	if got != nil {
 		t.Errorf("expected nil for unknown callee type, got %v", got)
 	}
@@ -1016,13 +1015,13 @@ func TestLookupMethodSignature_NilBaseAnnotation(t *testing.T) {
 		RelativeLocation: ast_domain.Location{},
 		SourceLength:     10,
 	}
-	analysisCtx := &annotator_domain.AnalysisContext{}
+	analysisCtx := &annotator_dto.EditorScope{}
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
-	got := document.lookupMethodSignature(memberExpr, analysisCtx)
+	got := document.lookupMethodSignature(t.Context(), memberExpr, analysisCtx)
 	if got != nil {
 		t.Error("expected nil when base annotation is nil")
 	}
@@ -1250,7 +1249,7 @@ func TestGetFoldingRanges_SkipsNonElementNodes(t *testing.T) {
 
 func TestPrepareRename_ReturnsRangeForValidSymbol(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "myVar",
 			RelativeLocation: ast_domain.Location{},
@@ -1267,7 +1266,7 @@ func TestPrepareRename_ReturnsRangeForValidSymbol(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 15},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -1276,7 +1275,7 @@ func TestPrepareRename_ReturnsRangeForValidSymbol(t *testing.T) {
 		}).
 		Build()
 
-	r, err := document.PrepareRename(context.Background(), protocol.Position{Line: 0, Character: 5})
+	r, err := document.PrepareRename(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1291,7 +1290,7 @@ func TestPrepareRename_RejectsBuiltInNames(t *testing.T) {
 	for _, name := range builtIns {
 		t.Run(name, func(t *testing.T) {
 			node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-			node.DirIf = &ast_domain.Directive{
+			node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 				Expression: &ast_domain.Identifier{
 					Name:             name,
 					RelativeLocation: ast_domain.Location{},
@@ -1306,9 +1305,9 @@ func TestPrepareRename_RejectsBuiltInNames(t *testing.T) {
 				Location: ast_domain.Location{Line: 1, Column: 5},
 				AttributeRange: ast_domain.Range{
 					Start: ast_domain.Location{Line: 1, Column: 5},
-					End:   ast_domain.Location{Line: 1, Column: 5 + len(name) + 5},
+					End:   ast_domain.Location{Line: 1, Column: safeconv.IntToInt32(5 + len(name) + 5)},
 				},
-			}
+			})
 
 			document := newTestDocumentBuilder().
 				WithURI("file:///test.pk").
@@ -1317,7 +1316,7 @@ func TestPrepareRename_RejectsBuiltInNames(t *testing.T) {
 				}).
 				Build()
 
-			r, err := document.PrepareRename(context.Background(), protocol.Position{Line: 0, Character: 5})
+			r, err := document.PrepareRename(t.Context(), protocol.Position{Line: 0, Character: 5})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1330,7 +1329,7 @@ func TestPrepareRename_RejectsBuiltInNames(t *testing.T) {
 
 func TestPrepareRename_EmptySymbolName(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "x",
 			RelativeLocation: ast_domain.Location{},
@@ -1347,7 +1346,7 @@ func TestPrepareRename_EmptySymbolName(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 10},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -1356,7 +1355,7 @@ func TestPrepareRename_EmptySymbolName(t *testing.T) {
 		}).
 		Build()
 
-	r, err := document.PrepareRename(context.Background(), protocol.Position{Line: 0, Character: 5})
+	r, err := document.PrepareRename(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1385,14 +1384,14 @@ func TestGetSignatureHelpContext_NilTypeInspector(t *testing.T) {
 	}
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: callExpr,
 		Location:   ast_domain.Location{Line: 1, Column: 5},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -1451,7 +1450,7 @@ func TestResolvePartialLink_FullPositivePath(t *testing.T) {
 		}).
 		Build()
 
-	link := document.resolvePartialLink(context.Background(), node, partialAlias, ast_domain.Location{Line: 1, Column: 5})
+	link := document.resolvePartialLink(t.Context(), node, partialAlias, ast_domain.Location{Line: 1, Column: 5})
 	if link == nil {
 		t.Fatal("expected a document link for the partial")
 	}
@@ -1487,7 +1486,7 @@ func TestResolvePartialLink_NoMatchingImport(t *testing.T) {
 		}).
 		Build()
 
-	link := document.resolvePartialLink(context.Background(), node, "nonexistent", ast_domain.Location{Line: 1, Column: 5})
+	link := document.resolvePartialLink(t.Context(), node, "nonexistent", ast_domain.Location{Line: 1, Column: 5})
 	if link != nil {
 		t.Error("expected nil when alias has no matching import")
 	}
@@ -1537,7 +1536,7 @@ func TestResolvePartialLink_FallsBackToVirtualModule(t *testing.T) {
 		}).
 		Build()
 
-	link := document.resolvePartialLink(context.Background(), node, partialAlias, ast_domain.Location{Line: 1, Column: 5})
+	link := document.resolvePartialLink(t.Context(), node, partialAlias, ast_domain.Location{Line: 1, Column: 5})
 	if link == nil {
 		t.Fatal("expected a document link via VirtualModule fallback")
 	}
@@ -1586,7 +1585,7 @@ func TestTryCreateLinkFromAttribute_IsAttribute(t *testing.T) {
 		}).
 		Build()
 
-	link := document.tryCreateLinkFromAttribute(context.Background(), node, attr)
+	link := document.tryCreateLinkFromAttribute(t.Context(), node, attr)
 	if link == nil {
 		t.Fatal("expected a document link for 'is' attribute")
 	}
@@ -1612,7 +1611,7 @@ func TestTryCreateLinkFromAttribute_SrcAttribute(t *testing.T) {
 		}).
 		Build()
 
-	link := document.tryCreateLinkFromAttribute(context.Background(), node, attr)
+	link := document.tryCreateLinkFromAttribute(t.Context(), node, attr)
 	if link == nil {
 		t.Fatal("expected a document link for 'src' attribute")
 	}
@@ -1635,7 +1634,7 @@ func TestTryCreateLinkFromAttribute_EmptyValue(t *testing.T) {
 		}).
 		Build()
 
-	link := document.tryCreateLinkFromAttribute(context.Background(), node, attr)
+	link := document.tryCreateLinkFromAttribute(t.Context(), node, attr)
 	if link != nil {
 		t.Error("expected nil for empty attribute value")
 	}
@@ -1655,7 +1654,7 @@ func TestTryCreateLinkFromAttribute_DefaultReturnsNil(t *testing.T) {
 		}).
 		Build()
 
-	link := document.tryCreateLinkFromAttribute(context.Background(), node, attr)
+	link := document.tryCreateLinkFromAttribute(t.Context(), node, attr)
 	if link != nil {
 		t.Error("expected nil for non-link attribute")
 	}
@@ -1663,7 +1662,7 @@ func TestTryCreateLinkFromAttribute_DefaultReturnsNil(t *testing.T) {
 
 func TestExtractImplementationTypeInfo_ReturnsTypeInfo(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "service",
 			RelativeLocation: ast_domain.Location{},
@@ -1680,7 +1679,7 @@ func TestExtractImplementationTypeInfo_ReturnsTypeInfo(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 12},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -1689,7 +1688,7 @@ func TestExtractImplementationTypeInfo_ReturnsTypeInfo(t *testing.T) {
 		}).
 		Build()
 
-	typeName, packagePath, ok := document.extractImplementationTypeInfo(context.Background(), protocol.Position{Line: 0, Character: 5})
+	typeName, packagePath, ok := document.extractImplementationTypeInfo(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if !ok {
 		t.Fatal("expected extractImplementationTypeInfo to succeed")
 	}
@@ -1703,7 +1702,7 @@ func TestExtractImplementationTypeInfo_ReturnsTypeInfo(t *testing.T) {
 
 func TestExtractImplementationTypeInfo_NilResolvedType(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "localVar",
 			RelativeLocation: ast_domain.Location{},
@@ -1715,7 +1714,7 @@ func TestExtractImplementationTypeInfo_NilResolvedType(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 5},
 			End:   ast_domain.Location{Line: 1, Column: 15},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -1724,20 +1723,19 @@ func TestExtractImplementationTypeInfo_NilResolvedType(t *testing.T) {
 		}).
 		Build()
 
-	_, _, ok := document.extractImplementationTypeInfo(context.Background(), protocol.Position{Line: 0, Character: 5})
+	_, _, ok := document.extractImplementationTypeInfo(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if ok {
 		t.Error("expected false when ResolvedType is nil")
 	}
 }
 
 func TestTryFastPathSignatureHelp_NoDocument(t *testing.T) {
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{}
+	})
 	server := &Server{workspace: ws}
 
-	result := server.tryFastPathSignatureHelp(context.Background(), &protocol.SignatureHelpParams{
+	result := server.tryFastPathSignatureHelp(t.Context(), &protocol.SignatureHelpParams{
 		TextDocument: protocol.TextDocumentIdentifier{URI: "file:///missing.pk"},
 		Position:     protocol.Position{},
 	})
@@ -1752,13 +1750,12 @@ func TestTryFastPathSignatureHelp_DocumentLacksPrerequisites(t *testing.T) {
 		WithURI(documentURI).
 		Build()
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{documentURI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{documentURI: testDocument}
+	})
 	server := &Server{workspace: ws}
 
-	result := server.tryFastPathSignatureHelp(context.Background(), &protocol.SignatureHelpParams{
+	result := server.tryFastPathSignatureHelp(t.Context(), &protocol.SignatureHelpParams{
 		TextDocument: protocol.TextDocumentIdentifier{URI: documentURI},
 		Position:     protocol.Position{},
 	})
@@ -1776,17 +1773,16 @@ func TestTryFastPathSignatureHelp_NoCacheContent(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{documentURI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{documentURI: testDocument}
+	})
 	server := &Server{workspace: ws}
 
-	result := server.tryFastPathSignatureHelp(context.Background(), &protocol.SignatureHelpParams{
+	result := server.tryFastPathSignatureHelp(t.Context(), &protocol.SignatureHelpParams{
 		TextDocument: protocol.TextDocumentIdentifier{URI: documentURI},
 		Position:     protocol.Position{Line: 0, Character: 10},
 	})
@@ -1799,7 +1795,7 @@ func TestTryFastPathSignatureHelp_WithCacheContent(t *testing.T) {
 	documentURI := protocol.DocumentURI("file:///test.pk")
 	node := newTestNodeMultiLine("div", 1, 1, 3, 50)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/src/app.go",
 	}
@@ -1813,9 +1809,7 @@ func TestTryFastPathSignatureHelp_WithCacheContent(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
 			FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				if functionName == "greet" {
@@ -1829,13 +1823,13 @@ func TestTryFastPathSignatureHelp_WithCacheContent(t *testing.T) {
 	docCache := NewDocumentCache()
 	docCache.Set(documentURI, []byte(`<template><div p-if="greet(name, `))
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{documentURI: testDocument},
-		docCache:  docCache,
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{documentURI: testDocument}
+		testWorkspace.docCache = docCache
+	})
 	server := &Server{workspace: ws}
 
-	result := server.tryFastPathSignatureHelp(context.Background(), &protocol.SignatureHelpParams{
+	result := server.tryFastPathSignatureHelp(t.Context(), &protocol.SignatureHelpParams{
 		TextDocument: protocol.TextDocumentIdentifier{URI: documentURI},
 		Position:     protocol.Position{Line: 0, Character: 34},
 	})
@@ -1886,7 +1880,7 @@ func TestGetDocumentLinks_ExtractsIsLinks(t *testing.T) {
 		}).
 		Build()
 
-	links, err := document.GetDocumentLinks(context.Background())
+	links, err := document.GetDocumentLinks(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1901,7 +1895,7 @@ func TestGetSignatureHelpFast_NoTargetNode(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
@@ -1910,13 +1904,13 @@ func TestGetSignatureHelpFast_NoTargetNode(t *testing.T) {
 		ActiveParameter: 0,
 	}
 
-	result := document.getSignatureHelpFast(context.Background(), callCtx, protocol.Position{Line: 10, Character: 0})
+	result := document.getSignatureHelpFast(t.Context(), callCtx, protocol.Position{Line: 10, Character: 0})
 	if result != nil {
 		t.Error("expected nil when no target node found")
 	}
 }
 
-func TestGetSignatureHelpFast_NodeNotInAnalysisMap(t *testing.T) {
+func TestGetSignatureHelpFast_UnknownFunction(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
 
 	document := newTestDocumentBuilder().
@@ -1924,7 +1918,7 @@ func TestGetSignatureHelpFast_NodeNotInAnalysisMap(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{}).
+		WithScope(&annotator_dto.EditorScope{}).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
@@ -1933,15 +1927,15 @@ func TestGetSignatureHelpFast_NodeNotInAnalysisMap(t *testing.T) {
 		ActiveParameter: 0,
 	}
 
-	result := document.getSignatureHelpFast(context.Background(), callCtx, protocol.Position{Line: 0, Character: 2})
+	result := document.getSignatureHelpFast(t.Context(), callCtx, protocol.Position{Line: 0, Character: 2})
 	if result != nil {
-		t.Error("expected nil when node is not in AnalysisMap")
+		t.Error("expected nil for a function the scope does not know")
 	}
 }
 
 func TestGetSignatureHelpFast_ReturnsSignatureForFunction(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/app",
 		CurrentGoSourcePath:      "/src/app.go",
 	}
@@ -1955,9 +1949,7 @@ func TestGetSignatureHelpFast_ReturnsSignatureForFunction(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
-		}).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
 			FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				if functionName == "doWork" {
@@ -1974,7 +1966,7 @@ func TestGetSignatureHelpFast_ReturnsSignatureForFunction(t *testing.T) {
 		IsMethodCall:    false,
 	}
 
-	result := document.getSignatureHelpFast(context.Background(), callCtx, protocol.Position{Line: 0, Character: 2})
+	result := document.getSignatureHelpFast(t.Context(), callCtx, protocol.Position{Line: 0, Character: 2})
 	if result == nil {
 		t.Fatal("expected non-nil signature help result")
 	}

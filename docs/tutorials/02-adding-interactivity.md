@@ -4,25 +4,25 @@ description: Build a reactive counter and a todo list with client-side component
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "learning-path"
     order: 20
 ---
 
 # Adding interactivity
 
-In this tutorial we build two reactive widgets. The first is a counter that increments on click. The second is a todo list with keyed loops and inline event handling. Both run entirely on the client.
+In this tutorial we build two reactive widgets that run entirely in the browser. The first is a counter that goes up each time you click it, and the second is a todo list that uses keyed loops and inline event handling.
 
 <p align="center">
   <img src="../diagrams/tutorial-02-preview.svg"
-       alt="Preview of the finished page: a browser showing a pp-counter widget on the left with increment and decrement buttons and a current count of three, and a pp-todo widget on the right with checkboxes, items, and an input to add more."
+       alt="Preview of the finished page: a browser showing a pp-counter widget on the left with an increment button and a current count of three, and a pp-todo widget on the right with checkboxes, items and an input to add more."
        width="500"/>
 </p>
 
-Before starting, finish the [Your first page](01-your-first-page.md) tutorial. You should have a working Piko project with a dev server running.
+Before starting, finish the [Your first page](01-your-first-page.md) tutorial, so that you have a working Piko project with the dev server running.
 
 ## Step 1: Create a counter component
 
-Create `components/pp-counter.pkc`:
+A client component lives in a `.pkc` file under `components/`, and its template name becomes the HTML tag you use on a page. Create `components/pp-counter.pkc`:
 
 ```pkc
 <template name="pp-counter">
@@ -64,7 +64,7 @@ Create `components/pp-counter.pkc`:
 
 ## Step 2: Use the component on a page
 
-Create `pages/counter.pk`:
+Create `pages/counter.pk` to display the counter.
 
 ```piko
 <template>
@@ -97,13 +97,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Meta
 </script>
 ```
 
-Visit `http://localhost:8080/counter` and click the button. The "Count: 0" text changes to "Count: 1", "Count: 2", and so on. No network request fires.
+Visit `http://localhost:8080/counter` and click the button. The "Count: 0" text changes to "Count: 1", "Count: 2" and so on, and no network request fires because the counter runs in the browser.
 
-For the PKC format, `p-on:click`, `state`, and `template name` see [client components reference](../reference/client-components.md). For why PK and PKC are separate see [about reactivity](../explanation/about-reactivity.md).
+For the PKC format, `p-on:click`, `state` and `template name`, see the [client components reference](../reference/client-components.md). For why PK and PKC are separate, see [about reactivity](../explanation/about-reactivity.md).
 
 ## Step 3: Configure the component from the page
 
-Update `components/pp-counter.pkc` to accept `label` and `step` from attributes:
+A component is more useful when the page can configure it, so we update `components/pp-counter.pkc` to accept `label` and `step` from attributes:
 
 ```pkc
 <template name="pp-counter">
@@ -126,19 +126,19 @@ Update `components/pp-counter.pkc` to accept `label` and `step` from attributes:
 </script>
 ```
 
-Pass values from the page:
+Then pass values from the page by replacing the `<pp-counter>` tag in `pages/counter.pk`:
 
 ```html
 <pp-counter label="Visitors" count="100" step="5"></pp-counter>
 ```
 
-PKC initialises fields whose names match attributes on the tag from those attribute values. The type annotations on the state literal (`as number`, `as string`) drive the coercion from raw HTML attributes (which arrive as strings) to typed state values. See [About reactivity](../explanation/about-reactivity.md) for the underlying model.
+When a tag attribute has the same name as a state field, PKC uses the attribute's value as that field's starting value. HTML attributes always arrive as strings, so the type annotations on the state literal (`as number`, `as string`) tell PKC which type to convert each value to. See [About reactivity](../explanation/about-reactivity.md) for the underlying model.
 
-Reload `/counter`. The counter now reads "Visitors: 100" and each click adds 5. For the full state and attribute model see [client components reference](../reference/client-components.md).
+Reload `/counter`. The counter now reads "Visitors: 100" and each click adds 5. For the full state and attribute model, see the [client components reference](../reference/client-components.md).
 
 ## Step 4: Build a todo list
 
-Create `components/pp-todo-list.pkc`:
+The second widget keeps a list of items in its state and re-renders the list whenever it changes. Create `components/pp-todo-list.pkc`:
 
 ```pkc
 <template name="pp-todo-list">
@@ -212,7 +212,7 @@ Create `components/pp-todo-list.pkc`:
 
 ## Step 5: Add the todo list to a page
 
-Create `pages/todos.pk`:
+Create `pages/todos.pk` to display the todo list.
 
 ```piko
 <template>
@@ -238,13 +238,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Meta
 </script>
 ```
 
-Visit `http://localhost:8080/todos`. Type "buy milk" and press Enter. A new `<li>` appears above the "No items yet" message, which disappears once the list is non-empty. Tick the checkbox and the text gains a strikethrough. Click Delete and the item vanishes.
+Visit `http://localhost:8080/todos`, type "buy milk" and press Enter. A new item appears in the list, and the "No items yet" message disappears because the list is no longer empty. When you tick the checkbox the text gains a strikethrough, and when you click Delete the item vanishes.
 
-For `p-for`, `p-key`, `p-model`, and `p-on:submit.prevent` see [directives reference](../reference/directives.md).
+For `p-for`, `p-key`, `p-model` and `p-on:submit.prevent`, see the [directives reference](../reference/directives.md).
 
 ## Step 6: Seed the list with initial items
 
-Declare initial rows in the state literal. Update `components/pp-todo-list.pkc`:
+To display items on the first render, update the `state` declaration in `components/pp-todo-list.pkc`.
 
 ```typescript
 const state = {
@@ -257,14 +257,16 @@ const state = {
 };
 ```
 
-Reload `/todos`. The two seeded items appear on first paint. Adding, ticking, and deleting work as before.
+Reload `/todos`, and the two seeded items appear as soon as the page loads. Adding, ticking and deleting work as before.
 
-For how state hydration interacts with rendering see [about reactivity](../explanation/about-reactivity.md).
+For how a component's starting state relates to rendering, see [about reactivity](../explanation/about-reactivity.md).
 
 ## Where to next
 
+When you are ready, continue with one of these:
+
 - Next tutorial: [Server actions and forms](03-server-actions-and-forms.md) introduces the server side and shows how a PKC component saves state back to the server.
-- Reference: [Client components reference](../reference/client-components.md) for the full PKC file format, [directives reference](../reference/directives.md) for `p-on`, `p-if`, `p-for`, `p-key`, `p-model`.
+- Reference: [Client components reference](../reference/client-components.md) for the full PKC file format, and the [directives reference](../reference/directives.md) for `p-on`, `p-if`, `p-for`, `p-key` and `p-model`.
 - Explanation: [About reactivity](../explanation/about-reactivity.md) covers the rendering and hydration model.
-- How-to: [Scope and bridge component CSS](../how-to/templates/scoped-css.md) and [toggle element visibility](../how-to/templates/toggle-element-visibility.md).
+- How-to: [Scope and bridge component CSS](../how-to/templates/scoped-css.md) and [choose between `p-if` and `p-show`](../how-to/templates/conditionals.md#choose-between-p-if-and-p-show).
 - Runnable source: [`examples/scenarios/003_reactive_counter/`](../../examples/scenarios/003_reactive_counter/) and [`examples/scenarios/007_todo_app/`](../../examples/scenarios/007_todo_app/).

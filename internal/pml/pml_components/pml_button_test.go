@@ -226,9 +226,9 @@ func TestButton_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithChildren(textNode).
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showButton"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, btn)
 
@@ -236,10 +236,10 @@ func TestButton_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showButton", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showButton", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestButton_Transform_DataAttributesForPadding(t *testing.T) {

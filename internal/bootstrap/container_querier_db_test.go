@@ -33,6 +33,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
+	orchestrator_querier_postgres "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_postgres"
+	registry_querier_sqlite "piko.sh/piko/internal/registry/registry_dal/querier_sqlite"
 	"piko.sh/piko/internal/sqldb/sqldb_domain"
 	"piko.sh/piko/internal/sqldb/sqldb_dto"
 )
@@ -52,17 +54,23 @@ type fakeSeedService struct{ sqldb_domain.SeedService }
 
 type fakeSQLToolchain struct {
 	sqldb_domain.ToolchainPort
-	generateErr  error
-	migrationErr error
-	result       *sqldb_dto.GenerationResult
-	migrator     *fakeMigrationService
+	generateErr        error
+	migrationErr       error
+	result             *sqldb_dto.GenerationResult
+	migrator           *fakeMigrationService
+	migrationDirectory string
+	migrationDialect   sqldb_dto.DialectConfig
+	request            sqldb_dto.GenerateRequest
 }
 
-func (f *fakeSQLToolchain) Generate(context.Context, sqldb_dto.GenerateRequest) (*sqldb_dto.GenerationResult, error) {
+func (f *fakeSQLToolchain) Generate(_ context.Context, request sqldb_dto.GenerateRequest) (*sqldb_dto.GenerationResult, error) {
+	f.request = request
 	return f.result, f.generateErr
 }
 
-func (f *fakeSQLToolchain) NewMigrationService(*sql.DB, sqldb_dto.DialectConfig, fs.FS, string, sqldb_dto.MigrationServiceConfig) (sqldb_domain.MigrationService, error) {
+func (f *fakeSQLToolchain) NewMigrationService(_ *sql.DB, dialect sqldb_dto.DialectConfig, _ fs.FS, directory string, _ sqldb_dto.MigrationServiceConfig) (sqldb_domain.MigrationService, error) {
+	f.migrationDialect = dialect
+	f.migrationDirectory = directory
 	if f.migrationErr != nil {
 		return nil, f.migrationErr
 	}
@@ -138,9 +146,9 @@ func TestGetDatabaseService_OpensRegisteredDatabasesWithReplicasAndServices(t *t
 	require.NoError(t, err)
 	assert.Equal(t, 8, connection.Stats().MaxOpenConnections)
 
-	driver, err := c.GetDatabaseDriver("main")
+	driverName, err := c.GetDatabaseDriver("main")
 	require.NoError(t, err)
-	assert.Equal(t, fakeDriverName, driver)
+	assert.Equal(t, fakeDriverName, driverName)
 
 	reader, err := c.GetDatabaseReader("main")
 	require.NoError(t, err)
@@ -179,9 +187,9 @@ func TestGetDatabaseService_ReportsMissingServicesForARegisteredDatabase(t *test
 	t.Cleanup(func() { _ = database.Close() })
 	c.AddDatabase("external", &DatabaseRegistration{DB: database})
 
-	driver, err := c.GetDatabaseDriver("external")
+	driverName, err := c.GetDatabaseDriver("external")
 	require.NoError(t, err)
-	assert.Equal(t, "pre-opened", driver)
+	assert.Equal(t, "pre-opened", driverName)
 
 	_, err = c.GetQuerierMigrationService("external")
 	require.ErrorIs(t, err, ErrNoMigrationFilesystem)
@@ -313,8 +321,8 @@ func TestPoolUtilisationState_ClassifiesUtilisation(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		stats sql.DBStats
 		want  healthprobe_dto.State
+		stats sql.DBStats
 	}{
 		{stats: sql.DBStats{}, want: healthprobe_dto.StateHealthy},
 		{stats: sql.DBStats{MaxOpenConnections: 10, InUse: 1}, want: healthprobe_dto.StateHealthy},
@@ -391,6 +399,8 @@ func TestBuildProject_SQLModeWritesGeneratedQueryCode(t *testing.T) {
 	content, err := os.ReadFile(filepath.Join(outputDir, "queries.go"))
 	require.NoError(t, err)
 	assert.Equal(t, "package generated\n", string(content))
+	assert.Equal(t, "migrations", engine.toolchain.request.MigrationDirectory)
+	assert.Equal(t, "queries", engine.toolchain.request.QueryDirectory)
 }
 
 func TestBuildProject_SQLModeReportsGenerationFailures(t *testing.T) {
@@ -425,4 +435,97 @@ func TestBuildProject_SQLModeStopsOnErrorDiagnostics(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "unknown column")
+}
+
+func TestResolveMigrationDirectory(t *testing.T) {
+	t.Parallel()
+
+	sqlFile := &fstest.MapFile{Data: []byte("SELECT 1;")}
+	testCases := []struct {
+		files      fs.FS
+		name       string
+		configured string
+		expected   string
+		hasFiles   bool
+	}{
+		{name: "explicit directory wins", files: fstest.MapFS{"migrations/001_a.up.sql": sqlFile}, configured: "schema", expected: "schema"},
+		{name: "parent of a migrations directory", files: fstest.MapFS{"migrations/001_a.up.sql": sqlFile}, expected: "migrations", hasFiles: true},
+		{name: "rooted at the migrations directory", files: fstest.MapFS{"001_a.up.sql": sqlFile}, expected: ".", hasFiles: true},
+		{name: "empty filesystem", files: fstest.MapFS{}, expected: "."},
+		{name: "bundled registry schema", files: registry_querier_sqlite.Migrations, expected: "migrations", hasFiles: true},
+		{name: "bundled orchestrator schema", files: orchestrator_querier_postgres.Migrations, expected: "migrations", hasFiles: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directory := resolveMigrationDirectory(testCase.files, testCase.configured)
+
+			assert.Equal(t, testCase.expected, directory)
+			assert.Equal(t, testCase.hasFiles, hasSQLFiles(testCase.files, directory))
+		})
+	}
+}
+
+func TestHasSQLFiles_ReportsADirectoryWithoutMigrations(t *testing.T) {
+	t.Parallel()
+
+	files := fstest.MapFS{"migrations/001_a.up.sql": &fstest.MapFile{Data: []byte("SELECT 1;")}}
+
+	assert.False(t, hasSQLFiles(files, "."))
+	assert.False(t, hasSQLFiles(files, "missing"))
+	assert.True(t, hasSQLFiles(files, "migrations"))
+}
+
+func TestMigrationDialectFor_GivesPikoMigrationSetsTheirOwnHistoryTables(t *testing.T) {
+	t.Parallel()
+
+	postgres := sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyPostgres}
+	renamed := postgres
+	renamed.HistoryTable = "custom_history"
+
+	testCases := []struct {
+		name     string
+		database string
+		expected string
+		dialect  sqldb_dto.DialectConfig
+	}{
+		{name: "registry", database: DatabaseNameRegistry, dialect: postgres, expected: "piko_registry_migrations"},
+		{name: "orchestrator", database: DatabaseNameOrchestrator, dialect: postgres, expected: "piko_orchestrator_migrations"},
+		{name: "application keeps the default", database: "primary", dialect: postgres, expected: ""},
+		{name: "explicit history table on a reserved name", database: DatabaseNameRegistry, dialect: renamed, expected: "custom_history"},
+		{name: "explicit history table on an application database", database: "primary", dialect: renamed, expected: "custom_history"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			registration := &DatabaseRegistration{EngineConfig: EngineConfig{MigrationDialect: testCase.dialect}}
+
+			dialect := migrationDialectFor(testCase.database, registration)
+
+			assert.Equal(t, testCase.expected, dialect.HistoryTable)
+			assert.Equal(t, sqldb_dto.DialectFamilyPostgres, dialect.Family)
+			assert.Equal(t, testCase.dialect.HistoryTable, registration.EngineConfig.MigrationDialect.HistoryTable)
+		})
+	}
+}
+
+func TestCreateMigrationServiceForInstance_UsesTheBundledSchemaLayoutAndHistoryTable(t *testing.T) {
+	t.Parallel()
+
+	engine := newFakeEngine()
+	registration := &DatabaseRegistration{
+		MigrationFS:  orchestrator_querier_postgres.Migrations,
+		EngineConfig: EngineConfig{Engine: engine, MigrationDialect: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyPostgres}},
+	}
+
+	migrator, err := (&Container{}).createMigrationServiceForInstance(t.Context(), nil, DatabaseNameOrchestrator, registration)
+
+	require.NoError(t, err)
+	assert.NotNil(t, migrator)
+	assert.Equal(t, "migrations", engine.toolchain.migrationDirectory)
+	assert.Equal(t, "piko_orchestrator_migrations", engine.toolchain.migrationDialect.HistoryTable)
 }

@@ -33,7 +33,7 @@ func parseForValidation(t *testing.T, source string) *TemplateAST {
 	tree, err := Parse(context.Background(), source, "test.pk", nil)
 	require.NoError(t, err)
 
-	applyTemplateTransformations(context.Background(), tree)
+	require.NoError(t, applyTemplateTransformations(t.Context(), tree))
 
 	return tree
 }
@@ -453,15 +453,14 @@ func TestHoistDiagnostics(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
-					TagName:     "div",
-					Diagnostics: []*Diagnostic{{Message: "test"}},
-				},
+				(&TemplateNode{
+					TagName: "div",
+				}).SetDiagnostics([]*Diagnostic{{Message: "test"}}),
 			},
 		}
 		HoistDiagnostics(tree)
 
-		assert.Len(t, tree.RootNodes[0].Diagnostics, 1)
+		assert.Len(t, tree.RootNodes[0].Diagnostics(), 1)
 	})
 
 	t.Run("hoists node diagnostics to tree level", func(t *testing.T) {
@@ -470,19 +469,18 @@ func TestHoistDiagnostics(t *testing.T) {
 		tree := &TemplateAST{
 			SourcePath: new("test.html"),
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					TagName: "div",
-					Diagnostics: []*Diagnostic{
-						{Message: "error 1", Severity: Error},
-						{Message: "warning 1", Severity: Warning},
-					},
-				},
+				}).SetDiagnostics([]*Diagnostic{
+					{Message: "error 1", Severity: Error},
+					{Message: "warning 1", Severity: Warning},
+				}),
 			},
 		}
 		HoistDiagnostics(tree)
 
 		assert.Len(t, tree.Diagnostics, 2)
-		assert.Empty(t, tree.RootNodes[0].Diagnostics)
+		assert.Empty(t, tree.RootNodes[0].Diagnostics())
 		assert.Equal(t, "error 1", tree.Diagnostics[0].Message)
 		assert.Equal(t, "warning 1", tree.Diagnostics[1].Message)
 	})
@@ -493,13 +491,12 @@ func TestHoistDiagnostics(t *testing.T) {
 		tree := &TemplateAST{
 			SourcePath: new("test.html"),
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					TagName: "div",
-					Diagnostics: []*Diagnostic{
-						{Message: "error without path", SourcePath: ""},
-						{Message: "error with path", SourcePath: "other.html"},
-					},
-				},
+				}).SetDiagnostics([]*Diagnostic{
+					{Message: "error without path", SourcePath: ""},
+					{Message: "error with path", SourcePath: "other.html"},
+				}),
 			},
 		}
 		HoistDiagnostics(tree)
@@ -514,36 +511,33 @@ func TestHoistDiagnostics(t *testing.T) {
 		tree := &TemplateAST{
 			SourcePath: new("test.html"),
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					TagName: "div",
-					Diagnostics: []*Diagnostic{
-						{Message: "parent error"},
-					},
 					Children: []*TemplateNode{
-						{
+						(&TemplateNode{
 							TagName: "span",
-							Diagnostics: []*Diagnostic{
-								{Message: "child error"},
-							},
 							Children: []*TemplateNode{
-								{
+								(&TemplateNode{
 									TagName: "p",
-									Diagnostics: []*Diagnostic{
-										{Message: "grandchild error"},
-									},
-								},
+								}).SetDiagnostics([]*Diagnostic{
+									{Message: "grandchild error"},
+								}),
 							},
-						},
+						}).SetDiagnostics([]*Diagnostic{
+							{Message: "child error"},
+						}),
 					},
-				},
+				}).SetDiagnostics([]*Diagnostic{
+					{Message: "parent error"},
+				}),
 			},
 		}
 		HoistDiagnostics(tree)
 
 		assert.Len(t, tree.Diagnostics, 3)
-		assert.Empty(t, tree.RootNodes[0].Diagnostics)
-		assert.Empty(t, tree.RootNodes[0].Children[0].Diagnostics)
-		assert.Empty(t, tree.RootNodes[0].Children[0].Children[0].Diagnostics)
+		assert.Empty(t, tree.RootNodes[0].Diagnostics())
+		assert.Empty(t, tree.RootNodes[0].Children[0].Diagnostics())
+		assert.Empty(t, tree.RootNodes[0].Children[0].Children[0].Diagnostics())
 	})
 
 	t.Run("handles nodes without diagnostics", func(t *testing.T) {
@@ -553,7 +547,7 @@ func TestHoistDiagnostics(t *testing.T) {
 			SourcePath: new("test.html"),
 			RootNodes: []*TemplateNode{
 				{TagName: "div"},
-				{TagName: "span", Diagnostics: []*Diagnostic{{Message: "has error"}}},
+				(&TemplateNode{TagName: "span"}).SetDiagnostics([]*Diagnostic{{Message: "has error"}}),
 				{TagName: "p"},
 			},
 		}
@@ -597,35 +591,32 @@ func TestValidateHelperFunctions(t *testing.T) {
 			},
 			{
 				name: "text node with RichText non-literal part returns false",
-				node: &TemplateNode{
+				node: (&TemplateNode{
 					NodeType:    NodeText,
 					TextContent: "",
-					RichText: []TextPart{
-						{IsLiteral: false, Expression: &Identifier{Name: "test"}},
-					},
-				},
+				}).SetRichText([]TextPart{
+					{IsLiteral: false, Expression: &Identifier{Name: "test"}},
+				}),
 				expected: false,
 			},
 			{
 				name: "text node with RichText whitespace literal returns true",
-				node: &TemplateNode{
+				node: (&TemplateNode{
 					NodeType:    NodeText,
 					TextContent: "",
-					RichText: []TextPart{
-						{IsLiteral: true, Literal: "   "},
-					},
-				},
+				}).SetRichText([]TextPart{
+					{IsLiteral: true, Literal: "   "},
+				}),
 				expected: true,
 			},
 			{
 				name: "text node with RichText non-whitespace literal returns false",
-				node: &TemplateNode{
+				node: (&TemplateNode{
 					NodeType:    NodeText,
 					TextContent: "",
-					RichText: []TextPart{
-						{IsLiteral: true, Literal: "text"},
-					},
-				},
+				}).SetRichText([]TextPart{
+					{IsLiteral: true, Literal: "text"},
+				}),
 				expected: false,
 			},
 		}
@@ -726,12 +717,12 @@ func TestValidateHelperFunctions(t *testing.T) {
 			},
 			{
 				name:     "node with p-if returns true",
-				node:     &TemplateNode{DirIf: &Directive{}},
+				node:     (&TemplateNode{}).SetDirective(DirectiveIf, &Directive{}),
 				expected: true,
 			},
 			{
 				name:     "node with p-else-if returns true",
-				node:     &TemplateNode{DirElseIf: &Directive{}},
+				node:     (&TemplateNode{}).SetDirective(DirectiveElseIf, &Directive{}),
 				expected: true,
 			},
 			{
@@ -741,7 +732,7 @@ func TestValidateHelperFunctions(t *testing.T) {
 			},
 			{
 				name:     "node with p-else only returns false",
-				node:     &TemplateNode{DirElse: &Directive{}},
+				node:     (&TemplateNode{}).SetDirective(DirectiveElse, &Directive{}),
 				expected: false,
 			},
 		}

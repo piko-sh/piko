@@ -86,7 +86,7 @@ type prodDaemonBuilder struct {
 // Returns error when any build step fails.
 func (b *prodDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonService, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Assembling daemon for PRODUCTION mode...")
+	l.Internal(ctx, "Assembling daemon for PRODUCTION mode...")
 
 	if err := b.resolveServices(); err != nil {
 		return nil, fmt.Errorf("resolving production services: %w", err)
@@ -113,7 +113,7 @@ func (b *prodDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonServ
 
 	b.c.ScheduleGCTasks()
 
-	l.Notice("Production daemon bootstrapped successfully.")
+	l.Notice(ctx, "Production daemon bootstrapped successfully.")
 	return daemon, nil
 }
 
@@ -165,7 +165,7 @@ func (b *prodDaemonBuilder) buildTemplater(ctx context.Context) error {
 
 	runner := compiledRunner
 	if astCacheService, cacheErr := b.bootstrapASTCacheService(); cacheErr != nil {
-		l.Warn("AST cache unavailable; serving without it (templates recompile per render). Mount a writable .piko to enable caching.",
+		l.Warn(ctx, "AST cache unavailable; serving without it (templates recompile per render). Mount a writable .piko to enable caching.",
 			logger_domain.Error(cacheErr))
 	} else {
 		shutdown.Register(b.c.GetAppContext(), "ASTCacheService", func(ctx context.Context) error {
@@ -174,7 +174,7 @@ func (b *prodDaemonBuilder) buildTemplater(ctx context.Context) error {
 		})
 		b.cachingRunner = templater_adapters.NewCachingManifestRunner(compiledRunner, astCacheService)
 		runner = b.cachingRunner
-		l.Internal("AST Caching decorator enabled for the manifest runner.")
+		l.Internal(ctx, "AST Caching decorator enabled for the manifest runner.")
 	}
 
 	b.templaterService = templater_domain.NewTemplaterService(runner, templater_adapters.NewDrivenRenderer(b.renderer), b.i18nService)
@@ -202,7 +202,7 @@ func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain
 	_, l := logger_domain.From(ctx, log)
 	seoService, err := b.c.GetSEOService()
 	if err != nil {
-		l.Internal("Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
+		l.Internal(ctx, "Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
 		seoService = nil
 	}
 

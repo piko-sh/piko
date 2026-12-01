@@ -105,7 +105,7 @@ func (s *service) Transcode(ctx context.Context, input io.Reader, params map[str
 
 	recordTranscodeMetrics(ctx, providerName, spec, true)
 
-	l.Trace("Starting video transcode",
+	l.Trace(ctx, "Starting video transcode",
 		logger_domain.String(metricAttributeProvider, providerName),
 		logger_domain.String(metricAttributeCodec, spec.Codec),
 		logger_domain.Int("width", spec.Width),
@@ -122,7 +122,7 @@ func (s *service) Transcode(ctx context.Context, input io.Reader, params map[str
 	duration := time.Since(startTime).Milliseconds()
 	recordTranscodeDuration(ctx, providerName, spec, duration)
 
-	l.Trace("Transcode stream started successfully",
+	l.Trace(ctx, "Transcode stream started successfully",
 		logger_domain.String(metricAttributeProvider, providerName),
 		logger_domain.Duration("initDuration", time.Duration(duration)*time.Millisecond),
 	)
@@ -144,7 +144,7 @@ func (s *service) ExtractCapabilities(ctx context.Context, input io.Reader) (vid
 		return video_dto.VideoCapabilities{}, err
 	}
 
-	l.Trace("Extracting video capabilities",
+	l.Trace(ctx, "Extracting video capabilities",
 		logger_domain.String(metricAttributeProvider, providerName),
 	)
 
@@ -154,7 +154,7 @@ func (s *service) ExtractCapabilities(ctx context.Context, input io.Reader) (vid
 		return video_dto.VideoCapabilities{}, fmt.Errorf("failed to extract capabilities: %w", err)
 	}
 
-	l.Trace("Video capabilities extracted",
+	l.Trace(ctx, "Video capabilities extracted",
 		logger_domain.Int("width", caps.Width),
 		logger_domain.Int("height", caps.Height),
 		logger_domain.String(metricAttributeCodec, caps.VideoCodec),
@@ -178,7 +178,7 @@ func (s *service) TranscodeHLS(ctx context.Context, input io.Reader, spec video_
 		return video_dto.HLSResult{}, ErrHLSNotSupported
 	}
 
-	l.Trace("Starting HLS transcode",
+	l.Trace(ctx, "Starting HLS transcode",
 		logger_domain.Int("variantBitratesCount", len(spec.VariantBitrates)),
 	)
 
@@ -188,7 +188,7 @@ func (s *service) TranscodeHLS(ctx context.Context, input io.Reader, spec video_
 		return video_dto.HLSResult{}, fmt.Errorf("HLS transcoding failed: %w", err)
 	}
 
-	l.Trace("HLS transcode completed",
+	l.Trace(ctx, "HLS transcode completed",
 		logger_domain.Int("totalSegments", result.TotalSegments),
 		logger_domain.Int("variantCount", len(result.Variants)),
 	)
@@ -217,7 +217,7 @@ func (s *service) ExtractThumbnail(ctx context.Context, input io.Reader, spec vi
 		return nil, fmt.Errorf("selecting transcoder for thumbnail extraction: %w", err)
 	}
 
-	l.Trace("Extracting video thumbnail",
+	l.Trace(ctx, "Extracting video thumbnail",
 		logger_domain.String(metricAttributeProvider, providerName),
 		logger_domain.Duration("timestamp", spec.Timestamp),
 		logger_domain.String("format", spec.Format),
@@ -230,7 +230,7 @@ func (s *service) ExtractThumbnail(ctx context.Context, input io.Reader, spec vi
 		return nil, fmt.Errorf("failed to extract thumbnail: %w", err)
 	}
 
-	l.Trace("Thumbnail extracted",
+	l.Trace(ctx, "Thumbnail extracted",
 		logger_domain.String(metricAttributeProvider, providerName),
 		logger_domain.Duration("duration", time.Since(startTime)),
 	)

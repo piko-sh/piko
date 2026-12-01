@@ -60,7 +60,7 @@ var (
 	ErrKeyRotationInProgress = errors.New("key rotation is in progress")
 
 	// ErrCryptoDisabled indicates encryption is not configured.
-	ErrCryptoDisabled = errors.New("crypto: encryption not configured - set security.encryptionKey or use piko.WithCryptoProvider()")
+	ErrCryptoDisabled = errors.New("crypto: encryption not configured - use piko.WithEncryptionKey() or piko.WithCryptoProvider()")
 )
 
 // EncryptionError wraps an encryption error with additional context.

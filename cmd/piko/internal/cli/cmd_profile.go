@@ -191,9 +191,9 @@ type pipelineConfig struct {
 	// factory creates sandboxes for filesystem access.
 	factory safedisk.Factory
 
-	// interrupt is checked between phases; if non-nil and cancelled, the pipeline stops
-	// early. Used for signal handling in non-TUI mode.
-	interrupt context.Context
+	// interrupted stops the non-TUI pipeline between steps when closed. A nil channel
+	// disables interruption.
+	interrupted <-chan struct{}
 
 	// stdout receives normal output messages.
 	stdout io.Writer
@@ -253,6 +253,18 @@ type profileSpec struct {
 func (pipeline pipelineConfig) emitPhase(name string, status phaseStatus) {
 	if pipeline.phaseCh != nil {
 		pipeline.phaseCh <- phaseMessage{name: name, status: status}
+	}
+}
+
+// isInterrupted reports whether an interrupt signal has arrived.
+//
+// Returns bool which is true once interrupted is closed.
+func (pipeline pipelineConfig) isInterrupted() bool {
+	select {
+	case <-pipeline.interrupted:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -340,7 +352,7 @@ func RunProfileWithIO(arguments []string, stdout, stderr io.Writer) int {
 	}
 
 	return runProfileCLI(ctx, profileCLIParams{
-		interrupt:    sigCtx,
+		interrupted:  sigCtx.Done(),
 		factory:      factory,
 		flags:        flags,
 		url:          url,
@@ -355,8 +367,8 @@ func RunProfileWithIO(arguments []string, stdout, stderr io.Writer) int {
 
 // profileCLIParams groups the parameters for runProfileCLI.
 type profileCLIParams struct {
-	// interrupt is the signal-aware context used for pipeline cancellation.
-	interrupt context.Context
+	// interrupted is closed when an interrupt signal arrives, stopping the pipeline.
+	interrupted <-chan struct{}
 
 	// factory creates sandboxes for filesystem access.
 	factory safedisk.Factory
@@ -406,7 +418,7 @@ func runProfileCLI(ctx context.Context, params profileCLIParams) int {
 		specs:        buildProfileSpecs(params.flags, params.focusRegex),
 		stdout:       params.stdout,
 		stderr:       params.stderr,
-		interrupt:    params.interrupt,
+		interrupted:  params.interrupted,
 		metricsCh:    nil,
 		phaseCh:      nil,
 	}); err != nil {
@@ -543,7 +555,7 @@ func runPipeline(ctx context.Context, pipeline pipelineConfig) error {
 	runBaseline(ctx, pipeline, reportFile, outputSandbox, errorCh)
 
 	for _, spec := range pipeline.specs {
-		if pipeline.interrupt != nil && pipeline.interrupt.Err() != nil {
+		if pipeline.isInterrupted() {
 			_, _ = fmt.Fprint(pipeline.stdout, "\nInterrupted, skipping remaining phases.\n")
 			break
 		}
@@ -709,7 +721,7 @@ func fetchProfilerStatus(ctx context.Context, profilerRoot string) (*profiler.Se
 	if err != nil {
 		return nil, fmt.Errorf("GET profiler status: %w", err)
 	}
-	defer drainAndClose(response.Body)
+	defer drainAndClose(response)
 
 	if response.StatusCode == http.StatusNotFound {
 		return nil, nil
@@ -753,7 +765,7 @@ func fetchProfilerBinary(ctx context.Context, url string, timeout time.Duration)
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", url, err)
 	}
-	defer drainAndClose(response.Body)
+	defer drainAndClose(response)
 
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GET %s returned status %d", url, response.StatusCode)
@@ -864,7 +876,7 @@ func fetchProfile(ctx context.Context, pprofBase, endpoint string, durationSecs 
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", fetchURL, err)
 	}
-	defer drainAndClose(response.Body)
+	defer drainAndClose(response)
 
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GET %s returned status %d", fetchURL, response.StatusCode)
@@ -1164,7 +1176,7 @@ func fetchGoroutineCount(ctx context.Context, pprofBase string) int {
 	if err != nil {
 		return 0
 	}
-	defer drainAndClose(response.Body)
+	defer drainAndClose(response)
 
 	if response.StatusCode != http.StatusOK {
 		return 0
@@ -1206,7 +1218,7 @@ func snapshotGoroutines(ctx context.Context, stdout, stderr io.Writer, pprofBase
 		_, _ = fmt.Fprintf(stderr, "  Warning: could not snapshot goroutines: %v\n", err)
 		return
 	}
-	defer drainAndClose(response.Body)
+	defer drainAndClose(response)
 
 	if response.StatusCode != http.StatusOK {
 		_, _ = fmt.Fprintf(stderr, "  Warning: goroutine snapshot returned %d\n", response.StatusCode)

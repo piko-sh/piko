@@ -53,6 +53,10 @@ var (
 	// ErrInvalidLocaleCode is returned by ValidateLocaleCodes when a configured locale code
 	// has a shape that is unsafe to use as a URL path prefix.
 	ErrInvalidLocaleCode = errors.New("invalid locale code")
+
+	// ErrInvalidRouteStrategy is returned by ValidateRouteStrategy when a configured i18n
+	// strategy is not one of the Strategy* constants.
+	ErrInvalidRouteStrategy = errors.New("invalid i18n route strategy")
 )
 
 // RoutesByStrategy maps each locale to its route pattern for the given i18n strategy.
@@ -158,4 +162,21 @@ func isValidLocaleCode(locale string) bool {
 		}
 	}
 	return true
+}
+
+// ValidateRouteStrategy checks that a configured i18n strategy is one RoutesByStrategy
+// understands.
+//
+// Takes strategy (string) which selects the route strategy. An empty string selects the
+// default.
+//
+// Returns error wrapping ErrInvalidRouteStrategy and naming the strategy, or nil when it
+// is empty or one of the Strategy* constants.
+func ValidateRouteStrategy(strategy string) error {
+	switch strategy {
+	case "", StrategyPrefix, StrategyPrefixExceptDefault, StrategyQueryOnly, StrategyDisabled:
+		return nil
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidRouteStrategy, strategy)
+	}
 }

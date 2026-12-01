@@ -329,7 +329,6 @@ func (m *BudgetManager) ResetDaily(ctx context.Context) error {
 // Safe for concurrent use. When threshold is reached, the alert callback runs in a
 // separate goroutine.
 func (m *BudgetManager) checkAlertThreshold(ctx context.Context, scope string) {
-	ctx, l := logger_domain.From(ctx, log)
 	m.mu.RLock()
 	config := m.configs[scope]
 	alreadyTriggered := m.alertTriggered[scope]
@@ -353,21 +352,21 @@ func (m *BudgetManager) checkAlertThreshold(ctx context.Context, scope string) {
 	m.mu.Unlock()
 
 	status.ThresholdReached = true
-	m.fireAlertCallback(l, scope, config, status)
+	m.fireAlertCallback(ctx, scope, config, status)
 }
 
-// fireAlertCallback invokes the budget alert callback in a separate goroutine with panic
-// recovery.
+// fireAlertCallback runs the budget alert callback in a goroutine and logs recovered
+// panics.
 //
-// Takes l (logger_domain.Logger) which provides structured logging.
 // Takes scope (string) which identifies the budget scope.
 // Takes config (*llm_dto.BudgetConfig) which provides the alert callback.
 // Takes status (*llm_dto.BudgetStatus) which is passed to the callback.
-func (*BudgetManager) fireAlertCallback(l logger_domain.Logger, scope string, config *llm_dto.BudgetConfig, status *llm_dto.BudgetStatus) {
+func (*BudgetManager) fireAlertCallback(ctx context.Context, scope string, config *llm_dto.BudgetConfig, status *llm_dto.BudgetStatus) {
+	ctx, l := logger_domain.From(ctx, log)
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {
-				l.Error("Budget alert callback panicked",
+				l.Error(ctx, "Budget alert callback panicked",
 					logger_domain.String("scope", scope),
 					logger_domain.String("panic", fmt.Sprint(r)),
 				)

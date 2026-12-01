@@ -25,6 +25,8 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_domain"
@@ -101,7 +103,7 @@ func (a *RenderAdapter) Render(
 		return a.errorResponse("no .pk files found in sources"), nil
 	}
 
-	result, _, err := annotator.AnnotateProject(ctx, entryPoints, nil)
+	result, _, err := annotator.AnnotateProject(ctx, entryPoints)
 	if err != nil {
 		return a.errorResponse(fmt.Sprintf("annotation failed: %v", err)), nil
 	}
@@ -212,8 +214,13 @@ func (a *RenderAdapter) renderToHTML(ctx context.Context, component *annotator_d
 		return "", a.errorResponse("headless renderer not configured")
 	}
 
+	template, err := previewTemplate(ctx, component)
+	if err != nil {
+		return "", a.errorResponse(fmt.Sprintf("preparing the preview template: %v", err))
+	}
+
 	html, err := a.headlessRenderer.RenderASTToString(ctx, wasm_domain.HeadlessRenderOptions{
-		Template:               component.AnnotatedAST,
+		Template:               template,
 		Metadata:               a.buildMetadata(component),
 		Styling:                styling,
 		IncludeDocumentWrapper: true,
@@ -222,6 +229,36 @@ func (a *RenderAdapter) renderToHTML(ctx context.Context, component *annotator_d
 		return "", a.errorResponse(fmt.Sprintf("rendering failed: %v", err))
 	}
 	return html, nil
+}
+
+// previewTemplate prepares a copy of the annotated template for preview. It normalises
+// static attributes without applying row optimisations or attaching writers.
+//
+// Takes component (*annotator_dto.AnnotationResult) which holds the annotated template
+// and the virtual module it belongs to.
+//
+// Returns *ast_domain.TemplateAST which is the stage's copy of the template.
+// Returns error when the component cannot be found in its virtual module or the stage
+// fails.
+func previewTemplate(ctx context.Context, component *annotator_dto.AnnotationResult) (*ast_domain.TemplateAST, error) {
+	mainComponent, err := generator_domain.GetMainComponent(component)
+	if err != nil {
+		return nil, fmt.Errorf("finding the previewed component: %w", err)
+	}
+	optimised, err := optimisation.Run(ctx, nil, optimisation.Input{
+		Template:              component.AnnotatedAST,
+		MainComponent:         mainComponent,
+		Components:            component.VirtualModule.ComponentsByHash,
+		ClientScripts:         component.ClientScriptFacts,
+		ComponentHash:         mainComponent.HashedName,
+		Passes:                optimisation.NoPasses,
+		StripHTMLComments:     false,
+		RendersWithoutWriters: true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("optimising the previewed template: %w", err)
+	}
+	return optimised.Template, nil
 }
 
 // errorResponse creates a failed response with the given error message.
@@ -339,8 +376,8 @@ func (*RenderAdapter) convertDiagnostics(diagnostics []*ast_domain.Diagnostic) [
 			Code:     d.Code,
 			Location: wasm_dto.Location{
 				FilePath: d.SourcePath,
-				Line:     d.Location.Line,
-				Column:   d.Location.Column,
+				Line:     int(d.Location.Line),
+				Column:   int(d.Location.Column),
 			},
 		})
 	}

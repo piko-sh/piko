@@ -100,7 +100,7 @@ func (h *virtualiserTestHarness) addComponent(absPath, scriptContent string, pik
 
 	var parsedScript *annotator_dto.ParsedScript
 	if scriptContent != "" {
-		parsed, _, err := analyseGoScript(scriptContent, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		parsed, _, err := analyseGoScript(scriptContent, ast_domain.Location{Line: 1, Column: 1})
 		require.NoError(h.t, err)
 		parsedScript = parsed
 	}
@@ -1673,17 +1673,13 @@ func TestWalkModuleNodeExpressions(t *testing.T) {
 			visited = append(visited, expression.String())
 		}
 
-		node := &ast_domain.TemplateNode{
-			DirIf: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "showItem"},
-			},
-			DirFor: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "items"},
-			},
-			DirShow: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "visible"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "showItem"},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "items"},
+		}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "visible"},
+		})
 
 		walkModuleNodeExpressions(node, visit)
 		assert.Contains(t, visited, "showItem")
@@ -1698,18 +1694,16 @@ func TestWalkModuleNodeExpressions(t *testing.T) {
 			visited = append(visited, expression.String())
 		}
 
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "title",
-					Expression: &ast_domain.Identifier{Name: "pageTitle"},
-				},
-				{
-					Name:       "href",
-					Expression: &ast_domain.Identifier{Name: "linkURL"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "title",
+				Expression: &ast_domain.Identifier{Name: "pageTitle"},
 			},
-		}
+			{
+				Name:       "href",
+				Expression: &ast_domain.Identifier{Name: "linkURL"},
+			},
+		})
 
 		walkModuleNodeExpressions(node, visit)
 		assert.Contains(t, visited, "pageTitle")
@@ -1723,12 +1717,10 @@ func TestWalkModuleNodeExpressions(t *testing.T) {
 			visited = append(visited, expression.String())
 		}
 
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: true, Literal: "Hello "},
-				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "userName"}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: true, Literal: "Hello "},
+			{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "userName"}},
+		})
 
 		walkModuleNodeExpressions(node, visit)
 		assert.Contains(t, visited, "userName")
@@ -1742,18 +1734,15 @@ func TestWalkModuleNodeExpressions(t *testing.T) {
 			visited = append(visited, expression.String())
 		}
 
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{Expression: &ast_domain.Identifier{Name: "handleClick"}},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{Expression: &ast_domain.Identifier{Name: "handleClick"}},
 			},
-			CustomEvents: map[string][]ast_domain.Directive{
-				"update": {
-					{Expression: &ast_domain.Identifier{Name: "handleUpdate"}},
-				},
+		}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"update": {
+				{Expression: &ast_domain.Identifier{Name: "handleUpdate"}},
 			},
-		}
+		})
 
 		walkModuleNodeExpressions(node, visit)
 		assert.Contains(t, visited, "handleClick")
@@ -1767,12 +1756,10 @@ func TestWalkModuleNodeExpressions(t *testing.T) {
 			visited = append(visited, expression.String())
 		}
 
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"value": {Expression: &ast_domain.Identifier{Name: "inputVal"}},
-				"empty": nil,
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"value": {Expression: &ast_domain.Identifier{Name: "inputVal"}},
+			"empty": nil,
+		})
 
 		walkModuleNodeExpressions(node, visit)
 		assert.Contains(t, visited, "inputVal")
@@ -1786,15 +1773,7 @@ func TestWalkModuleNodeExpressions(t *testing.T) {
 			visited = append(visited, expression.String())
 		}
 
-		node := &ast_domain.TemplateNode{
-			DirElseIf: &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "elseIfExpr"}},
-			DirModel:  &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "modelExpr"}},
-			DirClass:  &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "classExpr"}},
-			DirStyle:  &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "styleExpr"}},
-			DirText:   &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "textExpr"}},
-			DirHTML:   &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "htmlExpr"}},
-			DirKey:    &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "keyExpr"}},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "elseIfExpr"}}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "modelExpr"}}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "classExpr"}}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "styleExpr"}}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "textExpr"}}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "htmlExpr"}}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "keyExpr"}})
 
 		walkModuleNodeExpressions(node, visit)
 		assert.Contains(t, visited, "elseIfExpr")
@@ -2074,7 +2053,7 @@ func TestMaybeAddTemplateOnlyUseDecl(t *testing.T) {
 
 func recordExpressionUse(expression ast_domain.Expression, uses map[string]map[string]templateMemberInfo) {
 	if root, member, isCall := getModuleRootAndMemberWithCallInfo(expression); root != nil {
-		recordTemplateUse(uses, root, member, isCall)
+		recordTemplateUse(uses, root.Name, member, isCall)
 	}
 }
 
@@ -2538,14 +2517,12 @@ func TestDiscoverTemplateUses(t *testing.T) {
 
 		templateAST := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
-					DirIf: &ast_domain.Directive{
-						Expression: &ast_domain.MemberExpression{
-							Base:     &ast_domain.Identifier{Name: "utils"},
-							Property: &ast_domain.Identifier{Name: "IsActive"},
-						},
+				(&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+					Expression: &ast_domain.MemberExpression{
+						Base:     &ast_domain.Identifier{Name: "utils"},
+						Property: &ast_domain.Identifier{Name: "IsActive"},
 					},
-				},
+				}),
 			},
 		}
 
@@ -2569,16 +2546,14 @@ func TestDiscoverTemplateUses(t *testing.T) {
 
 		templateAST := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
-					DirText: &ast_domain.Directive{
-						Expression: &ast_domain.CallExpression{
-							Callee: &ast_domain.MemberExpression{
-								Base:     &ast_domain.Identifier{Name: "fmt"},
-								Property: &ast_domain.Identifier{Name: "Sprintf"},
-							},
+				(&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+					Expression: &ast_domain.CallExpression{
+						Callee: &ast_domain.MemberExpression{
+							Base:     &ast_domain.Identifier{Name: "fmt"},
+							Property: &ast_domain.Identifier{Name: "Sprintf"},
 						},
 					},
-				},
+				}),
 			},
 		}
 

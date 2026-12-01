@@ -40,7 +40,7 @@ func (s *AssetSeeder) seedTheme(ctx context.Context, plan SeedPlan, sink SeedSin
 	defer span.End()
 
 	if s.dependencies.Renderer == nil {
-		l.Internal("No renderer available, skipping theme artefact seeding")
+		l.Internal(ctx, "No renderer available, skipping theme artefact seeding")
 		return nil
 	}
 
@@ -56,6 +56,6 @@ func (s *AssetSeeder) seedTheme(ctx context.Context, plan SeedPlan, sink SeedSin
 		return fmt.Errorf("failed to upsert theme artefact: %w", err)
 	}
 
-	l.Internal("Seeded theme.css artefact", logger_domain.Int("size_bytes", len(cssBytes)))
+	l.Internal(ctx, "Seeded theme.css artefact", logger_domain.Int("size_bytes", len(cssBytes)))
 	return nil
 }

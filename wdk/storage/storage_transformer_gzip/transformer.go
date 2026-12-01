@@ -202,7 +202,7 @@ func (g *GzipTransformer) Transform(ctx context.Context, input io.Reader, option
 		}
 	}
 
-	l.Trace("Applying gzip compression",
+	l.Trace(ctx, "Applying gzip compression",
 		logger.String("transformer", g.name),
 		logger.Int("level", level))
 
@@ -245,7 +245,7 @@ func (g *GzipTransformer) Transform(ctx context.Context, input io.Reader, option
 func (g *GzipTransformer) Reverse(ctx context.Context, input io.Reader, _ any) (io.Reader, error) {
 	_, l := logger.From(ctx, log)
 
-	l.Trace("Reversing gzip compression (decompressing)",
+	l.Trace(ctx, "Reversing gzip compression (decompressing)",
 		logger.String("transformer", g.name),
 		logger.Int64("maxDecompressedBytes", g.maxDecompressedBytes))
 

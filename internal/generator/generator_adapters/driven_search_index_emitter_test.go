@@ -32,7 +32,6 @@ import (
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
-	"piko.sh/safedisk"
 )
 
 type mockIndexBuilder struct {
@@ -55,33 +54,19 @@ type searchWriteRecord struct {
 	data []byte
 }
 
-func newSearchTrackingFSWriter(writeErr error, writeErrOnCall int) (*generator_domain.MockFSWriter, *[]searchWriteRecord) {
-	var writes []searchWriteRecord
-	callCount := 0
-	return &generator_domain.MockFSWriter{
-		WriteFileFunc: func(_ context.Context, filePath string, data []byte) error {
-			callCount++
-			if writeErrOnCall > 0 && callCount == writeErrOnCall {
-				return writeErr
-			}
-			if writeErrOnCall == 0 && writeErr != nil {
-				return writeErr
-			}
-			writes = append(writes, searchWriteRecord{path: filePath, data: data})
-			return nil
-		},
-	}, &writes
+func searchWrites(files []generator_domain.StagedFile) []searchWriteRecord {
+	writes := make([]searchWriteRecord, 0, len(files))
+	for _, file := range files {
+		writes = append(writes, searchWriteRecord{path: file.Path, data: file.Content})
+	}
+	return writes
 }
 
 func TestNewDrivenSearchIndexEmitter(t *testing.T) {
 	t.Parallel()
 
 	indexBuilder := &mockIndexBuilder{}
-	fsWriter := &generator_domain.MockFSWriter{}
-	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-	defer sandbox.Close()
-
-	emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+	emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
 	require.NotNil(t, emitter)
 }
@@ -93,34 +78,14 @@ func TestDrivenSearchIndexEmitter_EmitSearchIndex(t *testing.T) {
 		{ID: "1", Slug: "hello-world"},
 	}
 
-	t.Run("collection directory not found", func(t *testing.T) {
-		t.Parallel()
-
-		indexBuilder := &mockIndexBuilder{buildResult: []byte("index-data")}
-		fsWriter := &generator_domain.MockFSWriter{}
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
-
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast"})
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "collection directory does not exist")
-	})
-
 	t.Run("unknown search mode", func(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildResult: []byte("index-data")}
-		fsWriter := &generator_domain.MockFSWriter{}
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"unknown"})
+		_, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"unknown"})
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "unknown search mode")
@@ -130,23 +95,20 @@ func TestDrivenSearchIndexEmitter_EmitSearchIndex(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildResult: []byte("fast-index-data")}
-		fsWriter, writes := newSearchTrackingFSWriter(nil, 0)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast"})
+		files, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"fast"})
 
 		require.NoError(t, err)
+		writes := searchWrites(files)
 
-		require.Len(t, *writes, 2)
-		assert.Equal(t, "dist/collections/docs/search_fast.bin", (*writes)[0].path)
-		assert.Equal(t, []byte("fast-index-data"), (*writes)[0].data)
-		assert.Equal(t, "dist/collections/docs/generated.go", (*writes)[1].path)
+		require.Len(t, writes, 2)
+		assert.Equal(t, "dist/collections/docs/search_fast.bin", writes[0].path)
+		assert.Equal(t, []byte("fast-index-data"), writes[0].data)
+		assert.Equal(t, "dist/collections/docs/generated.go", writes[1].path)
 
-		goCode := string((*writes)[1].data)
+		goCode := string(writes[1].data)
 		assert.Contains(t, goCode, "package docs")
 		assert.Contains(t, goCode, "//go:embed search_fast.bin")
 		assert.Contains(t, goCode, `RegisterSearchIndex("docs", "fast"`)
@@ -157,21 +119,18 @@ func TestDrivenSearchIndexEmitter_EmitSearchIndex(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildResult: []byte("smart-index-data")}
-		fsWriter, writes := newSearchTrackingFSWriter(nil, 0)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"smart"})
+		files, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"smart"})
 
 		require.NoError(t, err)
-		require.Len(t, *writes, 2)
-		assert.Equal(t, "dist/collections/docs/search_smart.bin", (*writes)[0].path)
-		assert.Equal(t, []byte("smart-index-data"), (*writes)[0].data)
+		writes := searchWrites(files)
+		require.Len(t, writes, 2)
+		assert.Equal(t, "dist/collections/docs/search_smart.bin", writes[0].path)
+		assert.Equal(t, []byte("smart-index-data"), writes[0].data)
 
-		goCode := string((*writes)[1].data)
+		goCode := string(writes[1].data)
 		assert.Contains(t, goCode, "//go:embed search_smart.bin")
 		assert.Contains(t, goCode, `RegisterSearchIndex("docs", "smart"`)
 		assert.NotContains(t, goCode, "search_fast")
@@ -181,23 +140,20 @@ func TestDrivenSearchIndexEmitter_EmitSearchIndex(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildResult: []byte("index-data")}
-		fsWriter, writes := newSearchTrackingFSWriter(nil, 0)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast", "smart"})
+		files, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"fast", "smart"})
 
 		require.NoError(t, err)
+		writes := searchWrites(files)
 
-		require.Len(t, *writes, 3)
-		assert.Equal(t, "dist/collections/docs/search_fast.bin", (*writes)[0].path)
-		assert.Equal(t, "dist/collections/docs/search_smart.bin", (*writes)[1].path)
-		assert.Equal(t, "dist/collections/docs/generated.go", (*writes)[2].path)
+		require.Len(t, writes, 3)
+		assert.Equal(t, "dist/collections/docs/search_fast.bin", writes[0].path)
+		assert.Equal(t, "dist/collections/docs/search_smart.bin", writes[1].path)
+		assert.Equal(t, "dist/collections/docs/generated.go", writes[2].path)
 
-		goCode := string((*writes)[2].data)
+		goCode := string(writes[2].data)
 		assert.Contains(t, goCode, "//go:embed search_fast.bin")
 		assert.Contains(t, goCode, "//go:embed search_smart.bin")
 		assert.Contains(t, goCode, `RegisterSearchIndex("docs", "fast"`)
@@ -208,71 +164,30 @@ func TestDrivenSearchIndexEmitter_EmitSearchIndex(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildErr: errors.New("build failed")}
-		fsWriter := &generator_domain.MockFSWriter{}
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast"})
+		_, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"fast"})
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "failed to build")
-	})
-
-	t.Run("index write error", func(t *testing.T) {
-		t.Parallel()
-
-		indexBuilder := &mockIndexBuilder{buildResult: []byte("data")}
-		fsWriter, _ := newSearchTrackingFSWriter(errors.New("write failed"), 1)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
-
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
-
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast"})
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to write")
-	})
-
-	t.Run("Go wrapper write error", func(t *testing.T) {
-		t.Parallel()
-
-		indexBuilder := &mockIndexBuilder{buildResult: []byte("data")}
-		fsWriter, _ := newSearchTrackingFSWriter(errors.New("write failed"), 2)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
-
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
-
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast"})
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to write Go wrapper")
 	})
 
 	t.Run("json format uses json extension", func(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildResult: []byte("json-index")}
-		fsWriter, writes := newSearchTrackingFSWriter(nil, 0)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "json")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "json")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast"})
+		files, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"fast"})
 
 		require.NoError(t, err)
-		require.Len(t, *writes, 2)
-		assert.Equal(t, "dist/collections/docs/search_fast.json", (*writes)[0].path)
+		writes := searchWrites(files)
+		require.Len(t, writes, 2)
+		assert.Equal(t, "dist/collections/docs/search_fast.json", writes[0].path)
 
-		goCode := string((*writes)[1].data)
+		goCode := string(writes[1].data)
 		assert.Contains(t, goCode, "//go:embed search_fast.json")
 	})
 
@@ -280,19 +195,16 @@ func TestDrivenSearchIndexEmitter_EmitSearchIndex(t *testing.T) {
 		t.Parallel()
 
 		indexBuilder := &mockIndexBuilder{buildResult: []byte("data")}
-		fsWriter, writes := newSearchTrackingFSWriter(nil, 0)
-		sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
-		defer sandbox.Close()
-		sandbox.AddFile("dist/collections/docs", nil)
 
-		emitter := NewDrivenSearchIndexEmitter(indexBuilder, fsWriter, sandbox, "mymod", "flatbuffers")
+		emitter := NewDrivenSearchIndexEmitter(indexBuilder, "mymod", "flatbuffers")
 
-		err := emitter.EmitSearchIndex(context.Background(), "docs", items, "dist", []string{"fast", "smart"})
+		files, err := emitter.EmitSearchIndex(t.Context(), "docs", items, []string{"fast", "smart"})
 
 		require.NoError(t, err)
-		require.Len(t, *writes, 3)
+		writes := searchWrites(files)
+		require.Len(t, writes, 3)
 
-		goCode := (*writes)[2].data
+		goCode := writes[2].data
 		fset := token.NewFileSet()
 		_, parseErr := parser.ParseFile(fset, "generated.go", goCode, parser.AllErrors)
 		require.NoError(t, parseErr, "generated code should be valid Go syntax:\n%s", string(goCode))

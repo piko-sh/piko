@@ -27,12 +27,6 @@ import (
 )
 
 const (
-	// tagPikoA is the attribute name that marks links as processed.
-	tagPikoA = "piko:a"
-
-	// tagPikoSvg is the attribute name for the piko:svg custom element tag.
-	tagPikoSvg = "piko:svg"
-
 	// attributeSrc is the name of the HTML src attribute.
 	attributeSrc = "src"
 

@@ -365,8 +365,8 @@ func TestTransformationContext_AddDiagnostic(t *testing.T) {
 	assert.Equal(t, "Test error", diagnostics[0].Message)
 	assert.Equal(t, "pml-test", diagnostics[0].TagName)
 	assert.Equal(t, SeverityError, diagnostics[0].Severity)
-	assert.Equal(t, 10, diagnostics[0].Location.Line)
-	assert.Equal(t, 5, diagnostics[0].Location.Column)
+	assert.Equal(t, int32(10), diagnostics[0].Location.Line)
+	assert.Equal(t, int32(5), diagnostics[0].Location.Column)
 }
 
 func TestTransformationContext_Diagnostics(t *testing.T) {

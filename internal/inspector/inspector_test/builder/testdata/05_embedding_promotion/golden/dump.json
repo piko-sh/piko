@@ -13,6 +13,8 @@
           "defined_in_file_path": "05_embedding_promotion/src/main.go",
           "type_string": "main.User",
           "underlying_type_string": "struct{models.Base; Name string}",
+          "canonical_type_string": "testcase_05_embedding_promotion.User",
+          "canonical_underlying_type_string": "struct{testcase_05_embedding_promotion/models.Base; Name string}",
           "fields": [
             {
               "definition_file_path": "05_embedding_promotion/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "User",
               "name": "Base",
               "type_string": "models.Base",
+              "canonical_type_string": "testcase_05_embedding_promotion/models.Base",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 9,
@@ -37,6 +40,7 @@
               "declaring_type_name": "User",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 25,
               "definition_column": 2,
@@ -57,6 +61,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "int"
+                ],
+                "canonical_results": [
                   "int"
                 ]
               },
@@ -87,6 +94,8 @@
           "defined_in_file_path": "05_embedding_promotion/src/models/base.go",
           "type_string": "models.Base",
           "underlying_type_string": "struct{ID int}",
+          "canonical_type_string": "testcase_05_embedding_promotion/models.Base",
+          "canonical_underlying_type_string": "struct{ID int}",
           "fields": [
             {
               "definition_file_path": "05_embedding_promotion/src/models/base.go",
@@ -96,6 +105,7 @@
               "declaring_type_name": "Base",
               "name": "ID",
               "type_string": "int",
+              "canonical_type_string": "int",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -116,6 +126,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "int"
+                ],
+                "canonical_results": [
                   "int"
                 ]
               },

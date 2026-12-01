@@ -2,7 +2,7 @@
 
 package generated
 
-var queryNameMap = map[string]string{getcategorysummary: "GetCategorySummary", getdailyrevenue: "GetDailyRevenue", gettopproducts: "GetTopProducts", createorder: "CreateOrder", listrecentorders: "ListRecentOrders", createproduct: "CreateProduct", getproduct: "GetProduct", listproducts: "ListProducts"}
+var queryNameMap = map[string]string{getCategorySummary: "GetCategorySummary", getDailyRevenue: "GetDailyRevenue", getTopProducts: "GetTopProducts", createOrder: "CreateOrder", listRecentOrders: "ListRecentOrders", createProduct: "CreateProduct", getProduct: "GetProduct", listProducts: "ListProducts"}
 
 func QueryNameResolver(query string) string {
 	return queryNameMap[query]

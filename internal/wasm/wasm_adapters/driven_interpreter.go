@@ -26,8 +26,8 @@ import (
 	"net/url"
 	"runtime/debug"
 
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_domain"
@@ -78,7 +78,7 @@ func (a *InterpreterAdapter) Interpret(ctx context.Context, request *wasm_dto.In
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Interpreter panicked while running a playground program",
+			l.Warn(ctx, "Interpreter panicked while running a playground program",
 				logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 				logger_domain.String("stack", string(debug.Stack())),
 			)
@@ -184,13 +184,13 @@ func buildMockRequestData(ctx context.Context, requestURL string) *templater_dto
 	return builder.Build()
 }
 
-// convertRuntimeDiagnostics converts generator runtime diagnostics to wasm DTOs.
+// convertRuntimeDiagnostics converts BuildAST diagnostics for the WASM response.
 //
-// Takes diagnostics ([]*generator_dto.RuntimeDiagnostic) which are the diagnostics from
-// BuildAST execution.
+// Takes diagnostics ([]*pagecontract_dto.RuntimeDiagnostic) which lists the BuildAST
+// diagnostics. Nil entries are skipped.
 //
 // Returns []wasm_dto.Diagnostic which contains the converted diagnostics.
-func convertRuntimeDiagnostics(diagnostics []*generator_dto.RuntimeDiagnostic) []wasm_dto.Diagnostic {
+func convertRuntimeDiagnostics(diagnostics []*pagecontract_dto.RuntimeDiagnostic) []wasm_dto.Diagnostic {
 	if len(diagnostics) == 0 {
 		return nil
 	}
@@ -214,20 +214,20 @@ func convertRuntimeDiagnostics(diagnostics []*generator_dto.RuntimeDiagnostic) [
 	return result
 }
 
-// severityToString converts a generator severity constant to a string.
+// severityToString names the severity of a runtime diagnostic.
 //
-// Takes severity (generator_dto.Severity) which is the severity level.
+// Takes severity (pagecontract_dto.Severity) which is the severity level.
 //
 // Returns string which is the human-readable severity name.
-func severityToString(severity generator_dto.Severity) string {
+func severityToString(severity pagecontract_dto.Severity) string {
 	switch severity {
-	case generator_dto.Debug:
+	case pagecontract_dto.Debug:
 		return "debug"
-	case generator_dto.Info:
+	case pagecontract_dto.Info:
 		return "info"
-	case generator_dto.Warning:
+	case pagecontract_dto.Warning:
 		return "warning"
-	case generator_dto.Error:
+	case pagecontract_dto.Error:
 		return "error"
 	default:
 		return "unknown"

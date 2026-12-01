@@ -43,6 +43,20 @@ const (
 
 	// tagNameTimeline is the tag name for piko:timeline blocks in SFC files.
 	tagNameTimeline = "piko:timeline"
+
+	// commentOpenSequence opens an HTML comment.
+	commentOpenSequence = "<!--"
+
+	// commentCloseSequence closes an HTML comment.
+	commentCloseSequence = "-->"
+
+	// bangCommentCloseSequence is the alternative closing sequence the lexer accepts for an
+	// HTML comment.
+	bangCommentCloseSequence = "--!>"
+
+	// bangClosedCommentMinimum is the shortest comment that can be closed by
+	// bangCommentCloseSequence without the two delimiters overlapping.
+	bangClosedCommentMinimum = len(commentOpenSequence) + len(bangCommentCloseSequence)
 )
 
 // parser processes HTML tokens and builds a structured parse result.
@@ -50,24 +64,44 @@ type parser struct {
 	// result holds the parsed template, script, and style blocks.
 	result *ParseResult
 
-	// tagHandlers maps tag names to their handler functions.
-	tagHandlers map[string]func(Location) error
-
 	// lexer tokenises HTML input for parsing. Held by value so it lives inside the parser's
 	// heap allocation rather than as a separate allocation.
 	lexer htmllexer.Lexer
+
+	// unclosedCommentFound suppresses a second unclosed-block error for the same
+	// unterminated comment.
+	unclosedCommentFound bool
+
+	// skipNestableContent omits the bodies of template, i18n and timeline blocks.
+	skipNestableContent bool
+
+	// templateSkipped records that the first nonempty template was skipped so later
+	// templates are ignored.
+	templateSkipped bool
 }
 
-// initialiseTagHandlers sets up the map of tag handlers for the parser.
-func (p *parser) initialiseTagHandlers() {
-	p.tagHandlers = map[string]func(Location) error{
-		tagNameTemplate: p.handleTemplateTag,
-		tagNameScript:   p.handleScriptTag,
-		tagNameStyle:    p.handleStyleTag,
-		tagNameI18n:     p.handleI18nTag,
-		tagNameTimeline: p.handleTimelineTag,
-	}
-}
+// blockTag names a block the parser handles.
+type blockTag uint8
+
+const (
+	// blockTagNone is a tag the parser does not handle.
+	blockTagNone blockTag = iota
+
+	// blockTagTemplate is a template block.
+	blockTagTemplate
+
+	// blockTagScript is a script block.
+	blockTagScript
+
+	// blockTagStyle is a style block.
+	blockTagStyle
+
+	// blockTagI18n is an i18n block.
+	blockTagI18n
+
+	// blockTagTimeline is a piko:timeline block.
+	blockTagTimeline
+)
 
 // parse processes the token stream and returns the parsed result.
 //
@@ -90,9 +124,46 @@ func (p *parser) parse() (*ParseResult, error) {
 				return result, nil
 			}
 
+		case htmllexer.CommentToken:
+			p.checkCommentClosed()
+
 		default:
 		}
 	}
+}
+
+// addDiagnostic records a structural problem in the parse result.
+//
+// Takes message (string) which explains the problem.
+// Takes location (Location) which is where the problem starts.
+func (p *parser) addDiagnostic(message string, location Location) {
+	p.result.Diagnostics = append(p.result.Diagnostics, Diagnostic{Message: message, Location: location})
+}
+
+// checkCommentClosed reports the current comment token when it runs to the end of the
+// input without a closing sequence.
+func (p *parser) checkCommentClosed() {
+	raw := p.lexer.SourceBytes()[p.lexer.TokenStart():p.lexer.TokenEnd()]
+	if !isUnclosedComment(raw) {
+		return
+	}
+	p.unclosedCommentFound = true
+	p.addDiagnostic(
+		"comment is never closed with "+commentCloseSequence+", so the rest of the file is treated as part of it",
+		Location{Line: p.lexer.TokenLine(), Column: p.lexer.TokenCol()},
+	)
+}
+
+// reportUnclosedBlock reports a block whose closing tag is never found, unless an
+// unclosed comment already explains why.
+//
+// Takes tagName (string) which is the block's tag name.
+// Takes location (Location) which is where the block's start tag begins.
+func (p *parser) reportUnclosedBlock(tagName string, location Location) {
+	if p.unclosedCommentFound {
+		return
+	}
+	p.addDiagnostic(fmt.Sprintf("<%s> block is never closed with </%s>", tagName, tagName), location)
 }
 
 // handleErrorToken processes an error token from the lexer.
@@ -116,18 +187,20 @@ func (p *parser) handleErrorToken() (*ParseResult, error) {
 // Returns *ParseResult which is the parse result when the handler signals EOF.
 // Returns error when the tag handler fails.
 func (p *parser) handleStartTag() (*ParseResult, error) {
-	line, column := p.lexer.TokenLine(), p.lexer.TokenCol()
+	location := Location{Line: p.lexer.TokenLine(), Column: p.lexer.TokenCol()}
+	tagName := p.lexer.Text()
 
-	handler, ok := p.tagHandlers[string(bytes.ToLower(p.lexer.Text()))]
-	if !ok {
+	tag := blockTagOf(tagName)
+	if tag == blockTagNone {
 		return nil, nil
 	}
 
-	err := handler(Location{Line: line, Column: column})
+	err := p.handleBlockTag(tag, location)
 	if err == nil {
 		return nil, nil
 	}
 	if errors.Is(err, io.EOF) {
+		p.addDiagnostic(fmt.Sprintf("<%s> start tag is never closed with >", bytes.ToLower(tagName)), location)
 		return p.result, nil
 	}
 	return nil, fmt.Errorf("handling SFC tag: %w", err)
@@ -140,7 +213,7 @@ func (p *parser) handleStartTag() (*ParseResult, error) {
 // Returns error when attribute parsing fails.
 func (p *parser) handleTemplateTag(location Location) error {
 	tagName := tagNameTemplate
-	if p.result.Template == "" {
+	if p.result.Template == "" && !p.templateSkipped {
 		attrs, isVoid, err := p.parseAttributes()
 		if err != nil {
 			return fmt.Errorf("parsing template tag attributes: %w", err)
@@ -156,9 +229,11 @@ func (p *parser) handleTemplateTag(location Location) error {
 		contentLine, contentCol := p.lexer.PositionAt(p.lexer.TokenEnd())
 		p.result.TemplateLocation = location
 		p.result.TemplateContentLocation = Location{Line: contentLine, Column: contentCol}
-		p.result.Template = p.extractArbitraryContent(tagName)
+		contentStart := p.lexer.TokenEnd()
+		p.result.Template = p.extractArbitraryContent(tagName, location)
+		p.templateSkipped = p.skipNestableContent && p.lexer.TokenStart() > contentStart
 	} else {
-		p.consumeAndDiscardContent(tagName)
+		p.consumeAndDiscardContent(tagName, location)
 	}
 	return nil
 }
@@ -169,7 +244,7 @@ func (p *parser) handleTemplateTag(location Location) error {
 //
 // Returns error when the script content cannot be parsed.
 func (p *parser) handleScriptTag(location Location) error {
-	attrs, content, contentLocation, err := p.parseBlockContent(tagNameScript)
+	attrs, content, contentLocation, err := p.parseBlockContent(tagNameScript, location)
 	if err != nil {
 		return fmt.Errorf("parsing script tag content: %w", err)
 	}
@@ -188,7 +263,7 @@ func (p *parser) handleScriptTag(location Location) error {
 //
 // Returns error when the block content cannot be parsed.
 func (p *parser) handleStyleTag(location Location) error {
-	attrs, content, contentLocation, err := p.parseBlockContent(tagNameStyle)
+	attrs, content, contentLocation, err := p.parseBlockContent(tagNameStyle, location)
 	if err != nil {
 		return fmt.Errorf("parsing style tag content: %w", err)
 	}
@@ -207,7 +282,7 @@ func (p *parser) handleStyleTag(location Location) error {
 //
 // Returns error when the block content cannot be parsed.
 func (p *parser) handleI18nTag(location Location) error {
-	attrs, content, contentLocation, err := p.parseBlockContent(tagNameI18n)
+	attrs, content, contentLocation, err := p.parseBlockContent(tagNameI18n, location)
 	if err != nil {
 		return fmt.Errorf("parsing i18n tag content: %w", err)
 	}
@@ -228,7 +303,7 @@ func (p *parser) handleI18nTag(location Location) error {
 //
 // Returns error when the block content cannot be parsed.
 func (p *parser) handleTimelineTag(location Location) error {
-	attrs, content, contentLocation, err := p.parseBlockContent(tagNameTimeline)
+	attrs, content, contentLocation, err := p.parseBlockContent(tagNameTimeline, location)
 	if err != nil {
 		return fmt.Errorf("parsing piko:timeline tag content: %w", err)
 	}
@@ -244,12 +319,13 @@ func (p *parser) handleTimelineTag(location Location) error {
 // parseBlockContent parses attributes and extracts content for a block tag.
 //
 // Takes tagName (string) which specifies the tag name for content extraction.
+// Takes location (Location) which is where the block's start tag begins.
 //
 // Returns map[string]string which contains the parsed attributes.
 // Returns string which holds the extracted content, or empty if the tag has no body.
 // Returns Location which marks where the content starts in the source.
 // Returns error when attribute parsing fails.
-func (p *parser) parseBlockContent(tagName string) (map[string]string, string, Location, error) {
+func (p *parser) parseBlockContent(tagName string, location Location) (map[string]string, string, Location, error) {
 	attrs, isVoid, err := p.parseAttributes()
 	if err != nil {
 		return nil, "", Location{}, err
@@ -261,9 +337,8 @@ func (p *parser) parseBlockContent(tagName string) (map[string]string, string, L
 
 	contentLine, contentCol := p.lexer.PositionAt(p.lexer.TokenEnd())
 	contentLocation := Location{Line: contentLine, Column: contentCol}
-	content := p.extractArbitraryContent(tagName)
 
-	return attrs, content, contentLocation, nil
+	return attrs, p.extractArbitraryContent(tagName, location), contentLocation, nil
 }
 
 // parseAttributes reads attribute tokens until the tag closes.
@@ -294,33 +369,38 @@ func (p *parser) parseAttributes() (map[string]string, bool, error) {
 // extractArbitraryContent extracts content from inside a tag based on its type.
 //
 // Takes parentTagName (string) which specifies the containing tag name.
+// Takes location (Location) which is where the block's start tag begins.
 //
 // Returns string which is the extracted content.
-func (p *parser) extractArbitraryContent(parentTagName string) string {
+func (p *parser) extractArbitraryContent(parentTagName string, location Location) string {
 	startOffset := p.lexer.TokenEnd()
 	isRawTextElement := parentTagName == tagNameScript || parentTagName == tagNameStyle
 
 	if isRawTextElement {
-		return p.extractRawTextContent(parentTagName, startOffset)
+		return p.extractRawTextContent(parentTagName, startOffset, location)
 	}
 
-	return p.extractNestableContent(parentTagName, startOffset)
+	if p.skipNestableContent {
+		p.consumeAndDiscardContent(parentTagName, location)
+		return ""
+	}
+	return p.extractNestableContent(parentTagName, startOffset, location)
 }
 
-// extractRawTextContent extracts the content of script and style blocks from the input
-// starting at the given offset.
-//
-// Raw text elements have special parsing rules where the lexer stops at the first closing
-// tag, even within strings. Finds the correct closing tag and advances the lexer past the
-// block.
+// extractRawTextContent reads a script or style up to the first closing tag, even when
+// that tag occurs inside a string.
 //
 // Takes tagName (string) which specifies the tag type (e.g. "script", "style").
 // Takes startOffset (int) which indicates where to begin searching in the input.
+// Takes location (Location) which is where the block's start tag begins.
 //
 // Returns string which contains the raw text content of the block.
-func (p *parser) extractRawTextContent(tagName string, startOffset int) string {
+func (p *parser) extractRawTextContent(tagName string, startOffset int, location Location) string {
 	searchBytes := p.lexer.SourceBytes()[startOffset:]
 	contentEndOffset := p.findRawTextEndOffset(tagName, startOffset, searchBytes)
+	if contentEndOffset == len(p.lexer.SourceBytes()) {
+		p.reportUnclosedBlock(tagName, location)
+	}
 	content := p.lexer.SourceBytes()[startOffset:contentEndOffset]
 	p.advanceLexerPastBlock(contentEndOffset)
 	return string(content)
@@ -399,20 +479,26 @@ func (p *parser) findBlockEndOffset(contentEndOffset int) int {
 	return len(p.lexer.SourceBytes())
 }
 
-// extractNestableContent extracts the content of template and i18n blocks. These elements
-// can be nested, so we track the nesting level to find the matching closing tag.
+// extractNestableContent reads to the matching closing tag, including nested blocks of
+// the same kind.
 //
 // Takes parentTagName (string) which specifies the tag type to match.
 // Takes startOffset (int) which marks the starting position in the input.
+// Takes location (Location) which is where the block's start tag begins.
 //
 // Returns string which contains the content between the opening and closing tags.
-func (p *parser) extractNestableContent(parentTagName string, startOffset int) string {
+func (p *parser) extractNestableContent(parentTagName string, startOffset int, location Location) string {
 	level := 1
 	for {
 		tt := p.lexer.Next()
 
-		if tt == htmllexer.ErrorToken {
+		switch tt {
+		case htmllexer.ErrorToken:
+			p.reportUnclosedBlock(parentTagName, location)
 			return string(p.lexer.SourceBytes()[startOffset:p.lexer.TokenStart()])
+		case htmllexer.CommentToken:
+			p.checkCommentClosed()
+		default:
 		}
 
 		level = p.updateNestingLevel(tt, parentTagName, level)
@@ -454,26 +540,30 @@ func (p *parser) updateNestingLevel(tokenType htmllexer.TokenType, tagName strin
 //
 // Returns bool which is true if the token text, when lowercased, equals the tag name.
 func (p *parser) isMatchingTag(tagName string) bool {
-	return string(bytes.ToLower(p.lexer.Text())) == tagName
+	return equalsLowerTagName(p.lexer.Text(), tagName)
 }
 
 // consumeAndDiscardContent skips all tokens until the matching closing tag.
 //
 // Takes parentTagName (string) which specifies the tag name to match for tracking how
 // deeply nested the tags are.
-func (p *parser) consumeAndDiscardContent(parentTagName string) {
+// Takes location (Location) which is where the block's start tag begins.
+func (p *parser) consumeAndDiscardContent(parentTagName string, location Location) {
 	level := 1
 	for {
 		tt := p.lexer.Next()
 		switch tt {
 		case htmllexer.ErrorToken:
+			p.reportUnclosedBlock(parentTagName, location)
 			return
+		case htmllexer.CommentToken:
+			p.checkCommentClosed()
 		case htmllexer.StartTagToken:
-			if string(bytes.ToLower(p.lexer.Text())) == parentTagName {
+			if equalsLowerTagName(p.lexer.Text(), parentTagName) {
 				level++
 			}
 		case htmllexer.EndTagToken:
-			if string(bytes.ToLower(p.lexer.Text())) == parentTagName {
+			if equalsLowerTagName(p.lexer.Text(), parentTagName) {
 				level--
 			}
 		default:
@@ -492,8 +582,28 @@ func (p *parser) consumeAndDiscardContent(parentTagName string) {
 // with their locations.
 // Returns error when parsing fails.
 func Parse(data []byte) (*ParseResult, error) {
+	return newParser(data, false).parse()
+}
+
+// ParseScriptsAndStyles parses scripts, styles and diagnostics as Parse does, leaving
+// template, i18n and timeline bodies empty.
+//
+// Takes data ([]byte) which contains the raw SFC content to parse.
+//
+// Returns *ParseResult which holds the scripts and styles.
+// Returns error when parsing fails.
+func ParseScriptsAndStyles(data []byte) (*ParseResult, error) {
+	return newParser(data, true).parse()
+}
+
+// newParser creates a parser over data.
+//
+// Takes data ([]byte) which is the SFC content.
+// Takes skipNestableContent (bool) which skips template, i18n and timeline content.
+//
+// Returns *parser which is ready to parse.
+func newParser(data []byte, skipNestableContent bool) *parser {
 	p := &parser{
-		tagHandlers: nil,
 		result: &ParseResult{
 			Template:                "",
 			TemplateAttributes:      nil,
@@ -503,12 +613,15 @@ func Parse(data []byte) (*ParseResult, error) {
 			TemplateLocation:        Location{},
 			TemplateContentLocation: Location{},
 			Timelines:               nil,
+			Diagnostics:             nil,
 		},
-		lexer: htmllexer.Lexer{},
+		lexer:                htmllexer.Lexer{},
+		unclosedCommentFound: false,
+		skipNestableContent:  skipNestableContent,
+		templateSkipped:      false,
 	}
 	p.lexer.Init(data)
-	p.initialiseTagHandlers()
-	return p.parse()
+	return p
 }
 
 // unquoteAttrVal removes surrounding quotes from an attribute value.
@@ -524,4 +637,87 @@ func unquoteAttrVal(valBytes []byte) string {
 		return string(valBytes[1 : len(valBytes)-1])
 	}
 	return string(valBytes)
+}
+
+// blockTagOf names the block a start tag opens, ignoring case.
+//
+// Takes name ([]byte) which is the tag name as written.
+//
+// Returns blockTag which is blockTagNone for a tag the parser does not handle.
+func blockTagOf(name []byte) blockTag {
+	switch {
+	case equalsLowerTagName(name, tagNameTemplate):
+		return blockTagTemplate
+	case equalsLowerTagName(name, tagNameScript):
+		return blockTagScript
+	case equalsLowerTagName(name, tagNameStyle):
+		return blockTagStyle
+	case equalsLowerTagName(name, tagNameI18n):
+		return blockTagI18n
+	case equalsLowerTagName(name, tagNameTimeline):
+		return blockTagTimeline
+	default:
+		return blockTagNone
+	}
+}
+
+// handleBlockTag runs the handler of a block.
+//
+// Takes tag (blockTag) which names the block.
+// Takes location (Location) which is where the block's start tag begins.
+//
+// Returns error when the handler fails.
+func (p *parser) handleBlockTag(tag blockTag, location Location) error {
+	switch tag {
+	case blockTagTemplate:
+		return p.handleTemplateTag(location)
+	case blockTagScript:
+		return p.handleScriptTag(location)
+	case blockTagStyle:
+		return p.handleStyleTag(location)
+	case blockTagI18n:
+		return p.handleI18nTag(location)
+	case blockTagTimeline:
+		return p.handleTimelineTag(location)
+	default:
+		return nil
+	}
+}
+
+// equalsLowerTagName compares an HTML tag name with its lowercase ASCII spelling.
+//
+// Takes name ([]byte) which is the tag name as written.
+// Takes lowerName (string) which is the expected lowercase ASCII name.
+//
+// Returns bool which reports whether the names match ignoring ASCII case.
+func equalsLowerTagName(name []byte, lowerName string) bool {
+	if len(name) != len(lowerName) {
+		return false
+	}
+	for position, character := range name {
+		if 'A' <= character && character <= 'Z' {
+			character += 'a' - 'A'
+		}
+		if character != lowerName[position] {
+			return false
+		}
+	}
+	return true
+}
+
+// isUnclosedComment detects an HTML comment with no closing delimiter at the end of the
+// input.
+//
+// Takes raw ([]byte) which is the comment token's source, delimiters included.
+//
+// Returns bool which is true for an unclosed "<!--" comment.
+func isUnclosedComment(raw []byte) bool {
+	if !bytes.HasPrefix(raw, []byte(commentOpenSequence)) {
+		return false
+	}
+	closedMinimum := len(commentOpenSequence) + len(commentCloseSequence)
+	if len(raw) >= closedMinimum && bytes.HasSuffix(raw, []byte(commentCloseSequence)) {
+		return false
+	}
+	return len(raw) < bangClosedCommentMinimum || !bytes.HasSuffix(raw, []byte(bangCommentCloseSequence))
 }

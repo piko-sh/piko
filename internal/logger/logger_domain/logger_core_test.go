@@ -89,53 +89,21 @@ type testStruct struct {
 }
 
 func TestNew(t *testing.T) {
-	baseLogger := slog.Default()
-	logger := logger_domain.New(baseLogger, "test-logger")
+	handler := NewRecordingHandler()
+	logger := logger_domain.New(slog.New(handler), "test-logger")
 
 	require.NotNil(t, logger)
-	assert.NotNil(t, logger.GetContext())
+	logger.Info(context.Background(), "message")
+	assert.Equal(t, 1, handler.Count())
 }
 
 func TestNewLogger(t *testing.T) {
-	testCases := []struct {
-		name           string
-		baseLogger     *slog.Logger
-		tracerName     string
-		ctx            []context.Context
-		expectedCtxNil bool
-	}{
-		{
-			name:           "with explicit context",
-			baseLogger:     slog.Default(),
-			tracerName:     "test-tracer",
-			ctx:            []context.Context{context.WithValue(context.Background(), testContextKey("key"), "value")},
-			expectedCtxNil: false,
-		},
-		{
-			name:           "without context uses background",
-			baseLogger:     slog.Default(),
-			tracerName:     "test-tracer",
-			ctx:            nil,
-			expectedCtxNil: false,
-		},
-		{
-			name:           "with nil context uses background",
-			baseLogger:     slog.Default(),
-			tracerName:     "test-tracer",
-			ctx:            []context.Context{nil},
-			expectedCtxNil: false,
-		},
-	}
+	handler := NewRecordingHandler()
+	logger := logger_domain.NewLogger(slog.New(handler), otel.Tracer("test-tracer"))
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			tracer := otel.Tracer(tc.tracerName)
-			logger := logger_domain.NewLogger(tc.baseLogger, tracer, tc.ctx...)
-
-			require.NotNil(t, logger)
-			assert.NotNil(t, logger.GetContext())
-		})
-	}
+	require.NotNil(t, logger)
+	logger.Info(context.Background(), "message")
+	assert.Equal(t, 1, handler.Count())
 }
 
 func TestNewLoggerWithStackTraceProvider(t *testing.T) {
@@ -155,7 +123,7 @@ func TestNewLoggerWithStackTraceProvider(t *testing.T) {
 	baseLogger = slog.New(handler)
 	logger = logger_domain.NewLoggerWithStackTraceProvider(baseLogger, tracer, mockProvider)
 
-	logger.Error("test error")
+	logger.Error(context.Background(), "test error")
 
 	records := handler.GetRecords()
 	require.Len(t, records, 1)
@@ -215,7 +183,7 @@ func TestWith_AddsAttributes(t *testing.T) {
 			derivedLogger := logger.With(tc.attrs...)
 			require.NotNil(t, derivedLogger)
 
-			derivedLogger.Info("test message")
+			derivedLogger.Info(context.Background(), "test message")
 
 			records := handler.GetRecords()
 			require.Len(t, records, 1)
@@ -229,24 +197,9 @@ func TestWith_AddsAttributes(t *testing.T) {
 	}
 }
 
-func TestWithContext_UpdatesContext(t *testing.T) {
-	handler := NewRecordingHandler()
-	baseLogger := slog.New(handler)
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
-
-	originalCtx := logger.GetContext()
-
-	newCtx := context.WithValue(context.Background(), testContextKey("test-key"), "test-value")
-	derivedLogger := logger.WithContext(newCtx)
-
-	derivedCtx := derivedLogger.GetContext()
-	assert.NotEqual(t, originalCtx, derivedCtx)
-	assert.Equal(t, "test-value", derivedCtx.Value(testContextKey("test-key")))
-}
-
 func TestLoggingMethods_AllLevels(t *testing.T) {
 	testCases := []struct {
-		logFunc     func(logger_domain.Logger, string, ...logger_domain.Attr)
+		logFunc     func(*logger_domain.Logger, string, ...logger_domain.Attr)
 		name        string
 		message     string
 		attrs       []logger_domain.Attr
@@ -256,8 +209,8 @@ func TestLoggingMethods_AllLevels(t *testing.T) {
 		{
 			name:  "trace level",
 			level: logger_domain.LevelTrace,
-			logFunc: func(l logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
-				l.Trace(message, attrs...)
+			logFunc: func(l *logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
+				l.Trace(context.Background(), message, attrs...)
 			},
 			message:     "trace message",
 			attrs:       []logger_domain.Attr{logger_domain.String("trace_key", "trace_value")},
@@ -266,8 +219,8 @@ func TestLoggingMethods_AllLevels(t *testing.T) {
 		{
 			name:  "debug level",
 			level: slog.LevelDebug,
-			logFunc: func(l logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
-				l.Debug(message, attrs...)
+			logFunc: func(l *logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
+				l.Debug(context.Background(), message, attrs...)
 			},
 			message:     "debug message",
 			attrs:       []logger_domain.Attr{logger_domain.Int("debug_count", 1)},
@@ -276,8 +229,8 @@ func TestLoggingMethods_AllLevels(t *testing.T) {
 		{
 			name:  "info level",
 			level: slog.LevelInfo,
-			logFunc: func(l logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
-				l.Info(message, attrs...)
+			logFunc: func(l *logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
+				l.Info(context.Background(), message, attrs...)
 			},
 			message:     "info message",
 			attrs:       []logger_domain.Attr{logger_domain.Bool("info_flag", true)},
@@ -286,8 +239,8 @@ func TestLoggingMethods_AllLevels(t *testing.T) {
 		{
 			name:  "notice level",
 			level: logger_domain.LevelNotice,
-			logFunc: func(l logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
-				l.Notice(message, attrs...)
+			logFunc: func(l *logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
+				l.Notice(context.Background(), message, attrs...)
 			},
 			message:     "notice message",
 			attrs:       []logger_domain.Attr{logger_domain.String("notice_type", "startup")},
@@ -296,8 +249,8 @@ func TestLoggingMethods_AllLevels(t *testing.T) {
 		{
 			name:  "warn level",
 			level: slog.LevelWarn,
-			logFunc: func(l logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
-				l.Warn(message, attrs...)
+			logFunc: func(l *logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
+				l.Warn(context.Background(), message, attrs...)
 			},
 			message:     "warn message",
 			attrs:       []logger_domain.Attr{logger_domain.String("warn_code", "DEPRECATED")},
@@ -306,8 +259,8 @@ func TestLoggingMethods_AllLevels(t *testing.T) {
 		{
 			name:  "error level includes stack trace",
 			level: slog.LevelError,
-			logFunc: func(l logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
-				l.Error(message, attrs...)
+			logFunc: func(l *logger_domain.Logger, message string, attrs ...logger_domain.Attr) {
+				l.Error(context.Background(), message, attrs...)
 			},
 			message:     "error message",
 			attrs:       []logger_domain.Attr{logger_domain.Error(errors.New("test error"))},
@@ -349,7 +302,7 @@ func TestPanic_CallsPanic(t *testing.T) {
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
 	assert.Panics(t, func() {
-		logger.Panic("panic message")
+		logger.Panic(context.Background(), "panic message")
 	})
 
 	records := handler.GetRecords()
@@ -393,15 +346,15 @@ func TestSpan_CreatesNewSpan(t *testing.T) {
 func TestRunInSpan_Success(t *testing.T) {
 	testCases := []struct {
 		name         string
-		spanFunction func(context.Context, logger_domain.Logger) error
+		spanFunction func(context.Context) error
 		attrs        []logger_domain.Attr
 		expectError  bool
 		expectStatus codes.Code
 	}{
 		{
 			name: "function returns nil",
-			spanFunction: func(ctx context.Context, log logger_domain.Logger) error {
-				log.Info("inside span")
+			spanFunction: func(ctx context.Context) error {
+				logger_domain.MustFrom(ctx).Info(ctx, "inside span")
 				return nil
 			},
 			attrs:        []logger_domain.Attr{logger_domain.String("key", "value")},
@@ -410,7 +363,7 @@ func TestRunInSpan_Success(t *testing.T) {
 		},
 		{
 			name: "function returns error",
-			spanFunction: func(ctx context.Context, log logger_domain.Logger) error {
+			spanFunction: func(context.Context) error {
 				return errors.New("test error")
 			},
 			attrs:        []logger_domain.Attr{},
@@ -452,7 +405,7 @@ func TestRunInSpan_Panic(t *testing.T) {
 	logger := logger_domain.NewLogger(baseLogger, recorder.GetTracer())
 
 	assert.Panics(t, func() {
-		_ = logger.RunInSpan(context.Background(), "test-span", func(ctx context.Context, log logger_domain.Logger) error {
+		_ = logger.RunInSpan(context.Background(), "test-span", func(ctx context.Context) error {
 			panic("test panic")
 		})
 	})
@@ -499,7 +452,7 @@ func TestReportError_RecordsOnSpan(t *testing.T) {
 
 			ctx, span := recorder.GetTracer().Start(context.Background(), "test-span")
 
-			logger.ReportError(span, tc.err, tc.message, tc.attrs...)
+			logger.ReportError(ctx, span, tc.err, tc.message, tc.attrs...)
 
 			span.End()
 
@@ -906,40 +859,9 @@ func TestLogWithStack_RespectsLogLevel(t *testing.T) {
 
 	handler.SetEnabled(false)
 
-	logger.Trace("should not be logged")
+	logger.Trace(context.Background(), "should not be logged")
 
 	assert.Equal(t, 0, handler.Count(), "logs below minimum level should not be recorded")
-}
-
-func TestNewLoggerWithStackTraceProvider_WithContext(t *testing.T) {
-	type contextKey string
-	const testKey contextKey = "test_key"
-
-	ctx := context.WithValue(context.Background(), testKey, "test_value")
-
-	handler := NewRecordingHandler()
-	baseLogger := slog.New(handler)
-	provider := &logger_domain.RuntimeStackTraceProvider{}
-
-	logger := logger_domain.NewLoggerWithStackTraceProvider(baseLogger, nil, provider, ctx)
-
-	retrievedCtx := logger.GetContext()
-	require.NotNil(t, retrievedCtx)
-
-	value := retrievedCtx.Value(testKey)
-	assert.Equal(t, "test_value", value)
-}
-
-func TestNewLoggerWithStackTraceProvider_WithoutContext(t *testing.T) {
-	handler := NewRecordingHandler()
-	baseLogger := slog.New(handler)
-	provider := &logger_domain.RuntimeStackTraceProvider{}
-
-	logger := logger_domain.NewLoggerWithStackTraceProvider(baseLogger, nil, provider)
-
-	ctx := logger.GetContext()
-	require.NotNil(t, ctx)
-	assert.Equal(t, context.Background(), ctx)
 }
 
 func TestWith_AttributesPropagatedToSpan(t *testing.T) {
@@ -1032,39 +954,6 @@ func TestWith_AttributesMergedWithSpanAttrs(t *testing.T) {
 	_ = ctx
 }
 
-func TestWithContext_PreservesAccumulatedAttrs(t *testing.T) {
-	type ctxKey string
-
-	recorder := NewSpanRecorder("test-tracer")
-	defer func() { _ = recorder.Shutdown(context.Background()) }()
-
-	handler := NewRecordingHandler()
-	baseLogger := slog.New(handler)
-	logger := logger_domain.NewLogger(baseLogger, recorder.GetTracer())
-
-	loggerWithAttr := logger.With(logger_domain.String("preserved_attr", "preserved_value"))
-	newCtx := context.WithValue(context.Background(), ctxKey("test"), "value")
-	loggerWithNewCtx := loggerWithAttr.WithContext(newCtx)
-
-	ctx, span, _ := loggerWithNewCtx.Span(context.Background(), "test-span")
-	span.End()
-
-	spans := recorder.GetSpans()
-	require.Len(t, spans, 1)
-
-	attrs := spans[0].Attributes
-	found := false
-	for _, attr := range attrs {
-		if string(attr.Key) == "preserved_attr" && attr.Value.AsString() == "preserved_value" {
-			found = true
-			break
-		}
-	}
-	assert.True(t, found, "With() attribute should be preserved through WithContext()")
-
-	_ = ctx
-}
-
 func TestSpan_ReturnedLoggerHasAccumulatedAttrs(t *testing.T) {
 	recorder := NewSpanRecorder("test-tracer")
 	defer func() { _ = recorder.Shutdown(context.Background()) }()
@@ -1117,7 +1006,7 @@ func TestRunInSpan_PropagatesWithAttrs(t *testing.T) {
 	loggerWithAttr := logger.With(logger_domain.String("run_in_span_attr", "run_in_span_value"))
 
 	err := loggerWithAttr.RunInSpan(context.Background(), "test-span",
-		func(ctx context.Context, l logger_domain.Logger) error {
+		func(ctx context.Context) error {
 			return nil
 		},
 	)
@@ -1173,7 +1062,7 @@ func TestAutoCaller_CapturesCallerInLog(t *testing.T) {
 	baseLogger := slog.New(handler)
 	log := logger_domain.New(baseLogger, "test")
 
-	log.Info("test message")
+	log.Info(context.Background(), "test message")
 
 	output := buffer.String()
 
@@ -1191,7 +1080,7 @@ func TestAutoCaller_ZeroOverheadWhenDisabled(t *testing.T) {
 	baseLogger := slog.New(handler)
 	log := logger_domain.New(baseLogger, "test")
 
-	log.Debug("debug message")
+	log.Debug(context.Background(), "debug message")
 
 	assert.Empty(t, buffer.String())
 }
@@ -1203,7 +1092,7 @@ func TestAutoCaller_PreservedAfterWith(t *testing.T) {
 	log := logger_domain.New(baseLogger, "test")
 
 	derivedLog := log.With(slog.String("component", "test"))
-	derivedLog.Info("test message")
+	derivedLog.Info(context.Background(), "test message")
 
 	output := buffer.String()
 
@@ -1215,31 +1104,13 @@ func TestAutoCaller_PreservedAfterWith(t *testing.T) {
 	assert.Contains(t, output, `"component"`)
 }
 
-func TestAutoCaller_PreservedAfterWithContext(t *testing.T) {
-	var buffer bytes.Buffer
-	handler := slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})
-	baseLogger := slog.New(handler)
-	log := logger_domain.New(baseLogger, "test")
-
-	ctx := context.WithValue(context.Background(), testContextKey("key"), "value")
-	derivedLog := log.WithContext(ctx)
-	derivedLog.Info("test message")
-
-	output := buffer.String()
-
-	assert.Contains(t, output, `"mtd"`)
-	assert.Contains(t, output, "TestAutoCaller_PreservedAfterWithContext")
-	assert.Contains(t, output, `"ctx"`)
-	assert.Contains(t, output, "logger_domain_test")
-}
-
 func TestWithoutAutoCaller_DisablesAutoCaller(t *testing.T) {
 	var buffer bytes.Buffer
 	handler := slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})
 	baseLogger := slog.New(handler)
 	log := logger_domain.New(baseLogger, "test").WithoutAutoCaller()
 
-	log.Info("test message")
+	log.Info(context.Background(), "test message")
 
 	output := buffer.String()
 
@@ -1254,8 +1125,8 @@ func TestContextCause_WarnIncludesDescriptiveCause(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("graceful shutdown requested"))
 
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test")).WithContext(ctx)
-	logger.Warn("operation interrupted")
+	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
+	logger.Warn(ctx, "operation interrupted")
 
 	records := handler.GetRecords()
 	require.Len(t, records, 1)
@@ -1272,8 +1143,8 @@ func TestContextCause_ErrorIncludesDescriptiveCause(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("database connection lost"))
 
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test")).WithContext(ctx)
-	logger.Error("query failed")
+	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
+	logger.Error(ctx, "query failed")
 
 	records := handler.GetRecords()
 	require.Len(t, records, 1)
@@ -1290,11 +1161,11 @@ func TestContextCause_BelowWarnDoesNotIncludeCause(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("shutdown requested"))
 
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test")).WithContext(ctx)
+	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Trace("trace message")
-	logger.Debug("debug message")
-	logger.Info("info message")
+	logger.Trace(ctx, "trace message")
+	logger.Debug(ctx, "debug message")
+	logger.Info(ctx, "info message")
 
 	records := handler.GetRecords()
 	require.Len(t, records, 3)
@@ -1312,8 +1183,8 @@ func TestContextCause_SentinelOnlyNotIncluded(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(nil)
 
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test")).WithContext(ctx)
-	logger.Warn("sentinel-only warning")
+	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
+	logger.Warn(ctx, "sentinel-only warning")
 
 	records := handler.GetRecords()
 	require.Len(t, records, 1)
@@ -1327,7 +1198,7 @@ func TestContextCause_NonCancelledContextNotIncluded(t *testing.T) {
 	baseLogger := slog.New(handler)
 
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
-	logger.Warn("no cancellation here")
+	logger.Warn(context.Background(), "no cancellation here")
 
 	records := handler.GetRecords()
 	require.Len(t, records, 1)
@@ -1346,10 +1217,10 @@ func TestContextCause_ReportErrorIncludesCause(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("upstream service unavailable"))
 
-	logger := logger_domain.NewLogger(baseLogger, recorder.GetTracer()).WithContext(ctx)
+	logger := logger_domain.NewLogger(baseLogger, recorder.GetTracer())
 
 	_, span := recorder.GetTracer().Start(ctx, "test-span")
-	logger.ReportError(span, errors.New("request failed"), "operation error")
+	logger.ReportError(ctx, span, errors.New("request failed"), "operation error")
 	span.End()
 
 	records := handler.GetRecords()

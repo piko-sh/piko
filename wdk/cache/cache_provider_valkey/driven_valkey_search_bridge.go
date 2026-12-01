@@ -40,7 +40,7 @@ func (a *ValkeyAdapter[K, V]) EstimatedSize() int {
 	if a.namespace == "" {
 		size, err := a.client.Do(ctx, a.client.B().Dbsize().Build()).AsInt64()
 		if err != nil {
-			l.Warn("Failed to get DBSize from Valkey", logger.Error(err))
+			l.Warn(ctx, "Failed to get DBSize from Valkey", logger.Error(err))
 			return 0
 		}
 		return int(size)
@@ -52,7 +52,7 @@ func (a *ValkeyAdapter[K, V]) EstimatedSize() int {
 	for {
 		response, err := a.client.Do(ctx, a.client.B().Scan().Cursor(cursor).Match(scanPattern).Count(scanBatchSize).Build()).AsScanEntry()
 		if err != nil {
-			l.Warn("Failed to scan keys for EstimatedSize", logger.Error(err))
+			l.Warn(ctx, "Failed to scan keys for EstimatedSize", logger.Error(err))
 			break
 		}
 		count += len(response.Elements)
@@ -74,7 +74,7 @@ func (a *ValkeyAdapter[K, V]) Stats() cache.Stats {
 
 	info, err := a.client.Do(ctx, a.client.B().Info().Section("stats").Build()).ToString()
 	if err != nil {
-		l.Warn("Failed to get INFO from Valkey", logger.Error(err))
+		l.Warn(ctx, "Failed to get INFO from Valkey", logger.Error(err))
 		return cache.Stats{}
 	}
 
@@ -82,12 +82,12 @@ func (a *ValkeyAdapter[K, V]) Stats() cache.Stats {
 	for line := range strings.SplitSeq(info, "\r\n") {
 		if strings.HasPrefix(line, "keyspace_hits:") {
 			if _, err := fmt.Sscanf(line, "keyspace_hits:%d", &hits); err != nil {
-				l.Trace("Failed to parse keyspace_hits", logger.String("line", line), logger.Error(err))
+				l.Trace(ctx, "Failed to parse keyspace_hits", logger.String("line", line), logger.Error(err))
 			}
 		}
 		if strings.HasPrefix(line, "keyspace_misses:") {
 			if _, err := fmt.Sscanf(line, "keyspace_misses:%d", &misses); err != nil {
-				l.Trace("Failed to parse keyspace_misses", logger.String("line", line), logger.Error(err))
+				l.Trace(ctx, "Failed to parse keyspace_misses", logger.String("line", line), logger.Error(err))
 			}
 		}
 	}
@@ -176,7 +176,7 @@ func (a *ValkeyAdapter[K, V]) GetMaximum() uint64 {
 	if maxString, ok := result["maxmemory"]; ok {
 		var maxMemory uint64
 		if _, err := fmt.Sscanf(maxString, "%d", &maxMemory); err != nil {
-			l.Trace("Failed to parse maxmemory", logger.String("value", maxString), logger.Error(err))
+			l.Trace(ctx, "Failed to parse maxmemory", logger.String("value", maxString), logger.Error(err))
 			return 0
 		}
 		return maxMemory
@@ -187,8 +187,8 @@ func (a *ValkeyAdapter[K, V]) GetMaximum() uint64 {
 // SetMaximum is not supported by the Valkey provider as it is a server-level
 // configuration.
 func (*ValkeyAdapter[K, V]) SetMaximum(_ uint64) {
-	_, l := logger.From(context.Background(), log)
-	l.Warn("SetMaximum is not supported by the Valkey provider and will have no effect.")
+	ctx, l := logger.From(context.Background(), log)
+	l.Warn(ctx, "SetMaximum is not supported by the Valkey provider and will have no effect.")
 }
 
 // WeightedSize returns the memory usage in bytes from the Valkey used_memory statistic.
@@ -208,7 +208,7 @@ func (a *ValkeyAdapter[K, V]) WeightedSize() uint64 {
 		if strings.HasPrefix(line, "used_memory:") {
 			var used uint64
 			if _, err := fmt.Sscanf(line, "used_memory:%d", &used); err != nil {
-				l.Trace("Failed to parse used_memory", logger.String("line", line), logger.Error(err))
+				l.Trace(ctx, "Failed to parse used_memory", logger.String("line", line), logger.Error(err))
 				return 0
 			}
 			return used
@@ -223,7 +223,7 @@ func (a *ValkeyAdapter[K, V]) WeightedSize() uint64 {
 func (*ValkeyAdapter[K, V]) SetRefreshableAfter(ctx context.Context, _ K, _ time.Duration) error {
 	_, l := logger.From(ctx, log)
 
-	l.Internal("SetRefreshableAfter is not natively supported by the Valkey provider.")
+	l.Internal(ctx, "SetRefreshableAfter is not natively supported by the Valkey provider.")
 	return nil
 }
 

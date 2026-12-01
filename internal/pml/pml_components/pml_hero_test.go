@@ -439,9 +439,9 @@ func TestHero_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithChildren(textNode).
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showHero"},
-	}
+	})
 
 	ctx := NewTestContext().
 		WithContainerWidth(600).
@@ -451,10 +451,10 @@ func TestHero_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showHero", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showHero", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestHero_Transform_ZeroContainerWidth(t *testing.T) {

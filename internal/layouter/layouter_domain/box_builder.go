@@ -653,7 +653,7 @@ func (b *boxTreeBuilder) resolveIntrinsicDimensions(ctx context.Context, box *La
 
 	width, height, err := b.imageResolver.GetImageDimensions(ctx, source)
 	if err != nil {
-		l.Warn("failed to resolve image dimensions",
+		l.Warn(ctx, "failed to resolve image dimensions",
 			logger_domain.String("source", source),
 			logger_domain.Error(err))
 		return

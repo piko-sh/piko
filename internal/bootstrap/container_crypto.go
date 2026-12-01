@@ -45,6 +45,9 @@ func (c *Container) AddCryptoProvider(name string, provider crypto_domain.Encryp
 	if c.cryptoProviders == nil {
 		c.cryptoProviders = make(map[string]crypto_domain.EncryptionProvider)
 	}
+	if _, exists := c.cryptoProviders[name]; !exists {
+		c.cryptoProviderOrder = append(c.cryptoProviderOrder, name)
+	}
 	c.cryptoProviders[name] = provider
 	registerCloseableForShutdown(c.GetAppContext(), "CryptoProvider-"+name, provider)
 }
@@ -73,26 +76,26 @@ func (c *Container) GetCryptoService() (crypto_domain.CryptoServicePort, error) 
 func (c *Container) createDefaultCryptoService() {
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Creating default CryptoService...")
+	l.Internal(ctx, "Creating default CryptoService...")
 
 	securityConfig := c.serverConfig.Security
 
 	providerName, baseProvider, activeKeyID, err := c.selectCryptoProvider(ctx, &securityConfig)
 	if err != nil {
 		c.cryptoErr = err
-		l.Error("Failed to create crypto provider", logger_domain.Error(c.cryptoErr))
+		l.Error(ctx, "Failed to create crypto provider", logger_domain.Error(c.cryptoErr))
 		return
 	}
 
 	if providerName == "disabled" {
-		l.Internal("Encryption not configured; crypto service disabled. Set security.encryptionKey to enable.")
+		l.Internal(ctx, "Encryption not configured; crypto service disabled. Use piko.WithEncryptionKey or piko.WithCryptoProvider to enable.")
 		c.cryptoService = crypto_domain.NewDisabledCryptoService()
 		return
 	}
 
 	cacheService, cacheServiceErr := c.GetCacheService()
 	if cacheServiceErr != nil {
-		l.Warn("Cache service not available for crypto service; data key caching disabled",
+		l.Warn(ctx, "Cache service not available for crypto service; data key caching disabled",
 			logger_domain.Error(cacheServiceErr))
 		cacheService = nil
 	}
@@ -100,13 +103,13 @@ func (c *Container) createDefaultCryptoService() {
 	cryptoService, err := c.buildCryptoService(ctx, baseProvider, cacheService, activeKeyID, &securityConfig)
 	if err != nil {
 		c.cryptoErr = err
-		l.Error("Failed to create crypto service", logger_domain.Error(c.cryptoErr))
+		l.Error(ctx, "Failed to create crypto service", logger_domain.Error(c.cryptoErr))
 		return
 	}
 	c.cryptoService = cryptoService
 	shutdown.Register(c.GetAppContext(), "CryptoService", cryptoService.Close)
 
-	l.Internal("Crypto service created",
+	l.Internal(ctx, "Crypto service created",
 		logger_domain.String("provider", providerName),
 		logger_domain.String("active_key", activeKeyID),
 		logger_domain.Bool("data_key_caching_enabled", cacheService != nil && deref(securityConfig.DataKeyCacheTTL, 0) > 0))
@@ -114,6 +117,11 @@ func (c *Container) createDefaultCryptoService() {
 
 // selectCryptoProvider selects the appropriate crypto provider based on options or
 // config.
+//
+// A provider registered through options uses the key named by SecurityConfig.ActiveKeyID.
+// When that is unset the active key ID stays empty, so the provider encrypts with the key
+// from its own configuration. Without a configured default provider, the first provider
+// registered is used.
 //
 // Takes securityConfig (*config.SecurityConfig) which provides the security settings
 // including the provider type and encryption key.
@@ -125,7 +133,7 @@ func (c *Container) createDefaultCryptoService() {
 func (c *Container) selectCryptoProvider(ctx context.Context, securityConfig *config.SecurityConfig) (providerName string, provider crypto_domain.EncryptionProvider, activeKeyID string, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if len(c.cryptoProviders) > 0 {
-		l.Internal("Using crypto provider registered via options")
+		l.Internal(ctx, "Using crypto provider registered via options")
 
 		if c.cryptoDefaultProvider != "" {
 			providerName = c.cryptoDefaultProvider
@@ -134,20 +142,18 @@ func (c *Container) selectCryptoProvider(ctx context.Context, securityConfig *co
 				return "", nil, "", fmt.Errorf("crypto default provider %q not registered", providerName)
 			}
 		} else {
-			for n, p := range c.cryptoProviders {
-				providerName, provider = n, p
-				break
-			}
+			providerName = c.cryptoProviderOrder[0]
+			provider = c.cryptoProviders[providerName]
 		}
 
-		activeKeyID = "default"
+		activeKeyID = deref(securityConfig.ActiveKeyID, "")
 
-		l.Internal("Crypto provider selected from options",
+		l.Internal(ctx, "Crypto provider selected from options",
 			logger_domain.String("provider", providerName))
 		return providerName, provider, activeKeyID, nil
 	}
 
-	l.Internal("No crypto providers registered via options; creating from config")
+	l.Internal(ctx, "No crypto providers registered via options; creating from config")
 	return c.createProviderFromConfig(ctx, securityConfig)
 }
 
@@ -172,10 +178,10 @@ func (c *Container) selectCryptoProvider(ctx context.Context, securityConfig *co
 // Returns string which is the active key identifier.
 // Returns error when the provider type is unsupported or creation fails.
 func (c *Container) createProviderFromConfig(_ context.Context, securityConfig *config.SecurityConfig) (providerName string, provider crypto_domain.EncryptionProvider, activeKeyID string, err error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	providerType := deref(securityConfig.CryptoProvider, "local_aes_gcm")
 
-	l.Internal("Creating crypto provider", logger_domain.String("provider", providerType))
+	l.Internal(ctx, "Creating crypto provider", logger_domain.String("provider", providerType))
 
 	switch providerType {
 	case "local_aes_gcm":

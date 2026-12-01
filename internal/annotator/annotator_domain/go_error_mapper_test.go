@@ -785,8 +785,8 @@ func TestMapGoErrorToDiagnostic(t *testing.T) {
 		assert.True(t, ok)
 		assert.NotNil(t, diagnostic)
 		assert.Equal(t, "/some/other/file.go", diagnostic.SourcePath)
-		assert.Equal(t, 5, diagnostic.Location.Line)
-		assert.Equal(t, 3, diagnostic.Location.Column)
+		assert.Equal(t, int32(5), diagnostic.Location.Line)
+		assert.Equal(t, int32(3), diagnostic.Location.Column)
 	})
 }
 
@@ -812,7 +812,7 @@ func TestCreateDiagnosticForGoFile(t *testing.T) {
 		assert.True(t, ok)
 		assert.NotNil(t, diagnostic)
 		assert.Equal(t, "/src/main.go", diagnostic.SourcePath)
-		assert.Equal(t, 1, diagnostic.Location.Line)
+		assert.Equal(t, int32(1), diagnostic.Location.Line)
 	})
 
 	t.Run("uses overlay path when it matches", func(t *testing.T) {

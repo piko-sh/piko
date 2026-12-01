@@ -278,7 +278,7 @@ func TestParse_LocationTracking(t *testing.T) {
 				require.Len(t, ast.RootNodes, 1)
 
 				loc := ast.RootNodes[0].Location
-				assert.Greater(t, loc.Line, 0, "Line should be positive")
+				assert.Greater(t, loc.Line, int32(0), "Line should be positive")
 			},
 		},
 		{
@@ -337,12 +337,12 @@ func TestParse_LocationTracking(t *testing.T) {
 				require.Len(t, ast.RootNodes, 1)
 				require.Len(t, ast.RootNodes[0].Children, 1)
 				textNode := ast.RootNodes[0].Children[0]
-				require.Len(t, textNode.RichText, 1)
+				require.Len(t, textNode.RichText(), 1)
 
-				expression := textNode.RichText[0].Expression
+				expression := textNode.RichText()[0].Expression
 				if expression != nil {
 					loc := expression.GetRelativeLocation()
-					assert.GreaterOrEqual(t, loc.Offset, 0, "Offset should be non-negative")
+					assert.Positive(t, loc.Column, "Column should be one-based")
 				}
 			},
 		},

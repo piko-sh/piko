@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	greeting "testcase_22_component_props/pages/pages_greeting_f99c4fc9"
+	greeting "testcase_22_component_props/dist/pages/pages_greeting_bead2026"
 )
 
 func TestProps_DefaultProps(t *testing.T) {

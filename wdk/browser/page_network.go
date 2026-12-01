@@ -52,11 +52,11 @@ func (p *Page) WaitForNetworkIdle(idleDuration time.Duration, opts ...WaitOption
 
 // CheckRequestMade checks if a request matching the criteria was made.
 //
-// Takes matcher (browser_provider_chromedp.RequestMatcher) which specifies the criteria
-// to match against recorded requests.
+// Takes matcher (RequestMatcher) which specifies the criteria to match against recorded
+// requests.
 //
 // Returns bool which is true if a matching request was found.
-func (p *Page) CheckRequestMade(matcher browser_provider_chromedp.RequestMatcher) bool {
+func (p *Page) CheckRequestMade(matcher RequestMatcher) bool {
 	made, err := browser_provider_chromedp.CheckRequestMade(p.actionCtx(), matcher)
 	if err != nil {
 		p.t.Fatalf("CheckRequestMade() failed: %v", err)
@@ -66,12 +66,11 @@ func (p *Page) CheckRequestMade(matcher browser_provider_chromedp.RequestMatcher
 
 // WaitForRequest waits for a request matching the criteria to be made.
 //
-// Takes matcher (browser_provider_chromedp.RequestMatcher) which specifies the criteria
-// for matching requests.
+// Takes matcher (RequestMatcher) which specifies the criteria for matching requests.
 // Takes opts (...WaitOption) which provides optional configuration such as timeout.
 //
-// Returns *browser_provider_chromedp.NetworkRequest which is the matched network request.
-func (p *Page) WaitForRequest(matcher browser_provider_chromedp.RequestMatcher, opts ...WaitOption) *browser_provider_chromedp.NetworkRequest {
+// Returns *NetworkRequest which is the matched network request.
+func (p *Page) WaitForRequest(matcher RequestMatcher, opts ...WaitOption) *NetworkRequest {
 	config := defaultWaitConfig()
 	for _, opt := range opts {
 		opt(&config)
@@ -90,11 +89,10 @@ func (p *Page) WaitForRequest(matcher browser_provider_chromedp.RequestMatcher, 
 // InterceptRequest sets up a request interceptor to mock responses.
 //
 // Takes urlPattern (string) which specifies the URL pattern to intercept.
-// Takes response (browser_provider_chromedp.MockResponse) which provides the mocked
-// response.
+// Takes response (MockResponse) which provides the mocked response.
 //
 // Returns *Page which allows method chaining.
-func (p *Page) InterceptRequest(urlPattern string, response browser_provider_chromedp.MockResponse) *Page {
+func (p *Page) InterceptRequest(urlPattern string, response MockResponse) *Page {
 	p.beforeAction("InterceptRequest", urlPattern)
 	start := time.Now()
 	err := browser_provider_chromedp.InterceptRequest(p.actionCtx(), urlPattern, response)

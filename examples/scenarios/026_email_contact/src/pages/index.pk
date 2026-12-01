@@ -10,7 +10,7 @@
 <template>
   <div id="app">
     <h1>Contact Us</h1>
-    <p class="subtitle">Submit the form and check the server terminal. Two emails are sent: a plain HTML confirmation to the user, and a PML (Outlook-compatible) notification to the site owner.</p>
+    <p class="subtitle">Submit the form and check the server terminal. Two PML (Outlook-compatible) emails are sent: a confirmation to the user and a notification to the site owner.</p>
 
     <form id="contact-form" p-on:submit.prevent="handleSubmit($event, $form)">
       <div class="field">

@@ -34,6 +34,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -493,7 +494,7 @@ func TestTemplaterService_ProbePage_Success(t *testing.T) {
 	websiteConfig := NewTestConfig()
 
 	staticMeta := &templater_dto.InternalMetadata{
-		AssetRefs: []templater_dto.AssetRef{
+		AssetRefs: []pagecontract_dto.AssetRef{
 			{Kind: "css", Path: "/assets/style.css"},
 		},
 	}
@@ -717,7 +718,7 @@ func TestTemplaterService_RenderPage_PassesAllParamsToRenderer(t *testing.T) {
 	fixture := NewTestFixture(t)
 	ctx := context.Background()
 	page := NewTestPageDefinition("pages/home.pk")
-	request := httptest.NewRequest("GET", "/home", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/home", nil)
 	response := NewTestResponseWriter()
 	websiteConfig := NewTestConfig()
 

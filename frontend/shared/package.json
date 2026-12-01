@@ -14,14 +14,14 @@
     "lint:cpd": "jscpd types/"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.2",
-    "@typescript-eslint/eslint-plugin": "^8.50.1",
-    "@typescript-eslint/parser": "^8.50.1",
-    "eslint": "^9.39.2",
-    "eslint-plugin-jsdoc": "^61.5.0",
-    "eslint-plugin-promise": "^7.2.1",
-    "jscpd": "^4",
-    "typescript": "~5.9.3"
+    "@eslint/js": "^10.0.1",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
+    "eslint": "^10.16.0",
+    "eslint-plugin-jsdoc": "^65.7.2",
+    "eslint-plugin-promise": "^7.3.0",
+    "jscpd": "^5",
+    "typescript": "~6.0.3"
   },
   "author": "PolitePixels Limited",
   "license": "Apache-2.0"

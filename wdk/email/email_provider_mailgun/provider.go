@@ -144,7 +144,7 @@ func NewMailgunProvider(ctx context.Context, arguments MailgunProviderArgs, opts
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "NewMailgunProvider"))
-	contextLog.Internal("Creating Mailgun provider")
+	contextLog.Internal(ctx, "Creating Mailgun provider")
 
 	mg := mailgun.NewMailgun(arguments.APIKey)
 	if arguments.APIBase != "" {
@@ -180,7 +180,7 @@ func (p *MailgunProvider) Send(ctx context.Context, params *email_dto.SendParams
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "Mailgun.Send"))
-	contextLog.Trace("Sending email via Mailgun",
+	contextLog.Trace(ctx, "Sending email via Mailgun",
 		logger.Strings(logKeyTo, params.To),
 		logger.String("subject", params.Subject))
 
@@ -201,13 +201,13 @@ func (p *MailgunProvider) Send(ctx context.Context, params *email_dto.SendParams
 	recordSendMetrics(ctx, startTime, err, metricSendTypeSingle)
 
 	if err != nil {
-		contextLog.ReportError(nil, err, "Failed to send email via Mailgun",
+		contextLog.ReportError(ctx, nil, err, "Failed to send email via Mailgun",
 			logger.Strings(logKeyTo, params.To),
 			logger.String("subject", params.Subject))
 		return fmt.Errorf("failed to send email via Mailgun: %w", err)
 	}
 
-	contextLog.Trace("Email sent successfully via Mailgun",
+	contextLog.Trace(ctx, "Email sent successfully via Mailgun",
 		logger.Strings(logKeyTo, params.To))
 
 	return nil
@@ -235,7 +235,7 @@ func (p *MailgunProvider) SendBulk(ctx context.Context, emails []*email_dto.Send
 	startTime := time.Now()
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "Mailgun.SendBulk"))
-	contextLog.Trace("Sending emails via Mailgun (individual sends)",
+	contextLog.Trace(ctx, "Sending emails via Mailgun (individual sends)",
 		logger.Int("count", len(emails)))
 
 	multiError := p.sendEmailsIndividually(ctx, emails)
@@ -246,7 +246,7 @@ func (p *MailgunProvider) SendBulk(ctx context.Context, emails []*email_dto.Send
 		return multiError
 	}
 
-	contextLog.Trace("Bulk email send completed successfully",
+	contextLog.Trace(ctx, "Bulk email send completed successfully",
 		logger.Int("total", len(emails)))
 
 	return nil
@@ -300,7 +300,7 @@ func (p *MailgunProvider) sendEmailsIndividually(ctx context.Context, emails []*
 
 	for i, emailMessage := range emails {
 		if err := p.Send(ctx, emailMessage); err != nil {
-			l.ReportError(nil, err, "Failed to send email in bulk operation",
+			l.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger.Int("email_index", i),
 				logger.String("subject", emailMessage.Subject),
 				logger.Strings(logKeyTo, emailMessage.To))

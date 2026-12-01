@@ -216,7 +216,7 @@ SSRServer: |- # Kind: Struct
       // Field
       PreBuildHook func()
 
-      // (+5 unexported fields)
+      // (+6 unexported fields)
 
       // Method
       Close()

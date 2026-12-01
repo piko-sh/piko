@@ -77,10 +77,10 @@ func (s runtimeSeedSink) SeedFile(ctx context.Context, file SeedFile) {
 func (s runtimeSeedSink) WalkFailed(ctx context.Context, path string, err error) {
 	_, l := logger_domain.From(ctx, log)
 	if s.ls.fs.IsNotExist(err) {
-		l.Trace("Skipping a seed path that does not exist", logger_domain.String(fieldPath, path))
+		l.Trace(ctx, "Skipping a seed path that does not exist", logger_domain.String(fieldPath, path))
 		return
 	}
-	l.Warn("Could not walk a seed path", logger_domain.String(fieldPath, path), logger_domain.Error(err))
+	l.Warn(ctx, "Could not walk a seed path", logger_domain.String(fieldPath, path), logger_domain.Error(err))
 }
 
 // seedExternalFile opens an external file and upserts it, logging a failure.
@@ -90,7 +90,7 @@ func (s runtimeSeedSink) seedExternalFile(ctx context.Context, file SeedFile) {
 	ctx, l := logger_domain.From(ctx, log)
 	reader, err := s.ls.fs.Open(file.AbsPath)
 	if err != nil {
-		l.Error("Failed to read external file to seed",
+		l.Error(ctx, "Failed to read external file to seed",
 			logger_domain.String(fieldPath, file.AbsPath), logger_domain.Error(err))
 		return
 	}
@@ -98,7 +98,7 @@ func (s runtimeSeedSink) seedExternalFile(ctx context.Context, file SeedFile) {
 
 	profiles := file.Profiles(ResolverModuleName(s.ls.resolver))
 	if _, err := s.ls.registryService.UpsertArtefact(ctx, file.RegistryID(), file.SourcePath, reader, SeedSourceLabel, profiles, file.UpsertOptions()...); err != nil {
-		l.Error("Failed to seed external artefact",
+		l.Error(ctx, "Failed to seed external artefact",
 			logger_domain.String("artefact_id", file.ArtefactID), logger_domain.Error(err))
 	}
 }

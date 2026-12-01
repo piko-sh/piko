@@ -69,75 +69,17 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                 *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 22
-	staticNode_1_child_0         *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 23
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 23
-	staticNode_1_child_1         *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 24
-	staticNode_2                 *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 26
-	staticNode_2_child_0         *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 27
-	staticNode_2_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 27
-	staticNode_2_child_1         *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 28
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 22
+	staticNode_2 *pikoruntime.TemplateNode // SOURCE: partials/input_fields.pk, LINE: 26
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "input-group"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "input_fields"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "label"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Name"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "input"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
+	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"input-group\" partial=\"partials_input_fields_e97d8559\" partial_name=\"input_fields\"><label partial=\"partials_input_fields_e97d8559\" p-key=\"r.0:0\">Name</label><input partial=\"partials_input_fields_e97d8559\" p-key=\"r.0:1\" type=\"text\" /></div>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "div"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "input-group"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "input_fields"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_2_child_0.TagName = "label"
-	staticNode_2_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
-	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1:0"})
-	staticNode_2_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0_child_0.TextContent = "Email"
-	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_0)
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
-	staticNode_2_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_2_child_1.TagName = "input"
-	staticNode_2_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_2_child_1.Attributes = append(staticNode_2_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
-	staticNode_2_child_1.Attributes = append(staticNode_2_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1:1"})
-	staticNode_2_child_1.Attributes = append(staticNode_2_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "email"})
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_1)
+	staticNode_2.PrerenderedHTML = []byte("<div p-key=\"r.1\" class=\"input-group\" partial=\"partials_input_fields_e97d8559\" partial_name=\"input_fields\"><label partial=\"partials_input_fields_e97d8559\" p-key=\"r.1:0\">Email</label><input partial=\"partials_input_fields_e97d8559\" p-key=\"r.1:1\" type=\"email\" /></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_092_css_cross_partial_descendant/dist/partials/partials_input_fields_e97d8559", BuildAST)

@@ -81,12 +81,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "span"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "price-helper"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_price_helper_75efb1b0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "price-helper"})
+	staticNode_1.PrerenderedHTML = []byte("<span p-key=\"r.0\" class=\"price-helper\" partial=\"partials_price_helper_75efb1b0\" partial_name=\"price-helper\"></span>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_111_nested_partial_same_alias/dist/partials/partials_price_helper_75efb1b0", BuildAST)

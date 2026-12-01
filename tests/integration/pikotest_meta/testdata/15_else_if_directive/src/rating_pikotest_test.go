@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	rating "testcase_15_else_if_directive/pages/pages_rating_84a9502b"
+	rating "testcase_15_else_if_directive/dist/pages/pages_rating_5dec39de"
 )
 
 func TestElseIf_GradeA(t *testing.T) {

@@ -32,25 +32,12 @@ var (
 	_ config.Resolver = (*Resolver)(nil)
 )
 
-// Resolver fetches secrets from HashiCorp Vault. It implements the config.Resolver
-// interface.
+// Resolver reads secrets from HashiCorp Vault KV v2 using the Vault client environment,
+// including VAULT_ADDR, VAULT_TOKEN and VAULT_NAMESPACE. The config loader supplies
+// circuit breaker protection.
 //
-// Circuit breaker protection is provided by the config Loader layer, not by this resolver
-// directly.
-//
-// AUTHENTICATION: The resolver uses the official Vault Go client, which authenticates
-// automatically via standard environment variables (VAULT_ADDR, VAULT_TOKEN,
-// VAULT_NAMESPACE, etc.). It is compatible with various auth methods configured via these
-// variables.
-//
-// USAGE FORMAT: The value is expected in the format: "vault:mount/path/to/secret#key"
-//  1. Plain secret: "vault:secret/data/my-app/production" -> returns the entire JSON
-//     secret object.
-//  2. JSON key: "vault:secret/data/my-app/production#db_password" -> fetches
-//     "db_password" from the secret.
-//
-// NOTE: This implementation is designed for Vault's KVv2 secrets engine, which is the
-// modern standard. The path should include the mount point (e.g., "secret").
+// Use vault:mount/path to read the whole secret as JSON or vault:mount/path#key to read
+// one field. Omit the KV v2 data/ segment from the path because the client adds it.
 type Resolver struct {
 	// client is the Vault API client used to fetch secrets.
 	client *api.Client
@@ -98,7 +85,7 @@ func (r *Resolver) Resolve(ctx context.Context, value string) (string, error) {
 
 	mountPath, pathInMount, ok := strings.Cut(secretPath, "/")
 	if !ok {
-		return "", fmt.Errorf("invalid Vault path %q: must include mount point (e.g., 'secret/data/...')", secretPath)
+		return "", fmt.Errorf("invalid Vault path %q: must include mount point (e.g., 'secret/my-app')", secretPath)
 	}
 
 	secret, err := r.client.KVv2(mountPath).Get(ctx, pathInMount)
@@ -109,9 +96,9 @@ func (r *Resolver) Resolve(ctx context.Context, value string) (string, error) {
 		return "", fmt.Errorf("secret %q not found in Vault", secretPath)
 	}
 
-	secretData, ok := secret.Data["data"].(map[string]any)
-	if !ok {
-		return "", fmt.Errorf("unexpected data format for KVv2 secret %q", secretPath)
+	secretData := secret.Data
+	if secretData == nil {
+		return "", fmt.Errorf("secret %q in Vault has no data", secretPath)
 	}
 
 	var secretValue string

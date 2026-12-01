@@ -81,7 +81,7 @@ func TestSequentialAddOutput_PreservesStructure(t *testing.T) {
 
 	log := logger_domain.GetLogger("composition-test")
 
-	log.Error("database connection failed",
+	log.Error(context.Background(), "database connection failed",
 		logger_domain.Field(logger_domain.KeyContext, "user-service"),
 		logger_domain.Field(logger_domain.KeyMethod, "POST:/api/users"),
 		logger_domain.String("db_host", "prod-db-1.us-east-1"),

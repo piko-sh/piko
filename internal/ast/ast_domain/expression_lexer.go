@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Provides lexical analysis for expression parsing by tokenizing input into identifiers,
-// operators, literals, and keywords. Implements efficient single-character token lookup,
-// string interning, and pooled lexer instances for performance optimisation.
-
 import (
 	"context"
 	"fmt"
@@ -205,8 +201,12 @@ type lexerToken struct {
 	// Location is the source position where this token appears.
 	Location Location
 
-	// offset is the start position in the input string.
+	// offset is the start position of the token's value in the input string.
 	offset int
+
+	// start is the byte offset in the input string where the token's text begins, which is
+	// before offset for a prefixed or quoted literal.
+	start int
 
 	// length is the number of bytes in the token value.
 	length int
@@ -363,9 +363,10 @@ func (l *lexer) lexComment() bool {
 	l.tokens = append(l.tokens, lexerToken{
 		Type:         tokenError,
 		offset:       startOffset,
+		start:        startOffset,
 		length:       l.position - startOffset,
 		errorMessage: "unterminated multi-line comment",
-		Location:     Location{Line: startLine, Column: startColumn, Offset: startOffset},
+		Location:     Location{Line: safeconv.IntToInt32(startLine), Column: safeconv.IntToInt32(startColumn)},
 	})
 	return true
 }
@@ -746,8 +747,9 @@ func (l *lexer) scanIdentChars(position int) int {
 func (l *lexer) addToken(tt tokenType, offset, length int) {
 	l.tokens = append(l.tokens, lexerToken{
 		errorMessage: "",
-		Location:     Location{Line: l.line, Column: l.column, Offset: l.position},
+		Location:     Location{Line: safeconv.IntToInt32(l.line), Column: safeconv.IntToInt32(l.column)},
 		offset:       offset,
+		start:        l.position,
 		length:       length,
 		Type:         tt,
 	})
@@ -762,9 +764,10 @@ func (l *lexer) addErrorToken(offset, length int, errMessage string) {
 	l.tokens = append(l.tokens, lexerToken{
 		Type:         tokenError,
 		offset:       offset,
+		start:        l.position,
 		length:       length,
 		errorMessage: errMessage,
-		Location:     Location{Line: l.line, Column: l.column, Offset: l.position},
+		Location:     Location{Line: safeconv.IntToInt32(l.line), Column: safeconv.IntToInt32(l.column)},
 	})
 }
 
@@ -905,7 +908,7 @@ func lexInto(ctx context.Context, input string, tokens []lexerToken) []lexerToke
 	l, ok := lexerPool.Get().(*lexer)
 	if !ok {
 		_, ctxLog := logger_domain.From(ctx, log)
-		ctxLog.Error("lexerPool returned unexpected type, allocating new instance")
+		ctxLog.Error(ctx, "lexerPool returned unexpected type, allocating new instance")
 		l = &lexer{}
 	}
 	l.input = input

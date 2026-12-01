@@ -131,7 +131,7 @@ func (d *DiskDeadLetterQueue[T]) Add(ctx context.Context, entry T) error {
 		return fmt.Errorf("writing dead letter entry: %w", err)
 	}
 
-	l.Warn("Item added to disk dead letter queue",
+	l.Warn(ctx, "Item added to disk dead letter queue",
 		logger_domain.String("entry_id", wrapped.ID),
 		logger_domain.String("file", d.fileName))
 
@@ -228,7 +228,7 @@ func (d *DiskDeadLetterQueue[T]) Get(ctx context.Context, limit int) ([]T, error
 
 		var wrapped wrappedEntry[T]
 		if err := json.Unmarshal(line, &wrapped); err != nil {
-			l.Warn("Failed to unmarshal dead letter entry", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to unmarshal dead letter entry", logger_domain.Error(err))
 			continue
 		}
 		entries = append(entries, wrapped.Data)
@@ -263,7 +263,7 @@ func (d *DiskDeadLetterQueue[T]) Remove(ctx context.Context, entries []T) error 
 		return fmt.Errorf("reading dead letter entries for removal: %w", err)
 	}
 
-	l.Warn("Disk DLQ Remove requires entry comparison, consider implementing service-specific DLQ",
+	l.Warn(ctx, "Disk DLQ Remove requires entry comparison, consider implementing service-specific DLQ",
 		logger_domain.Int("requested_to_remove", len(entries)))
 
 	return d.rewriteFileUnlocked(allEntries)
@@ -312,7 +312,7 @@ func (d *DiskDeadLetterQueue[T]) Clear(ctx context.Context) error {
 		return fmt.Errorf("clearing dead letter file: %w", err)
 	}
 
-	l.Internal("Cleared all entries from disk dead letter queue",
+	l.Internal(ctx, "Cleared all entries from disk dead letter queue",
 		logger_domain.String("file", d.fileName))
 
 	return nil
@@ -370,7 +370,7 @@ func (d *DiskDeadLetterQueue[T]) getAllUnlocked(ctx context.Context) ([]wrappedE
 
 		var wrapped wrappedEntry[T]
 		if err := json.Unmarshal(line, &wrapped); err != nil {
-			l.Warn("Failed to unmarshal dead letter entry", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to unmarshal dead letter entry", logger_domain.Error(err))
 			continue
 		}
 		entries = append(entries, wrapped)

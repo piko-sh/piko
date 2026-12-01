@@ -23,7 +23,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestClassifyRoutePattern(t *testing.T) {
@@ -117,12 +117,12 @@ func TestSortKeysByRouteSpecificity_StaticBeforeDynamic(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/{slug}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{slug}"},
 				},
 			},
 			"pages/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/"},
 				},
 			},
@@ -145,12 +145,12 @@ func TestSortKeysByRouteSpecificity_NestedStaticBeforeDynamic(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/docs/{id}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/{id}"},
 				},
 			},
 			"pages/docs/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/"},
 				},
 			},
@@ -173,12 +173,12 @@ func TestSortKeysByRouteSpecificity_DynamicBeforeCatchAll(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/docs/{path}*.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/{path}*"},
 				},
 			},
 			"pages/docs/{id}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/{id}"},
 				},
 			},
@@ -201,32 +201,32 @@ func TestSortKeysByRouteSpecificity_FullPriority(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/[...path].pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{path}*"},
 				},
 			},
 			"pages/{slug}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{slug}"},
 				},
 			},
 			"pages/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/"},
 				},
 			},
 			"pages/docs/{id}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/{id}"},
 				},
 			},
 			"pages/docs/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/"},
 				},
 			},
 			"pages/docs/api/v1.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/api/v1"},
 				},
 			},
@@ -260,12 +260,12 @@ func TestSortKeysByRouteSpecificity_MoreStaticSegmentsFirst(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/{category}/{id}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{category}/{id}"},
 				},
 			},
 			"pages/docs/{id}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/docs/{id}"},
 				},
 			},
@@ -288,12 +288,12 @@ func TestSortKeysByRouteSpecificity_AlphabeticalTiebreaker(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/zebra.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/zebra"},
 				},
 			},
 			"pages/alpha.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/alpha"},
 				},
 			},
@@ -316,19 +316,19 @@ func TestSortKeysByRouteSpecificity_WithPartials(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/{slug}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{slug}"},
 				},
 			},
 			"pages/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/"},
 				},
 			},
 		},
 		partials: map[string]*PageEntry{
 			"partials/card.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"": "/_piko/partial/card"},
 				},
 			},
@@ -366,7 +366,7 @@ func TestSortKeysByRouteSpecificity_SingleKey(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/"},
 				},
 			},
@@ -396,7 +396,7 @@ func TestGetPrimaryRoutePattern(t *testing.T) {
 			store: &ManifestStore{
 				pages: map[string]*PageEntry{
 					"pages/index.pk": {
-						ManifestPageEntry: generator_dto.ManifestPageEntry{
+						ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 							RoutePatterns: map[string]string{"en": "/"},
 						},
 					},
@@ -413,7 +413,7 @@ func TestGetPrimaryRoutePattern(t *testing.T) {
 				pages: map[string]*PageEntry{},
 				partials: map[string]*PageEntry{
 					"partials/card.pk": {
-						ManifestPageEntry: generator_dto.ManifestPageEntry{
+						ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 							RoutePatterns: map[string]string{"": "/_piko/partial/card"},
 						},
 					},
@@ -430,7 +430,7 @@ func TestGetPrimaryRoutePattern(t *testing.T) {
 				partials: map[string]*PageEntry{},
 				emails: map[string]*PageEntry{
 					"emails/welcome.pk": {
-						ManifestPageEntry: generator_dto.ManifestPageEntry{},
+						ManifestPageEntry: pagecontract_dto.ManifestPageEntry{},
 					},
 				},
 			},
@@ -464,32 +464,32 @@ func TestSortKeysByRouteSpecificity_RealWorldBlogScenario(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/[...path].pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{path}*"},
 				},
 			},
 			"pages/[page].pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{page}"},
 				},
 			},
 			"pages/blog/{category}/{slug}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/blog/{category}/{slug}"},
 				},
 			},
 			"pages/blog/{slug}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/blog/{slug}"},
 				},
 			},
 			"pages/blog/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/blog"},
 				},
 			},
 			"pages/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/"},
 				},
 			},
@@ -577,7 +577,7 @@ func TestSortKeysByRouteSpecificity_MultiLocaleIsDeterministic(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/docs.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{
 						"en": "/docs",
 						"fr": "/fr/docs",
@@ -586,7 +586,7 @@ func TestSortKeysByRouteSpecificity_MultiLocaleIsDeterministic(t *testing.T) {
 				},
 			},
 			"pages/{slug}.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/{slug}"},
 				},
 			},
@@ -614,7 +614,7 @@ func TestSortKeysByRouteSpecificity_MultiLocaleWithMixedTypes(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/about.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{
 						"en": "/about",
 						"fr": "/fr/a-propos",
@@ -623,7 +623,7 @@ func TestSortKeysByRouteSpecificity_MultiLocaleWithMixedTypes(t *testing.T) {
 				},
 			},
 			"pages/blog/index.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{
 						"en": "/blog",
 						"fr": "/fr/blog",
@@ -649,7 +649,7 @@ func TestGetPrimaryRoutePattern_MultiLocale(t *testing.T) {
 	store := &ManifestStore{
 		pages: map[string]*PageEntry{
 			"pages/docs.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{
 						"en": "/docs",
 						"fr": "/fr/docs",

@@ -20,6 +20,7 @@ package daemon_adapters
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -48,7 +49,7 @@ func (h *hijackRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 }
 
 func serveThroughCompression(acceptEncoding string, handler http.HandlerFunc) *httptest.ResponseRecorder {
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.Action", nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_piko/actions/test.Action", nil)
 	if acceptEncoding != "" {
 		request.Header.Set(headerAcceptEncoding, acceptEncoding)
 	}
@@ -79,7 +80,7 @@ func TestActionCompress_LeavesAnEventStreamUncompressed(t *testing.T) {
 func TestActionCompress_PreservesFlusherAndHijacker(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.Action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.Action", nil)
 	request.Header.Set(headerAcceptEncoding, "gzip")
 	recorder := &hijackRecorder{ResponseRecorder: httptest.NewRecorder()}
 
@@ -181,7 +182,7 @@ func TestActionCompress_ServesThroughWhenTheClientAcceptsNothing(t *testing.T) {
 func TestActionCompress_DisabledServesThrough(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.Action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.Action", nil)
 	request.Header.Set(headerAcceptEncoding, "br, gzip")
 	recorder := httptest.NewRecorder()
 
@@ -263,7 +264,7 @@ func TestActionCompress_FlushBeforeAnyWriteLeavesTheBodyUnencoded(t *testing.T) 
 func TestActionCompress_DoesNotDuplicateVary(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.Action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.Action", nil)
 	request.Header.Set(headerAcceptEncoding, "gzip")
 	recorder := httptest.NewRecorder()
 	recorder.Header().Add(headerVary, headerAcceptEncoding)

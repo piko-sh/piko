@@ -21,6 +21,8 @@ package render_domain
 import (
 	"bytes"
 	"fmt"
+	"math"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -302,6 +304,38 @@ func TestWriteDirectWriterParts(t *testing.T) {
 			qt.ReleaseWriter(qw)
 
 			assert.Equal(t, tc.want, buffer.String())
+		})
+	}
+}
+
+func TestWriteDirectWriterParts_FloatsMatchTheirStringConversion(t *testing.T) {
+	t.Cleanup(ast_domain.ResetDirectWriterPool)
+
+	testCases := []struct {
+		name  string
+		value float64
+	}{
+		{name: "a whole number", value: 42},
+		{name: "a fraction", value: 19.99},
+		{name: "negative zero keeps its sign", value: math.Copysign(0, -1)},
+		{name: "a value beyond the int range", value: 1e21},
+		{name: "a tiny value", value: 1e-7},
+		{name: "not a number", value: math.NaN()},
+		{name: "negative infinity", value: math.Inf(-1)},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dw := ast_domain.GetDirectWriter()
+			defer ast_domain.PutDirectWriter(dw)
+			dw.AppendFloat(tc.value)
+
+			var buffer bytes.Buffer
+			qw := qt.AcquireWriter(&buffer)
+			writeDirectWriterParts(dw, qw)
+			qt.ReleaseWriter(qw)
+
+			assert.Equal(t, strconv.FormatFloat(tc.value, 'f', -1, 64), buffer.String())
+			assert.Equal(t, buffer.String(), dw.String(), "every render path writes a float part the same way")
 		})
 	}
 }

@@ -10,16 +10,11 @@ nav:
 
 # How to use the event bus for cross-component messaging
 
-Components that do not share a parent-child relationship cannot communicate via props or custom DOM events. The global `piko.bus` provides a publish/subscribe channel that any component can use. See the [client components reference](../../reference/client-components.md) for the broader API.
+Use `piko.bus` to publish an event to subscribers anywhere on the page, including components in separate DOM trees.
 
-## When to prefer the bus, when to prefer attribute writes
+## Decide between the bus and an attribute write
 
-The bus is for messages that do not map to a state field. If you want to push a value to another component (a search query, a selection, a flag), set the attribute on it instead. The receiving PKC's reactive state updates automatically (see [how to share state between components](share-state-between-components.md)). Reach for the bus when:
-
-- The message is a one-shot signal (`'app:reload-needed'`, `'cart:flush'`).
-- A single emit needs to fan out to unrelated subscribers.
-- The publisher has no JavaScript reference to the subscriber's element and no way to look it up.
-- The payload has no natural attribute representation (a complex object, a `Map`, a stream of partial events).
+Use an attribute write when the message maps to a state field on the receiving component, such as a search query or a selected item, because its reactive state then updates without any wiring, as [How to share state between client components](share-state-between-components.md) shows. Use the bus otherwise, for example for a one-shot signal such as `'cart:flush'` or for a message that several unrelated components need to hear. [About reactivity](../../explanation/about-reactivity.md#what-this-enables-pkc-to-pkc-communication) explains why Piko offers both.
 
 <p align="center">
   <img src="../../diagrams/event-bus-pubsub.svg"
@@ -29,7 +24,7 @@ The bus is for messages that do not map to a state field. If you want to push a 
 
 ## Emit an event
 
-Any component can publish on the bus:
+To publish a message, call `piko.bus.emit` from any component:
 
 ```typescript
 function notifyUsers() {
@@ -41,11 +36,11 @@ function notifyUsers() {
 }
 ```
 
-The first argument is the event name. Use a prefix to avoid collisions. The second argument is the payload.
+The first argument is the event name, which should carry a prefix so it does not collide with other events, and the second is the payload.
 
 ## Subscribe to an event
 
-`piko.bus.on(name, handler)` returns a `() => void` unsubscribe function. Capture it in `onConnected` and call it in `onDisconnected`:
+`piko.bus.on(name, handler)` returns a `() => void` unsubscribe function, so capture it in `onConnected` and call it in `onDisconnected`:
 
 ```typescript
 let offMessage: (() => void) | undefined;
@@ -63,11 +58,11 @@ function handleMessage(payload: { user: string; text: string; at: string }) {
 }
 ```
 
-Always pair subscription and unsubscription via the returned function. `piko.bus.off(name)` removes **every** listener for `name`, not the specific handler, so the function-return form is the only way to detach a single subscriber safely.
+Always unsubscribe through the returned function. `piko.bus.off(name)` removes **every** listener for `name` rather than one handler, so the returned function is the only safe way to detach a single subscriber.
 
 ## Subscribe once
 
-Register a handler that fires exactly once:
+To run a handler for the first event only, use `piko.bus.once`, which also returns an unsubscribe function:
 
 ```typescript
 piko.bus.once('app:ready', () => {
@@ -81,13 +76,14 @@ Use a namespace prefix to keep event names readable and non-overlapping:
 
 | Prefix | Use |
 |---|---|
-| `<component-tag>:` | Events from a specific component: `pp-counter:changed` |
-| `app:` | Application-wide events: `app:ready`, `app:locale-change` |
+| `<component-tag>:` | Events from a specific component, such as `pp-counter:changed` |
+| `app:` | Application-wide events, such as `app:ready` and `app:locale-change` |
 | `chat:`, `auth:`, etc. | Feature-area events |
 
 ## See also
 
 - [How to share state between components](share-state-between-components.md) for the attribute-write alternative when a message maps to a state field.
-- [How to events](events.md) for intra-component event handling.
-- [Client components reference](../../reference/client-components.md).
+- [How to handle events in a client component](events.md) for event handling inside one component.
+- [Client components reference](../../reference/client-components.md) for the full client API.
 - [About reactivity](../../explanation/about-reactivity.md) for the PK/PKC island model the event bus crosses.
+- [How to publish and subscribe to server-side events](../events.md) for the separate message bus that runs on the server.

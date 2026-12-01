@@ -952,12 +952,12 @@ func TestTransformer_GetNodeLocation_DeepInlineNesting(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		name       string
-		levels     int
-		wantOffset int
+		name     string
+		levels   int
+		wantText bool
 	}{
-		{name: "a shallow inline container takes its first text position", levels: 3, wantOffset: 7},
-		{name: "a position deeper than the limit is not searched for", levels: 10_000, wantOffset: 0},
+		{name: "a shallow inline container takes its first text position", levels: 3, wantText: true},
+		{name: "a position deeper than the limit is not searched for", levels: 10_000, wantText: false},
 	}
 
 	for _, tc := range testCases {
@@ -978,7 +978,12 @@ func TestTransformer_GetNodeLocation_DeepInlineNesting(t *testing.T) {
 
 			location := tr.getNodeLocation(outer)
 
-			assert.Equal(t, tc.wantOffset, location.Offset)
+			if !tc.wantText {
+				assert.Equal(t, ast_domain.Location{}, location)
+				return
+			}
+			line, column := tr.locationMapper.Position(7)
+			assert.Equal(t, ast_domain.Location{Line: int32(line), Column: int32(column)}, location)
 		})
 	}
 }
@@ -1072,8 +1077,8 @@ func TestTransformer_PikoShortcode_DiagnosticLocations(t *testing.T) {
 			assert.Nil(t, result)
 			require.Len(t, *diagnostics, 1)
 			location := (*diagnostics)[0].Location
-			assert.Equal(t, 3, location.Line)
-			assert.Equal(t, tc.wantColumn, location.Column)
+			assert.Equal(t, int32(3), location.Line)
+			assert.Equal(t, tc.wantColumn, int(location.Column))
 			fenceLine := strings.Split(source, "\n")[2]
 			assert.Equal(t, tc.wantAt, fenceLine[location.Column-1:])
 		})
@@ -1098,7 +1103,7 @@ func TestTransformer_PikoShortcode_InvalidSyntaxPointsAtFenceLine(t *testing.T) 
 	location := tr.infoStringLocation(codeBlock, 0)
 	_, problems := tr.transformPikoShortcode(context.Background(), "piko", codeBlock, 0)
 
-	assert.Equal(t, ast_domain.Location{Line: 3, Column: 4, Offset: infoStart}, location)
+	assert.Equal(t, ast_domain.Location{Line: 3, Column: 4}, location)
 	require.Len(t, problems, 1)
 	assert.Equal(t, location, problems[0].Location)
 }
@@ -1112,13 +1117,14 @@ func TestTransformer_InfoStringLocation_FallsBackToBlock(t *testing.T) {
 
 	location := tr.infoStringLocation(codeBlock, 3)
 
-	assert.Equal(t, 5, location.Offset)
+	line, column := tr.locationMapper.Position(5)
+	assert.Equal(t, ast_domain.Location{Line: int32(line), Column: int32(column)}, location)
 }
 
 func TestClampToShortcode(t *testing.T) {
 	t.Parallel()
 
-	shortcode := ast_domain.Location{Line: 4, Column: 10, Offset: 30}
+	shortcode := ast_domain.Location{Line: 4, Column: 10}
 	inside := &ast_domain.Diagnostic{Location: ast_domain.Location{Line: 4, Column: 15}}
 	before := &ast_domain.Diagnostic{Location: ast_domain.Location{Line: 4, Column: 2}}
 	otherLine := &ast_domain.Diagnostic{Location: ast_domain.Location{Line: 0, Column: 0}}
@@ -1126,7 +1132,7 @@ func TestClampToShortcode(t *testing.T) {
 	clamped := clampToShortcode([]*ast_domain.Diagnostic{inside, before, otherLine, nil}, shortcode)
 
 	require.Len(t, clamped, 4)
-	assert.Equal(t, 15, inside.Location.Column)
+	assert.Equal(t, int32(15), inside.Location.Column)
 	assert.Equal(t, shortcode, before.Location)
 	assert.Equal(t, shortcode, otherLine.Location)
 }

@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const deletedesiredprofilesforartefact = `DELETE FROM desired_profile WHERE artefact_id = ?1 AND release_id = ?2;`
+const deleteDesiredProfilesForArtefact = `DELETE FROM desired_profile WHERE artefact_id = ?1 AND release_id = ?2;`
 
 type DeleteDesiredProfilesForArtefactParams struct {
 	ArtefactID string
@@ -12,11 +12,11 @@ type DeleteDesiredProfilesForArtefactParams struct {
 }
 
 func (queries *Queries) DeleteDesiredProfilesForArtefact(ctx context.Context, params DeleteDesiredProfilesForArtefactParams) error {
-	_, err := queries.writer.ExecContext(ctx, deletedesiredprofilesforartefact, params.ArtefactID, params.ReleaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteDesiredProfilesForArtefact, params.ArtefactID, params.ReleaseID)
 	return err
 }
 
-const getdesiredprofilesforartefact = `SELECT name, capability_name, priority, params_json, tags_json, depends_on_json
+const getDesiredProfilesForArtefact = `SELECT name, capability_name, priority, params_json, tags_json, depends_on_json
 FROM desired_profile
 WHERE artefact_id = ?1;`
 
@@ -30,7 +30,7 @@ type GetDesiredProfilesForArtefactRow struct {
 }
 
 func (queries *Queries) GetDesiredProfilesForArtefact(ctx context.Context, artefactID string) ([]GetDesiredProfilesForArtefactRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getdesiredprofilesforartefact, artefactID)
+	rows, err := queries.reader.QueryContext(ctx, getDesiredProfilesForArtefact, artefactID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (queries *Queries) GetDesiredProfilesForArtefact(ctx context.Context, artef
 	return results, nil
 }
 
-const getdesiredprofilesforartefactids = `SELECT artefact_id, name, capability_name, priority, params_json, tags_json, depends_on_json
+const getDesiredProfilesForArtefactIDs = `SELECT artefact_id, name, capability_name, priority, params_json, tags_json, depends_on_json
 FROM desired_profile
 WHERE artefact_id IN (?1);`
 
@@ -74,7 +74,7 @@ func (queries *Queries) GetDesiredProfilesForArtefactIDs(ctx context.Context, pa
 	if err := pikoCheckBinds(len(params.IDs)); err != nil {
 		return nil, err
 	}
-	query := pikoSplice(getdesiredprofilesforartefactids, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 132, Start: 135, End: 139}, 1, len(params.IDs)))
+	query := pikoSplice(getDesiredProfilesForArtefactIDs, pikoList(pikoListMark{Empty: `IN (SELECT NULL WHERE 0)`, Operator: 132, Start: 135, End: 139}, 1, len(params.IDs)))
 	args := make([]any, 0, len(params.IDs))
 	for _, v := range params.IDs {
 		args = append(args, v)
@@ -102,7 +102,7 @@ func (queries *Queries) GetDesiredProfilesForArtefactIDs(ctx context.Context, pa
 	return results, nil
 }
 
-const insertdesiredprofile = `INSERT INTO desired_profile (artefact_id, release_id, name, capability_name, priority, params_json, tags_json, depends_on_json)
+const insertDesiredProfile = `INSERT INTO desired_profile (artefact_id, release_id, name, capability_name, priority, params_json, tags_json, depends_on_json)
 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);`
 
 type InsertDesiredProfileParams struct {
@@ -117,6 +117,6 @@ type InsertDesiredProfileParams struct {
 }
 
 func (queries *Queries) InsertDesiredProfile(ctx context.Context, params InsertDesiredProfileParams) error {
-	_, err := queries.writer.ExecContext(ctx, insertdesiredprofile, params.ArtefactID, params.ReleaseID, params.Name, params.CapabilityName, params.Priority, params.ParamsJSON, params.TagsJSON, params.DependsOnJSON)
+	_, err := queries.writer.ExecContext(ctx, insertDesiredProfile, params.ArtefactID, params.ReleaseID, params.Name, params.CapabilityName, params.Priority, params.ParamsJSON, params.TagsJSON, params.DependsOnJSON)
 	return err
 }

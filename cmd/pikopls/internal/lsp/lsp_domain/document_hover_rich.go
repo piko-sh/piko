@@ -156,7 +156,7 @@ func (d *document) formatNonFieldHover(
 	b.WriteString("```go\n")
 
 	if symbolKind == "function" || symbolKind == "method" {
-		if signature := d.getFunctionSignatureForHover(expression, displayName, ann, memberContext); signature != "" {
+		if signature := d.getFunctionSignatureForHover(ctx, expression, displayName, ann, memberContext); signature != "" {
 			typeString = signature
 		}
 	}
@@ -369,25 +369,32 @@ func (d *document) getTypePreviewForAnySymbol(ctx context.Context, ann *ast_doma
 
 	typeExpr, isSlice := extractElementType(ann.ResolvedType.TypeExpression)
 
-	typeExprString := goastutil.ASTToTypeString(typeExpr, ann.ResolvedType.PackageAlias)
-	l.Trace("getTypePreviewForAnySymbol: Attempting type resolution",
-		logger_domain.String(logKeyTypeExpr, typeExprString),
-		logger_domain.String("typePackagePath", typePackagePath),
-		logger_domain.String("resolutionPackagePath", resolutionPackagePath),
-		logger_domain.String("resolutionFilePath", resolutionFilePath),
-		logger_domain.String("initialPackagePath", ann.ResolvedType.InitialPackagePath),
-		logger_domain.String("initialFilePath", ann.ResolvedType.InitialFilePath),
-		logger_domain.Bool("isSlice", isSlice),
-	)
+	tracing := l.Enabled(ctx, logger_domain.LevelTrace)
+	if tracing {
+		l.Trace(ctx, "getTypePreviewForAnySymbol: Attempting type resolution",
+			logger_domain.String(logKeyTypeExpr, goastutil.ASTToTypeString(typeExpr, ann.ResolvedType.PackageAlias)),
+			logger_domain.String("typePackagePath", typePackagePath),
+			logger_domain.String("resolutionPackagePath", resolutionPackagePath),
+			logger_domain.String("resolutionFilePath", resolutionFilePath),
+			logger_domain.String("initialPackagePath", ann.ResolvedType.InitialPackagePath),
+			logger_domain.String("initialFilePath", ann.ResolvedType.InitialFilePath),
+			logger_domain.Bool("isSlice", isSlice),
+		)
+	}
 
-	typeDTO, _ := d.TypeInspector.ResolveExprToNamedType(typeExpr, resolutionPackagePath, resolutionFilePath)
+	typeDTO := lookupTypeByCanonicalIdentity(d.TypeInspector, ann.ResolvedType)
 	if typeDTO == nil {
-		typeDTO = resolveTypeViaCanonicalPath(d.TypeInspector, ann.ResolvedType)
+		typeDTO, _ = d.TypeInspector.ResolveExprToNamedType(typeExpr, resolutionPackagePath, resolutionFilePath)
 	}
 	if typeDTO == nil {
-		l.Trace("getTypePreviewForAnySymbol: Type resolution returned nil",
-			logger_domain.String(logKeyTypeExpr, typeExprString),
-		)
+		typeDTO = lookupTypeByCanonicalPath(d.TypeInspector, ann.ResolvedType)
+	}
+	if typeDTO == nil {
+		if tracing {
+			l.Trace(ctx, "getTypePreviewForAnySymbol: Type resolution returned nil",
+				logger_domain.String(logKeyTypeExpr, goastutil.ASTToTypeString(typeExpr, ann.ResolvedType.PackageAlias)),
+			)
+		}
 		return ""
 	}
 
@@ -422,7 +429,7 @@ func (d *document) getResolvedFilePath(ann *ast_domain.GoGeneratorAnnotation) st
 func (d *document) getTypePreview(ctx context.Context, ann *ast_domain.GoGeneratorAnnotation, maxFields int) string {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.TypeInspector == nil || d.AnalysisMap == nil || ann.OriginalSourcePath == nil {
+	if d.TypeInspector == nil || !d.hasScopes() || ann.OriginalSourcePath == nil {
 		return ""
 	}
 	if ann.ResolvedType.CanonicalPackagePath == "" {
@@ -430,23 +437,30 @@ func (d *document) getTypePreview(ctx context.Context, ann *ast_domain.GoGenerat
 	}
 
 	resolutionPackagePath, resolutionFilePath := d.getTypeResolutionContext(ann)
-	typeExprString := goastutil.ASTToTypeString(ann.ResolvedType.TypeExpression, ann.ResolvedType.PackageAlias)
-	l.Trace("getTypePreview: Attempting type resolution",
-		logger_domain.String(logKeyTypeExpr, typeExprString),
-		logger_domain.String("typePackagePath", ann.ResolvedType.CanonicalPackagePath),
-		logger_domain.String("resolutionPackagePath", resolutionPackagePath),
-		logger_domain.String("resolutionFilePath", resolutionFilePath),
-		logger_domain.String("initialPackagePath", ann.ResolvedType.InitialPackagePath),
-		logger_domain.String("initialFilePath", ann.ResolvedType.InitialFilePath),
-	)
+	tracing := l.Enabled(ctx, logger_domain.LevelTrace)
+	if tracing {
+		l.Trace(ctx, "getTypePreview: Attempting type resolution",
+			logger_domain.String(logKeyTypeExpr, goastutil.ASTToTypeString(ann.ResolvedType.TypeExpression, ann.ResolvedType.PackageAlias)),
+			logger_domain.String("typePackagePath", ann.ResolvedType.CanonicalPackagePath),
+			logger_domain.String("resolutionPackagePath", resolutionPackagePath),
+			logger_domain.String("resolutionFilePath", resolutionFilePath),
+			logger_domain.String("initialPackagePath", ann.ResolvedType.InitialPackagePath),
+			logger_domain.String("initialFilePath", ann.ResolvedType.InitialFilePath),
+		)
+	}
 
-	typeDTO, _ := d.TypeInspector.ResolveExprToNamedType(ann.ResolvedType.TypeExpression, resolutionPackagePath, resolutionFilePath)
+	typeDTO := lookupTypeByCanonicalIdentity(d.TypeInspector, ann.ResolvedType)
 	if typeDTO == nil {
-		typeDTO = resolveTypeViaCanonicalPath(d.TypeInspector, ann.ResolvedType)
+		typeDTO, _ = d.TypeInspector.ResolveExprToNamedType(ann.ResolvedType.TypeExpression, resolutionPackagePath, resolutionFilePath)
 	}
 	if typeDTO == nil {
-		l.Trace("getTypePreview: Type resolution returned nil",
-			logger_domain.String(logKeyTypeExpr, typeExprString))
+		typeDTO = lookupTypeByCanonicalPath(d.TypeInspector, ann.ResolvedType)
+	}
+	if typeDTO == nil {
+		if tracing {
+			l.Trace(ctx, "getTypePreview: Type resolution returned nil",
+				logger_domain.String(logKeyTypeExpr, goastutil.ASTToTypeString(ann.ResolvedType.TypeExpression, ann.ResolvedType.PackageAlias)))
+		}
 		return ""
 	}
 
@@ -574,17 +588,23 @@ func (*document) isPropUsage(expression ast_domain.Expression) bool {
 // when hovering over a method property identifier.
 //
 // Returns string which is the full function signature, or empty string if not found.
-func (d *document) getFunctionSignatureForHover(expression ast_domain.Expression, functionName string, ann *ast_domain.GoGeneratorAnnotation, memberContext *ast_domain.MemberExpression) string {
+func (d *document) getFunctionSignatureForHover(
+	ctx context.Context,
+	expression ast_domain.Expression,
+	functionName string,
+	ann *ast_domain.GoGeneratorAnnotation,
+	memberContext *ast_domain.MemberExpression,
+) string {
 	if signature := d.getLocalFunctionSignature(functionName); signature != "" {
 		return signature
 	}
 
 	if memberExpr, ok := expression.(*ast_domain.MemberExpression); ok {
-		if signature := d.getMethodSignatureFromInspector(memberExpr, functionName, ann); signature != "" {
+		if signature := d.getMethodSignatureFromInspector(ctx, memberExpr, functionName, ann); signature != "" {
 			return signature
 		}
 	} else if memberContext != nil {
-		if signature := d.getMethodSignatureFromInspector(memberContext, functionName, ann); signature != "" {
+		if signature := d.getMethodSignatureFromInspector(ctx, memberContext, functionName, ann); signature != "" {
 			return signature
 		}
 	}
@@ -652,7 +672,7 @@ func (d *document) getFunctionSignatureFromInspector(functionName string, ann *a
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which provides type context.
 //
 // Returns string which is the method signature, or empty if not found.
-func (d *document) getMethodSignatureFromInspector(memberExpr *ast_domain.MemberExpression, methodName string, ann *ast_domain.GoGeneratorAnnotation) string {
+func (d *document) getMethodSignatureFromInspector(ctx context.Context, memberExpr *ast_domain.MemberExpression, methodName string, ann *ast_domain.GoGeneratorAnnotation) string {
 	if d.TypeInspector == nil {
 		return ""
 	}
@@ -668,8 +688,10 @@ func (d *document) getMethodSignatureFromInspector(memberExpr *ast_domain.Member
 		packagePath = ann.ResolvedType.CanonicalPackagePath
 	}
 
-	methodInfo := d.TypeInspector.FindMethodInfo(
+	methodInfo := d.TypeInspector.FindMethodInfoCanonical(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
+		baseAnn.ResolvedType.CanonicalTypeString,
 		methodName,
 		packagePath,
 		filePath,

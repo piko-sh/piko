@@ -89,7 +89,7 @@ func newLimitsHandler(t *testing.T, create func() any) (*ActionHandler, http.Han
 func newLimitsRequest(t *testing.T) *http.Request {
 	t.Helper()
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/action/jobs.Run", strings.NewReader(`{}`))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/action/jobs.Run", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.RemoteAddr = "203.0.113.30:40000"
 
@@ -258,7 +258,7 @@ func TestBatchRespectsTheConcurrencyLimit(t *testing.T) {
 
 	<-entered
 
-	batch := httptest.NewRequest(http.MethodPost, "/_piko/action/_batch",
+	batch := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/action/_batch",
 		strings.NewReader(`{"actions":[{"name":"jobs.Run","args":{}}]}`))
 	batch.Header.Set("Content-Type", "application/json")
 	batch.RemoteAddr = "203.0.113.31:40001"

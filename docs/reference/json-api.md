@@ -10,19 +10,18 @@ nav:
 
 # JSON API
 
-Piko uses a package-level JSON facade so it can swap the underlying encoder. The default is Go's `encoding/json`. An optional Sonic-based provider is available for projects that need faster encoding and decoding. Source of truth: [`wdk/json/facade.go`](https://github.com/piko-sh/piko/blob/master/wdk/json/facade.go).
+Piko uses a package-level JSON facade, so it can swap the underlying encoder. The default is Go's `encoding/json`, and an optional Sonic-based provider is available for projects that need faster encoding and decoding.
 
-## Type aliases
+## Types
 
-```go
-type Provider = pikojson.Provider
-type API      = pikojson.API
-type Config   = pikojson.Config
-type Encoder  = pikojson.Encoder
-type Decoder  = pikojson.Decoder
-```
-
-JSON backends implement `Provider`. `API` is a frozen lazy-resolving handle for encode/decode operations. `Config` describes encoding behaviour.
+| Type | Purpose |
+|---|---|
+| `Provider` | Interface that every JSON backend implements. |
+| `API` | Frozen handle for encode and decode operations, which finds its backing provider on first use. |
+| `Config` | Describes encoding behaviour. |
+| `Encoder` | Writes JSON values to an output stream. |
+| `Decoder` | Reads JSON values from an input stream. |
+| `Pretoucher` | Interface for APIs that can prepare a type's codec before first use, through `Pretouch(t reflect.Type) error`. |
 
 ## Functions
 
@@ -44,18 +43,18 @@ func DefaultConfig() API
 | Function | Purpose |
 |---|---|
 | `Marshal` / `Unmarshal` | Encode and decode against a `[]byte`. |
-| `MarshalIndent` | Pretty-print encode. |
+| `MarshalIndent` | Encodes with indentation for readability. |
 | `MarshalString` / `UnmarshalString` | String-typed variants for hot paths that already hold a `string`. |
 | `ValidString` | Reports whether a string is well-formed JSON. |
 | `NewEncoder` / `NewDecoder` | Streaming encode and decode. |
 | `Freeze(config)` | Returns a frozen `API` that resolves its backing provider lazily on first use. |
-| `Pretouch` | Pre-compiles encode and decode paths for the given type so the first call avoids reflection cost. |
+| `Pretouch` | Pre-compiles the encode and decode paths for the given type, so the first call avoids the cost of reflection. |
 | `StdConfig` | Returns an `API` whose behaviour matches the standard library. |
 | `DefaultConfig` | Returns the high-performance default `API`. |
 
 ## Provider registration
 
-Custom providers satisfy the `Provider` interface and are activated explicitly. There is no `init` function, so a blank import does nothing. Call `Activate` from `main` before any JSON work happens:
+Custom providers satisfy the `Provider` interface and must be activated in code. A provider package has no `init` function, so a blank import does nothing, and `Activate` must run from `main` before any JSON work happens:
 
 ```go
 import sonicjson "piko.sh/piko/wdk/json/json_provider_sonic"
@@ -65,11 +64,11 @@ func main() {
 }
 ```
 
-`Activate` replaces the package-level JSON function variables in place. Remove the call to return to `encoding/json`.
+`Activate` replaces the package-level JSON function variables in place. Without the call, Piko uses `encoding/json`.
 
 ## Pretouch
 
-Use `Pretouch` to pre-compile a type's marshal and unmarshal paths before first use:
+`Pretouch` pre-compiles a type's marshal and unmarshal paths before first use, as in this example:
 
 ```go
 import (
@@ -80,13 +79,15 @@ import (
 
 func init() {
     if err := json.Pretouch(reflect.TypeOf(MyType{})); err != nil {
-        // log and continue; Pretouch is an optimisation, not a hard requirement
+        // Log and continue, because Pretouch is only an optimisation.
     }
 }
 ```
 
-Call from package `init` or early in `main` for hot types to avoid first-request overhead. The package delegates the call to whichever provider is active. If the active provider does not implement pre-touching the call is a no-op.
+Calling it from package `init`, or early in `main`, for frequently used types avoids the overhead on the first request. The package passes the call to whichever provider is active. If the active provider does not support pre-touching, the call does nothing.
 
 ## See also
 
-- [`doc.go`](https://github.com/piko-sh/piko/blob/master/wdk/json/doc.go) for the swap rationale.
+The package documentation explains the design.
+
+- [`doc.go`](https://github.com/piko-sh/piko/blob/master/wdk/json/doc.go) for why the encoder can be swapped.

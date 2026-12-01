@@ -80,7 +80,7 @@ func NewCircuitBreakerWrapper(ctx context.Context, provider StorageProviderPort,
 		},
 		OnStateChange: func(name string, from gobreaker.State, to gobreaker.State) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Circuit breaker state changed",
+			l.Warn(ctx, "Circuit breaker state changed",
 				logger_domain.String("provider", name),
 				logger_domain.String("from", from.String()),
 				logger_domain.String("to", to.String()))

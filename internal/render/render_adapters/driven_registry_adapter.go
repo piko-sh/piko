@@ -328,7 +328,7 @@ func (r *DataLoaderRegistryAdapter) GetArtefactServePath(ctx context.Context, ar
 
 	artefact, err := r.registryService.GetArtefact(ctx, artefactID)
 	if err != nil {
-		l.Warn("Failed to resolve artefact serve path",
+		l.Warn(ctx, "Failed to resolve artefact serve path",
 			logger_domain.String("artefactID", artefactID),
 			logger_domain.Error(err))
 		return ""
@@ -339,7 +339,7 @@ func (r *DataLoaderRegistryAdapter) GetArtefactServePath(ctx context.Context, ar
 
 	variant := findServableVariant(artefact)
 	if variant == nil {
-		l.Warn("Artefact has no servable variant",
+		l.Warn(ctx, "Artefact has no servable variant",
 			logger_domain.String("artefactID", artefactID))
 		return ""
 	}
@@ -518,7 +518,7 @@ func attachRequiredModules(
 	if failures > 0 {
 		ctx, l := logger_domain.From(ctx, log)
 		componentModuleScanFailureCount.Add(ctx, int64(failures))
-		l.Warn("Some components could not be scanned for module preloads",
+		l.Warn(ctx, "Some components could not be scanned for module preloads",
 			logger_domain.Int("failed_count", failures),
 			logger_domain.Int("total_requested", len(scans)))
 	}
@@ -681,13 +681,13 @@ func logComponentModuleReadFailure(ctx context.Context, artefactID string, err e
 	_, l := logger_domain.From(ctx, log)
 
 	if errors.Is(err, registry_domain.ErrBlobNotFound) {
-		l.Trace("Component JavaScript not written yet, skipping module preloads",
+		l.Trace(ctx, "Component JavaScript not written yet, skipping module preloads",
 			logger_domain.String("artefactId", artefactID))
 
 		return
 	}
 
-	l.Warn("Could not read component JavaScript for module preloading",
+	l.Warn(ctx, "Could not read component JavaScript for module preloading",
 		logger_domain.String("artefactId", artefactID),
 		logger_domain.Error(err))
 }
@@ -868,7 +868,7 @@ func createSVGBulkLoader(
 
 			if len(failedIDs) > 0 {
 				svgLoaderItemFailureCount.Add(ctx, int64(len(failedIDs)))
-				l.Warn("Some SVG assets failed to load",
+				l.Warn(ctx, "Some SVG assets failed to load",
 					logger_domain.Int("failed_count", len(failedIDs)),
 					logger_domain.Strings("failed_ids", failedIDs),
 					logger_domain.Int("total_requested", len(artefactIDs)),
@@ -1136,9 +1136,9 @@ func getCacheSlow[T any](
 		switch {
 		case errors.Is(err, otter.ErrNotFound):
 		case isContextCancellation(ctx, err):
-			l.Trace("Cache load cancelled", logger_domain.Error(err))
+			l.Trace(ctx, "Cache load cancelled", logger_domain.Error(err))
 		default:
-			l.ReportError(span, err, config.errorMessage)
+			l.ReportError(ctx, span, err, config.errorMessage)
 			config.errorCounter.Add(ctx, 1)
 		}
 		return zero, err
@@ -1278,7 +1278,7 @@ func buildParsedSVGData(ctx context.Context, artefactID string, attributes []ast
 	if fellBack {
 		ctx, l := logger_domain.From(ctx, log)
 		svgTransformFallbackCount.Add(ctx, 1)
-		l.Warn("SVG sprite transform fell back to a verbatim copy; gradients may not paint and identifiers are not namespaced",
+		l.Warn(ctx, "SVG sprite transform fell back to a verbatim copy; gradients may not paint and identifiers are not namespaced",
 			logger_domain.String("artefactID", artefactID))
 	}
 	return data

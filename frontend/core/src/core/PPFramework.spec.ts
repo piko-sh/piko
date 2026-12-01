@@ -179,7 +179,8 @@ describe('PPFramework', () => {
       pipeTo: Mock<() => Promise<void>>;
       pipeThrough: <T_PIPE_THROUGH>(transform: ReadableWritablePair<T_PIPE_THROUGH, S>, options?: StreamPipeOptions) => ReadableStream<T_PIPE_THROUGH>;
       tee: Mock<() => [ReadableStream<S>, ReadableStream<S>]>;
-      [Symbol.asyncIterator]: Mock<() => AsyncGenerator<S, void, unknown>>
+      values: Mock<() => AsyncGenerator<S, undefined, unknown>>;
+      [Symbol.asyncIterator]: Mock<() => AsyncGenerator<S, undefined, unknown>>
     } => ({
       locked: false,
       cancel: vi.fn(() => Promise.resolve()),
@@ -200,7 +201,8 @@ describe('PPFramework', () => {
       tee: vi.fn((): [ReadableStream<S>, ReadableStream<S>] => {
         return [createMockStreamInstance<S>(), createMockStreamInstance<S>()];
       }),
-      [Symbol.asyncIterator]: vi.fn(async function*() {
+      values: vi.fn(async function*(): AsyncGenerator<S, undefined, unknown> {}),
+      [Symbol.asyncIterator]: vi.fn(async function*(): AsyncGenerator<S, undefined, unknown> {
         if (mockDefaultReader && typeof (mockDefaultReader as ReadableStreamDefaultReader<Uint8Array>).read === 'function') {
           const freshMockDefaultReader: ReadableStreamDefaultReader<Uint8Array> = {
             ...mockDefaultReader,

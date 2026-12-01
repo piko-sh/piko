@@ -19,11 +19,20 @@
 package interp_piko_symbols
 
 import (
+	"bufio"
+	"go/ast"
+	"go/build"
+	"go/parser"
+	"go/token"
 	"go/types"
+	"os"
+	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/wdk/binder"
 )
@@ -159,4 +168,114 @@ func TestRenderedMathsTypesAvailableToInterpreter(t *testing.T) {
 			require.NotNil(t, all[path].Scope().Lookup(name), name)
 		}
 	}
+}
+
+func TestRuntimeSymbolsCoverGeneratedCodeSurface(t *testing.T) {
+	names := generatedCodeSurfaceNames(t)
+	require.NotEmpty(t, names)
+	assertRuntimeNamesAvailable(t, names)
+}
+
+func TestRuntimeSymbolsCoverEveryExportedRuntimeName(t *testing.T) {
+	if runtime.GOOS == "js" && runtime.GOARCH == "wasm" {
+		t.Skip("the runtime sources are not readable from the wasm test host")
+	}
+	names := exportedRuntimeNames(t)
+	require.NotEmpty(t, names)
+	assertRuntimeNamesAvailable(t, names)
+}
+
+func assertRuntimeNamesAvailable(t *testing.T, names []string) {
+	t.Helper()
+	const path = "piko.sh/piko/wdk/runtime"
+	symbols := NewProvider().Exports()[path]
+	require.NotNil(t, symbols)
+	checkTypes := runtime.GOOS != "js" || runtime.GOARCH != "wasm"
+	var scope *types.Scope
+	if checkTypes {
+		typePackages := TypesPackages()
+		require.NoError(t, TypesPackagesLoadError())
+		require.NotNil(t, typePackages[path])
+		scope = typePackages[path].Scope()
+	}
+	for _, name := range names {
+		assert.True(t, symbols[name].IsValid(), "runtime symbol %s is missing; run make generate-interp-piko-symbols", name)
+		if checkTypes {
+			assert.NotNil(t, scope.Lookup(name), "runtime type data for %s is missing; run make generate-interp-piko-symbols", name)
+		}
+	}
+}
+
+func generatedCodeSurfaceNames(t *testing.T) []string {
+	t.Helper()
+	file, err := os.Open(filepath.Join("..", "..", "runtime", "testdata", "generated_code_surface.golden"))
+	require.NoError(t, err)
+	defer func() { require.NoError(t, file.Close()) }()
+
+	var names []string
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		keyword, rest, found := strings.Cut(scanner.Text(), " ")
+		if !found {
+			continue
+		}
+		switch keyword {
+		case "var", "func", "const", "type":
+			name, _, _ := strings.Cut(rest, " ")
+			name, _, _ = strings.Cut(name, "(")
+			names = append(names, name)
+		}
+	}
+	require.NoError(t, scanner.Err())
+	return names
+}
+
+func exportedRuntimeNames(t *testing.T) []string {
+	t.Helper()
+	directory := filepath.Join("..", "..", "runtime")
+	buildPackage, err := build.ImportDir(directory, 0)
+	require.NoError(t, err)
+
+	fileSet := token.NewFileSet()
+	var names []string
+	for _, fileName := range buildPackage.GoFiles {
+		parsed, parseErr := parser.ParseFile(fileSet, filepath.Join(directory, fileName), nil, parser.SkipObjectResolution)
+		require.NoError(t, parseErr)
+		names = append(names, exportedDeclarationNames(parsed)...)
+	}
+	return names
+}
+
+func exportedDeclarationNames(file *ast.File) []string {
+	var names []string
+	for _, declaration := range file.Decls {
+		switch typed := declaration.(type) {
+		case *ast.FuncDecl:
+			if typed.Recv == nil && typed.Type.TypeParams == nil && typed.Name.IsExported() {
+				names = append(names, typed.Name.Name)
+			}
+		case *ast.GenDecl:
+			names = append(names, exportedSpecNames(typed.Specs)...)
+		}
+	}
+	return names
+}
+
+func exportedSpecNames(specs []ast.Spec) []string {
+	var names []string
+	for _, spec := range specs {
+		switch typed := spec.(type) {
+		case *ast.TypeSpec:
+			if typed.Name.IsExported() {
+				names = append(names, typed.Name.Name)
+			}
+		case *ast.ValueSpec:
+			for _, identifier := range typed.Names {
+				if identifier.IsExported() {
+					names = append(names, identifier.Name)
+				}
+			}
+		}
+	}
+	return names
 }

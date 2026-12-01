@@ -89,38 +89,44 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar3 := arena.GetNode()
 	tempVar3.NodeType = pikoruntime.NodeElement
 	tempVar3.TagName = "div"
-	tempVar3.Attributes = staticAttrs_2
-	_, tempVar4Slice := arena.GetAttrWriterSlice(2)
-	tempVar3.AttributeWriters = tempVar4Slice
-	_, tempVar5Slice := arena.GetChildSlice(2)
-	tempVar3.Children = tempVar5Slice
-	tempVar6 := arena.GetDirectWriter()
-	tempVar6.SetName("page")
-	tempVar6.AppendInt(int64(pageData.CurrentPage))
-	tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar6)
+	_, tempVar4Slice := arena.GetAttrSlice(6)
+	tempVar3.Attributes = tempVar4Slice
+	_, tempVar5Slice := arena.GetAttrWriterSlice(2)
+	tempVar3.AttributeWriters = tempVar5Slice
+	_, tempVar6Slice := arena.GetChildSlice(2)
+	tempVar3.Children = tempVar6Slice
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_search_064086ef"})
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "search"})
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial_src", Value: "/_piko/partial/search"})
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "search-results"})
 	tempVar7 := arena.GetDirectWriter()
-	tempVar7.SetName("query")
-	tempVar7.AppendEscapeString(pageData.SearchTerm)
+	tempVar7.SetName("page")
+	tempVar7.AppendInt(int64(pageData.CurrentPage))
 	tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar7)
+	tempVar8 := arena.GetDirectWriter()
+	tempVar8.SetName("query")
+	tempVar8.AppendEscapeString(pageData.SearchTerm)
+	tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar8)
 	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial_props", Value: pikoruntime.BuildPartialPropsQuery("q", props_search_page_state_currentpage_query_state_searchterm_be8f895d.Query, "page", strconv.Itoa(props_search_page_state_currentpage_query_state_searchterm_be8f895d.Page))})
 	// line partials/search.pk:23
-	tempVar8 := arena.GetNode()
-	tempVar8.NodeType = pikoruntime.NodeElement
-	tempVar8.TagName = "p"
-	tempVar8.Attributes = staticAttrs_3
-	tempVar9 := arena.GetDirectWriter()
-	tempVar9.AppendEscapeString(partials_search_064086efData_search_page_state_currentpage_query_state_searchterm_be8f895d.Query)
-	tempVar8.TextContentWriter = tempVar9
-	tempVar3.Children = append(tempVar3.Children, tempVar8)
+	tempVar9 := arena.GetNode()
+	tempVar9.NodeType = pikoruntime.NodeElement
+	tempVar9.TagName = "p"
+	tempVar9.Attributes = staticAttrs_2
+	tempVar10 := arena.GetDirectWriter()
+	tempVar10.AppendEscapeString(partials_search_064086efData_search_page_state_currentpage_query_state_searchterm_be8f895d.Query)
+	tempVar9.TextContentWriter = tempVar10
+	tempVar3.Children = append(tempVar3.Children, tempVar9)
 	// line partials/search.pk:24
-	tempVar10 := arena.GetNode()
-	tempVar10.NodeType = pikoruntime.NodeElement
-	tempVar10.TagName = "p"
-	tempVar10.Attributes = staticAttrs_4
-	tempVar11 := arena.GetDirectWriter()
-	tempVar11.AppendString(strconv.FormatInt(int64(partials_search_064086efData_search_page_state_currentpage_query_state_searchterm_be8f895d.Page), 10))
-	tempVar10.TextContentWriter = tempVar11
-	tempVar3.Children = append(tempVar3.Children, tempVar10)
+	tempVar11 := arena.GetNode()
+	tempVar11.NodeType = pikoruntime.NodeElement
+	tempVar11.TagName = "p"
+	tempVar11.Attributes = staticAttrs_3
+	tempVar12 := arena.GetDirectWriter()
+	tempVar12.AppendInt(int64(partials_search_064086efData_search_page_state_currentpage_query_state_searchterm_be8f895d.Page))
+	tempVar11.TextContentWriter = tempVar12
+	tempVar3.Children = append(tempVar3.Children, tempVar11)
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
@@ -131,30 +137,19 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: partials/search.pk, LINE: 22
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: partials/search.pk, LINE: 23
-	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: partials/search.pk, LINE: 24
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/search.pk, LINE: 23
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/search.pk, LINE: 24
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Search Page"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_search_064086ef"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "search"}, pikoruntime.HTMLAttribute{Name: "partial_src", Value: "/_piko/partial/search"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "search-results"}}
-	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_search_064086ef"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}}
-	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_search_064086ef"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}}
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Search Page</h1>")
+	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_search_064086ef"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_search_064086ef"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_141_public_partial_with_query_props/dist/pages/pages_main_594861c5", BuildAST)

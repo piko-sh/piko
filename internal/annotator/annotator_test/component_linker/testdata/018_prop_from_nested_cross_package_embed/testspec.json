@@ -1,0 +1,30 @@
+{
+  "description": "Validates props on a struct embedded through another package's embedded struct, whose type is qualified by an import alias of the intermediate package's file.",
+  "expectedDiagnostics": 2,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "messageContains": "Missing required prop 'per-page' for component <list>"
+    },
+    {
+      "severity": "error",
+      "messageContains": "Missing required prop 'sort' for component <list>"
+    }
+  ],
+  "expectedUniqueInvocations": 2,
+  "assertInvocations": [
+    {
+      "selectByPartialAlias": "list",
+      "selectByPropValue": {
+        "per-page": "25"
+      },
+      "assert": {
+        "passedPropsCount": 3,
+        "hasProp": "sort",
+        "propValueIs": {
+          "page": "1"
+        }
+      }
+    }
+  ]
+}

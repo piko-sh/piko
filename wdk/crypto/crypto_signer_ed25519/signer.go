@@ -55,19 +55,19 @@ var (
 	ErrUnsupportedKeyType = errors.New("crypto_signer_ed25519: not an Ed25519 key")
 )
 
-// Signer holds an Ed25519 private key and produces detached signatures. Construct via
-// NewSigner, LoadSignerFromPEM, or LoadSignerFromFile.
+// Signer signs messages with an Ed25519 private key.
 //
-// A Signer is safe for concurrent use.
+// Concurrency: Multiple goroutines can use a Signer concurrently. The caller must leave
+// key bytes passed to NewSigner unchanged for its lifetime.
 type Signer struct {
 	// privateKey is the 64-byte Ed25519 private key used to produce detached signatures.
 	privateKey ed25519.PrivateKey
 }
 
-// Verifier holds an Ed25519 public key and checks signatures. Construct via NewVerifier,
-// LoadVerifierFromPEM, or LoadVerifierFromFile.
+// Verifier verifies detached signatures with an Ed25519 public key.
 //
-// A Verifier is safe for concurrent use.
+// Concurrency: Multiple goroutines can use a Verifier concurrently. The caller must
+// leave key bytes passed to NewVerifier unchanged for its lifetime.
 type Verifier struct {
 	// publicKey is the 32-byte Ed25519 public key used to validate detached signatures.
 	publicKey ed25519.PublicKey

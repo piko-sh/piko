@@ -64,13 +64,13 @@ func openTestDB(t *testing.T, name string) *sql.DB {
 	database.SetConnMaxIdleTime(5 * time.Minute)
 	database.SetConnMaxLifetime(1 * time.Hour)
 
-	_, err = database.Exec("PRAGMA journal_mode = WAL")
+	_, err = database.ExecContext(t.Context(), "PRAGMA journal_mode = WAL")
 	require.NoError(t, err, "setting WAL journal mode")
 
-	_, err = database.Exec("PRAGMA foreign_keys = ON")
+	_, err = database.ExecContext(t.Context(), "PRAGMA foreign_keys = ON")
 	require.NoError(t, err, "enabling foreign keys")
 
-	_, err = database.Exec("PRAGMA busy_timeout = 10000")
+	_, err = database.ExecContext(t.Context(), "PRAGMA busy_timeout = 10000")
 	require.NoError(t, err, "setting busy timeout")
 
 	t.Cleanup(func() {

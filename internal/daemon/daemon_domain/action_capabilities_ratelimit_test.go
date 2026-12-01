@@ -47,7 +47,7 @@ func newRateLimitRequest(
 ) *daemon_dto.RequestMetadata {
 	t.Helper()
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	request.RemoteAddr = remoteAddr
 
 	pctx := &daemon_dto.PikoRequestCtx{ClientIP: clientIP}

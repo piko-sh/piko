@@ -23,21 +23,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"go.lsp.dev/jsonrpc2"
-	"piko.sh/piko/cmd/pikopls/internal/lsp/gopls_bridge"
 	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_domain"
-	"piko.sh/piko/internal/annotator/annotator_domain"
-	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
-	"piko.sh/piko/internal/formatter/formatter_domain"
-	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
 
@@ -56,43 +48,19 @@ const (
 // instantiate the lsp_domain.Server. It then drives the domain by connecting it to the
 // JSON-RPC stream.
 type stdioAdapter struct {
-	// coordinatorService handles document analysis across language services.
-	coordinatorService coordinator_domain.CoordinatorService
-
-	// resolver provides name lookup for cross-reference searches.
-	resolver resolver_domain.ResolverPort
-
-	// typeInspectorManager builds type information for LSP operations.
-	typeInspectorManager *inspector_domain.TypeBuilder
-
-	// docCache stores parsed document data for LSP operations.
-	docCache *lsp_domain.DocumentCache
-
-	// lspReader reads files from the file system for the LSP server.
-	lspReader annotator_domain.FSReaderPort
-
-	// pathsConfig supplies workspace path settings for the LSP server.
-	pathsConfig *config.PathsConfig
-
 	// sandboxFactory creates sandboxes for filesystem access. When nil, a sandbox scoped to
 	// the protocol log directory is used as a fallback.
 	sandboxFactory safedisk.Factory
+
+	// clock times the drain of the session's message handlers.
+	clock clock.Clock
 
 	// protocolLogPath is the file that receives the JSON-RPC protocol log; empty disables
 	// protocol logging.
 	protocolLogPath string
 
-	// goplsManager owns the shared gopls child processes for Go-block requests.
-	goplsManager *gopls_bridge.Manager
-
-	// serverVersion is the version reported to clients in serverInfo.
-	serverVersion string
-
-	// formattingEnabled controls whether formatting features are shown to clients.
-	formattingEnabled bool
-
-	// goplsBridgeEnabled is the process-level default for the Go-block bridge.
-	goplsBridgeEnabled bool
+	// session supplies the services and settings for the stdio session.
+	session SessionDependencies
 }
 
 var (
@@ -121,131 +89,76 @@ func (r *lspLogResources) close() {
 	}
 }
 
-// Run implements the LSPServerPort interface. It sets up the JSON-RPC communication over
-// the provided stream and starts the language server, blocking until the session is
-// complete.
+// Run serves a language server session until the editor disconnects or the context is
+// cancelled.
 //
-// Takes stream (io.ReadWriteCloser) which provides the bidirectional communication
-// channel for JSON-RPC messages.
+// Takes stream (io.ReadWriteCloser) which carries the JSON-RPC messages.
 //
-// Returns error when the connection closes with an error condition.
+// Returns error when the connection fails, or nil on EOF.
 func (a *stdioAdapter) Run(ctx context.Context, stream io.ReadWriteCloser) error {
 	ctx, l := logger_domain.From(ctx, log)
 
 	logRes := setupLogFile(ctx, a.protocolLogPath, nil, a.sandboxFactory)
 	defer logRes.close()
 
-	if a.goplsManager != nil {
-		defer func() { _ = a.goplsManager.Close(context.WithoutCancel(ctx)) }()
+	if a.session.GoplsManager != nil {
+		defer func() { _ = a.session.GoplsManager.Close(context.WithoutCancel(ctx)) }()
 	}
 
-	rpcStream := jsonrpc2.NewStream(stream)
+	rpcStream := newBoundedStream(stream, a.session.messageLimit())
 	loggingStream := rpcStream
 	if logRes != nil && logRes.logFile != nil {
 		loggingStream = protocol.LoggingStream(rpcStream, logRes.logFile)
 	}
 
-	formatter := formatter_domain.NewFormatterService()
-	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDependencies{
-		Coordinator:          a.coordinatorService,
-		Resolver:             a.resolver,
-		TypeInspectorManager: a.typeInspectorManager,
-		DocCache:             a.docCache,
-		FSReader:             a.lspReader,
-		PathsConfig:          a.pathsConfig,
-		Formatter:            formatter,
-		GoplsManager:         a.goplsManager,
-		FormattingEnabled:    a.formattingEnabled,
-		GoplsBridgeEnabled:   a.goplsBridgeEnabled,
-		ServerVersion:        a.serverVersion,
-		Clock:                nil,
-	})
+	pikoServer := newSessionServer(&a.session)
+	defer closeSessionServer(ctx, pikoServer)
 
-	conn, client := serveProtocol(ctx, pikoServer, loggingStream, slog.Default())
+	conn, client, dispatcher := serveProtocol(ctx, pikoServer, loggingStream, a.session.pendingLimit())
 	pikoServer.SetClient(client)
 	pikoServer.SetConn(conn)
 
-	l.Debug("Piko LSP server is running over stdio. Waiting for connection to close.")
-	<-conn.Done()
+	l.Debug(ctx, "Piko LSP server is running over stdio. Waiting for connection to close.")
+	select {
+	case <-conn.Done():
+	case <-ctx.Done():
+		_ = conn.Close()
+	}
+	drainSessionHandlers(ctx, dispatcher, a.clock)
 
-	return conn.Err()
+	if err := conn.Err(); err != nil && !errors.Is(err, io.EOF) {
+		return fmt.Errorf("serving the editor over stdio: %w", err)
+	}
+	return nil
 }
 
 // StdioAdapterDependencies holds the dependencies for creating a stdio driving adapter.
 type StdioAdapterDependencies struct {
-	// CoordinatorService coordinates build and annotation operations.
-	CoordinatorService coordinator_domain.CoordinatorService
-
-	// Resolver resolves module and import paths.
-	Resolver resolver_domain.ResolverPort
-
-	// TypeInspectorManager builds Go type information for documentation analysis.
-	TypeInspectorManager *inspector_domain.TypeBuilder
-
-	// DocCache caches parsed documents.
-	DocCache *lsp_domain.DocumentCache
-
-	// LSPReader reads files from the filesystem.
-	LSPReader annotator_domain.FSReaderPort
-
-	// PathsConfig supplies workspace path settings.
-	PathsConfig *config.PathsConfig
-
-	// GoplsManager owns the shared gopls child processes for Go-block requests.
-	GoplsManager *gopls_bridge.Manager
-
-	// ServerVersion is the version reported to clients in serverInfo. Empty falls back to
-	// the domain default.
-	ServerVersion string
-
 	// ProtocolLogPath is the file that receives the JSON-RPC protocol log. Empty disables
 	// protocol logging, which is the default so nothing is written unless file logging is
 	// enabled.
 	ProtocolLogPath string
 
-	// FormattingEnabled controls whether formatting is applied.
-	FormattingEnabled bool
-
-	// GoplsBridgeEnabled is the process-level default for the Go-block bridge.
-	GoplsBridgeEnabled bool
+	// Session supplies the services and settings for the stdio session.
+	Session SessionDependencies
 }
 
-// NewStdioAdapter is the factory function for creating the stdio driving adapter.
+// NewStdioAdapter creates a language server for a stdio connection.
 //
-// Takes dependencies (StdioAdapterDependencies) which provides all dependencies the LSP
-// server needs.
+// Takes dependencies (StdioAdapterDependencies) which supplies the session settings and
+// services.
 //
-// Returns lsp_domain.LSPServerPort which is the configured LSP server adapter ready to
-// handle stdio communication.
-// Returns error when any required dependency is nil.
+// Returns lsp_domain.LSPServerPort which serves JSON-RPC over stdio.
+// Returns error when a required session dependency is missing or a limit is invalid.
 func NewStdioAdapter(dependencies StdioAdapterDependencies) (lsp_domain.LSPServerPort, error) {
-	switch {
-	case dependencies.CoordinatorService == nil:
-		return nil, errors.New("NewStdioAdapter: coordinatorService cannot be nil")
-	case dependencies.Resolver == nil:
-		return nil, errors.New("NewStdioAdapter: resolver cannot be nil")
-	case dependencies.TypeInspectorManager == nil:
-		return nil, errors.New("NewStdioAdapter: typeInspectorManager cannot be nil")
-	case dependencies.DocCache == nil:
-		return nil, errors.New("NewStdioAdapter: docCache cannot be nil")
-	case dependencies.LSPReader == nil:
-		return nil, errors.New("NewStdioAdapter: lspReader cannot be nil")
-	case dependencies.PathsConfig == nil:
-		return nil, errors.New("NewStdioAdapter: pathsConfig cannot be nil")
+	if err := dependencies.Session.validate(); err != nil {
+		return nil, fmt.Errorf("NewStdioAdapter: %w", err)
 	}
 	return &stdioAdapter{
-		coordinatorService:   dependencies.CoordinatorService,
-		resolver:             dependencies.Resolver,
-		typeInspectorManager: dependencies.TypeInspectorManager,
-		docCache:             dependencies.DocCache,
-		lspReader:            dependencies.LSPReader,
-		pathsConfig:          dependencies.PathsConfig,
-		goplsManager:         dependencies.GoplsManager,
-		formattingEnabled:    dependencies.FormattingEnabled,
-		goplsBridgeEnabled:   dependencies.GoplsBridgeEnabled,
-		serverVersion:        dependencies.ServerVersion,
-		sandboxFactory:       nil,
-		protocolLogPath:      dependencies.ProtocolLogPath,
+		sandboxFactory:  nil,
+		clock:           clock.RealClock(),
+		protocolLogPath: dependencies.ProtocolLogPath,
+		session:         dependencies.Session,
 	}, nil
 }
 
@@ -276,7 +189,7 @@ func setupLogFile(ctx context.Context, logPath string, injectedSandbox safedisk.
 	if sandbox == nil {
 		created, err := openLogSandbox(logDirectory, factory)
 		if err != nil {
-			l.Warn("LSP protocol logging disabled: could not create sandbox for log directory",
+			l.Warn(ctx, "LSP protocol logging disabled: could not create sandbox for log directory",
 				logger_domain.String("directory", logDirectory),
 				logger_domain.Error(err))
 			return nil
@@ -290,7 +203,7 @@ func setupLogFile(ctx context.Context, logPath string, injectedSandbox safedisk.
 		if sandboxOwned {
 			err = errors.Join(err, sandbox.Close())
 		}
-		l.Warn("LSP protocol logging disabled: could not open log file",
+		l.Warn(ctx, "LSP protocol logging disabled: could not open log file",
 			logger_domain.String("path", logPath),
 			logger_domain.Error(err))
 		return nil

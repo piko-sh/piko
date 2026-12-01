@@ -54,7 +54,7 @@ func TestInitialiseForTesting_InstallsInMemoryServices(t *testing.T) {
 
 	assert.Equal(t, storage_dto.StorageProviderDefault, container.storageDefaultProvider)
 
-	rendered, err := container.GetEmailTemplateService().Render(context.Background(), httptest.NewRequest("GET", "/", nil), "welcome", nil, nil, false)
+	rendered, err := container.GetEmailTemplateService().Render(context.Background(), httptest.NewRequestWithContext(t.Context(), "GET", "/", nil), "welcome", nil, nil, false)
 	require.NoError(t, err)
 	assert.Equal(t, "Mock Email", rendered.PlainText)
 }

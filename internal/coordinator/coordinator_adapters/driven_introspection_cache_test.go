@@ -19,9 +19,11 @@
 package coordinator_adapters
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"iter"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -33,6 +35,7 @@ import (
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/cache/cache_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 var (
@@ -179,7 +182,6 @@ func validIntrospectionEntry() *coordinator_domain.IntrospectionCacheEntry {
 		VirtualModule:  &annotator_dto.VirtualModule{},
 		TypeResolver:   &annotator_domain.TypeResolver{},
 		ComponentGraph: &annotator_dto.ComponentGraph{},
-		ScriptHashes:   map[string]string{"path": "hash"},
 		Timestamp:      time.Now(),
 		Version:        coordinator_domain.CurrentIntrospectionCacheVersion,
 	}
@@ -190,7 +192,6 @@ func staleIntrospectionEntry() *coordinator_domain.IntrospectionCacheEntry {
 		VirtualModule:  &annotator_dto.VirtualModule{},
 		TypeResolver:   &annotator_domain.TypeResolver{},
 		ComponentGraph: &annotator_dto.ComponentGraph{},
-		ScriptHashes:   map[string]string{},
 		Timestamp:      time.Now(),
 		Version:        coordinator_domain.CurrentIntrospectionCacheVersion - 1,
 	}
@@ -246,14 +247,31 @@ func TestIntrospectionCache_ClearSwallowsBackingError(t *testing.T) {
 	assert.NoError(t, err, "Clear must not surface backing cache errors to callers")
 }
 
-func TestIntrospectionCache_CloseSwallowsBackingError(t *testing.T) {
+func TestIntrospectionCache_CloseWarnsThroughTheContextLogger(t *testing.T) {
 	t.Parallel()
 
-	fake := &failingCache{closeErr: errInjectedCache}
-	cache := &introspectionCache{cache: fake}
+	testCases := []struct {
+		name        string
+		closeErr    error
+		wantWarning bool
+	}{
+		{name: "a backing close failure is warned, not surfaced", closeErr: errInjectedCache, wantWarning: true},
+		{name: "a clean close warns nothing", closeErr: nil, wantWarning: false},
+	}
 
-	assert.NotPanics(t, func() { cache.Close() },
-		"Close must absorb backing cache errors without panicking")
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(
+				slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			cache := &introspectionCache{cache: &failingCache{closeErr: tc.closeErr}}
+
+			assert.NotPanics(t, func() { cache.Close(ctx) })
+			assert.Equal(t, tc.wantWarning, bytes.Contains(buffer.Bytes(), []byte("Failed to close introspection cache")))
+		})
+	}
 }
 
 var (

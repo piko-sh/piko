@@ -27,6 +27,7 @@ import (
 func init() {
 	pretouchTypes := []reflect.Type{
 		reflect.TypeFor[cacheEntry](),
+		reflect.TypeFor[persistedAnnotationFacts](),
 	}
 
 	for _, t := range pretouchTypes {

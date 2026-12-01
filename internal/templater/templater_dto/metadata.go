@@ -20,17 +20,9 @@ package templater_dto
 
 import (
 	"time"
+
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
-
-// AssetRef represents a static asset dependency of a component, such as an SVG or CSS
-// file. This information can be used by the renderer to generate preload headers.
-type AssetRef struct {
-	// Kind is the asset type (e.g. "svg"); used with Path to identify the asset.
-	Kind string `json:"kind"`
-
-	// Path is the location of the asset; empty means no asset is needed.
-	Path string `json:"path"`
-}
 
 // MetaTag represents an HTML meta tag used for page metadata.
 type MetaTag struct {
@@ -207,7 +199,7 @@ type InternalMetadata struct {
 
 	// AssetRefs lists the static assets found during compilation that the component tree
 	// needs.
-	AssetRefs []AssetRef `json:"assetRefs,omitempty"`
+	AssetRefs []pagecontract_dto.AssetRef `json:"assetRefs,omitempty"`
 
 	// CustomTags lists custom element tags (e.g. <my-component>) found in the component
 	// tree, used for client-side hydration.

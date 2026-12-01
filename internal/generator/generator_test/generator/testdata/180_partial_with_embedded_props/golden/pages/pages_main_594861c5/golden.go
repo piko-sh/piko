@@ -128,9 +128,9 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar13.NodeType = pikoruntime.NodeText
 	tempVar14 := arena.GetDirectWriter()
 	tempVar14.AppendString("Page ")
-	tempVar14.AppendString(strconv.FormatInt(int64(partials_list_31e141afData_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99.Page), 10))
+	tempVar14.AppendInt(int64(partials_list_31e141afData_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99.Page))
 	tempVar14.AppendString(" of ")
-	tempVar14.AppendString(strconv.FormatInt(int64(partials_list_31e141afData_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99.PerPage), 10))
+	tempVar14.AppendInt(int64(partials_list_31e141afData_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99.PerPage))
 	tempVar14.AppendString(" per page.")
 	tempVar13.TextContentWriter = tempVar14
 	tempVar11.Children = append(tempVar11.Children, tempVar13)
@@ -145,27 +145,18 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: partials/list.pk, LINE: 22
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: partials/list.pk, LINE: 23
-	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: partials/list.pk, LINE: 24
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/list.pk, LINE: 22
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/list.pk, LINE: 23
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: partials/list.pk, LINE: 24
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Listing"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Listing</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_list_31e141af"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "list"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "list"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_list_31e141af"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_list_31e141af"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}}

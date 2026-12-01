@@ -38,18 +38,15 @@ type symbolReference struct {
 	column int
 }
 
-// GetDocumentHighlights finds all uses of the symbol at the given cursor position within
-// the current document. This shows the user where a variable or function is used in the
-// file.
+// GetDocumentHighlights finds uses of the symbol at the cursor within the document.
 //
-// Takes position (protocol.Position) which specifies the cursor location to find symbol
-// uses for.
+// Takes position (protocol.Position) which locates the symbol.
 //
-// Returns []protocol.DocumentHighlight which contains all locations where the symbol at
-// the cursor position is used in the document.
-// Returns error when the highlight operation fails.
+// Returns []protocol.DocumentHighlight which lists matching ranges, or is empty when
+// analysis or a symbol is unavailable.
+// Returns error which is always nil.
 func (d *document) GetDocumentHighlights(ctx context.Context, position protocol.Position) ([]protocol.DocumentHighlight, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return []protocol.DocumentHighlight{}, nil
 	}
 
@@ -58,8 +55,7 @@ func (d *document) GetDocumentHighlights(ctx context.Context, position protocol.
 		return []protocol.DocumentHighlight{}, nil
 	}
 
-	expressionRangeMap := buildExpressionRangeMap(d.AnnotationResult.AnnotatedAST, d.URI.Filename())
-	return d.collectHighlights(targetRef, expressionRangeMap), nil
+	return d.collectHighlights(targetRef, buildExpressionRangeMap(d.annotation().AnnotatedAST, d.URI.Filename())), nil
 }
 
 // getSymbolReferenceAtPosition finds the symbol reference at the cursor position.
@@ -69,7 +65,7 @@ func (d *document) GetDocumentHighlights(ctx context.Context, position protocol.
 // Returns *symbolReference which contains the location of the referenced symbol, or nil
 // if no valid symbol reference exists at the position.
 func (d *document) getSymbolReferenceAtPosition(ctx context.Context, position protocol.Position) *symbolReference {
-	targetExpr, _ := findExpressionAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetExpr, _ := findExpressionAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetExpr == nil {
 		return nil
 	}
@@ -85,8 +81,8 @@ func (d *document) getSymbolReferenceAtPosition(ctx context.Context, position pr
 	}
 
 	return &symbolReference{
-		line:       defLocation.Line,
-		column:     defLocation.Column,
+		line:       int(defLocation.Line),
+		column:     int(defLocation.Column),
 		sourcePath: getSourcePath(targetAnn),
 	}
 }
@@ -101,7 +97,7 @@ func (d *document) getSymbolReferenceAtPosition(ctx context.Context, position pr
 func (d *document) collectHighlights(targetRef *symbolReference, expressionRangeMap map[ast_domain.Expression]protocol.Range) []protocol.DocumentHighlight {
 	var highlights []protocol.DocumentHighlight
 
-	d.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+	d.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
 		ast_domain.WalkNodeExpressions(node, func(expression ast_domain.Expression) {
 			if highlight := matchSymbolHighlight(expression, targetRef, expressionRangeMap); highlight != nil {
 				highlights = append(highlights, *highlight)
@@ -120,13 +116,13 @@ func (d *document) collectHighlights(targetRef *symbolReference, expressionRange
 // Returns []protocol.FoldingRange which contains the foldable regions.
 // Returns error when the folding ranges cannot be computed.
 func (d *document) GetFoldingRanges() ([]protocol.FoldingRange, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return []protocol.FoldingRange{}, nil
 	}
 
 	ranges := []protocol.FoldingRange{}
 
-	d.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+	d.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
 		if node.NodeType != ast_domain.NodeElement {
 			return true
 		}
@@ -137,8 +133,8 @@ func (d *document) GetFoldingRanges() ([]protocol.FoldingRange, error) {
 
 			if contentEndLine > contentStartLine {
 				ranges = append(ranges, protocol.FoldingRange{
-					StartLine: safeconv.IntToUint32(contentStartLine - 1),
-					EndLine:   safeconv.IntToUint32(contentEndLine - 1),
+					StartLine: safeconv.Int32ToUint32(contentStartLine - 1),
+					EndLine:   safeconv.Int32ToUint32(contentEndLine - 1),
 					Kind:      protocol.RegionFoldingRange,
 				})
 			}
@@ -154,8 +150,8 @@ func (d *document) GetFoldingRanges() ([]protocol.FoldingRange, error) {
 			}
 
 			ranges = append(ranges, protocol.FoldingRange{
-				StartLine: safeconv.IntToUint32(blockStartLine - 1),
-				EndLine:   safeconv.IntToUint32(blockEndLine - 1),
+				StartLine: safeconv.Int32ToUint32(blockStartLine - 1),
+				EndLine:   safeconv.Int32ToUint32(blockEndLine - 1),
 				Kind:      kind,
 			})
 		}
@@ -175,11 +171,11 @@ func (d *document) GetFoldingRanges() ([]protocol.FoldingRange, error) {
 // be renamed.
 // Returns error when the operation fails.
 func (d *document) PrepareRename(ctx context.Context, position protocol.Position) (*protocol.Range, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return nil, nil
 	}
 
-	targetExpr, targetRange := findExpressionAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetExpr, targetRange := findExpressionAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetExpr == nil {
 		return nil, nil
 	}
@@ -218,7 +214,7 @@ func (d *document) GetDocumentSymbols() ([]any, error) {
 		return d.getPKCDocumentSymbols()
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return []any{}, nil
 	}
 
@@ -238,7 +234,7 @@ func (d *document) GetDocumentSymbols() ([]any, error) {
 	}
 
 	allSymbols := []protocol.DocumentSymbol{}
-	for _, rootNode := range d.AnnotationResult.AnnotatedAST.RootNodes {
+	for _, rootNode := range d.annotation().AnnotatedAST.RootNodes {
 		rootSymbols := buildSymbols(rootNode)
 		allSymbols = append(allSymbols, rootSymbols...)
 	}
@@ -360,8 +356,8 @@ func matchSymbolHighlight(expression ast_domain.Expression, targetRef *symbolRef
 //
 // Returns bool which is true if the line, column, and path all match.
 func isSameSymbol(defLocation ast_domain.Location, sourcePath string, targetRef *symbolReference) bool {
-	return defLocation.Line == targetRef.line &&
-		defLocation.Column == targetRef.column &&
+	return int(defLocation.Line) == targetRef.line &&
+		int(defLocation.Column) == targetRef.column &&
 		sourcePath == targetRef.sourcePath
 }
 
@@ -475,12 +471,12 @@ func extractStructuralBlockSymbol(node *ast_domain.TemplateNode) *symbolInfo {
 func nodeRangeToLSP(r ast_domain.Range) protocol.Range {
 	return protocol.Range{
 		Start: protocol.Position{
-			Line:      safeconv.IntToUint32(r.Start.Line - 1),
-			Character: safeconv.IntToUint32(r.Start.Column - 1),
+			Line:      safeconv.Int32ToUint32(r.Start.Line - 1),
+			Character: safeconv.Int32ToUint32(r.Start.Column - 1),
 		},
 		End: protocol.Position{
-			Line:      safeconv.IntToUint32(r.End.Line - 1),
-			Character: safeconv.IntToUint32(r.End.Column - 1),
+			Line:      safeconv.Int32ToUint32(r.End.Line - 1),
+			Character: safeconv.Int32ToUint32(r.End.Column - 1),
 		},
 	}
 }

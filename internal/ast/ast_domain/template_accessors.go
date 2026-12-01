@@ -322,7 +322,7 @@ func (n *TemplateNode) textCarrier() textCarrier {
 	switch {
 	case n == nil:
 		return carrierNone
-	case len(n.RichText) > 0:
+	case len(n.RichText()) > 0:
 		return carrierRich
 	case n.TextContentWriter.HasParts():
 		return carrierWriter
@@ -342,7 +342,7 @@ func (n *TemplateNode) OwnText() string {
 	switch n.textCarrier() {
 	case carrierRich:
 		var builder strings.Builder
-		for _, part := range n.RichText {
+		for _, part := range n.RichText() {
 			if part.IsLiteral {
 				builder.WriteString(part.Literal)
 			}
@@ -397,7 +397,7 @@ func (n *TemplateNode) OwnRawText() string {
 	}
 
 	var builder strings.Builder
-	for _, part := range n.RichText {
+	for _, part := range n.RichText() {
 		if part.IsLiteral {
 			builder.WriteString(part.Literal)
 			continue
@@ -420,7 +420,7 @@ func (n *TemplateNode) IsWhitespaceOnlyText() bool {
 
 	switch n.textCarrier() {
 	case carrierRich:
-		for _, part := range n.RichText {
+		for _, part := range n.RichText() {
 			if !part.IsLiteral || strings.TrimSpace(part.Literal) != "" {
 				return false
 			}
@@ -454,7 +454,7 @@ func walkTextInto(
 	}
 	if depth > maxWalkDepth {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Text walk stopped at the depth limit; the result is incomplete",
+		l.Warn(ctx, "Text walk stopped at the depth limit; the result is incomplete",
 			logger_domain.Int("maxDepth", maxWalkDepth),
 			logger_domain.String(keyTagName, node.TagName))
 		return
@@ -474,7 +474,7 @@ func walkTextInto(
 
 	default:
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Unknown node type in text walk",
+		l.Warn(ctx, "Unknown node type in text walk",
 			logger_domain.Int("node_type", int(node.NodeType)),
 			logger_domain.String(keyTagName, node.TagName))
 	}

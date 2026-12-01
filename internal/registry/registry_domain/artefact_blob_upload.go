@@ -108,7 +108,7 @@ func uploadSeekableBlob(
 
 	exists, existsErr := blobStore.Exists(ctx, result.finalKey)
 	if existsErr != nil {
-		l.Warn("Failed to check for an existing blob before upload, will write it",
+		l.Warn(ctx, "Failed to check for an existing blob before upload, will write it",
 			logger_domain.Error(existsErr), logger_domain.String(logKeyStorageKey, result.finalKey))
 	} else if exists {
 		result.reused = true
@@ -146,7 +146,7 @@ func deleteTemporaryBlob(ctx context.Context, blobStore BlobStore, tempKey strin
 
 	ctx, l := logger_domain.From(ctx, log)
 	if err := blobStore.Delete(ctx, tempKey); err != nil {
-		l.Warn("Failed to remove a temporary blob after a failed upload",
+		l.Warn(ctx, "Failed to remove a temporary blob after a failed upload",
 			logger_domain.Error(err), logger_domain.String(logKeyStorageKey, tempKey))
 	}
 }
@@ -269,20 +269,20 @@ func finaliseBlobStorage(
 	ctx, l := logger_domain.From(ctx, log)
 	blobExists, err := blobStore.Exists(ctx, finalKey)
 	if err != nil {
-		l.Warn("Failed to check blob existence, will attempt upload",
+		l.Warn(ctx, "Failed to check blob existence, will attempt upload",
 			logger_domain.Error(err), logger_domain.String(logKeyStorageKey, finalKey))
 		blobExists = false
 	}
 
 	if blobExists {
-		l.Trace("Blob already exists (deduplication), reusing existing blob",
+		l.Trace(ctx, "Blob already exists (deduplication), reusing existing blob",
 			logger_domain.String(logKeyStorageKey, finalKey))
 		_ = blobStore.Delete(ctx, tempKey)
 		registryServiceBlobDeduplicationHitCount.Add(ctx, 1)
 		return nil
 	}
 
-	l.Trace("Blob doesn't exist, moving from temp to final location",
+	l.Trace(ctx, "Blob doesn't exist, moving from temp to final location",
 		logger_domain.String("from", tempKey), logger_domain.String("to", finalKey))
 	if err := blobStore.Rename(ctx, tempKey, finalKey); err != nil {
 		_ = blobStore.Delete(ctx, tempKey)

@@ -92,12 +92,12 @@ func (s *service) RegisterProvider(ctx context.Context, name string, provider St
 	shutdownName := fmt.Sprintf("storage-provider-%s", name)
 	shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
 		ctx, l := logger_domain.From(ctx, log)
-		l.Internal("Closing storage provider", logger_domain.String(logFieldProvider, name))
+		l.Internal(ctx, "Closing storage provider", logger_domain.String(logFieldProvider, name))
 		return provider.Close(ctx)
 	})
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered storage provider with resilience layers",
+	l.Internal(ctx, "Registered storage provider with resilience layers",
 		logger_domain.String(logFieldProvider, name),
 		logger_domain.Bool("retry_wrapped", shouldWrapRetry),
 		logger_domain.Bool("retry_provider_native", provider.SupportsRetry()),
@@ -189,7 +189,7 @@ func (s *service) RegisterTransformer(ctx context.Context, transformer StreamTra
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered stream transformer",
+	l.Internal(ctx, "Registered stream transformer",
 		logger_domain.String(logFieldTransformer, transformer.Name()),
 		logger_domain.String(logFieldTransformerType, string(transformer.Type())),
 		logger_domain.Int(logFieldPriority, transformer.Priority()))
@@ -244,7 +244,7 @@ func (s *service) RegisterDispatcher(ctx context.Context, dispatcher StorageDisp
 		return fmt.Errorf("failed to start storage dispatcher: %w", err)
 	}
 
-	l.Internal("Storage dispatcher registered and started")
+	l.Internal(ctx, "Storage dispatcher registered and started")
 	return nil
 }
 

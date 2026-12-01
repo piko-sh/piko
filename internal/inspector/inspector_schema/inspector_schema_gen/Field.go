@@ -233,8 +233,16 @@ func (rcv *Field) MutateDefinitionColumn(n int32) bool {
 	return rcv._tab.MutateInt32Slot(38, n)
 }
 
+func (rcv *Field) CanonicalTypeString() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(40))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func FieldStart(builder *flatbuffers.Builder) {
-	builder.StartObject(18)
+	builder.StartObject(19)
 }
 func FieldAddName(builder *flatbuffers.Builder, name flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(name), 0)
@@ -292,6 +300,9 @@ func FieldAddDefinitionLine(builder *flatbuffers.Builder, definitionLine int32) 
 }
 func FieldAddDefinitionColumn(builder *flatbuffers.Builder, definitionColumn int32) {
 	builder.PrependInt32Slot(17, definitionColumn, 0)
+}
+func FieldAddCanonicalTypeString(builder *flatbuffers.Builder, canonicalTypeString flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(18, flatbuffers.UOffsetT(canonicalTypeString), 0)
 }
 func FieldEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

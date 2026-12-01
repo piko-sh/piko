@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Manages per-file compilation logs with in-memory buffers and optional disk storage.
-// Provides isolated logging for each component to help developers debug compilation
-// issues in parallel builds.
-
 import (
 	"bytes"
 	"context"
@@ -147,27 +143,24 @@ func (s *CompilationLogStore) PrepareLogDirectory(ctx context.Context) {
 		if err := s.ensureLogDir(ctx); err != nil {
 			s.fileLoggingEnabled.Store(false)
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Compilation log directory unavailable; keeping logs in memory only",
+			l.Warn(ctx, "Compilation log directory unavailable; keeping logs in memory only",
 				logger_domain.String("logDir", s.logDir), logger_domain.Error(err))
 		}
 	})
 }
 
-// StartSession creates a new logger for a specific component path. The logger is separate
-// from the main application logger and writes to both an in-memory buffer and, if
-// enabled, a log file.
+// StartSession creates a component logger that writes to memory and optionally to a file.
 //
-// When the log file cannot be opened the session falls back to the in-memory buffer and
-// the failure is logged; the first failure in a build cycle is logged as a warning and
-// later ones at internal level so that a broken log directory cannot flood the log.
+// If the file cannot be opened, the logger still writes to memory. The first file failure
+// in a build cycle produces a warning. Later failures use the internal log level.
 //
 // Takes entryPointPath (string) which identifies the compilation entry point.
 // Takes relativePath (string) which specifies the component's relative path.
 //
-// Returns logger_domain.Logger which is the session logger.
+// Returns *logger_domain.Logger which is the session logger.
 //
-// Safe for concurrent use; the mutex is held only while registering the session.
-func (s *CompilationLogStore) StartSession(ctx context.Context, entryPointPath string, relativePath string) logger_domain.Logger {
+// Concurrency: Safe for concurrent use.
+func (s *CompilationLogStore) StartSession(ctx context.Context, entryPointPath string, relativePath string) *logger_domain.Logger {
 	buffer := new(sessionBuffer)
 	bufferHandler := slog.NewJSONHandler(buffer, &slog.HandlerOptions{
 		Level:       s.minLogLevel,
@@ -246,7 +239,7 @@ func (s *CompilationLogStore) Clear(ctx context.Context) {
 
 	if err := closeLogWriters(closers); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Closing compilation log files during clear failed", logger_domain.Error(err))
+		l.Warn(ctx, "Closing compilation log files during clear failed", logger_domain.Error(err))
 	}
 }
 
@@ -262,7 +255,7 @@ func (s *CompilationLogStore) Shutdown(ctx context.Context) {
 
 	if err := closeLogWriters(closers); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Closing compilation log files during shutdown failed", logger_domain.Error(err))
+		l.Warn(ctx, "Closing compilation log files during shutdown failed", logger_domain.Error(err))
 	}
 }
 
@@ -275,13 +268,13 @@ func (s *CompilationLogStore) Shutdown(ctx context.Context) {
 func (s *CompilationLogStore) reportSessionFileFailure(ctx context.Context, relativePath string, err error) {
 	_, l := logger_domain.From(ctx, log)
 	if s.fileFailureReported.CompareAndSwap(false, true) {
-		l.Warn("Compilation log file unavailable; keeping session logs in memory only",
+		l.Warn(ctx, "Compilation log file unavailable; keeping session logs in memory only",
 			logger_domain.String("component", relativePath),
 			logger_domain.String("logDir", s.logDir),
 			logger_domain.Error(err))
 		return
 	}
-	l.Internal("Compilation log file unavailable; keeping session logs in memory only",
+	l.Internal(ctx, "Compilation log file unavailable; keeping session logs in memory only",
 		logger_domain.String("component", relativePath),
 		logger_domain.Error(err))
 }
@@ -309,7 +302,7 @@ func (s *CompilationLogStore) ensureLogDir(ctx context.Context) error {
 	}
 	if closeErr := sandbox.Close(); closeErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Closing compilation log directory sandbox failed", logger_domain.Error(closeErr))
+		l.Warn(ctx, "Closing compilation log directory sandbox failed", logger_domain.Error(closeErr))
 	}
 	return nil
 }

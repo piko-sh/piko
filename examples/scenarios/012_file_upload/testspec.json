@@ -30,9 +30,9 @@
       "value": "15000"
     },
     {
-      "action": "checkText",
+      "action": "checkTextContains",
       "selector": ".status",
-      "expected": "sample.txt"
+      "expected": "Uploaded: sample.txt"
     }
   ]
 }

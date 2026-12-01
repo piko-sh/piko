@@ -55,7 +55,7 @@ func findComponentTagAtPosition(rootNodes []*ast_domain.TemplateNode, line, _ ui
 			return
 		}
 
-		if node.Location.Line == targetLine {
+		if int(node.Location.Line) == targetLine {
 			if node.TagName != "" {
 				result = node
 			}
@@ -92,27 +92,27 @@ func calculateTagEndPosition(content []byte, node *ast_domain.TemplateNode) (lin
 	}
 
 	lines := bytes.Split(content, []byte("\n"))
-	if node.Location.Line-1 >= len(lines) {
+	if int(node.Location.Line-1) >= len(lines) {
 		return 0, 0, false, false
 	}
 
 	startLine := node.Location.Line - 1
 	startCol := node.Location.Column - 1
 
-	for lineIndex := startLine; lineIndex < len(lines) && lineIndex < startLine+maxTagSearchLines; lineIndex++ {
+	for lineIndex := startLine; int(lineIndex) < len(lines) && lineIndex < startLine+maxTagSearchLines; lineIndex++ {
 		lineContent := lines[lineIndex]
 		searchStart := 0
 
 		if lineIndex == startLine {
-			searchStart = startCol
+			searchStart = int(startCol)
 		}
 
 		if index := bytes.Index(lineContent[searchStart:], []byte("/>")); index != -1 {
-			return safeconv.IntToUint32(lineIndex), safeconv.IntToUint32(searchStart + index), true, true
+			return safeconv.Int32ToUint32(lineIndex), safeconv.IntToUint32(searchStart + index), true, true
 		}
 
 		if index := bytes.Index(lineContent[searchStart:], []byte(">")); index != -1 {
-			return safeconv.IntToUint32(lineIndex), safeconv.IntToUint32(searchStart + index), false, true
+			return safeconv.Int32ToUint32(lineIndex), safeconv.IntToUint32(searchStart + index), false, true
 		}
 	}
 

@@ -10,74 +10,94 @@ nav:
 
 # How to use ClickHouse with Piko
 
-The Piko querier supports ClickHouse as a first-class engine.
-Piko parses ClickHouse SQL, builds a structured catalogue from your
-migrations, and generates type-safe Go code from your queries. The
-workflow matches the postgres, sqlite, and mysql engines,
-and Piko handles ClickHouse-specific shapes automatically.
+The Piko querier supports ClickHouse as a full engine. Piko parses
+ClickHouse SQL, builds a model of your schema from your migrations
+and generates type-safe Go code from your queries. The workflow
+matches the PostgreSQL, SQLite and MySQL engines, and Piko handles
+ClickHouse-specific syntax and types automatically.
 
-This guide covers the things that diverge from SQL-standard
-engines. Those areas are type wrappers, `{name:Type}` named parameters, MergeTree
-table-engine clauses, ARRAY JOIN, FINAL, and migration semantics.
+This guide covers the areas where ClickHouse differs from engines that
+follow standard SQL more closely. Those areas are `{name:Type}` named
+parameters, type wrappers, MergeTree table-engine clauses, `ARRAY JOIN`,
+`FINAL`, asynchronous mutations and migration behaviour.
 
-## Quick start
+## Register a ClickHouse database
 
-Wire ClickHouse into your application config:
+Open a connection with the ClickHouse driver and register it with the
+ClickHouse engine:
 
 ```go
 import (
+    "database/sql"
+    "os"
+
+    _ "github.com/ClickHouse/clickhouse-go/v2"
+
+    "piko.sh/piko"
     "piko.sh/piko/wdk/db"
     "piko.sh/piko/wdk/db/db_engine_clickhouse"
 )
 
-func dbConfig() db.EngineConfig {
-    return db_engine_clickhouse.ClickHouse()
+conn, err := sql.Open("clickhouse", os.Getenv("CLICKHOUSE_DSN"))
+if err != nil {
+    return err
 }
+
+option := piko.WithDatabase("analytics", &db.DatabaseRegistration{
+    DB:           conn,
+    EngineConfig: db_engine_clickhouse.ClickHouse(),
+})
 ```
 
-`ClickHouse()` returns a fully configured `db.EngineConfig` with:
+Pass `option` to `internal.NewServer` in `cmd/main/main.go`, as
+[How to write and run database migrations](migrations.md#run-migrations-at-startup)
+shows for SQLite. `ClickHouse()` returns a complete `db.EngineConfig`
+with these parts:
 
-- The driver name `clickhouse` (registered by the
-  `github.com/ClickHouse/clickhouse-go/v2` package).
-- The ClickHouse engine adapter (parser, type system, function
-  catalogue).
-- `db.ClickHouseDialect()` for migration execution, which
-  runs each statement separately (ClickHouse has no DDL transactions)
-  and uses no-op locking (ClickHouse has no advisory locks).
+- The driver name `clickhouse`, which the
+  `github.com/ClickHouse/clickhouse-go/v2` package registers.
+- The ClickHouse engine, which knows ClickHouse's syntax, types and
+  functions.
+- `db.ClickHouseDialect()` for running migrations, which runs each
+  statement separately, because ClickHouse has no DDL transactions,
+  and takes no lock, because ClickHouse has no advisory locks.
 
-## Named parameters: `{name:Type}`
+## Write named parameters as `{name:Type}`
 
-ClickHouse's native protocol uses brace-delimited parameters with an
-embedded type tag. Piko keeps the `{name:Type}` brace form (it does
-not rewrite to positional placeholders). Piko does rewrite each
-parameter name to a `p_`-prefixed wire name, so reserved keywords
-like `limit` and `offset` cannot reach the server as parameter names.
+ClickHouse's native protocol uses parameters in braces with the type
+written inside them. Piko keeps this `{name:Type}` form rather than
+rewriting it to positional placeholders, but it does give each
+parameter a `p_` prefix on the wire, so reserved words such as `limit`
+and `offset` never reach the server as parameter names. For example,
+this query takes one `UInt64` parameter:
 
 ```sql
 -- piko.query(GetUser, one)
 SELECT id, email FROM users WHERE id = {user_id:UInt64};
 ```
 
-Piko sends `{user_id:UInt64}` to the server as `{p_user_id:UInt64}`
-and the generated Go method binds the value via
-`clickhouse.Named("p_user_id", ...)` behind the scenes:
+Piko sends `{user_id:UInt64}` to the server as `{p_user_id:UInt64}`,
+and the generated method binds the value with
+`clickhouse.Named("p_user_id", ...)`, so you call it with a plain
+argument:
 
 ```go
 user, err := queries.GetUser(ctx, 42)
 ```
 
-The same `{name:Type}` token can appear multiple times in one query.
-All occurrences bind to the single Go parameter:
+The same `{name:Type}` token can appear several times in one query,
+and every occurrence binds to the single Go parameter:
 
 ```sql
 -- piko.query(FindLinked, many)
 SELECT id FROM nodes WHERE id = {nid:UInt64} OR parent_id = {nid:UInt64};
 ```
 
-## Type wrappers
+## Know the Go type of each column
 
-ClickHouse encodes wrappers inside the type name. Piko strips them
-during normalisation and surfaces the resulting Go type:
+ClickHouse writes wrappers such as `Nullable` and `Array` inside the
+type name. Piko unwraps them, and the table shows the Go type each
+declaration produces:
 
 | Type declaration | Generated Go field |
 |---|---|
@@ -87,24 +107,28 @@ during normalisation and surfaces the resulting Go type:
 | `Array(String)` | `[]string` |
 | `Array(Nullable(UInt32))` | `[]*uint32` |
 | `LowCardinality(String)` | `string` (storage hint only) |
-| `Tuple(String, UInt64)` | named struct with `_1` / `_2` fields |
-| `Tuple(name String, age UInt64)` | named struct with declared field names |
+| `Bool` | `bool` |
+| `UInt8` used as a flag | `uint8` |
+| `Tuple(String, UInt64)` | `[]any`, with the fields in order |
+| `Tuple(name String, age UInt64)` | `map[string]any` keyed by field name through `database/sql`, or a struct with the declared field names on the native driver |
 | `Map(String, UInt32)` | `map[string]uint32` |
-| `Nested(name String, age UInt64)` | `[]struct { Name string; Age uint64 }` (sugar for `Array(Tuple(...))`) |
+| `Nested(name String, age UInt64)` | one field per stored column, such as `[]string` and `[]uint64` |
 | `DateTime64(6, 'UTC')` | `time.Time` |
 | `Decimal(18, 4)` | high-precision decimal type |
-| `Enum8('a' = 1, 'b' = 2)` | string-backed enum |
-| `UUID` | `github.com/google/uuid.UUID` or `string` |
+| `Enum8('a' = 1, 'b' = 2)` | `string` |
+| `UUID` | `github.com/google/uuid.UUID` |
 
-`Nullable(T)` becomes `Null[T]` in a row struct. A nullable array
-element stays a `*T`, and a custom `go_type:` mapping stays a `*Type`.
-Piko strips `LowCardinality(T)` because it is a storage-side compression
-hint with no client-side impact.
+`Nullable(T)` becomes `Null[T]` in a row struct, while a nullable array
+element stays a `*T` and a custom `go_type:` mapping stays a pointer.
+Piko drops `LowCardinality(T)` because it is a storage-side compression
+hint that makes no difference to the client. A `Bool` column becomes a
+Go `bool`, and older schemas that store flags as `UInt8` keep a `uint8`
+field.
 
-## CREATE TABLE engine clauses
+## Declare MergeTree tables
 
-ClickHouse's `CREATE TABLE` carries query-planning metadata after the
-column list. Piko parses the whole declaration:
+ClickHouse's `CREATE TABLE` carries query-planning settings after the
+column list, and Piko reads the whole declaration:
 
 ```sql
 CREATE TABLE events (
@@ -119,24 +143,17 @@ SETTINGS index_granularity = 8192
 TTL ts + INTERVAL 90 DAY;
 ```
 
-Piko captures the `ENGINE`, `PARTITION BY`, `ORDER BY`, `SAMPLE BY`, `SETTINGS`, and
-`TTL` clauses verbatim into the catalogue mutation's
-`EngineSpecific` map. Downstream consumers (PREWHERE eligibility,
-FINAL semantics) can inspect them without re-parsing the SQL. When
-your migration declares no explicit `PRIMARY KEY`, Piko infers it from the
-`ORDER BY` column list to match ClickHouse's own behaviour.
+Piko reads the `ENGINE`, `PARTITION BY`, `ORDER BY`, `PRIMARY KEY`,
+`SAMPLE BY`, `SETTINGS`, `TTL` and `COMMENT` clauses. When the table
+has no explicit `PRIMARY KEY`, Piko takes it from `ORDER BY`, as
+ClickHouse does. Piko accepts any engine declaration, and the engine
+you choose does not change how queries are typed.
 
-Piko accepts any engine declaration. The standard MergeTree family
-(MergeTree, ReplacingMergeTree, SummingMergeTree, and the other
-collapsing and aggregating variants) plus the Log, Memory, and
-Distributed engines carry semantic meaning to Piko. Any other engine
-stays catalogue-only. See the ClickHouse documentation for the full
-engine list.
+## Use ClickHouse's SELECT extensions
 
-## SELECT extensions
-
-ClickHouse-specific SELECT clauses parse cleanly. Code generation
-emits them in the SQL passed to the driver:
+ClickHouse-specific clauses such as `FINAL`, `ARRAY JOIN`, `SAMPLE`,
+`PREWHERE` and `LIMIT ... BY` parse cleanly, and the generated code
+keeps them in the SQL it sends to the driver:
 
 ```sql
 -- piko.query(LatestVersion, one)
@@ -155,21 +172,22 @@ SELECT id FROM events PREWHERE region = {region:String} WHERE ts > {start:DateTi
 SELECT id, cat, ts FROM events ORDER BY cat, ts DESC LIMIT 3 BY cat;
 ```
 
-JOIN variants: `INNER`, `LEFT`, `RIGHT`, `FULL`, `CROSS`, plus
-ClickHouse's `ASOF`, `SEMI`, and `ANTI` variants. `ARRAY JOIN` and
-`LEFT ARRAY JOIN` both parse. The analyser treats array-joined
-columns as scalar projections in the result.
+The supported joins are `INNER`, `LEFT`, `RIGHT`, `FULL` and `CROSS`,
+plus ClickHouse's `ASOF`, `SEMI` and `ANTI` variants. `ARRAY JOIN` and
+`LEFT ARRAY JOIN` both parse, and Piko types each array-joined name as
+the server does.
 
-`GROUP BY` accepts the standard `WITH ROLLUP`, `WITH CUBE`, and
-`WITH TOTALS` extensions.
+`GROUP BY` accepts the `WITH ROLLUP`, `WITH CUBE` and `WITH TOTALS`
+extensions.
 
-## Outer joins and `join_use_nulls`
+## Handle outer joins and `join_use_nulls`
 
 ClickHouse fills the unmatched side of a `LEFT`, `RIGHT` or `FULL`
 join according to the server's `join_use_nulls` setting. By default
-it is off, and an unmatched row carries each column type's default
-value (`0`, `''`) rather than NULL, so Piko generates a joined column
-as a `Null[T]` only when its type is `Nullable(T)`:
+the setting is off, and an unmatched row carries each column type's
+default value, such as `0` or `''`, rather than NULL. Piko therefore
+generates a joined column as a `Null[T]` only when its type is
+`Nullable(T)`:
 
 ```sql
 -- piko.query(ListAuthorsWithBooks, many)
@@ -177,10 +195,11 @@ SELECT authors.name, books.title
 FROM authors LEFT JOIN books ON books.author_id = authors.id;
 ```
 
-With the default, `Title` is a `string` and an author without books
+With the default, `Title` is a `string`, and an author without books
 reads as an empty title. If your servers or settings profile turn
-`join_use_nulls` on, tell the engine, so the outer side's columns
-become `Null[T]` fields that can hold the NULLs the server then returns:
+`join_use_nulls` on, tell the engine, so that the outer side's columns
+become `Null[T]` fields that can hold the NULLs the server then
+returns:
 
 ```go
 config := db_engine_clickhouse.ClickHouse()
@@ -189,117 +208,103 @@ config.Engine = db_engine_clickhouse.NewClickHouseEngine(
 )
 ```
 
-Earlier Piko releases generated every outer-joined column as a
-pointer whatever the setting. Under the default setting those
-pointers were never nil, so after upgrading only the field types
-change: code that dereferenced them reads the plain values instead.
+## Run migrations on ClickHouse
 
-## Migration semantics
+ClickHouse has no DDL transactions and no advisory locks, so the
+ClickHouse migration dialect (`db.ClickHouseDialect()`) works around
+both:
 
-ClickHouse has no DDL transactions and no advisory locks. The Piko
-migration dialect (`db.ClickHouseDialect()`) handles both
-constraints:
-
-- **Per-statement execution.** Piko splits each migration's body on
-  top-level semicolons and executes one statement at a time.
-- **Append-only history.** Each up-migration records a single
-  completed row on success. It does not use per-statement dirty or
-  `last_statement` resumable tracking, so a failed migration does
-  not record partial progress to resume from.
-- **No-op locking.** ClickHouse migration locking is a no-op. There
-  is no `piko_migration_lock` table and no in-database serialisation
-  between concurrent migrators. Coordinate concurrent migrators
-  externally (CI lock or deployment gate) for production
-  multi-replica setups.
+- **One statement at a time.** Piko splits each migration on top-level
+  semicolons and runs one statement at a time.
+- **Resumable progress.** Each migration records one completed history
+  row once every statement has run. Piko keeps its progress statement
+  by statement in a separate table, so a migration that fails part-way
+  stays pending and the next `Up` resumes after the last completed
+  statement.
+- **No lock.** Piko takes no lock on ClickHouse, so nothing in the
+  database stops two migrators running at once. For production set-ups
+  with several replicas, coordinate migrators outside the database,
+  for example with a CI lock or a deployment gate.
 - **History table engine.** The `piko_migrations` and `piko_seeds`
   tables use `ENGINE = ReplacingMergeTree(applied_at) ORDER BY
-  version`, which collapses duplicate version rows on merge. Piko
-  reads the history with `FINAL` to see the current applied set.
+  version`, which merges duplicate version rows, and Piko reads the
+  history with `FINAL` to see the current set of applied migrations.
 
-Piko maps the `Bool` type to ClickHouse's native `Bool` (UInt8
-underneath). Earlier ClickHouse versions used `UInt8` directly for
-boolean flags. Piko accepts both.
+## Run asynchronous mutations
 
-## Asynchronous mutations
-
-`ALTER TABLE ... UPDATE` and `ALTER TABLE ... DELETE` run
-fire-and-forget on the ClickHouse server. The server accepts the statement,
-queues a background mutation in `system.mutations`, and sends the
-client no rows-affected count. Use the `asyncexec` command
-to surface that lifecycle in the generated method:
+`ALTER TABLE ... UPDATE` and `ALTER TABLE ... DELETE` run in the
+background on the ClickHouse server. The server accepts the statement,
+queues a mutation in `system.mutations` and sends the client no count
+of affected rows. Use the `asyncexec` command so that the generated
+method makes this clear:
 
 ```sql
 -- piko.query(PurgeOld, asyncexec)
 ALTER TABLE events DELETE WHERE ts < {cutoff:DateTime};
 ```
 
-The generated method has signature `PurgeOld(ctx, cutoff) error` and
-carries a doc comment documenting that a nil return means the server
-accepted the queued mutation, not that the mutation has finished
-applying. Inspect `system.mutations` for completion status.
+The generated method has the signature `PurgeOld(ctx, cutoff) error`,
+and its doc comment says that a nil return means the server accepted
+the queued mutation, not that the mutation has finished. Check
+`system.mutations` to see whether it has completed.
 
-Using `exec` on the same statement still works because the underlying
-driver call is identical. The analyser emits a Hint diagnostic
-(`Q040`) recommending `asyncexec`. That diagnostic keeps a
-synchronous-looking call signature from quietly hiding the
-fire-and-forget semantics.
+Using `exec` on the same statement also works, because the driver
+call is identical. The analyser then reports a hint diagnostic, `Q040`,
+that recommends `asyncexec`, so the synchronous-looking signature does
+not hide that the mutation runs in the background.
 
-## User-defined functions
+## Call user-defined functions
 
-`CREATE FUNCTION name AS (params) -> expr` registers a lambda in the
-catalogue. Piko parses the lambda body structurally and infers the return
-type from the body expression:
+`CREATE FUNCTION name AS (params) -> expr` in a migration defines a
+lambda function. Piko types each call as ClickHouse does, from the
+lambda's body, with each parameter taking the type of its argument.
+For example, a migration can create two functions:
 
 ```sql
 CREATE FUNCTION times_two AS x -> x * 2;
-```
-
-The body's `x * 2` resolves through the type system. The literal
-side anchors the supertype so calls to `times_two(...)` carry a
-typed return value instead of degrading to `any`. Polymorphic
-bodies whose parameters the type system cannot resolve against the call site,
-for example `(x, y) -> x + y`, degrade to `Unknown`. The
-parameter types are not knowable without a call-site narrowing.
-Override per call site with a `piko.column` directive when the
-analyser cannot pick a type. Define the polymorphic function in a
-migration:
-
-```sql
 CREATE FUNCTION add_xy AS (x, y) -> x + y;
 ```
 
-Then anchor its return type at the call site with `piko.column`:
+A query can then call both:
 
 ```sql
 -- piko.query(Compute, one)
--- piko.column(result, go_type: int32)
-SELECT add_xy({a:Int32}, {b:Int32}) AS result;
+SELECT times_two({n:UInt32}) AS doubled, add_xy({a:Int32}, {b:Int32}) AS total;
 ```
 
-Piko still accepts the legacy form `CREATE FUNCTION name` without `AS lambda`.
-The catalogue records the name and downstream calls
-receive `Unknown` for the return type.
+`doubled` is a `uint64` and `total` an `int64`. Where a function's body
+calls something Piko cannot type, the column becomes `any`, and you can
+give it a type with a `piko.column` directive:
 
-## Complex types
+```sql
+-- piko.query(ComputeTyped, one)
+-- piko.column(result, go_type: int64)
+SELECT my_function({a:Int32}) AS result;
+```
 
-ClickHouse's variant, dynamic, and aggregate-state types map to
-specific Go types by default:
+Piko also accepts the older form `CREATE FUNCTION name` without
+`AS lambda`, but it then has no body to read, so a call of that
+function is typed `any`.
 
-| ClickHouse type | Default Go type |
+## Read variant, dynamic and aggregate-state columns
+
+Some ClickHouse types have no direct Go counterpart, so Piko maps or
+refuses them as follows:
+
+| ClickHouse type | Generated Go type |
 |---|---|
-| `Variant(A, B, ...)` | `encoding/json.RawMessage` |
-| `Dynamic` | `encoding/json.RawMessage` |
-| `AggregateFunction(...)` | `[]byte` |
-| `SimpleAggregateFunction(...)` | `[]byte` |
+| `SimpleAggregateFunction(f, T)` | the Go type of `T`, such as `uint64` for `SimpleAggregateFunction(sum, UInt64)` |
+| `Dynamic` | `any`, holding the value the row stores, or `nil` |
+| `AggregateFunction(f, T)` | refused with `Q059`, because neither driver can decode the state |
+| `Variant(A, B, ...)` | refused with `Q059`, because both drivers read a `Variant` only into their own type |
 
-The variant and dynamic mappings preserve the active member's wire
-representation as JSON so callers can decode the tagged payload at
-runtime. The aggregate-state mapping preserves the opaque binary
-blob so callers can re-feed it into `*Merge*` aggregations. Both mappings
-ignore nullability since the wire shape is identical.
+To read an `AggregateFunction` column, select `finalizeAggregation(x)`
+or the aggregate's `-Merge` combinator, such as `uniqMerge(x)`. To read
+a `Variant` column, select `toString(x)` for its value as text or
+`variantElement(x, 'T')` for one member.
 
-Override the default per call site with `piko.column(go_type: ...)`
-when a concrete decoded type is more ergonomic:
+To use your own Go type for a column the driver can scan, override the
+default at one call site with `piko.column(go_type: ...)`:
 
 ```sql
 -- piko.query(LoadEvent, one)
@@ -307,18 +312,23 @@ when a concrete decoded type is more ergonomic:
 SELECT id, payload FROM events WHERE id = {id:UInt64};
 ```
 
-## Not supported yet
+## Features Piko does not support yet
 
-These ClickHouse features are not in scope for v1:
+The ClickHouse provider has the following limitations.
 
-- Cluster-wide DDL (`ON CLUSTER cluster_name`) parses through the
-  clause as opaque metadata but offers no cluster-aware codegen.
+- Cluster-wide DDL (`ON CLUSTER cluster_name`) is accepted, but code
+  generation is not cluster-aware.
+- The `COLUMNS(...)` matcher fails with a syntax error, so name the
+  columns instead.
+- A query that starts with `FROM`, as in `FROM t SELECT ...`, or with a
+  parenthesis, as in `(SELECT ...) UNION ...`, fails with a syntax
+  error, so put `SELECT` first and leave out the outer parentheses.
 
 ## See also
 
-- [Querier reference](../../reference/querier.md), the full
-  directive surface and command kinds.
-- [Engine swapping guide](swapping-engines.md) for moving between
-  engines.
+- [Querier reference](../../reference/querier.md) for every directive
+  and command kind.
+- [How to swap database engines](swapping-engines.md) for moving
+  between engines.
 - ClickHouse documentation: https://clickhouse.com/docs
 - `clickhouse-go/v2` driver: https://github.com/ClickHouse/clickhouse-go

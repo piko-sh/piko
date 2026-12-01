@@ -112,118 +112,105 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar9 := arena.GetNode()
 			tempVar9.NodeType = pikoruntime.NodeElement
 			tempVar9.TagName = "article"
-			_, tempVar10Slice := arena.GetAttrSlice(3)
-			tempVar9.Attributes = tempVar10Slice
-			_, tempVar11Slice := arena.GetAttrWriterSlice(1)
-			tempVar9.AttributeWriters = tempVar11Slice
-			_, tempVar12Slice := arena.GetChildSlice(3)
-			tempVar9.Children = tempVar12Slice
-			tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"})
-			tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "data-type", Value: "{{ msg.Type }}"})
-			tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "message"})
-			tempVar13 := arena.GetDirectWriter()
-			tempVar13.SetName("p-key")
-			tempVar13.AppendString("r.0:1:0.")
-			tempVar13.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-			tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar13)
+			tempVar9.Attributes = staticAttrs_4
+			_, tempVar10Slice := arena.GetAttrWriterSlice(1)
+			tempVar9.AttributeWriters = tempVar10Slice
+			_, tempVar11Slice := arena.GetChildSlice(3)
+			tempVar9.Children = tempVar11Slice
+			tempVar12 := arena.GetDirectWriter()
+			tempVar12.SetName("p-key")
+			tempVar12.AppendString("r.0:1:0.")
+			tempVar12.AppendInt(int64(__pikoLoopIdx))
+			tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar12)
 			// line pages/messages.pk:60
-			tempVar14 := arena.GetNode()
-			tempVar14.NodeType = pikoruntime.NodeElement
-			tempVar14.TagName = "span"
-			_, tempVar15Slice := arena.GetAttrSlice(2)
-			tempVar14.Attributes = tempVar15Slice
-			_, tempVar16Slice := arena.GetAttrWriterSlice(1)
-			tempVar14.AttributeWriters = tempVar16Slice
-			_, tempVar17Slice := arena.GetChildSlice(1)
-			tempVar14.Children = tempVar17Slice
-			tempVar14.Attributes = append(tempVar14.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"})
-			tempVar14.Attributes = append(tempVar14.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "author"})
+			tempVar13 := arena.GetNode()
+			tempVar13.NodeType = pikoruntime.NodeElement
+			tempVar13.TagName = "span"
+			tempVar13.Attributes = staticAttrs_5
+			_, tempVar14Slice := arena.GetAttrWriterSlice(1)
+			tempVar13.AttributeWriters = tempVar14Slice
+			_, tempVar15Slice := arena.GetChildSlice(1)
+			tempVar13.Children = tempVar15Slice
+			tempVar16 := arena.GetDirectWriter()
+			tempVar16.SetName("p-key")
+			tempVar16.AppendString("r.0:1:0.")
+			tempVar16.AppendInt(int64(__pikoLoopIdx))
+			tempVar16.AppendString(":0")
+			tempVar13.AttributeWriters = append(tempVar13.AttributeWriters, tempVar16)
+			// line pages/messages.pk:60
+			tempVar17 := arena.GetNode()
+			tempVar17.NodeType = pikoruntime.NodeText
 			tempVar18 := arena.GetDirectWriter()
-			tempVar18.SetName("p-key")
-			tempVar18.AppendString("r.0:1:0.")
-			tempVar18.AppendFNVString(pikoruntime.ValueToString(msg))
-			tempVar18.AppendString(":0")
-			tempVar14.AttributeWriters = append(tempVar14.AttributeWriters, tempVar18)
-			// line pages/messages.pk:60
+			tempVar18.AppendEscapeString(msg.Author)
+			tempVar17.TextContentWriter = tempVar18
+			tempVar13.Children = append(tempVar13.Children, tempVar17)
+			tempVar9.Children = append(tempVar9.Children, tempVar13)
+			// line pages/messages.pk:61
 			tempVar19 := arena.GetNode()
-			tempVar19.NodeType = pikoruntime.NodeText
-			tempVar20 := arena.GetDirectWriter()
-			tempVar20.AppendEscapeString(msg.Author)
-			tempVar19.TextContentWriter = tempVar20
-			tempVar14.Children = append(tempVar14.Children, tempVar19)
-			tempVar9.Children = append(tempVar9.Children, tempVar14)
+			tempVar19.NodeType = pikoruntime.NodeElement
+			tempVar19.TagName = "p"
+			tempVar19.Attributes = staticAttrs_6
+			_, tempVar20Slice := arena.GetAttrWriterSlice(1)
+			tempVar19.AttributeWriters = tempVar20Slice
+			_, tempVar21Slice := arena.GetChildSlice(1)
+			tempVar19.Children = tempVar21Slice
+			tempVar22 := arena.GetDirectWriter()
+			tempVar22.SetName("p-key")
+			tempVar22.AppendString("r.0:1:0.")
+			tempVar22.AppendInt(int64(__pikoLoopIdx))
+			tempVar22.AppendString(":1")
+			tempVar19.AttributeWriters = append(tempVar19.AttributeWriters, tempVar22)
 			// line pages/messages.pk:61
-			tempVar21 := arena.GetNode()
-			tempVar21.NodeType = pikoruntime.NodeElement
-			tempVar21.TagName = "p"
-			_, tempVar22Slice := arena.GetAttrSlice(2)
-			tempVar21.Attributes = tempVar22Slice
-			_, tempVar23Slice := arena.GetAttrWriterSlice(1)
-			tempVar21.AttributeWriters = tempVar23Slice
-			_, tempVar24Slice := arena.GetChildSlice(1)
-			tempVar21.Children = tempVar24Slice
-			tempVar21.Attributes = append(tempVar21.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"})
-			tempVar21.Attributes = append(tempVar21.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "content"})
-			tempVar25 := arena.GetDirectWriter()
-			tempVar25.SetName("p-key")
-			tempVar25.AppendString("r.0:1:0.")
-			tempVar25.AppendFNVString(pikoruntime.ValueToString(msg))
-			tempVar25.AppendString(":1")
-			tempVar21.AttributeWriters = append(tempVar21.AttributeWriters, tempVar25)
-			// line pages/messages.pk:61
-			tempVar26 := arena.GetNode()
-			tempVar26.NodeType = pikoruntime.NodeText
-			tempVar27 := arena.GetDirectWriter()
-			tempVar27.AppendEscapeString(msg.Content)
-			tempVar26.TextContentWriter = tempVar27
-			tempVar21.Children = append(tempVar21.Children, tempVar26)
-			tempVar9.Children = append(tempVar9.Children, tempVar21)
+			tempVar23 := arena.GetNode()
+			tempVar23.NodeType = pikoruntime.NodeText
+			tempVar24 := arena.GetDirectWriter()
+			tempVar24.AppendEscapeString(msg.Content)
+			tempVar23.TextContentWriter = tempVar24
+			tempVar19.Children = append(tempVar19.Children, tempVar23)
+			tempVar9.Children = append(tempVar9.Children, tempVar19)
 			// line pages/messages.pk:62
-			tempVar28 := arena.GetNode()
-			tempVar28.NodeType = pikoruntime.NodeElement
-			tempVar28.TagName = "small"
-			_, tempVar29Slice := arena.GetAttrSlice(2)
-			tempVar28.Attributes = tempVar29Slice
-			_, tempVar30Slice := arena.GetAttrWriterSlice(1)
-			tempVar28.AttributeWriters = tempVar30Slice
-			_, tempVar31Slice := arena.GetChildSlice(1)
-			tempVar28.Children = tempVar31Slice
-			tempVar28.Attributes = append(tempVar28.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"})
-			tempVar28.Attributes = append(tempVar28.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "id"})
-			tempVar32 := arena.GetDirectWriter()
-			tempVar32.SetName("p-key")
-			tempVar32.AppendString("r.0:1:0.")
-			tempVar32.AppendFNVString(pikoruntime.ValueToString(msg))
-			tempVar32.AppendString(":2")
-			tempVar28.AttributeWriters = append(tempVar28.AttributeWriters, tempVar32)
+			tempVar25 := arena.GetNode()
+			tempVar25.NodeType = pikoruntime.NodeElement
+			tempVar25.TagName = "small"
+			tempVar25.Attributes = staticAttrs_7
+			_, tempVar26Slice := arena.GetAttrWriterSlice(1)
+			tempVar25.AttributeWriters = tempVar26Slice
+			_, tempVar27Slice := arena.GetChildSlice(1)
+			tempVar25.Children = tempVar27Slice
+			tempVar28 := arena.GetDirectWriter()
+			tempVar28.SetName("p-key")
+			tempVar28.AppendString("r.0:1:0.")
+			tempVar28.AppendInt(int64(__pikoLoopIdx))
+			tempVar28.AppendString(":2")
+			tempVar25.AttributeWriters = append(tempVar25.AttributeWriters, tempVar28)
 			// line pages/messages.pk:62
-			tempVar33 := arena.GetNode()
-			tempVar33.NodeType = pikoruntime.NodeText
-			tempVar34 := arena.GetDirectWriter()
-			tempVar34.AppendString("ID: ")
-			tempVar34.AppendEscapeString(msg.ID)
-			tempVar33.TextContentWriter = tempVar34
-			tempVar28.Children = append(tempVar28.Children, tempVar33)
-			tempVar9.Children = append(tempVar9.Children, tempVar28)
+			tempVar29 := arena.GetNode()
+			tempVar29.NodeType = pikoruntime.NodeText
+			tempVar30 := arena.GetDirectWriter()
+			tempVar30.AppendString("ID: ")
+			tempVar30.AppendEscapeString(msg.ID)
+			tempVar29.TextContentWriter = tempVar30
+			tempVar25.Children = append(tempVar25.Children, tempVar29)
+			tempVar9.Children = append(tempVar9.Children, tempVar25)
 			tempVar7.Children = append(tempVar7.Children, tempVar9)
 		}
 	}
 	tempVar1.Children = append(tempVar1.Children, tempVar7)
 	// line pages/messages.pk:65
-	tempVar35 := arena.GetNode()
-	tempVar35.NodeType = pikoruntime.NodeElement
-	tempVar35.TagName = "footer"
-	tempVar35.Attributes = staticAttrs_4
-	_, tempVar36Slice := arena.GetChildSlice(1)
-	tempVar35.Children = tempVar36Slice
+	tempVar31 := arena.GetNode()
+	tempVar31.NodeType = pikoruntime.NodeElement
+	tempVar31.TagName = "footer"
+	tempVar31.Attributes = staticAttrs_8
+	_, tempVar32Slice := arena.GetChildSlice(1)
+	tempVar31.Children = tempVar32Slice
 	// line pages/messages.pk:65
-	tempVar37 := arena.GetNode()
-	tempVar37.NodeType = pikoruntime.NodeText
-	tempVar38 := arena.GetDirectWriter()
-	tempVar38.AppendEscapeString(pageData.Footer)
-	tempVar37.TextContentWriter = tempVar38
-	tempVar35.Children = append(tempVar35.Children, tempVar37)
-	tempVar1.Children = append(tempVar1.Children, tempVar35)
+	tempVar33 := arena.GetNode()
+	tempVar33.NodeType = pikoruntime.NodeText
+	tempVar34 := arena.GetDirectWriter()
+	tempVar34.AppendEscapeString(pageData.Footer)
+	tempVar33.TextContentWriter = tempVar34
+	tempVar31.Children = append(tempVar31.Children, tempVar33)
+	tempVar1.Children = append(tempVar1.Children, tempVar31)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
 	_ = pageMeta
@@ -236,14 +223,22 @@ var (
 	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 56
 	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 57
 	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 58
-	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 65
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 59
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 60
+	staticAttrs_6 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 61
+	staticAttrs_7 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 62
+	staticAttrs_8 []pikoruntime.HTMLAttribute // SOURCE: pages/messages.pk, LINE: 65
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "message-board"}}
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "header"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "messages"}}
-	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "footer"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "class", Value: "message"}, pikoruntime.HTMLAttribute{Name: "data-type", Value: "{{ msg.Type }}"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "class", Value: "author"}}
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "class", Value: "content"}}
+	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "class", Value: "id"}}
+	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_messages_fdeccdaf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "footer"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_09_text_assertions/dist/pages/pages_messages_fdeccdaf", BuildAST)

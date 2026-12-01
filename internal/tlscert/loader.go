@@ -171,12 +171,12 @@ func (cl *CertificateLoader) checkCertificateExpiry(ctx context.Context) {
 			}
 			daysUntilExpiry := int(time.Until(parsed.NotAfter).Hours() / hoursPerDay)
 			if daysUntilExpiry < certExpiryWarningDays {
-				l.Warn("TLS certificate expires soon",
+				l.Warn(ctx, "TLS certificate expires soon",
 					logger_domain.Int("days_until_expiry", daysUntilExpiry),
 					logger_domain.String("not_after", parsed.NotAfter.Format(time.RFC3339)),
 				)
 			} else {
-				l.Internal("TLS certificate loaded",
+				l.Internal(ctx, "TLS certificate loaded",
 					logger_domain.String("not_after", parsed.NotAfter.Format(time.RFC3339)),
 					logger_domain.String("subject", parsed.Subject.CommonName),
 				)
@@ -214,7 +214,7 @@ func (cl *CertificateLoader) startWatcher(ctx context.Context) error {
 
 	go cl.watchLoop(ctx)
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Certificate hot-reload watcher started",
+	l.Internal(ctx, "Certificate hot-reload watcher started",
 		logger_domain.String("cert_file", cl.certFile),
 		logger_domain.String("key_file", cl.keyFile),
 	)
@@ -245,7 +245,7 @@ func (cl *CertificateLoader) watchLoop(ctx context.Context) {
 				return
 			}
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Certificate watcher error", logger_domain.Error(err))
+			l.Warn(ctx, "Certificate watcher error", logger_domain.Error(err))
 		}
 	}
 }
@@ -292,7 +292,7 @@ func (cl *CertificateLoader) isCertificateFile(name string) bool {
 func (cl *CertificateLoader) reloadCertificate(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	if err := cl.loadCertificate(); err != nil {
-		l.Warn("Failed to reload TLS certificate, keeping current certificate",
+		l.Warn(ctx, "Failed to reload TLS certificate, keeping current certificate",
 			logger_domain.Error(err),
 		)
 		if cl.onError != nil {
@@ -302,7 +302,7 @@ func (cl *CertificateLoader) reloadCertificate(ctx context.Context) {
 	}
 
 	cl.checkCertificateExpiry(ctx)
-	l.Notice("TLS certificate reloaded successfully")
+	l.Notice(ctx, "TLS certificate reloaded successfully")
 	if cl.onReload != nil {
 		cl.onReload()
 	}

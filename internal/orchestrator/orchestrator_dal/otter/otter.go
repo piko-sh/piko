@@ -252,7 +252,7 @@ func (d *DAL) RunAtomic(ctx context.Context, fn func(ctx context.Context, transa
 	defer cancel()
 
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return err
@@ -270,7 +270,7 @@ func (d *DAL) RunAtomic(ctx context.Context, fn func(ctx context.Context, transa
 
 	rollback := func() {
 		if rollbackErr := txCache.Rollback(rollbackCtx); rollbackErr != nil {
-			d.markDegraded(fmt.Errorf("undoing a failed transaction: %w", rollbackErr))
+			d.markDegraded(rollbackCtx, fmt.Errorf("undoing a failed transaction: %w", rollbackErr))
 		}
 		d.tasks = realCache
 		d.restoreJournal(rollbackCtx, journal)
@@ -313,7 +313,7 @@ func (d *DAL) RunAtomic(ctx context.Context, fn func(ctx context.Context, transa
 // Returns error when the task cannot be saved.
 func (d *DAL) CreateTask(ctx context.Context, task *orchestrator_domain.Task) error {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return err
@@ -331,7 +331,7 @@ func (d *DAL) CreateTask(ctx context.Context, task *orchestrator_domain.Task) er
 // Returns error when the database operation fails.
 func (d *DAL) CreateTasks(ctx context.Context, tasks []*orchestrator_domain.Task) error {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return err
@@ -348,7 +348,7 @@ func (d *DAL) CreateTasks(ctx context.Context, tasks []*orchestrator_domain.Task
 // Returns error when the update fails.
 func (d *DAL) UpdateTask(ctx context.Context, task *orchestrator_domain.Task) error {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return err
@@ -392,7 +392,7 @@ func (d *DAL) GetWorkflowStatus(ctx context.Context, workflowID string) (bool, e
 // Returns error when the promotion fails.
 func (d *DAL) PromoteScheduledTasks(ctx context.Context) (int, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return 0, err
@@ -421,7 +421,7 @@ func (d *DAL) PendingTaskCount(ctx context.Context) (int64, error) {
 // Returns error when the task cannot be created or a duplicate exists.
 func (d *DAL) CreateTaskWithDedup(ctx context.Context, task *orchestrator_domain.Task) error {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return err
@@ -440,7 +440,7 @@ func (d *DAL) CreateTaskWithDedup(ctx context.Context, task *orchestrator_domain
 // Returns error when the receipt cannot be created.
 func (d *DAL) CreateWorkflowReceipt(ctx context.Context, id, workflowID, nodeID string) error {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return err
@@ -459,7 +459,7 @@ func (d *DAL) CreateWorkflowReceipt(ctx context.Context, id, workflowID, nodeID 
 // Returns error when the resolution fails.
 func (d *DAL) ResolveWorkflowReceipts(ctx context.Context, workflowID, errorMessage string) (int, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return 0, err
@@ -507,7 +507,7 @@ func (d *DAL) GetPendingReceiptsByWorkflow(_ context.Context, workflowID string)
 // Returns error when the cleanup fails.
 func (d *DAL) CleanupOldResolvedReceipts(ctx context.Context, olderThan time.Time) (int, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return 0, err
@@ -525,7 +525,7 @@ func (d *DAL) CleanupOldResolvedReceipts(ctx context.Context, olderThan time.Tim
 // Returns error when the timeout operation fails.
 func (d *DAL) TimeoutStaleReceipts(ctx context.Context, olderThan time.Time) (int, error) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	if err := d.writable(); err != nil {
 		return 0, err
@@ -671,7 +671,7 @@ func (d *DAL) ListWorkflowSummary(_ context.Context, limit int) ([]orchestrator_
 // reset on restart, tracking in-flight workflow completion notifications.
 func (d *DAL) RebuildIndexes(ctx context.Context) {
 	d.lockWrite()
-	defer d.unlockWrite()
+	defer d.unlockWrite(ctx)
 
 	d.processingIndex = newTimeIndex()
 	d.terminalIndex = newTimeIndex()
@@ -698,14 +698,14 @@ func (d *DAL) RebuildIndexes(ctx context.Context) {
 			task = cloneTask(task)
 			task.ScheduledExecuteAt = task.ExecuteAt.UTC()
 			if err := d.tasks.Set(ctx, id, task); err != nil {
-				repairLog.Warn("Failed to persist repaired schedule", logger_domain.Error(err), logger_domain.String("task_id", id))
+				repairLog.Warn(ctx, "Failed to persist repaired schedule", logger_domain.Error(err), logger_domain.String("task_id", id))
 			}
 		}
 		d.indexTaskLocked(task)
 	}
 
 	_, rl := logger_domain.From(ctx, log)
-	rl.Internal("Orchestrator indexes rebuilt from cache",
+	rl.Internal(ctx, "Orchestrator indexes rebuilt from cache",
 		logger_domain.Int("task_count", d.tasks.EstimatedSize()))
 }
 

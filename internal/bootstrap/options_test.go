@@ -189,6 +189,14 @@ func TestWithPort_SetsTheNetworkPortOverride(t *testing.T) {
 	assert.Equal(t, "8181", *c.configServerOverrides.Network.Port)
 }
 
+func TestWithPort_TheLaterOptionWins(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithPort(8181), WithPort(9191))
+
+	assert.Equal(t, "9191", *c.configServerOverrides.Network.Port, "piko.New applies PIKO_PORT first, so a WithPort in code wins")
+}
+
 func TestWithShutdownDrainDelay_StoresWholeSeconds(t *testing.T) {
 	t.Parallel()
 
@@ -618,4 +626,14 @@ func TestLimitOptions_ReachTheirServices(t *testing.T) {
 	assert.Len(t, c.typeUniverseFingerprintOptions(), 1, "the fingerprint limit reaches the fingerprint")
 	assert.Len(t, c.getCoordinatorOptions(), len(NewContainer().getCoordinatorOptions())+1, "the memo limit reaches the coordinator")
 	assert.Empty(t, NewContainer().typeUniverseFingerprintOptions(), "without the option the defaults apply")
+}
+
+func TestTypeExportCacheDirectoryReachesTheTypeInspectorConfig(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	c := NewContainer(WithTypeExportCacheDirectory(directory))
+
+	assert.Equal(t, directory, c.typeInspectorConfig(".", "example.com/site").ExportCacheDirectory)
+	assert.Empty(t, NewContainer().typeInspectorConfig(".", "example.com/site").ExportCacheDirectory, "without the option the loader default applies")
 }

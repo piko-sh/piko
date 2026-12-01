@@ -163,7 +163,7 @@ func TestCSSProcessor_NestingInsideMediaQuery(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			output, diagnostics, err := processor.Process(ctx, tc.inputCSS, "test.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+			output, diagnostics, err := processor.Process(ctx, tc.inputCSS, "test.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 			require.NoError(t, err)
 			assert.Empty(t, diagnostics, "Should not have any diagnostics")
 
@@ -223,7 +223,7 @@ func TestCSSProcessor_NestingInsideMediaQuery_WithScope(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)

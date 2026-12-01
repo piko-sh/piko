@@ -60,8 +60,13 @@ type ParsedComponent struct {
 	// LocalTranslations holds the translation strings defined in this component.
 	LocalTranslations i18n_domain.Translations
 
-	// Template is the parsed template AST; nil if this is not a template file.
+	// Template is the parsed template AST, or nil if this is not a template file or when the
+	// template was released.
 	Template *ast_domain.TemplateAST
+
+	// ReleasedTemplate holds facts for a discarded template until a later analysis needs to
+	// parse it again, or is nil when the template is present.
+	ReleasedTemplate *ReleasedTemplate
 
 	// VisibilityOverride holds the explicit visibility directive from the template tag,
 	// where nil means use the default for the component type and non-nil overrides it.

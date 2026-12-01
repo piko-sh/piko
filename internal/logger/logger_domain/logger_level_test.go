@@ -22,6 +22,7 @@ package logger_domain_test
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"testing"
 
@@ -123,13 +124,13 @@ func TestLogger_RespectsConfiguredLogLevel(t *testing.T) {
 
 			switch tt.logLevel {
 			case slog.LevelDebug:
-				logger.Debug(tt.message)
+				logger.Debug(context.Background(), tt.message)
 			case slog.LevelInfo:
-				logger.Info(tt.message)
+				logger.Info(context.Background(), tt.message)
 			case slog.LevelWarn:
-				logger.Warn(tt.message)
+				logger.Warn(context.Background(), tt.message)
 			case slog.LevelError:
-				logger.Error(tt.message)
+				logger.Error(context.Background(), tt.message)
 			}
 
 			output := buffer.String()
@@ -155,30 +156,11 @@ func TestLogger_LevelPropagatedToWithLogger(t *testing.T) {
 
 	derivedLogger := logger.With(logger_domain.String("key", "value"))
 
-	derivedLogger.Info("info message")
+	derivedLogger.Info(context.Background(), "info message")
 	assert.Empty(t, buffer.String(), "info should be filtered")
 
-	derivedLogger.Warn("warn message")
+	derivedLogger.Warn(context.Background(), "warn message")
 	assert.Contains(t, buffer.String(), "warn message", "warn should be logged")
-}
-
-func TestLogger_LevelPropagatedToWithContext(t *testing.T) {
-	var buffer bytes.Buffer
-
-	handler := slog.NewJSONHandler(&buffer, &slog.HandlerOptions{
-		Level: slog.LevelError,
-	})
-
-	baseLogger := slog.New(handler)
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
-
-	derivedLogger := logger.WithContext(logger.GetContext())
-
-	derivedLogger.Warn("warn message")
-	assert.Empty(t, buffer.String(), "warn should be filtered")
-
-	derivedLogger.Error("error message")
-	assert.Contains(t, buffer.String(), "error message", "error should be logged")
 }
 
 func TestLogger_CustomLevels_Trace(t *testing.T) {
@@ -191,11 +173,11 @@ func TestLogger_CustomLevels_Trace(t *testing.T) {
 	baseLogger := slog.New(handler)
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Trace("trace message")
+	logger.Trace(context.Background(), "trace message")
 	assert.Contains(t, buffer.String(), "trace message", "trace should be logged")
 	buffer.Reset()
 
-	logger.Debug("debug message")
+	logger.Debug(context.Background(), "debug message")
 	assert.Contains(t, buffer.String(), "debug message", "debug should be logged")
 }
 
@@ -209,14 +191,14 @@ func TestLogger_CustomLevels_Notice(t *testing.T) {
 	baseLogger := slog.New(handler)
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Info("info message")
+	logger.Info(context.Background(), "info message")
 	assert.Empty(t, buffer.String(), "info should be filtered")
 
-	logger.Notice("notice message")
+	logger.Notice(context.Background(), "notice message")
 	assert.Contains(t, buffer.String(), "notice message", "notice should be logged")
 	buffer.Reset()
 
-	logger.Warn("warn message")
+	logger.Warn(context.Background(), "warn message")
 	assert.Contains(t, buffer.String(), "warn message", "warn should be logged")
 }
 
@@ -240,10 +222,10 @@ func TestLogger_WithMockStackTraceProvider_RespectsLevel(t *testing.T) {
 		mockProvider,
 	)
 
-	logger.Info("info message")
+	logger.Info(context.Background(), "info message")
 	assert.Empty(t, buffer.String(), "info should be filtered by level")
 
-	logger.Error("error message")
+	logger.Error(context.Background(), "error message")
 	output := buffer.String()
 	assert.Contains(t, output, "error message", "error should be logged")
 	assert.Contains(t, output, "/test.go:1", "mock stack trace should be included")
@@ -358,17 +340,17 @@ func TestJSONHandler_WithReplaceLevelAttr_FormatsCustomLevels(t *testing.T) {
 	baseLogger := slog.New(handler)
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Trace("trace message")
+	logger.Trace(context.Background(), "trace message")
 	output := buffer.String()
 	assert.Contains(t, output, `"level":"TRACE"`, "TRACE level should be formatted correctly")
 	buffer.Reset()
 
-	logger.Internal("internal message")
+	logger.Internal(context.Background(), "internal message")
 	output = buffer.String()
 	assert.Contains(t, output, `"level":"INTERNAL"`, "INTERNAL level should be formatted correctly")
 	buffer.Reset()
 
-	logger.Notice("notice message")
+	logger.Notice(context.Background(), "notice message")
 	output = buffer.String()
 	assert.Contains(t, output, `"level":"NOTICE"`, "NOTICE level should be formatted correctly")
 }
@@ -383,14 +365,14 @@ func TestLogger_CustomLevels_Internal(t *testing.T) {
 	baseLogger := slog.New(handler)
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Trace("trace message")
+	logger.Trace(context.Background(), "trace message")
 	assert.Empty(t, buffer.String(), "trace should be filtered")
 
-	logger.Internal("internal message")
+	logger.Internal(context.Background(), "internal message")
 	assert.Contains(t, buffer.String(), "internal message", "internal should be logged")
 	buffer.Reset()
 
-	logger.Debug("debug message")
+	logger.Debug(context.Background(), "debug message")
 	assert.Contains(t, buffer.String(), "debug message", "debug should be logged")
 }
 
@@ -421,16 +403,16 @@ func TestLogger_DebugLevelFiltersFrameworkLevels(t *testing.T) {
 	baseLogger := slog.New(handler)
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Trace("framework loop internal")
+	logger.Trace(context.Background(), "framework loop internal")
 	assert.Empty(t, buffer.String(), "TRACE should be filtered at DEBUG level")
 
-	logger.Internal("framework surface operation")
+	logger.Internal(context.Background(), "framework surface operation")
 	assert.Empty(t, buffer.String(), "INTERNAL should be filtered at DEBUG level")
 
-	logger.Debug("user debug message")
+	logger.Debug(context.Background(), "user debug message")
 	assert.Contains(t, buffer.String(), "user debug message", "DEBUG should be logged")
 	buffer.Reset()
 
-	logger.Info("user info message")
+	logger.Info(context.Background(), "user info message")
 	assert.Contains(t, buffer.String(), "user info message", "INFO should be logged")
 }

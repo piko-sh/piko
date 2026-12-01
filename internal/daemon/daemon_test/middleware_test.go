@@ -41,7 +41,7 @@ func TestMiddleware_CORS_PreflightRequest(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -50,7 +50,7 @@ func TestMiddleware_CORS_PreflightRequest(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodOptions, "/api/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/api/test", nil)
 	request.Header.Set("Origin", "http://localhost:8080")
 	request.Header.Set("Access-Control-Request-Method", "GET")
 	recorder := httptest.NewRecorder()
@@ -72,7 +72,7 @@ func TestMiddleware_CORS_AllowedHeaders(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -81,7 +81,7 @@ func TestMiddleware_CORS_AllowedHeaders(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/api/data", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/data", nil)
 	request.Header.Set("Origin", "http://localhost:8080")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -105,7 +105,7 @@ func TestMiddleware_RequestID_Generated(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -114,7 +114,7 @@ func TestMiddleware_RequestID_Generated(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -129,7 +129,7 @@ func TestMiddleware_Heartbeat_Ping(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -137,7 +137,7 @@ func TestMiddleware_Heartbeat_Ping(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ping", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -160,7 +160,7 @@ func TestMiddleware_RealIP_XForwardedFor(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -169,7 +169,7 @@ func TestMiddleware_RealIP_XForwardedFor(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/ip-test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ip-test", nil)
 	request.Header.Set("X-Forwarded-For", "192.168.1.100")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -190,7 +190,7 @@ func TestMiddleware_MethodNotAllowed(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -199,7 +199,7 @@ func TestMiddleware_MethodNotAllowed(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodPost, "/only-get", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/only-get", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -217,7 +217,7 @@ func TestMiddleware_NotFound(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -226,7 +226,7 @@ func TestMiddleware_NotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/does-not-exist", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/does-not-exist", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -239,7 +239,7 @@ func TestRouterBuilder_CreatesRouter(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -261,7 +261,7 @@ func TestRouterBuilder_WithUserRouter(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -270,7 +270,7 @@ func TestRouterBuilder_WithUserRouter(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/custom", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/custom", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -284,7 +284,7 @@ func TestRouterBuilder_StaticRoutes(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -304,7 +304,7 @@ func TestRouterBuilder_StaticRoutes(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.path, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, request)
 			AssertStatus(t, recorder, tc.expectedStatus)

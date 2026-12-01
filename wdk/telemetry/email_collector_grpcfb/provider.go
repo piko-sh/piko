@@ -158,7 +158,7 @@ func (p *Provider) emitEvent(ctx context.Context, params *email.SendParams, even
 	defer func() {
 		if r := recover(); r != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Error("recovered panic while emitting email telemetry event",
+			l.Error(ctx, "recovered panic while emitting email telemetry event",
 				logger_domain.String("panic", fmt.Sprint(r)))
 		}
 	}()

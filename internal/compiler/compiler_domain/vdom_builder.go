@@ -158,14 +158,14 @@ func buildNodeAST(
 		return js_ast.Expr{}, fmt.Errorf("could not resolve key for node <%s>: %w", n.TagName, err)
 	}
 
-	if n.DirFor != nil {
+	if n.GetDirective(ast_domain.DirectiveFor) != nil {
 		return buildForLoopAST(ctx, n, buildContext)
 	}
 
 	var nodeJSExpr js_ast.Expr
 	switch n.NodeType {
 	case ast_domain.NodeText:
-		if len(n.RichText) > 0 {
+		if len(n.RichText()) > 0 {
 			nodeJSExpr, err = buildRichTextNodeAST(n, keyJSExpr, buildContext.events.getRegistry())
 		} else {
 			nodeJSExpr, err = buildTextNodeAST(n, keyJSExpr)
@@ -212,7 +212,7 @@ func buildForLoopAST(
 	n *ast_domain.TemplateNode,
 	buildContext *nodeBuildContext,
 ) (js_ast.Expr, error) {
-	forIn, ok := n.DirFor.Expression.(*ast_domain.ForInExpression)
+	forIn, ok := n.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		return js_ast.Expr{}, errors.New("internal compiler error: p-for expression was not a ForInExpr")
 	}
@@ -234,7 +234,7 @@ func buildForLoopAST(
 	}
 
 	clone := cloneNode(n)
-	clone.DirFor = nil
+	clone.SetDirective(ast_domain.DirectiveFor, nil)
 
 	loopScope := copyLoopVarsWith(buildContext.loopVars, itemName, idxName)
 	innerBuildContext := &nodeBuildContext{
@@ -400,9 +400,9 @@ func buildElementNodeAST(
 	}
 
 	var childrenExpr js_ast.Expr
-	if n.DirText != nil {
-		childrenExpr, err = dirTextDynamicExpr(n.DirText.Expression, keyJSExpr, buildContext.events.getRegistry())
-	} else if n.DirHTML == nil {
+	if n.GetDirective(ast_domain.DirectiveText) != nil {
+		childrenExpr, err = dirTextDynamicExpr(n.GetDirective(ast_domain.DirectiveText).Expression, keyJSExpr, buildContext.events.getRegistry())
+	} else if n.GetDirective(ast_domain.DirectiveHTML) == nil {
 		childrenExpr, err = buildChildFragmentAST(ctx, n, buildContext)
 	} else {
 		childrenExpr = newEmptyArray()
@@ -417,8 +417,8 @@ func buildElementNodeAST(
 		propsExpr,
 		childrenExpr,
 	}
-	if n.DirHTML != nil {
-		htmlExpr, htmlErr := dirHTMLElementValue(n.DirHTML.Expression, buildContext.events.getRegistry())
+	if n.GetDirective(ast_domain.DirectiveHTML) != nil {
+		htmlExpr, htmlErr := dirHTMLElementValue(n.GetDirective(ast_domain.DirectiveHTML).Expression, buildContext.events.getRegistry())
 		if htmlErr != nil {
 			return js_ast.Expr{}, htmlErr
 		}
@@ -468,9 +468,9 @@ func buildPikoElementNodeAST(
 	}
 
 	var childrenExpr js_ast.Expr
-	if n.DirText != nil {
-		childrenExpr, err = dirTextDynamicExpr(n.DirText.Expression, keyJSExpr, registry)
-	} else if n.DirHTML == nil {
+	if n.GetDirective(ast_domain.DirectiveText) != nil {
+		childrenExpr, err = dirTextDynamicExpr(n.GetDirective(ast_domain.DirectiveText).Expression, keyJSExpr, registry)
+	} else if n.GetDirective(ast_domain.DirectiveHTML) == nil {
 		childrenExpr, err = buildChildFragmentAST(ctx, n, buildContext)
 	} else {
 		childrenExpr = newEmptyArray()
@@ -485,8 +485,8 @@ func buildPikoElementNodeAST(
 		method = "pikoEl"
 		arguments = append(arguments, newStringLiteral(buildContext.moduleName))
 	}
-	if n.DirHTML != nil {
-		htmlExpr, htmlErr := dirHTMLElementValue(n.DirHTML.Expression, registry)
+	if n.GetDirective(ast_domain.DirectiveHTML) != nil {
+		htmlExpr, htmlErr := dirHTMLElementValue(n.GetDirective(ast_domain.DirectiveHTML).Expression, registry)
 		if htmlErr != nil {
 			return js_ast.Expr{}, htmlErr
 		}
@@ -506,11 +506,11 @@ func buildPikoElementNodeAST(
 // Returns bool which is true when the :is attribute is a dynamic expression.
 // Returns error when the dynamic :is expression cannot be converted.
 func pikoElementTagExpr(n *ast_domain.TemplateNode, registry *RegistryContext) (js_ast.Expr, bool, error) {
-	for i := range n.DynamicAttributes {
-		if !strings.EqualFold(n.DynamicAttributes[i].Name, attributeIs) {
+	for i := range n.DynamicAttributes() {
+		if !strings.EqualFold(n.DynamicAttributes()[i].Name, attributeIs) {
 			continue
 		}
-		jsExpr, err := transformOurASTtoJSAST(n.DynamicAttributes[i].Expression, registry)
+		jsExpr, err := transformOurASTtoJSAST(n.DynamicAttributes()[i].Expression, registry)
 		if err != nil {
 			return js_ast.Expr{}, false, err
 		}
@@ -546,8 +546,8 @@ func buildPikoElementPropsAST(
 	collectStaticAttrs(n, properties)
 	delete(properties, attributeIs)
 
-	for dynamicAttributeIndex := range n.DynamicAttributes {
-		dynamicAttribute := &n.DynamicAttributes[dynamicAttributeIndex]
+	for dynamicAttributeIndex := range n.DynamicAttributes() {
+		dynamicAttribute := &n.DynamicAttributes()[dynamicAttributeIndex]
 		if strings.EqualFold(dynamicAttribute.Name, attributeIs) {
 			continue
 		}
@@ -564,7 +564,7 @@ func buildPikoElementPropsAST(
 
 	collectBindProps(n, properties, false, booleanProps, js_ast.Expr{}, registry)
 
-	if n.DirModel != nil {
+	if n.GetDirective(ast_domain.DirectiveModel) != nil {
 		if err := handleModelDirective(ctx, n, properties, multiValueProps, events, loopVars); err != nil {
 			return js_ast.Expr{}, fmt.Errorf("building p-model binding: %w", err)
 		}
@@ -682,12 +682,12 @@ func deriveFragmentKeyJSExpr(parentKey js_ast.Expr) (js_ast.Expr, error) {
 // Returns js_ast.Expr which is the JavaScript AST for the text node.
 // Returns error when expression transformation fails.
 func buildRichTextNodeAST(n *ast_domain.TemplateNode, keyExpr js_ast.Expr, registry *RegistryContext) (js_ast.Expr, error) {
-	if len(n.RichText) == 1 && n.RichText[0].IsLiteral {
+	if len(n.RichText()) == 1 && n.RichText()[0].IsLiteral {
 		return buildTextNodeAST(n, keyExpr)
 	}
 
 	var parts []js_ast.Expr
-	for _, part := range n.RichText {
+	for _, part := range n.RichText() {
 		if part.IsLiteral {
 			if part.Literal != "" {
 				parts = append(parts, newStringLiteral(part.Literal))

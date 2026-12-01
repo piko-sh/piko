@@ -33,7 +33,7 @@ import (
 type closeRecordingCache[V any] struct {
 	cache_domain.Cache[string, V]
 	closeErr error
-	closes int
+	closes   int
 }
 
 func (c *closeRecordingCache[V]) Close(context.Context) error {

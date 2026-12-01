@@ -18,11 +18,8 @@
 
 package annotator_domain
 
-// Analyses p-for loop key expressions to determine an effective key for each loop
-// iteration. Handles root and nested loops, building keys that include parent context and
-// index variables.
-
 import (
+	"context"
 	goast "go/ast"
 	"slices"
 	"strings"
@@ -39,6 +36,10 @@ type KeyAnalyser struct {
 	typeResolver *TypeResolver
 }
 
+// keyPartMatcher selects the key identifiers to replace, given the loop item depth of the
+// part holding them (zero for an identifier that is not a marked part).
+type keyPartMatcher func(identifier *ast_domain.Identifier, loopItemDepth int) bool
+
 // AnalyseAndSetEffectiveKey determines and sets the EffectiveKeyExpression for a p-for
 // loop when the user has not provided an explicit p-key. This is the core method for
 // progressive enrichment of keys in nested loops.
@@ -46,12 +47,13 @@ type KeyAnalyser struct {
 // Takes node (*ast_domain.TemplateNode) which contains the p-for loop.
 // Takes parentEffectiveKey (ast_domain.Expression) which provides the effective key from
 // the parent loop.
-// Takes ctx (*AnalysisContext) which holds the analysis state.
+// Takes analysisContext (*AnalysisContext) which holds the analysis state.
 // Takes depth (int) which indicates the current nesting depth.
 func (ka *KeyAnalyser) AnalyseAndSetEffectiveKey(
+	ctx context.Context,
 	node *ast_domain.TemplateNode,
 	parentEffectiveKey ast_domain.Expression,
-	ctx *AnalysisContext,
+	analysisContext *AnalysisContext,
 	depth int,
 ) {
 	forExpr, collectionAnn := ka.getForExprAndAnnotation(node)
@@ -59,11 +61,16 @@ func (ka *KeyAnalyser) AnalyseAndSetEffectiveKey(
 		return
 	}
 
-	ka.ensureIndexVariable(forExpr, collectionAnn, ctx, depth)
+	keyedByItem := forExpr.IndexVariable == nil && forExpr.ItemVariable != nil
+
+	ka.ensureIndexVariable(ctx, forExpr, collectionAnn, analysisContext, depth)
 
 	ka.fixBlankIdentifierInChildKeys(node, forExpr.IndexVariable)
+	if keyedByItem {
+		replaceItemVariableInChildKeys(node, forExpr.ItemVariable, forExpr.IndexVariable)
+	}
 
-	ka.rebuildKeyExpression(node, forExpr, parentEffectiveKey, ctx)
+	ka.rebuildKeyExpression(node, forExpr, parentEffectiveKey, analysisContext)
 }
 
 // getForExprAndAnnotation gets the for-in expression and its collection annotation from a
@@ -76,11 +83,11 @@ func (ka *KeyAnalyser) AnalyseAndSetEffectiveKey(
 // Returns *ast_domain.GoGeneratorAnnotation which is the collection annotation, or nil if
 // not found.
 func (*KeyAnalyser) getForExprAndAnnotation(node *ast_domain.TemplateNode) (*ast_domain.ForInExpression, *ast_domain.GoGeneratorAnnotation) {
-	if node.DirFor == nil || node.DirKey != nil {
+	if node.GetDirective(ast_domain.DirectiveFor) == nil || node.GetDirective(ast_domain.DirectiveKey) != nil {
 		return nil, nil
 	}
 
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
+	forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		return nil, nil
 	}
@@ -101,25 +108,26 @@ func (*KeyAnalyser) getForExprAndAnnotation(node *ast_domain.TemplateNode) (*ast
 // need an index variable.
 // Takes collectionAnn (*ast_domain.GoGeneratorAnnotation) which provides the collection
 // type for determining the index type.
-// Takes ctx (*AnalysisContext) which provides the analysis context.
+// Takes analysisContext (*AnalysisContext) which provides the analysis context.
 // Takes depth (int) which indicates the nesting depth for generating unique variable
 // names.
 func (ka *KeyAnalyser) ensureIndexVariable(
+	ctx context.Context,
 	forExpr *ast_domain.ForInExpression,
 	collectionAnn *ast_domain.GoGeneratorAnnotation,
-	ctx *AnalysisContext,
+	analysisContext *AnalysisContext,
 	depth int,
 ) {
 	needsIndexVariable := forExpr.IndexVariable == nil ||
-		forExpr.IndexVariable.Name == "_"
+		forExpr.IndexVariable.Name == blankIdentifierName
 
 	if !needsIndexVariable {
 		return
 	}
 
-	indexTypeInfo := ka.typeResolver.DetermineIterationIndexType(ctx, collectionAnn.ResolvedType)
+	indexTypeInfo := ka.typeResolver.DetermineIterationIndexType(ctx, analysisContext, collectionAnn.ResolvedType)
 
-	loopVarManager := getLoopVariableManager(ctx)
+	loopVarManager := getLoopVariableManager(analysisContext)
 	uniqueLoopVarName := loopVarManager.GenerateUniqueLoopVarName(depth)
 	putLoopVariableManager(loopVarManager)
 
@@ -247,6 +255,7 @@ func (*KeyAnalyser) appendIndexToKeyParts(
 			Literal:          ".",
 			IsLiteral:        true,
 			RelativeLocation: ast_domain.Location{},
+			LoopItemDepth:    0,
 		})
 	}
 
@@ -255,6 +264,7 @@ func (*KeyAnalyser) appendIndexToKeyParts(
 		Literal:          "",
 		IsLiteral:        false,
 		RelativeLocation: ast_domain.Location{},
+		LoopItemDepth:    0,
 	})
 
 	return newKeyParts
@@ -305,15 +315,15 @@ func (*KeyAnalyser) extractPathPartsForNestedLoop(keyExpr ast_domain.Expression)
 
 	switch v := keyExpr.(type) {
 	case *ast_domain.StringLiteral:
-		return []ast_domain.TemplateLiteralPart{{Expression: nil, Literal: v.Value, IsLiteral: true, RelativeLocation: ast_domain.Location{}}}
+		return []ast_domain.TemplateLiteralPart{{Expression: nil, Literal: v.Value, IsLiteral: true, RelativeLocation: ast_domain.Location{}, LoopItemDepth: 0}}
 	case *ast_domain.TemplateLiteral:
 		parts := make([]ast_domain.TemplateLiteralPart, len(v.Parts))
 		copy(parts, v.Parts)
 		return parts
 	case *ast_domain.Identifier:
-		return []ast_domain.TemplateLiteralPart{{Expression: v, Literal: "", IsLiteral: false, RelativeLocation: ast_domain.Location{}}}
+		return []ast_domain.TemplateLiteralPart{{Expression: v, Literal: "", IsLiteral: false, RelativeLocation: ast_domain.Location{}, LoopItemDepth: 0}}
 	default:
-		return []ast_domain.TemplateLiteralPart{{Expression: v, Literal: "", IsLiteral: false, RelativeLocation: ast_domain.Location{}}}
+		return []ast_domain.TemplateLiteralPart{{Expression: v, Literal: "", IsLiteral: false, RelativeLocation: ast_domain.Location{}, LoopItemDepth: 0}}
 	}
 }
 
@@ -357,7 +367,7 @@ func (*KeyAnalyser) extractPathPartsFromKey(keyExpr ast_domain.Expression) []ast
 
 	switch v := keyExpr.(type) {
 	case *ast_domain.StringLiteral:
-		return []ast_domain.TemplateLiteralPart{{Expression: nil, Literal: v.Value, IsLiteral: true, RelativeLocation: ast_domain.Location{}}}
+		return []ast_domain.TemplateLiteralPart{{Expression: nil, Literal: v.Value, IsLiteral: true, RelativeLocation: ast_domain.Location{}, LoopItemDepth: 0}}
 	case *ast_domain.TemplateLiteral:
 		if len(v.Parts) == 0 {
 			return nil
@@ -373,7 +383,7 @@ func (*KeyAnalyser) extractPathPartsFromKey(keyExpr ast_domain.Expression) []ast
 	case *ast_domain.Identifier:
 		return nil
 	default:
-		return []ast_domain.TemplateLiteralPart{{Expression: v, Literal: "", IsLiteral: false, RelativeLocation: ast_domain.Location{}}}
+		return []ast_domain.TemplateLiteralPart{{Expression: v, Literal: "", IsLiteral: false, RelativeLocation: ast_domain.Location{}, LoopItemDepth: 0}}
 	}
 }
 
@@ -410,13 +420,14 @@ func (*KeyAnalyser) replaceItemVariablesWithIndexVariables(parts []ast_domain.Te
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     0,
 					}
-					replacementIdent.GoAnnotations = newAnnotationWithType(symbol.TypeInfo)
+					replacementIdent.GoAnnotations = newAnnotationWithTypeAndStringability(symbol.TypeInfo, loopIndexStringability(symbol.TypeInfo))
 					replacementIdent.GoAnnotations.BaseCodeGenVarName = new(symbol.CodeGenVarName)
 					result = append(result, ast_domain.TemplateLiteralPart{
 						Expression:       replacementIdent,
 						Literal:          "",
 						IsLiteral:        false,
 						RelativeLocation: ast_domain.Location{},
+						LoopItemDepth:    0,
 					})
 				} else {
 					result = append(result, part)
@@ -456,6 +467,7 @@ func (*KeyAnalyser) buildExpressionFromParts(parts []ast_domain.TemplateLiteralP
 					Literal:          builder.String(),
 					IsLiteral:        true,
 					RelativeLocation: baseLocation,
+					LoopItemDepth:    0,
 				})
 				builder.Reset()
 			}
@@ -468,6 +480,7 @@ func (*KeyAnalyser) buildExpressionFromParts(parts []ast_domain.TemplateLiteralP
 			Literal:          builder.String(),
 			IsLiteral:        true,
 			RelativeLocation: baseLocation,
+			LoopItemDepth:    0,
 		})
 	}
 
@@ -496,7 +509,7 @@ func newKeyAnalyser(resolver *TypeResolver) *KeyAnalyser {
 // fixBlankIdentifierInNodeKey replaces blank identifiers in a node's key and processes
 // child nodes recursively.
 //
-// When the node is nil, returns immediately. When the node has a DirFor directive, does
+// When the node is nil, returns immediately. When the node has a p-for directive, does
 // not process children as they have their own scope.
 //
 // Takes node (*ast_domain.TemplateNode) which is the node to process.
@@ -506,17 +519,115 @@ func fixBlankIdentifierInNodeKey(node *ast_domain.TemplateNode, newIndexVar *ast
 		return
 	}
 
-	if node.Key != nil {
-		node.Key = replaceBlankIdentifierInExpr(node.Key, newIndexVar)
-	}
+	rewriteNodeKeys(node, func(key ast_domain.Expression) ast_domain.Expression {
+		return replaceBlankIdentifierInExpr(key, newIndexVar)
+	})
 
-	if node.DirFor != nil {
+	if node.GetDirective(ast_domain.DirectiveFor) != nil {
 		return
 	}
 
 	for _, child := range node.Children {
 		fixBlankIdentifierInNodeKey(child, newIndexVar)
 	}
+}
+
+// replaceItemVariableInChildKeys gives each generated descendant key the loop element's
+// index-based prefix.
+//
+// Only generated item references at the matching loop depth are replaced. A nested loop
+// that reuses the item name keeps its own key, and user-written p-key expressions are
+// preserved.
+//
+// Takes node (*ast_domain.TemplateNode) which is the loop node.
+// Takes itemVariable (*ast_domain.Identifier) which is the loop's item variable that the
+// keyAssigner embedded in the descendant keys.
+// Takes newIndexVar (*ast_domain.Identifier) which is the synthesised index variable.
+func replaceItemVariableInChildKeys(node *ast_domain.TemplateNode, itemVariable *ast_domain.Identifier, newIndexVar *ast_domain.Identifier) {
+	if node == nil || newIndexVar == nil || itemVariable == nil || itemVariable.Name == blankIdentifierName {
+		return
+	}
+	loopDepth := loopItemDepthOf(node.Key, itemVariable.Name)
+	if loopDepth == 0 {
+		return
+	}
+	matchesItemVariable := func(identifier *ast_domain.Identifier, partDepth int) bool {
+		return partDepth == loopDepth && identifier.Name == itemVariable.Name
+	}
+	for _, child := range node.Children {
+		replaceMatchingIdentifierInNodeKey(child, matchesItemVariable, newIndexVar, 0)
+	}
+}
+
+// loopItemDepthOf returns the loop item depth the key assigner marked on a loop's own key
+// part for its item variable.
+//
+// Takes key (ast_domain.Expression) which is the loop node's key.
+// Takes itemName (string) which is the loop's item variable name.
+//
+// Returns int which is the depth, or zero when the key holds no such part.
+func loopItemDepthOf(key ast_domain.Expression, itemName string) int {
+	literal, ok := key.(*ast_domain.TemplateLiteral)
+	if !ok {
+		return 0
+	}
+	for index := len(literal.Parts) - 1; index >= 0; index-- {
+		part := &literal.Parts[index]
+		if identifier, isIdentifier := part.Expression.(*ast_domain.Identifier); isIdentifier && part.LoopItemDepth > 0 && identifier.Name == itemName {
+			return part.LoopItemDepth
+		}
+	}
+	return 0
+}
+
+// replaceMatchingIdentifierInNodeKey replaces the matching identifier in a node's key and
+// in its descendants' keys, including those inside nested loops.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node to process.
+// Takes matches (keyPartMatcher) which selects the key parts to replace.
+// Takes newIndexVar (*ast_domain.Identifier) which is the replacement.
+// Takes depth (int) which is the node's depth below the loop. Nodes deeper than
+// ast_domain.MaxCloneDepth are left as they are.
+func replaceMatchingIdentifierInNodeKey(node *ast_domain.TemplateNode, matches keyPartMatcher, newIndexVar *ast_domain.Identifier, depth int) {
+	if node == nil || depth > ast_domain.MaxCloneDepth {
+		return
+	}
+	rewriteNodeKeys(node, func(key ast_domain.Expression) ast_domain.Expression {
+		return replaceIdentifierInExpr(key, matches, newIndexVar)
+	})
+	for _, child := range node.Children {
+		replaceMatchingIdentifierInNodeKey(child, matches, newIndexVar, depth+1)
+	}
+}
+
+// rewriteNodeKeys rewrites a node's key and the chain keys of its p-else-if and p-else
+// directives.
+//
+// A chain key is the key of the p-if node the directive follows, and the emitter links
+// the chain by comparing the two, so both are rewritten alike or the chain's later
+// branches are dropped.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node whose keys are rewritten.
+// Takes rewrite (func(ast_domain.Expression) ast_domain.Expression) which returns the
+// rewritten form of a key.
+func rewriteNodeKeys(node *ast_domain.TemplateNode, rewrite func(ast_domain.Expression) ast_domain.Expression) {
+	if node.Key != nil {
+		node.Key = rewrite(node.Key)
+	}
+	for _, directiveType := range [...]ast_domain.DirectiveType{ast_domain.DirectiveElseIf, ast_domain.DirectiveElse} {
+		if directive := node.GetDirective(directiveType); directive != nil && directive.ChainKey != nil {
+			directive.ChainKey = rewrite(directive.ChainKey)
+		}
+	}
+}
+
+// isBlankIdentifier reports whether an identifier is the blank identifier "_".
+//
+// Takes identifier (*ast_domain.Identifier) which is the identifier to check.
+//
+// Returns bool which is true for the blank identifier, whatever part holds it.
+func isBlankIdentifier(identifier *ast_domain.Identifier, _ int) bool {
+	return identifier.Name == blankIdentifierName
 }
 
 // replaceBlankIdentifierInExpr replaces blank identifiers "_" in an expression with a new
@@ -529,15 +640,28 @@ func fixBlankIdentifierInNodeKey(node *ast_domain.TemplateNode, newIndexVar *ast
 // Returns ast_domain.Expression which is the updated expression, or nil if expression is
 // nil.
 func replaceBlankIdentifierInExpr(expression ast_domain.Expression, newIndexVar *ast_domain.Identifier) ast_domain.Expression {
+	return replaceIdentifierInExpr(expression, isBlankIdentifier, newIndexVar)
+}
+
+// replaceIdentifierInExpr replaces every key part that is a matching identifier by a copy
+// of the index variable.
+//
+// Takes expression (ast_domain.Expression) which is the key expression to update.
+// Takes matches (keyPartMatcher) which selects the identifiers to replace.
+// Takes newIndexVar (*ast_domain.Identifier) which replaces the identifier.
+//
+// Returns ast_domain.Expression which is the updated expression, or nil if expression is
+// nil.
+func replaceIdentifierInExpr(expression ast_domain.Expression, matches keyPartMatcher, newIndexVar *ast_domain.Identifier) ast_domain.Expression {
 	if expression == nil {
 		return nil
 	}
 
 	switch v := expression.(type) {
 	case *ast_domain.Identifier:
-		return replaceBlankIdentifierInIdentifier(v, newIndexVar)
+		return replaceIdentifierInIdentifier(v, matches, newIndexVar)
 	case *ast_domain.TemplateLiteral:
-		return replaceBlankIdentifierInTemplateLiteral(v, newIndexVar)
+		return replaceIdentifierInTemplateLiteral(v, matches, newIndexVar)
 	default:
 		return expression
 	}
@@ -553,23 +677,37 @@ func replaceBlankIdentifierInExpr(expression ast_domain.Expression, newIndexVar 
 // Returns ast_domain.Expression which is a clone of newIndexVar if identifier is blank
 // ("_"), or the original identifier if not.
 func replaceBlankIdentifierInIdentifier(identifier *ast_domain.Identifier, newIndexVar *ast_domain.Identifier) ast_domain.Expression {
-	if identifier.Name == "_" {
+	return replaceIdentifierInIdentifier(identifier, isBlankIdentifier, newIndexVar)
+}
+
+// replaceIdentifierInIdentifier returns a copy of the index variable when the identifier
+// matches.
+//
+// Takes identifier (*ast_domain.Identifier) which is the identifier to check.
+// Takes matches (keyPartMatcher) which selects the identifiers to replace.
+// Takes newIndexVar (*ast_domain.Identifier) which is the replacement.
+//
+// Returns ast_domain.Expression which is a clone of newIndexVar when the identifier
+// matches, or the original identifier.
+func replaceIdentifierInIdentifier(identifier *ast_domain.Identifier, matches keyPartMatcher, newIndexVar *ast_domain.Identifier) ast_domain.Expression {
+	if matches(identifier, 0) {
 		return cloneIdentifier(newIndexVar)
 	}
 	return identifier
 }
 
-// replaceBlankIdentifierInTemplateLiteral replaces blank identifiers in a template
+// replaceIdentifierInTemplateLiteral replaces the matching identifier in a template
 // literal node.
 //
 // Takes literal (*ast_domain.TemplateLiteral) which is the template to check.
-// Takes newIndexVar (*ast_domain.Identifier) which is the variable to use in place of
-// blank identifiers.
+// Takes matches (keyPartMatcher) which selects the identifiers to replace.
+// Takes newIndexVar (*ast_domain.Identifier) which is the variable to use in place of the
+// identifier.
 //
 // Returns ast_domain.Expression which is the original literal if no change was needed, or
 // a new literal with blank identifiers replaced.
-func replaceBlankIdentifierInTemplateLiteral(literal *ast_domain.TemplateLiteral, newIndexVar *ast_domain.Identifier) ast_domain.Expression {
-	newParts, modified := replaceBlankIdentifierInParts(literal.Parts, newIndexVar)
+func replaceIdentifierInTemplateLiteral(literal *ast_domain.TemplateLiteral, matches keyPartMatcher, newIndexVar *ast_domain.Identifier) ast_domain.Expression {
+	newParts, modified := replaceIdentifierInParts(literal.Parts, matches, newIndexVar)
 	if !modified {
 		return literal
 	}
@@ -582,17 +720,18 @@ func replaceBlankIdentifierInTemplateLiteral(literal *ast_domain.TemplateLiteral
 	}
 }
 
-// replaceBlankIdentifierInParts goes through all parts of a template literal and replaces
-// any blank identifiers with a new variable.
+// replaceIdentifierInParts goes through all parts of a template literal and replaces any
+// matching identifier by a new variable.
 //
 // Takes parts ([]ast_domain.TemplateLiteralPart) which contains the template literal
 // parts to check.
+// Takes matches (keyPartMatcher) which selects the identifiers to replace.
 // Takes newIndexVar (*ast_domain.Identifier) which is the new variable to use in place of
-// blank identifiers.
+// the identifier.
 //
 // Returns []ast_domain.TemplateLiteralPart which contains the updated parts.
 // Returns bool which is true if any changes were made.
-func replaceBlankIdentifierInParts(parts []ast_domain.TemplateLiteralPart, newIndexVar *ast_domain.Identifier) ([]ast_domain.TemplateLiteralPart, bool) {
+func replaceIdentifierInParts(parts []ast_domain.TemplateLiteralPart, matches keyPartMatcher, newIndexVar *ast_domain.Identifier) ([]ast_domain.TemplateLiteralPart, bool) {
 	newParts := make([]ast_domain.TemplateLiteralPart, len(parts))
 	modified := false
 
@@ -602,7 +741,14 @@ func replaceBlankIdentifierInParts(parts []ast_domain.TemplateLiteralPart, newIn
 			continue
 		}
 
-		newExpr := replaceBlankIdentifierInExpr(part.Expression, newIndexVar)
+		newExpr := part.Expression
+		if identifier, isIdentifier := part.Expression.(*ast_domain.Identifier); isIdentifier {
+			if matches(identifier, part.LoopItemDepth) {
+				newExpr = cloneIdentifier(newIndexVar)
+			}
+		} else {
+			newExpr = replaceIdentifierInExpr(part.Expression, matches, newIndexVar)
+		}
 		if newExpr != part.Expression {
 			modified = true
 			newParts[i] = ast_domain.TemplateLiteralPart{
@@ -610,6 +756,7 @@ func replaceBlankIdentifierInParts(parts []ast_domain.TemplateLiteralPart, newIn
 				Literal:          part.Literal,
 				IsLiteral:        part.IsLiteral,
 				RelativeLocation: part.RelativeLocation,
+				LoopItemDepth:    0,
 			}
 		} else {
 			newParts[i] = part
@@ -773,5 +920,6 @@ func extractPositionFromLiteral(lit string) []ast_domain.TemplateLiteralPart {
 		Literal:          position,
 		IsLiteral:        true,
 		RelativeLocation: ast_domain.Location{},
+		LoopItemDepth:    0,
 	}}
 }

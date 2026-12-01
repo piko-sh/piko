@@ -105,3 +105,19 @@ func TestRegistry_ConcurrentAccessIsSafe(t *testing.T) {
 	_, _, ok := Payload()
 	assert.True(t, ok, "concurrent registration must leave a payload registered")
 }
+
+func TestRegisterModuleName_RoundTripAndReset(t *testing.T) {
+	Reset()
+	t.Cleanup(Reset)
+
+	assert.Empty(t, ModuleName(), "no module name is registered by default")
+
+	RegisterModuleName("example.com/site")
+	assert.Equal(t, "example.com/site", ModuleName(), "the registered module name must round-trip")
+
+	RegisterModuleName("")
+	assert.Equal(t, "example.com/site", ModuleName(), "an empty name must not clear a registered one")
+
+	Reset()
+	assert.Empty(t, ModuleName(), "Reset must clear the module name")
+}

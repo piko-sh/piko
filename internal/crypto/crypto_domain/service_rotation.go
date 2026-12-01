@@ -24,7 +24,9 @@ import (
 	"fmt"
 	"slices"
 
+	"piko.sh/piko/internal/crypto/crypto_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/goroutine"
 )
 
 var (
@@ -35,28 +37,31 @@ var (
 	// errKeyIDsSame is returned when the old and new key IDs are identical during key
 	// rotation.
 	errKeyIDsSame = errors.New("old and new key IDs cannot be the same")
+
+	// errKeyNotActive is returned when the provider reports that the key a rotation would
+	// activate is not in the active state.
+	errKeyNotActive = errors.New("key is not active at the provider")
+
+	// errOldKeyNotActive is returned when the key a rotation would deprecate is not the
+	// service's active key.
+	errOldKeyNotActive = errors.New("old key is not the active key")
+
+	// errOldKeyDeprecated is returned when the key a rotation would deprecate has already
+	// been deprecated.
+	errOldKeyDeprecated = errors.New("old key is already deprecated")
 )
 
-// RotateKey initiates key rotation by marking the old key as deprecated and activating
-// the new key.
+// RotateKey activates a provisioned encryption key and deprecates the old key.
 //
-// This is a graceful rotation strategy that allows existing encrypted data to remain
-// encrypted with the old key while all new encryption operations use the new key.
+// Existing ciphertext keeps its original key. Concurrent callers change the active and
+// deprecated keys atomically. When the service uses the provider's configured key, the
+// caller supplies its ID and the service skips the active-key comparison.
 //
-// Takes oldKeyID (string) which identifies the currently active key to deprecate.
-// Takes newKeyID (string) which identifies the key to activate.
+// Takes oldKeyID (string) which identifies the key to deprecate.
+// Takes newKeyID (string) which identifies the provisioned key to activate.
 //
-// Returns error when either key ID is empty, both IDs are the same, the old key is not
-// currently active, or the old key is already deprecated.
-//
-// Steps:
-//  1. Validate the old and new key IDs
-//  2. Mark the old key as deprecated (add to deprecatedKeyIDs list)
-//  3. Set the new key as active
-//  4. Log the rotation event
-//
-// This does NOT automatically re-encrypt existing data. For automatic re-encryption, use
-// the Decrypt-and-re-encrypt pattern or trigger a background migration job.
+// Returns error when either ID is empty, the IDs match, the provider cannot confirm the
+// new key is available for encryption, or the old key is inactive or already deprecated.
 func (s *cryptoService) RotateKey(ctx context.Context, oldKeyID, newKeyID string) error {
 	ctx, l := logger_domain.From(ctx, log)
 	if oldKeyID == "" || newKeyID == "" {
@@ -67,29 +72,27 @@ func (s *cryptoService) RotateKey(ctx context.Context, oldKeyID, newKeyID string
 		return errKeyIDsSame
 	}
 
-	if s.activeKeyID != oldKeyID {
-		return fmt.Errorf("oldKeyID %q is not the active key (current active: %q)", oldKeyID, s.activeKeyID)
-	}
-
-	if slices.Contains(s.deprecatedKeyIDs, oldKeyID) {
-		return fmt.Errorf("oldKeyID %q is already deprecated", oldKeyID)
-	}
-
-	s.deprecatedKeyIDs = append(s.deprecatedKeyIDs, oldKeyID)
-
-	oldActive := s.activeKeyID
-	s.activeKeyID = newKeyID
-
 	provider, err := s.getProvider(ctx)
-	providerType := "unknown"
-	if err == nil {
-		providerType = string(provider.Type())
+	if err != nil {
+		return fmt.Errorf("getting provider for key rotation: %w", err)
+	}
+	providerType := string(goroutine.SafeCallValue(ctx, safeCallCryptoType, func() crypto_dto.ProviderType { return provider.Type() }))
+
+	if err := verifyRotationTarget(ctx, provider, newKeyID); err != nil {
+		s.recordOperationError(ctx, provider, opKeyRotation)
+		return err
 	}
 
-	l.Internal("Key rotation completed",
-		logger_domain.String("old_key_id", oldActive),
+	deprecatedCount, err := s.swapActiveKey(oldKeyID, newKeyID)
+	if err != nil {
+		s.recordOperationError(ctx, provider, opKeyRotation)
+		return err
+	}
+
+	l.Internal(ctx, "Key rotation completed",
+		logger_domain.String("old_key_id", oldKeyID),
 		logger_domain.String("new_key_id", newKeyID),
-		logger_domain.Int("deprecated_keys_count", len(s.deprecatedKeyIDs)),
+		logger_domain.Int("deprecated_keys_count", deprecatedCount),
 	)
 
 	cryptoOperationCount.Add(ctx, 1,
@@ -101,15 +104,6 @@ func (s *cryptoService) RotateKey(ctx context.Context, oldKeyID, newKeyID string
 	)
 
 	return nil
-}
-
-// isDeprecatedKey checks if a given key ID is in the deprecated keys list.
-//
-// Takes keyID (string) which is the identifier to check.
-//
-// Returns bool which is true if the key is deprecated.
-func (s *cryptoService) isDeprecatedKey(keyID string) bool {
-	return slices.Contains(s.deprecatedKeyIDs, keyID)
 }
 
 // DecryptAndReEncrypt decrypts ciphertext and optionally re-encrypts it if using a
@@ -141,26 +135,26 @@ func (s *cryptoService) DecryptAndReEncrypt(ctx context.Context, ciphertext stri
 	}
 
 	if !s.enableAutoReEncrypt {
-		l.Trace("Data encrypted with deprecated key (auto re-encrypt disabled)",
+		l.Trace(ctx, "Data encrypted with deprecated key (auto re-encrypt disabled)",
 			logger_domain.String("deprecated_key_id", metadata.KeyID),
-			logger_domain.String("active_key_id", s.activeKeyID),
+			logger_domain.String("active_key_id", s.currentActiveKeyID()),
 		)
 		return plaintext, "", false, nil
 	}
 
 	newCiphertext, err = s.Encrypt(ctx, plaintext)
 	if err != nil {
-		l.Warn("Failed to re-encrypt data with active key",
+		l.Warn(ctx, "Failed to re-encrypt data with active key",
 			logger_domain.String("deprecated_key_id", metadata.KeyID),
-			logger_domain.String("active_key_id", s.activeKeyID),
+			logger_domain.String("active_key_id", s.currentActiveKeyID()),
 			logger_domain.Error(err),
 		)
 		return plaintext, "", false, nil
 	}
 
-	l.Trace("Data re-encrypted with active key",
+	l.Trace(ctx, "Data re-encrypted with active key",
 		logger_domain.String("old_key_id", metadata.KeyID),
-		logger_domain.String("new_key_id", s.activeKeyID),
+		logger_domain.String("new_key_id", s.currentActiveKeyID()),
 	)
 
 	provider, err2 := s.getProvider(ctx)
@@ -178,4 +172,79 @@ func (s *cryptoService) DecryptAndReEncrypt(ctx context.Context, ciphertext stri
 	)
 
 	return plaintext, newCiphertext, true, nil
+}
+
+// swapActiveKey deprecates oldKeyID and activates newKeyID under the key lock.
+//
+// The deprecated list is rebuilt rather than edited in place, so a slice handed to the
+// service by its caller is never written to.
+//
+// Takes oldKeyID (string) which identifies the key to deprecate.
+// Takes newKeyID (string) which identifies the key to activate.
+//
+// Returns int which is the number of deprecated keys after the swap.
+// Returns error when oldKeyID is not the active key or is already deprecated.
+//
+// Concurrency: Safe for concurrent use.
+func (s *cryptoService) swapActiveKey(oldKeyID, newKeyID string) (int, error) {
+	s.keyMu.Lock()
+	defer s.keyMu.Unlock()
+
+	if s.activeKeyID != "" && s.activeKeyID != oldKeyID {
+		return 0, fmt.Errorf("oldKeyID %q (current active: %q): %w", oldKeyID, s.activeKeyID, errOldKeyNotActive)
+	}
+
+	if slices.Contains(s.deprecatedKeyIDs, oldKeyID) {
+		return 0, fmt.Errorf("oldKeyID %q: %w", oldKeyID, errOldKeyDeprecated)
+	}
+
+	deprecated := make([]string, 0, len(s.deprecatedKeyIDs)+1)
+	for _, keyID := range s.deprecatedKeyIDs {
+		if keyID != newKeyID {
+			deprecated = append(deprecated, keyID)
+		}
+	}
+	deprecated = append(deprecated, oldKeyID)
+	s.deprecatedKeyIDs = deprecated
+	s.activeKeyID = newKeyID
+	return len(s.deprecatedKeyIDs), nil
+}
+
+// isDeprecatedKey checks if a given key ID is in the deprecated keys list.
+//
+// Takes keyID (string) which is the identifier to check.
+//
+// Returns bool which is true if the key is deprecated.
+//
+// Concurrency: Safe for concurrent use.
+func (s *cryptoService) isDeprecatedKey(keyID string) bool {
+	s.keyMu.RLock()
+	defer s.keyMu.RUnlock()
+	return slices.Contains(s.deprecatedKeyIDs, keyID)
+}
+
+// verifyRotationTarget confirms that the provider holds the key about to become active
+// and that the key accepts new encryptions, so a rotation can never switch encryption to
+// a key the provider would reject or silently ignore.
+//
+// Takes provider (EncryptionProvider) which is the provider that will encrypt with the
+// new key.
+// Takes newKeyID (string) which identifies the key to activate.
+//
+// Returns error when the provider cannot find the key or reports a status other than
+// active.
+func verifyRotationTarget(ctx context.Context, provider EncryptionProvider, newKeyID string) error {
+	info, err := goroutine.SafeCall1(ctx, "crypto.GetKeyInfo", func() (*crypto_dto.KeyInfo, error) {
+		return provider.GetKeyInfo(ctx, newKeyID)
+	})
+	if err != nil {
+		return fmt.Errorf("newKeyID %q is not available from the provider (provision the key before rotating): %w", newKeyID, err)
+	}
+	if info == nil {
+		return fmt.Errorf("newKeyID %q: %w", newKeyID, crypto_dto.ErrKeyNotFound)
+	}
+	if info.Status != "" && !info.CanEncrypt() {
+		return fmt.Errorf("newKeyID %q cannot encrypt (status %q): %w", newKeyID, info.Status, errKeyNotActive)
+	}
+	return nil
 }

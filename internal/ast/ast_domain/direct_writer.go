@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Provides zero-allocation rendering for dynamic content by composing writer parts that
-// map to quicktemplate's direct write methods. Supports lazy evaluation, type-specific
-// rendering paths for strings, numbers, and booleans, and FNV hashing for key generation.
-
 import (
 	"fmt"
 	"strconv"

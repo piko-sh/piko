@@ -16,9 +16,5 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package sourceset_domain discovers project entry points and classifies changes for the
-// development watcher.
-//
-// Build, development and editor discovery use the same layout and handle unreadable
-// sources and invalid error-page names according to their callers' needs.
+// Package sourceset_domain discovers project entry points and tracks source changes.
 package sourceset_domain

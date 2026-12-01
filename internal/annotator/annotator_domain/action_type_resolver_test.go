@@ -19,55 +19,15 @@
 package annotator_domain
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts/tstype"
 )
-
-func TestIsPrimitive(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name       string
-		typeString string
-		expected   bool
-	}{
-		{name: "string is primitive", typeString: "string", expected: true},
-		{name: "int is primitive", typeString: "int", expected: true},
-		{name: "int8 is primitive", typeString: "int8", expected: true},
-		{name: "int16 is primitive", typeString: "int16", expected: true},
-		{name: "int32 is primitive", typeString: "int32", expected: true},
-		{name: "int64 is primitive", typeString: "int64", expected: true},
-		{name: "uint is primitive", typeString: "uint", expected: true},
-		{name: "uint8 is primitive", typeString: "uint8", expected: true},
-		{name: "uint16 is primitive", typeString: "uint16", expected: true},
-		{name: "uint32 is primitive", typeString: "uint32", expected: true},
-		{name: "uint64 is primitive", typeString: "uint64", expected: true},
-		{name: "float32 is primitive", typeString: "float32", expected: true},
-		{name: "float64 is primitive", typeString: "float64", expected: true},
-		{name: "bool is primitive", typeString: "bool", expected: true},
-		{name: "byte is primitive", typeString: "byte", expected: true},
-		{name: "rune is primitive", typeString: "rune", expected: true},
-		{name: "error is primitive", typeString: "error", expected: true},
-		{name: "any is primitive", typeString: "any", expected: true},
-		{name: "struct is not primitive", typeString: "MyStruct", expected: false},
-		{name: "qualified type is not primitive", typeString: "pkg.Type", expected: false},
-		{name: "slice is not primitive", typeString: "[]string", expected: false},
-		{name: "map is not primitive", typeString: "map[string]int", expected: false},
-		{name: "pointer is not primitive", typeString: "*int", expected: false},
-		{name: "empty string is not primitive", typeString: "", expected: false},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			result := isPrimitive(tc.typeString)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
 
 func TestExtractTypeName(t *testing.T) {
 	t.Parallel()
@@ -325,7 +285,7 @@ func TestExtractValidateTag(t *testing.T) {
 	}
 }
 
-func TestGoTypeToTSType(t *testing.T) {
+func TestActionTypeStringsUseTheSharedWireMapping(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
@@ -355,23 +315,23 @@ func TestGoTypeToTSType(t *testing.T) {
 		{name: "byte", goType: "byte", expected: "number"},
 		{name: "rune", goType: "rune", expected: "number"},
 
-		{name: "error", goType: "error", expected: "Error"},
+		{name: "error", goType: "error", expected: "Error | null"},
 
-		{name: "any", goType: "any", expected: "any"},
-		{name: "interface{}", goType: "interface{}", expected: "any"},
+		{name: "any", goType: "any", expected: "unknown"},
+		{name: "interface{}", goType: "interface{}", expected: "unknown"},
 
-		{name: "pointer to string", goType: "*string", expected: "string"},
-		{name: "pointer to int", goType: "*int", expected: "number"},
+		{name: "pointer to string", goType: "*string", expected: "string | null"},
+		{name: "pointer to int", goType: "*int", expected: "number | null"},
 
 		{name: "string slice", goType: "[]string", expected: "string[]"},
 		{name: "int slice", goType: "[]int", expected: "number[]"},
 		{name: "bool slice", goType: "[]bool", expected: "boolean[]"},
 
-		{name: "map string to int", goType: "map[string]int", expected: "Record<string, any>"},
-		{name: "map string to any", goType: "map[string]interface{}", expected: "Record<string, any>"},
+		{name: "map string to int", goType: "map[string]int", expected: "Record<string, number>"},
+		{name: "map string to any", goType: "map[string]interface{}", expected: "Record<string, unknown>"},
 
 		{name: "time.Time", goType: "time.Time", expected: "string"},
-		{name: "qualified Time", goType: "custom.Time", expected: "string"},
+		{name: "qualified Time", goType: "custom.Time", expected: "Time"},
 
 		{name: "uuid.UUID", goType: "uuid.UUID", expected: "string"},
 		{name: "google UUID", goType: "google.UUID", expected: "string"},
@@ -383,7 +343,7 @@ func TestGoTypeToTSType(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := goTypeToTSType(tc.goType)
+			result := tstype.OfTypeString(tc.goType, tstype.ModeWire)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -413,7 +373,7 @@ func TestIsErrorTypeString(t *testing.T) {
 	}
 }
 
-func TestHasMethod(t *testing.T) {
+func TestFindMethodInType(t *testing.T) {
 	t.Parallel()
 
 	typeWithMethods := &inspector_dto.Type{
@@ -477,13 +437,18 @@ func TestHasMethod(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := hasMethod(tc.t, tc.methodName)
-			assert.Equal(t, tc.expected, result)
+			result := findMethodInType(tc.t, tc.methodName)
+			if tc.expected {
+				require.NotNil(t, result)
+				assert.Equal(t, tc.methodName, result.Name)
+				return
+			}
+			assert.Nil(t, result)
 		})
 	}
 }
 
-func TestFindCallMethodInType(t *testing.T) {
+func TestFindMethodInType_Call(t *testing.T) {
 	t.Parallel()
 
 	callMethod := &inspector_dto.Method{
@@ -539,7 +504,7 @@ func TestFindCallMethodInType(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := findCallMethodInType(tc.t)
+			result := findMethodInType(tc.t, "Call")
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -615,7 +580,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts primitive type info", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("string", nil)
+		result := extractTypeInfoFromString("string", "", nil)
 
 		assert.Equal(t, "string", result.Name)
 		assert.Equal(t, "string", result.TSType)
@@ -626,7 +591,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts pointer type info", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("*string", nil)
+		result := extractTypeInfoFromString("*string", "", nil)
 
 		assert.Equal(t, "string", result.Name)
 		assert.Equal(t, "string", result.TSType)
@@ -636,7 +601,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts qualified type without package lookup", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("pkg.User", nil)
+		result := extractTypeInfoFromString("pkg.User", "", nil)
 
 		assert.Equal(t, "pkg.User", result.Name)
 		assert.Equal(t, "User", result.TSType)
@@ -646,7 +611,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts int type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("int", nil)
+		result := extractTypeInfoFromString("int", "", nil)
 
 		assert.Equal(t, "int", result.Name)
 		assert.Equal(t, "number", result.TSType)
@@ -656,7 +621,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts bool type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("bool", nil)
+		result := extractTypeInfoFromString("bool", "", nil)
 
 		assert.Equal(t, "bool", result.Name)
 		assert.Equal(t, "boolean", result.TSType)
@@ -666,7 +631,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts slice type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("[]string", nil)
+		result := extractTypeInfoFromString("[]string", "", nil)
 
 		assert.Equal(t, "[]string", result.Name)
 		assert.Equal(t, "string[]", result.TSType)
@@ -676,10 +641,10 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts map type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("map[string]int", nil)
+		result := extractTypeInfoFromString("map[string]int", "", nil)
 
 		assert.Equal(t, "map[string]int", result.Name)
-		assert.Equal(t, "Record<string, any>", result.TSType)
+		assert.Equal(t, "Record<string, number>", result.TSType)
 		assert.False(t, result.IsPointer)
 	})
 
@@ -698,7 +663,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 			},
 		}
 
-		result := extractTypeInfoFromString("models.User", packages)
+		result := extractTypeInfoFromString("models.User", "", packages)
 
 		assert.Equal(t, "User", result.Name)
 		assert.Equal(t, "github.com/example/myapp/models", result.PackagePath)
@@ -719,7 +684,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 			},
 		}
 
-		result := extractTypeInfoFromString("*models.User", packages)
+		result := extractTypeInfoFromString("*models.User", "", packages)
 
 		assert.Equal(t, "User", result.Name)
 		assert.True(t, result.IsPointer)
@@ -729,7 +694,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("handles empty packages map", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("pkg.Custom", map[string]*inspector_dto.Package{})
+		result := extractTypeInfoFromString("pkg.Custom", "", map[string]*inspector_dto.Package{})
 
 		assert.Equal(t, "pkg.Custom", result.Name)
 		assert.Equal(t, "Custom", result.TSType)
@@ -796,4 +761,165 @@ func TestDetectActionCapabilities(t *testing.T) {
 			assert.Equal(t, tc.expected, result)
 		})
 	}
+}
+
+func TestExtractInputOutputTypesMapsAnAliasedTimeImportToString(t *testing.T) {
+	t.Parallel()
+
+	action := &annotator_dto.ActionDefinition{}
+	callMethod := &inspector_dto.Method{
+		Name: "Call",
+		Signature: inspector_dto.FunctionSignature{
+			Params:           []string{"clock.Time", "[]clock.Time", "custom.Time"},
+			ParamNames:       []string{"when", "history", "custom"},
+			CanonicalParams:  []string{"time.Time", "[]time.Time", "example.com/custom.Time"},
+			Results:          []string{"*clock.Time", "error"},
+			CanonicalResults: []string{"*time.Time", "error"},
+		},
+	}
+
+	extractInputOutputTypes(action, callMethod, nil)
+
+	require.Len(t, action.CallParams, 3)
+	assert.Equal(t, "string", action.CallParams[0].TSType)
+	assert.Equal(t, "string[]", action.CallParams[1].TSType)
+	assert.Equal(t, "Time", action.CallParams[2].TSType)
+	require.NotNil(t, action.OutputType)
+	assert.Equal(t, "string", action.OutputType.TSType)
+	assert.True(t, action.OutputType.IsPointer)
+	assert.True(t, action.HasError)
+}
+
+func TestExtractTypeInfoFromStringResolvesGenericInstantiations(t *testing.T) {
+	t.Parallel()
+
+	packages := map[string]*inspector_dto.Package{
+		"example.com/app/dto": {
+			Name: "dto",
+			NamedTypes: map[string]*inspector_dto.Type{
+				"Page": {
+					Name:       "Page",
+					TypeParams: []string{"T"},
+					Fields: []*inspector_dto.Field{
+						{Name: "Items", TypeString: "[]T", RawTag: `json:"items"`},
+						{Name: "Total", TypeString: "int", RawTag: `json:"total"`},
+					},
+				},
+				"User": {
+					Name:   "User",
+					Fields: []*inspector_dto.Field{{Name: "Name", TypeString: "string", RawTag: `json:"name"`}},
+				},
+			},
+		},
+	}
+
+	testCases := []struct {
+		name          string
+		typeString    string
+		canonical     string
+		wantTSType    string
+		wantArguments []string
+		wantGeneric   bool
+	}{
+		{
+			name:          "qualified instantiation",
+			typeString:    "*dto.Page[dto.User]",
+			canonical:     "*example.com/app/dto.Page[example.com/app/dto.User]",
+			wantTSType:    "Page<User>",
+			wantArguments: []string{"User"},
+			wantGeneric:   true,
+		},
+		{
+			name:          "predeclared argument",
+			typeString:    "dto.Page[int]",
+			wantTSType:    "Page<number>",
+			wantArguments: []string{"int"},
+			wantGeneric:   true,
+		},
+		{
+			name:       "argument count differs from the type parameters",
+			typeString: "dto.Page[dto.User, int]",
+			wantTSType: "Page<User, number>",
+		},
+		{
+			name:       "generic type the packages do not declare",
+			typeString: "other.Page[dto.User]",
+			wantTSType: "Page<User>",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := extractTypeInfoFromString(testCase.typeString, testCase.canonical, packages)
+
+			assert.Equal(t, testCase.typeString, result.Name, "Go code is generated from the written type")
+			assert.Empty(t, result.PackagePath)
+			assert.Equal(t, testCase.wantTSType, result.TSType)
+			if !testCase.wantGeneric {
+				assert.Nil(t, result.Generic)
+				assert.Empty(t, result.TypeArguments)
+				return
+			}
+			require.NotNil(t, result.Generic)
+			assert.Equal(t, "Page", result.Generic.Name)
+			assert.Equal(t, "example.com/app/dto", result.Generic.PackagePath)
+			assert.Equal(t, []string{"T"}, result.Generic.TypeParams)
+			assert.Len(t, result.Generic.Fields, 2)
+			arguments := make([]string, 0, len(result.TypeArguments))
+			for index := range result.TypeArguments {
+				arguments = append(arguments, result.TypeArguments[index].Name)
+			}
+			assert.Equal(t, testCase.wantArguments, arguments)
+		})
+	}
+}
+
+func TestExtractTypeInfoFromStringResolvesArgumentTypes(t *testing.T) {
+	t.Parallel()
+
+	packages := map[string]*inspector_dto.Package{
+		"example.com/app/dto": {
+			Name: "dto",
+			NamedTypes: map[string]*inspector_dto.Type{
+				"Box": {Name: "Box", TypeParams: []string{"T"}, Fields: []*inspector_dto.Field{{Name: "Value", TypeString: "T"}}},
+				"User": {
+					Name:   "User",
+					Fields: []*inspector_dto.Field{{Name: "Name", TypeString: "string", RawTag: `json:"name"`}},
+				},
+			},
+		},
+	}
+
+	result := extractTypeInfoFromString("dto.Box[dto.Box[dto.User]]", "", packages)
+
+	require.Len(t, result.TypeArguments, 1)
+	inner := result.TypeArguments[0]
+	assert.Equal(t, "dto.Box[dto.User]", inner.Name)
+	require.NotNil(t, inner.Generic)
+	require.Len(t, inner.TypeArguments, 1)
+	assert.Equal(t, "User", inner.TypeArguments[0].Name)
+	assert.Equal(t, "example.com/app/dto", inner.TypeArguments[0].PackagePath)
+	assert.Len(t, inner.TypeArguments[0].Fields, 1)
+}
+
+func TestExtractTypeInfoFromStringBoundsGenericNesting(t *testing.T) {
+	t.Parallel()
+
+	packages := map[string]*inspector_dto.Package{
+		"example.com/app/dto": {
+			Name:       "dto",
+			NamedTypes: map[string]*inspector_dto.Type{"Box": {Name: "Box", TypeParams: []string{"T"}}},
+		},
+	}
+	typeString := strings.Repeat("dto.Box[", maxActionTypeArgumentDepth+4) + "int" + strings.Repeat("]", maxActionTypeArgumentDepth+4)
+
+	result := extractTypeInfoFromString(typeString, "", packages)
+
+	depth := 0
+	for current := result; len(current.TypeArguments) == 1; current = &current.TypeArguments[0] {
+		depth++
+	}
+	assert.Equal(t, maxActionTypeArgumentDepth, depth)
 }

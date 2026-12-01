@@ -21,6 +21,8 @@ package lifecycle_adapters
 import (
 	"context"
 	"errors"
+	"maps"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -31,7 +33,9 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 )
 
@@ -39,8 +43,12 @@ type diagnosticEmitter struct {
 	diagnostics []*ast_domain.Diagnostic
 }
 
-func (e diagnosticEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e diagnosticEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, *optimisation.Result, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	return []byte("package page\n"), e.diagnostics, nil
+}
+
+func (diagnosticEmitter) EmissionStats() generator_dto.EmissionStats {
+	return generator_dto.EmissionStats{}
 }
 
 type diagnosticEmitterFactory struct {
@@ -64,17 +72,153 @@ func newEmissionTestResult() *annotator_dto.ProjectAnnotationResult {
 	}
 }
 
-func newTestEmission(diagnostics ...*ast_domain.Diagnostic) *InterpretedEmission {
-	builder := generator_domain.NewComponentArtefactBuilder(diagnosticEmitterFactory{diagnostics: diagnostics}, nil, "/project", "example.org/site", "")
-	return NewInterpretedEmission(builder, generator_dto.EmissionPolicy{})
+type sourceScriptEmitter struct{}
+
+func (sourceScriptEmitter) CompileJS(_ context.Context, source, pagePath string, _ generator_dto.ClientScriptTarget, _ string) (generator_domain.CompiledScript, error) {
+	if source == "" {
+		return generator_domain.CompiledScript{}, nil
+	}
+	return generator_domain.CompiledScript{ID: "pk-js/" + pagePath + ".js", Code: []byte(source)}, nil
+}
+
+type recordingScriptStore struct {
+	stamps      *generator_domain.ScriptGenerationStamps
+	scripts     map[string]string
+	generations []uint64
+	mu          sync.Mutex
+}
+
+func newRecordingScriptStore() *recordingScriptStore {
+	return &recordingScriptStore{stamps: generator_domain.NewScriptGenerationStamps(), scripts: map[string]string{}}
+}
+
+func (r *recordingScriptStore) StoreScripts(ctx context.Context, generation uint64, scripts []generator_domain.CompiledScript) error {
+	r.mu.Lock()
+	r.generations = append(r.generations, generation)
+	r.mu.Unlock()
+	return r.stamps.Store(ctx, generation, scripts, r, func(_ context.Context, script generator_domain.CompiledScript) error {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.scripts[script.ID] = string(script.Code)
+		return nil
+	})
+}
+
+func (r *recordingScriptStore) UnchangedScripts(_ context.Context, scripts []generator_domain.CompiledScript) (map[string]struct{}, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	unchanged := map[string]struct{}{}
+	for _, script := range scripts {
+		if code, found := r.scripts[script.ID]; found && code == string(script.Code) {
+			unchanged[script.ID] = struct{}{}
+		}
+	}
+	return unchanged, nil
+}
+
+func (r *recordingScriptStore) snapshot() (map[string]string, []uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.scripts), append([]uint64(nil), r.generations...)
+}
+
+func newEmissionTestBuilder(t *testing.T, factory generator_domain.CodeEmitterFactoryPort) *generator_domain.ComponentArtefactBuilder {
+	t.Helper()
+	builder, err := generator_domain.NewComponentArtefactBuilder(factory, nil, sourceScriptEmitter{}, nil, "/project", "example.org/site")
+	require.NoError(t, err)
+	return builder
+}
+
+func newTestEmission(t *testing.T, diagnostics ...*ast_domain.Diagnostic) *InterpretedEmission {
+	t.Helper()
+	builder := newEmissionTestBuilder(t, diagnosticEmitterFactory{diagnostics: diagnostics})
+	return NewInterpretedEmission(builder, newRecordingScriptStore(), generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
+}
+
+func build(seq uint64) coordinator_dto.BuildGeneration {
+	return coordinator_dto.BuildGeneration{Seq: seq, Kind: coordinator_dto.RequestFull}
+}
+
+func newScriptedEmissionTestResult(script string) *annotator_dto.ProjectAnnotationResult {
+	result := newEmissionTestResult()
+	result.ComponentResults["page_hash"].ClientScript = script
+	return result
+}
+
+func TestInterpretedEmission_StoresScriptsOnlyAfterASuccessfulEmission(t *testing.T) {
+	t.Parallel()
+
+	store := newRecordingScriptStore()
+	failing := NewInterpretedEmission(newEmissionTestBuilder(t, diagnosticEmitterFactory{diagnostics: []*ast_domain.Diagnostic{{Severity: ast_domain.Error, Message: "bad"}}}),
+		store, generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
+
+	_, err := failing.Emit(t.Context(), newScriptedEmissionTestResult("export const broken = 1;"), build(1))
+	require.Error(t, err)
+	scripts, generations := store.snapshot()
+	assert.Empty(t, scripts, "a failed emission publishes no client script")
+	assert.Empty(t, generations)
+
+	succeeding := NewInterpretedEmission(newEmissionTestBuilder(t, diagnosticEmitterFactory{}), store, generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
+	artefacts, err := succeeding.Emit(t.Context(), newScriptedEmissionTestResult("export const ok = 1;"), build(1))
+	require.NoError(t, err)
+	require.Len(t, artefacts, 1)
+	assert.Equal(t, "pk-js/pages/page.js", artefacts[0].JSArtefactID)
+	scripts, generations = store.snapshot()
+	assert.Equal(t, map[string]string{"pk-js/pages/page.js": "export const ok = 1;"}, scripts)
+	assert.Equal(t, []uint64{1}, generations)
+}
+
+type scriptGatedEmitterFactory struct {
+	gates map[string]chan struct{}
+}
+
+func (f scriptGatedEmitterFactory) NewEmitter() generator_domain.CodeEmitterPort {
+	return scriptGatedEmitter(f)
+}
+
+type scriptGatedEmitter scriptGatedEmitterFactory
+
+func (e scriptGatedEmitter) EmitCode(_ context.Context, annotation *annotator_dto.AnnotationResult, _ *optimisation.Result, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+	if gate, ok := e.gates[annotation.ClientScript]; ok {
+		<-gate
+	}
+	return []byte("package page\n"), nil, nil
+}
+
+func (scriptGatedEmitter) EmissionStats() generator_dto.EmissionStats {
+	return generator_dto.EmissionStats{}
+}
+
+func TestInterpretedEmission_AnOlderEmissionFinishingLateNeverOverwritesANewerOne(t *testing.T) {
+	t.Parallel()
+
+	release := make(chan struct{})
+	factory := scriptGatedEmitterFactory{gates: map[string]chan struct{}{"older": release}}
+	store := newRecordingScriptStore()
+	emission := NewInterpretedEmission(newEmissionTestBuilder(t, factory), store, generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
+
+	var group sync.WaitGroup
+	group.Go(func() {
+		_, err := emission.Emit(t.Context(), newScriptedEmissionTestResult("older"), build(1))
+		assert.NoError(t, err)
+	})
+	require.Eventually(t, func() bool { return emission.generations.Load() == 1 }, time.Second, time.Millisecond)
+	_, err := emission.Emit(t.Context(), newScriptedEmissionTestResult("newer"), build(2))
+	require.NoError(t, err)
+	close(release)
+	group.Wait()
+
+	scripts, generations := store.snapshot()
+	assert.Equal(t, "newer", scripts["pk-js/pages/page.js"], "the emission that started later keeps its script")
+	assert.Equal(t, []uint64{2, 1}, generations)
 }
 
 func TestInterpretedEmission_ErrorDiagnosticsFailTheGeneration(t *testing.T) {
 	t.Parallel()
 
-	emission := newTestEmission(&ast_domain.Diagnostic{Severity: ast_domain.Error, Message: "bad"})
+	emission := newTestEmission(t, &ast_domain.Diagnostic{Severity: ast_domain.Error, Message: "bad"})
 
-	_, err := emission.Emit(t.Context(), newEmissionTestResult())
+	_, err := emission.Emit(t.Context(), newEmissionTestResult(), build(1))
 
 	var semanticErr *annotator_domain.SemanticError
 	require.ErrorAs(t, err, &semanticErr, "an error diagnostic fails emission instead of producing an empty artefact")
@@ -83,32 +227,44 @@ func TestInterpretedEmission_ErrorDiagnosticsFailTheGeneration(t *testing.T) {
 func TestInterpretedEmission_WarningsDoNotFail(t *testing.T) {
 	t.Parallel()
 
-	emission := newTestEmission(&ast_domain.Diagnostic{Severity: ast_domain.Warning, Message: "careful"})
+	emission := newTestEmission(t, &ast_domain.Diagnostic{Severity: ast_domain.Warning, Message: "careful"})
 
-	artefacts, err := emission.Emit(t.Context(), newEmissionTestResult())
+	artefacts, err := emission.Emit(t.Context(), newEmissionTestResult(), build(1))
 
 	require.NoError(t, err)
 	require.Len(t, artefacts, 1)
 	assert.Equal(t, "package page\n", string(artefacts[0].Content))
 }
 
-func TestInterpretedEmission_ReusesAnEmittedResult(t *testing.T) {
+func TestInterpretedEmission_SharesTheEmissionOfOneBuild(t *testing.T) {
 	t.Parallel()
 
-	emission := newTestEmission()
-	result := newEmissionTestResult()
+	tests := []struct {
+		name          string
+		first         coordinator_dto.BuildGeneration
+		second        coordinator_dto.BuildGeneration
+		wantEmissions int64
+	}{
+		{name: "the same build is emitted once, even for a copied result", first: build(3), second: build(3), wantEmissions: 1},
+		{name: "a newer build is emitted again", first: build(3), second: build(4), wantEmissions: 2},
+		{name: "an unnumbered build is emitted every time", first: coordinator_dto.BuildGeneration{}, second: coordinator_dto.BuildGeneration{}, wantEmissions: 2},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			emission := newTestEmission(t)
 
-	first, err := emission.Emit(t.Context(), result)
-	require.NoError(t, err)
-	second, err := emission.Emit(t.Context(), result)
-	require.NoError(t, err)
+			first, err := emission.Emit(t.Context(), newEmissionTestResult(), tc.first)
+			require.NoError(t, err)
+			second, err := emission.Emit(t.Context(), newEmissionTestResult(), tc.second)
+			require.NoError(t, err)
 
-	assert.Equal(t, first, second)
-	assert.Equal(t, int64(1), emission.emissionCount(), "a Tier-2 hit returns the same result, so emission runs once")
-
-	_, err = emission.Emit(t.Context(), newEmissionTestResult())
-	require.NoError(t, err)
-	assert.Equal(t, int64(2), emission.emissionCount(), "a different result is emitted")
+			assert.Equal(t, tc.wantEmissions, emission.emissionCount())
+			if tc.wantEmissions == 1 {
+				assert.Equal(t, first, second)
+			}
+		})
+	}
 }
 
 func TestInterpretedBuild_EmissionErrorKeepsThePreviousGeneration(t *testing.T) {
@@ -116,7 +272,7 @@ func TestInterpretedBuild_EmissionErrorKeepsThePreviousGeneration(t *testing.T) 
 	const moduleName = "emission_error_module"
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	page := newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")
-	runner, err := orchestrator.BuildRunner(t.Context(), newProjectResult(page))
+	runner, err := orchestrator.BuildRunner(t.Context(), newProjectResult(page), build(1))
 	require.NoError(t, err)
 	manifestBefore := orchestrator.cachedManifest
 	require.NotNil(t, manifestBefore)
@@ -124,11 +280,11 @@ func TestInterpretedBuild_EmissionErrorKeepsThePreviousGeneration(t *testing.T) 
 	broken := newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a // broken\n"))
 	seedEmissionError(broken, annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{{Severity: ast_domain.Error, Message: "bad"}}))
 
-	for _, mark := range []func(context.Context, *annotator_dto.ProjectAnnotationResult) error{orchestrator.MarkDirty, orchestrator.MarkComponentsDirty} {
+	for _, mark := range []func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error{orchestrator.MarkDirty, orchestrator.MarkComponentsDirty} {
 		var semanticErr *annotator_domain.SemanticError
-		require.ErrorAs(t, mark(t.Context(), broken), &semanticErr)
+		require.ErrorAs(t, mark(t.Context(), broken, build(2)), &semanticErr)
 	}
-	_, err = orchestrator.BuildRunner(t.Context(), broken)
+	_, err = orchestrator.BuildRunner(t.Context(), broken, build(2))
 	require.Error(t, err)
 
 	assert.Empty(t, orchestrator.dirtyCodeCache, "no broken code is staged")
@@ -148,36 +304,40 @@ func (f gatedEmitterFactory) NewEmitter() generator_domain.CodeEmitterPort {
 
 type gatedEmitter gatedEmitterFactory
 
-func (e gatedEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e gatedEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, *optimisation.Result, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	e.started <- struct{}{}
 	<-e.release
 	return []byte("package page\n"), nil, nil
+}
+
+func (gatedEmitter) EmissionStats() generator_dto.EmissionStats {
+	return generator_dto.EmissionStats{}
 }
 
 func TestInterpretedEmission_ConcurrentCallsForOneResultShareAnEmission(t *testing.T) {
 	t.Parallel()
 
 	factory := gatedEmitterFactory{started: make(chan struct{}, 2), release: make(chan struct{})}
-	emission := NewInterpretedEmission(generator_domain.NewComponentArtefactBuilder(factory, nil, "/project", "example.org/site", ""), generator_dto.EmissionPolicy{})
+	emission := NewInterpretedEmission(newEmissionTestBuilder(t, factory), newRecordingScriptStore(), generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
 	result := newEmissionTestResult()
 
 	var group sync.WaitGroup
-	outcomes := make([][]*generator_dto.GeneratedArtefact, 2)
+	outcomes := make([][]*generator_domain.EmittedComponent, 2)
 	group.Go(func() {
-		artefacts, err := emission.Emit(t.Context(), result)
+		artefacts, err := emission.Emit(t.Context(), result, build(1))
 		assert.NoError(t, err)
 		outcomes[0] = artefacts
 	})
 	<-factory.started
 	group.Go(func() {
-		artefacts, err := emission.Emit(t.Context(), result)
+		artefacts, err := emission.Emit(t.Context(), result, build(1))
 		assert.NoError(t, err)
 		outcomes[1] = artefacts
 	})
 	require.Eventually(t, func() bool {
 		emission.mu.Lock()
 		defer emission.mu.Unlock()
-		return len(emission.inFlight) == 1
+		return emission.latest != nil
 	}, time.Second, time.Millisecond)
 	close(factory.release)
 	group.Wait()
@@ -190,12 +350,12 @@ func TestInterpretedEmission_AWaiterGivesUpWithItsContext(t *testing.T) {
 	t.Parallel()
 
 	factory := gatedEmitterFactory{started: make(chan struct{}, 1), release: make(chan struct{})}
-	emission := NewInterpretedEmission(generator_domain.NewComponentArtefactBuilder(factory, nil, "/project", "example.org/site", ""), generator_dto.EmissionPolicy{})
+	emission := NewInterpretedEmission(newEmissionTestBuilder(t, factory), newRecordingScriptStore(), generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
 	result := newEmissionTestResult()
 
 	var group sync.WaitGroup
 	group.Go(func() {
-		_, err := emission.Emit(t.Context(), result)
+		_, err := emission.Emit(t.Context(), result, build(1))
 		assert.NoError(t, err)
 	})
 	<-factory.started
@@ -203,7 +363,7 @@ func TestInterpretedEmission_AWaiterGivesUpWithItsContext(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(cause)
 
-	_, err := emission.Emit(ctx, result)
+	_, err := emission.Emit(ctx, result, build(1))
 
 	require.ErrorIs(t, err, cause)
 	close(factory.release)
@@ -213,32 +373,39 @@ func TestInterpretedEmission_AWaiterGivesUpWithItsContext(t *testing.T) {
 func TestInterpretedEmission_AFailedEmissionIsNotCached(t *testing.T) {
 	t.Parallel()
 
-	emission := newTestEmission(&ast_domain.Diagnostic{Severity: ast_domain.Error, Message: "bad"})
+	emission := newTestEmission(t, &ast_domain.Diagnostic{Severity: ast_domain.Error, Message: "bad"})
 	result := newEmissionTestResult()
 
-	_, firstErr := emission.Emit(t.Context(), result)
-	_, secondErr := emission.Emit(t.Context(), result)
+	_, firstErr := emission.Emit(t.Context(), result, build(1))
+	_, secondErr := emission.Emit(t.Context(), result, build(1))
 
 	require.Error(t, firstErr)
 	require.Error(t, secondErr)
 	assert.Equal(t, int64(2), emission.emissionCount(), "a failure is retried, not served from the cache")
 }
 
-func TestInterpretedEmission_KeepsAtMostItsBoundOfResults(t *testing.T) {
+func TestInterpretedEmission_ANewerBuildReleasesThePreviousOne(t *testing.T) {
 	t.Parallel()
 
-	emission := newTestEmission()
-	first := newEmissionTestResult()
-	_, err := emission.Emit(t.Context(), first)
+	emission := newTestEmission(t)
+	released := make(chan struct{})
+	previous := newEmissionTestResult()
+	runtime.AddCleanup(previous.ComponentResults["page_hash"], func(done chan struct{}) { close(done) }, released)
+	_, err := emission.Emit(t.Context(), previous, build(1))
 	require.NoError(t, err)
-	for range interpretedEmissionCacheSize {
-		_, err := emission.Emit(t.Context(), newEmissionTestResult())
-		require.NoError(t, err)
-	}
+	previous = nil
 
-	assert.Len(t, emission.order, interpretedEmissionCacheSize)
-	assert.Len(t, emission.cache, interpretedEmissionCacheSize)
-	_, err = emission.Emit(t.Context(), first)
+	_, err = emission.Emit(t.Context(), newEmissionTestResult(), build(2))
 	require.NoError(t, err)
-	assert.Equal(t, int64(interpretedEmissionCacheSize+2), emission.emissionCount(), "the oldest result was evicted and is emitted again")
+
+	require.Eventually(t, func() bool {
+		runtime.GC()
+		select {
+		case <-released:
+			return true
+		default:
+			return false
+		}
+	}, 10*time.Second, 10*time.Millisecond, "the previous build's annotation and artefacts are collectable")
+	assert.Nil(t, previous)
 }

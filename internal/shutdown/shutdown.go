@@ -127,7 +127,7 @@ func (m *Manager) Register(ctx context.Context, name string, cleanupFunction Cle
 	defer span.End()
 
 	if m.cleanupInProgress.Load() {
-		l.Warn("Cannot register cleanup function during shutdown",
+		l.Warn(ctx, "Cannot register cleanup function during shutdown",
 			logger_domain.String("name", name))
 		return
 	}
@@ -136,7 +136,7 @@ func (m *Manager) Register(ctx context.Context, name string, cleanupFunction Cle
 	defer m.funcsLock.Unlock()
 
 	if m.cleanupInProgress.Load() {
-		l.Warn("Cannot register cleanup function during shutdown",
+		l.Warn(ctx, "Cannot register cleanup function during shutdown",
 			logger_domain.String("name", name))
 		return
 	}
@@ -144,7 +144,7 @@ func (m *Manager) Register(ctx context.Context, name string, cleanupFunction Cle
 	m.cleanupFuncs = append(m.cleanupFuncs, namedCleanup{name: name, cleanupFunction: cleanupFunction})
 	CleanupFunctionCount.Add(ctx, 1)
 
-	l.Internal("Registered cleanup function", logger_domain.String("name", name))
+	l.Internal(ctx, "Registered cleanup function", logger_domain.String("name", name))
 }
 
 // ListenAndShutdown waits for a shutdown signal (SIGINT or SIGTERM), then runs all
@@ -154,13 +154,12 @@ func (m *Manager) Register(ctx context.Context, name string, cleanupFunction Cle
 // Takes totalTimeout (time.Duration) which sets the maximum time for all cleanup tasks to
 // complete.
 func (m *Manager) ListenAndShutdown(totalTimeout time.Duration) {
-	ctx := context.Background()
-	ctx, span, l := log.Span(ctx, "shutdown.ListenAndShutdown",
+	ctx, span, l := log.Span(context.Background(), "shutdown.ListenAndShutdown",
 		logger_domain.String(logger_domain.FieldStrComponent, logValueComponent),
 		logger_domain.Duration("totalTimeout", totalTimeout),
 	)
 
-	l.Internal("Setting up shutdown signal handlers")
+	l.Internal(ctx, "Setting up shutdown signal handlers")
 
 	signalCtx, cancelSignal := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 	<-signalCtx.Done()
@@ -170,14 +169,14 @@ func (m *Manager) ListenAndShutdown(totalTimeout time.Duration) {
 	if cause != nil {
 		causeMessage = cause.Error()
 	}
-	l.Notice("Shutdown signal received",
+	l.Notice(ctx, "Shutdown signal received",
 		logger_domain.String("cause", causeMessage),
 	)
 	ShutdownSignalCount.Add(ctx, 1)
 
 	m.Cleanup(ctx, totalTimeout)
 
-	l.Notice("Exiting application")
+	l.Notice(ctx, "Exiting application")
 	span.End()
 
 	_ = os.Stdout.Sync()
@@ -202,14 +201,14 @@ func (m *Manager) ListenAndShutdownWithSignal(ctx context.Context, totalTimeout 
 	)
 	defer span.End()
 
-	l.Internal("Waiting for shutdown signal")
+	l.Internal(ctx, "Waiting for shutdown signal")
 	<-sigChan
 
-	l.Notice("Shutdown signal received")
+	l.Notice(ctx, "Shutdown signal received")
 	ShutdownSignalCount.Add(ctx, 1)
 
 	m.Cleanup(ctx, totalTimeout)
-	l.Internal("Cleanup completed")
+	l.Internal(ctx, "Cleanup completed")
 }
 
 // Cleanup executes all registered cleanup functions within the specified timeout.
@@ -244,12 +243,12 @@ func (m *Manager) Cleanup(parentCtx context.Context, totalTimeout time.Duration)
 	copy(funcs, m.cleanupFuncs)
 	m.funcsLock.Unlock()
 
-	l.Internal("Starting cleanup process", logger_domain.Int("functionCount", functionCount))
+	l.Internal(ctx, "Starting cleanup process", logger_domain.Int("functionCount", functionCount))
 
 	startTime := m.clock.Now()
 	defer func() {
 		CleanupDuration.Record(ctx, float64(m.clock.Now().Sub(startTime).Milliseconds()))
-		l.Internal("Cleanup process completed",
+		l.Internal(ctx, "Cleanup process completed",
 			logger_domain.Duration("duration", m.clock.Now().Sub(startTime)),
 			logger_domain.Int("functionCount", functionCount))
 	}()
@@ -300,7 +299,7 @@ func (m *Manager) runCleanupFunctions(ctx context.Context, span trace.Span, func
 		remaining := i + 1
 
 		if m.clock.Now().After(deadline) {
-			l.Warn("Not enough time to run cleanup (deadline exceeded)",
+			l.Warn(ctx, "Not enough time to run cleanup (deadline exceeded)",
 				logger_domain.String(logKeyFunctionName, cleanup.name),
 				logger_domain.Int("skippedCount", remaining))
 			CleanupFunctionTimeoutCount.Add(ctx, int64(remaining))
@@ -308,7 +307,7 @@ func (m *Manager) runCleanupFunctions(ctx context.Context, span trace.Span, func
 		}
 
 		perFunctionTimeout := max(deadline.Sub(m.clock.Now())/time.Duration(remaining), MinFunctionTimeout)
-		l.Trace("Running cleanup function",
+		l.Trace(ctx, "Running cleanup function",
 			logger_domain.String(logKeyFunctionName, cleanup.name),
 			logger_domain.Duration("timeout", perFunctionTimeout))
 
@@ -316,16 +315,16 @@ func (m *Manager) runCleanupFunctions(ctx context.Context, span trace.Span, func
 		CleanupFunctionExecutedCount.Add(ctx, 1)
 
 		if err != nil {
-			l.ReportError(span, err, "Cleanup function failed",
+			l.ReportError(ctx, span, err, "Cleanup function failed",
 				logger_domain.String(logKeyFunctionName, cleanup.name))
 			CleanupFunctionErrorCount.Add(ctx, 1)
 		} else {
-			l.Trace("Cleanup function completed successfully",
+			l.Trace(ctx, "Cleanup function completed successfully",
 				logger_domain.String(logKeyFunctionName, cleanup.name))
 		}
 	}
 
-	l.Internal("All cleanup functions completed")
+	l.Internal(ctx, "All cleanup functions completed")
 }
 
 // executeCleanupFunction runs cleanup with tracing and converts recovered panics to
@@ -350,7 +349,7 @@ func (*Manager) executeCleanupFunction(ctx context.Context, cleanup namedCleanup
 		}
 	}()
 
-	resultErr = l.RunInSpan(cleanupCtx, fmt.Sprintf("cleanup.%s", cleanup.name), func(spanCtx context.Context, _ logger_domain.Logger) error {
+	resultErr = l.RunInSpan(cleanupCtx, fmt.Sprintf("cleanup.%s", cleanup.name), func(spanCtx context.Context) error {
 		return cleanup.cleanupFunction(spanCtx)
 	}, logger_domain.String(logKeyFunctionName, cleanup.name))
 

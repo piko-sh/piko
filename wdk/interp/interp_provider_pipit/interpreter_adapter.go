@@ -153,7 +153,7 @@ func (a *interpreterAdapter) emitSourceFiles(ctx context.Context, modulePath str
 	_, l := logger_domain.From(ctx, log)
 	sandbox, err := safedisk.NewSandbox(a.bytecodeEmissionDirectory, safedisk.ModeReadWrite)
 	if err != nil {
-		l.Warn("Bytecode emission could not open its directory",
+		l.Warn(ctx, "Bytecode emission could not open its directory",
 			logger_domain.String(fieldDirectory, a.bytecodeEmissionDirectory), logger_domain.Error(err))
 		return
 	}
@@ -162,7 +162,7 @@ func (a *interpreterAdapter) emitSourceFiles(ctx context.Context, modulePath str
 	for relativePath, files := range packages {
 		packageDirectory := filepath.Join(sourceDirectory, sanitisePath(modulePath), sanitisePath(relativePath))
 		if err := sandbox.MkdirAll(packageDirectory, directoryPermission); err != nil {
-			l.Warn("Bytecode emission could not create a source directory",
+			l.Warn(ctx, "Bytecode emission could not create a source directory",
 				logger_domain.String(fieldDirectory, packageDirectory), logger_domain.Error(err))
 			continue
 		}
@@ -170,7 +170,7 @@ func (a *interpreterAdapter) emitSourceFiles(ctx context.Context, modulePath str
 		for filename, source := range files {
 			outputPath := filepath.Join(packageDirectory, filename)
 			if err := sandbox.WriteFile(outputPath, []byte(source), filePermission); err != nil {
-				l.Warn("Bytecode emission could not write a source file",
+				l.Warn(ctx, "Bytecode emission could not write a source file",
 					logger_domain.String(fieldPath, outputPath), logger_domain.Error(err))
 			}
 		}
@@ -195,14 +195,14 @@ func (a *interpreterAdapter) emitCompilationOutput(
 	_, l := logger_domain.From(ctx, log)
 	sandbox, err := safedisk.NewSandbox(a.bytecodeEmissionDirectory, safedisk.ModeReadWrite)
 	if err != nil {
-		l.Warn("Bytecode emission could not open its directory",
+		l.Warn(ctx, "Bytecode emission could not open its directory",
 			logger_domain.String(fieldDirectory, a.bytecodeEmissionDirectory), logger_domain.Error(err))
 		return
 	}
 	defer func() { _ = sandbox.Close() }()
 
 	if err := sandbox.MkdirAll(compiledDirectory, directoryPermission); err != nil {
-		l.Warn("Bytecode emission could not create the bytecode directory",
+		l.Warn(ctx, "Bytecode emission could not create the bytecode directory",
 			logger_domain.String(fieldDirectory, compiledDirectory), logger_domain.Error(err))
 		return
 	}
@@ -225,7 +225,7 @@ func (a *interpreterAdapter) emitCompilationOutput(
 	for _, output := range outputs {
 		outputPath := filepath.Join(compiledDirectory, output.name)
 		if err := sandbox.WriteFile(outputPath, output.content, filePermission); err != nil {
-			l.Warn("Bytecode emission could not write a file",
+			l.Warn(ctx, "Bytecode emission could not write a file",
 				logger_domain.String(fieldPath, outputPath), logger_domain.Error(err))
 		}
 	}

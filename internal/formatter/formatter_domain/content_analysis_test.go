@@ -141,14 +141,13 @@ func TestAnalyseElementContent(t *testing.T) {
 			node: &ast_domain.TemplateNode{
 				TagName: "p",
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeText,
-						RichText: []ast_domain.TextPart{
-							{IsLiteral: true, Literal: "Hello "},
-							{IsLiteral: false, RawExpression: "user.Name"},
-							{IsLiteral: true, Literal: "!"},
-						},
-					},
+					}).SetRichText([]ast_domain.TextPart{
+						{IsLiteral: true, Literal: "Hello "},
+						{IsLiteral: false, RawExpression: "user.Name"},
+						{IsLiteral: true, Literal: "!"},
+					}),
 				},
 			},
 			wantChildCount:  1,
@@ -268,7 +267,7 @@ func TestAnalyseElementContent_EdgeCases(t *testing.T) {
 		}
 		node := &ast_domain.TemplateNode{
 			Children: []*ast_domain.TemplateNode{
-				{NodeType: ast_domain.NodeText, RichText: richText},
+				(&ast_domain.TemplateNode{NodeType: ast_domain.NodeText}).SetRichText(richText),
 			},
 		}
 

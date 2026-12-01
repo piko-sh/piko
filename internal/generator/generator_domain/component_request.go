@@ -28,7 +28,8 @@ import (
 //
 // Takes vc (*annotator_dto.VirtualComponent) which identifies the virtual component to
 // emit.
-// Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code.
+// Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code. The
+// optimisation rows it selects depend on the component's kind.
 // Takes baseDir (string) which is the project root.
 // Takes moduleName (string) which is the project module name.
 //
@@ -39,25 +40,45 @@ func newComponentRequest(
 	baseDir, moduleName string,
 ) generator_dto.GenerateRequest {
 	return generator_dto.GenerateRequest{
-		SourcePath:                vc.Source.SourcePath,
-		OutputPath:                vc.VirtualGoFilePath,
-		PackagePrefix:             "",
-		PackageName:               vc.HashedName,
-		BaseDir:                   baseDir,
-		HashedName:                vc.HashedName,
-		CanonicalGoPackagePath:    vc.CanonicalGoPackagePath,
-		IsPage:                    vc.IsPage,
-		VirtualInstances:          generator_dto.ConvertVirtualInstances(vc.VirtualInstances),
-		CollectionName:            vc.Source.CollectionName,
-		CollectionParamName:       vc.Source.CollectionParamName,
-		ModuleName:                moduleName,
-		VerifyGeneratedCode:       policy.VerifyGeneratedCode,
-		IsEmail:                   vc.IsEmail,
-		IsPdf:                     vc.IsPdf,
-		EnablePrerendering:        policy.EnablePrerendering && !vc.IsEmail && !vc.IsPdf,
-		EnableStaticHoisting:      policy.EnableStaticHoisting,
-		StripHTMLComments:         policy.StripHTMLComments,
-		EnableDwarfLineDirectives: policy.EnableDwarfLineDirectives,
-		FormatGeneratedCode:       policy.FormatGeneratedCode,
+		SourcePath:             vc.Source.SourcePath,
+		OutputPath:             vc.VirtualGoFilePath,
+		PackagePrefix:          "",
+		PackageName:            vc.HashedName,
+		BaseDir:                baseDir,
+		HashedName:             vc.HashedName,
+		CanonicalGoPackagePath: vc.CanonicalGoPackagePath,
+		IsPage:                 vc.IsPage,
+		VirtualInstances:       convertVirtualInstances(vc.VirtualInstances),
+		CollectionName:         vc.Source.CollectionName,
+		CollectionParamName:    vc.Source.CollectionParamName,
+		ModuleName:             moduleName,
+		IsEmail:                vc.IsEmail,
+		IsPdf:                  vc.IsPdf,
+		Policy:                 policy,
 	}
+}
+
+// convertVirtualInstances translates annotator-side virtual page instances into the
+// emitter-side data type.
+//
+// Callers that skip this conversion will silently produce BuildAST functions that never
+// populate r's CollectionData, leaving piko.GetData[T] to return zero values.
+//
+// Takes instances ([]annotator_dto.VirtualPageInstance) which is the input slice from the
+// annotator stage.
+//
+// Returns []generator_dto.VirtualPageInstanceData which mirrors instances, or nil when no
+// instances exist so the emitter's gate stays intact for non-collection pages.
+func convertVirtualInstances(instances []annotator_dto.VirtualPageInstance) []generator_dto.VirtualPageInstanceData {
+	if len(instances) == 0 {
+		return nil
+	}
+	result := make([]generator_dto.VirtualPageInstanceData, len(instances))
+	for index, instance := range instances {
+		result[index] = generator_dto.VirtualPageInstanceData{
+			Slug:         instance.Slug,
+			InitialProps: instance.InitialProps,
+		}
+	}
+	return result
 }

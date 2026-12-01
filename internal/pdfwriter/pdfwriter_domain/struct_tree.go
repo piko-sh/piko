@@ -362,7 +362,7 @@ func (st *StructTree) writeChildren(
 	}
 	if depth >= maxStructTreeDepth {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Structure tree nesting exceeds maximum depth; dropping deeper children",
+		l.Warn(ctx, "Structure tree nesting exceeds maximum depth; dropping deeper children",
 			logger_domain.Int("max_depth", maxStructTreeDepth))
 		return pdfNull
 	}

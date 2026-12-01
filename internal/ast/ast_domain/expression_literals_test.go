@@ -301,7 +301,7 @@ func TestArrayLiteral_TransformIdentifiers(t *testing.T) {
 func TestSetLocation_UncoveredLiterals(t *testing.T) {
 	t.Parallel()
 
-	newLocation := Location{Line: 5, Column: 10, Offset: 100}
+	newLocation := Location{Line: 5, Column: 10}
 	newLength := 20
 
 	testCases := []struct {

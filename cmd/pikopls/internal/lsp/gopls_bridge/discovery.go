@@ -213,7 +213,7 @@ func goEnv(key string) string {
 		if ctxErr := context.Cause(ctx); ctxErr != nil {
 			cause = ctxErr
 		}
-		l.Trace("Discovering gopls: 'go env' query failed; omitting this entry from the search path",
+		l.Trace(ctx, "Discovering gopls: 'go env' query failed; omitting this entry from the search path",
 			logger_domain.String("key", key),
 			logger_domain.Error(cause))
 		return ""

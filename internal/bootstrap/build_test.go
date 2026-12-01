@@ -29,7 +29,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"piko.sh/piko/internal/generator/generator_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/internal/sqldb/sqldb_dto"
 )
@@ -247,7 +247,7 @@ func TestBuildProject_TreatsALayoutInACustomPartialsDirectoryAsAPartial(t *testi
 
 	require.NoError(t, err)
 	manifestPath := filepath.Join(baseDir, distDirName, manifestFilenameBinary)
-	manifest, err := generator_adapters.NewFlatBufferManifestProvider(manifestPath).Load(t.Context())
+	manifest, err := pagecontract_adapters.NewFlatBufferManifestProvider(manifestPath).Load(t.Context())
 	require.NoError(t, err)
 	page, found := manifest.Pages["pages/index.pk"]
 	require.True(t, found, "manifest has no entry for the index page")
@@ -260,4 +260,46 @@ func TestBuildProject_TreatsALayoutInACustomPartialsDirectoryAsAPartial(t *testi
 	require.NoError(t, err)
 	assert.Regexp(t, `"partial_name",\s*Value:\s*"layout"`, string(pageCode),
 		"the layout is named relative to the custom partials directory")
+}
+
+func TestBuildProject_CommitsUnderARelativeBaseDirectory(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
+	t.Chdir(filepath.Dir(baseDir))
+	c := newResolvedContainer(t, filepath.Base(baseDir))
+
+	err := BuildProject(t.Context(), GenerateModeManifest, c)
+
+	require.NoError(t, err)
+	assert.FileExists(t, filepath.Join(baseDir, distDirName, manifestFilenameBinary))
+	assert.FileExists(t, filepath.Join(baseDir, distDirName, "piko_register.go"))
+}
+
+func TestBuildProject_RecordsTheWebsiteConfigFingerprintInTheManifest(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{
+		"pages/index.pk": testProjectIndexPage,
+		"config.json":    `{"name":"Fingerprinted Site"}`,
+	})
+	c := newResolvedContainer(t, baseDir)
+	_, fingerprint, err := c.resolveWebsiteConfig(t.Context())
+	require.NoError(t, err)
+	c.websiteConfigFingerprint = fingerprint
+	require.NotEmpty(t, fingerprint)
+
+	require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, c))
+
+	manifest, err := pagecontract_adapters.NewFlatBufferManifestProvider(filepath.Join(baseDir, distDirName, manifestFilenameBinary)).Load(t.Context())
+	require.NoError(t, err)
+	assert.Equal(t, fingerprint, manifest.WebsiteConfigFingerprint)
+}
+
+func TestGetGenerationCommitter_OneCommitterServesEveryBuild(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
+	c := newResolvedContainer(t, baseDir)
+
+	first, err := c.getGenerationCommitter()
+	require.NoError(t, err)
+	second, err := c.getGenerationCommitter()
+	require.NoError(t, err)
+
+	assert.Same(t, first, second, "the stale generation guard spans every build of the container")
 }

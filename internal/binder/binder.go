@@ -1046,7 +1046,7 @@ func (b *ASTBinder) bindSingleField(ctx context.Context, v reflect.Value, path, 
 
 	pathAST, err := b.getOrParseAST(ctx, path)
 	if err != nil {
-		log.Trace("Skipping unbindable form field",
+		log.Trace(ctx, "Skipping unbindable form field",
 			logger_domain.String("field", path),
 			logger_domain.Error(err))
 		return nil
@@ -1181,16 +1181,33 @@ func GetBinder() *ASTBinder {
 // ActionInputSource selects the map an action input binds from, given the request's
 // decoded arguments and that input's parameter name.
 //
+// A nested object under the key is the source when the key is present, and a present key
+// holding anything else gives an empty source. An absent key gives the whole argument
+// map, which is how the flat fields of an action's only parameter bind. An action with
+// several parameters binds each from ActionNestedInputSource instead.
+//
 // Takes arguments (map[string]any) which are the request's decoded arguments.
 // Takes key (string) which is the input's parameter name.
 //
 // Returns map[string]any which is the source to bind from.
 func ActionInputSource(arguments map[string]any, key string) map[string]any {
-	raw, present := arguments[key]
-	if !present {
+	if _, present := arguments[key]; !present {
 		return arguments
 	}
-	if nested, ok := raw.(map[string]any); ok {
+	return ActionNestedInputSource(arguments, key)
+}
+
+// ActionNestedInputSource selects the map an action input binds from when the action has
+// several parameters, each sent under its own key.
+//
+// Takes arguments (map[string]any) which are the request's decoded arguments.
+// Takes key (string) which is the input's parameter name.
+//
+// Returns map[string]any which is the nested object under the key, or an empty map when
+// the key is absent or holds anything else, so the input binds as its zero value and
+// validation reports its required fields.
+func ActionNestedInputSource(arguments map[string]any, key string) map[string]any {
+	if nested, ok := arguments[key].(map[string]any); ok {
 		return nested
 	}
 	return map[string]any{}

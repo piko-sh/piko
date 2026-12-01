@@ -4,6 +4,11 @@
 dist/embed/
 dist/embed_gen.go
 
+# Piko generator build state kept beside the generated files in dist
+dist/.piko-generation
+dist/.piko-generation.lock
+dist/.piko-commit.journal
+
 # Live-reloading tool (Air) temporary files
 tmp/
 air.log

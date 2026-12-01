@@ -45,13 +45,13 @@ const (
 // Returns []protocol.DocumentLink which contains all links found in the document.
 // Returns error when link extraction fails.
 func (d *document) GetDocumentLinks(ctx context.Context) ([]protocol.DocumentLink, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return []protocol.DocumentLink{}, nil
 	}
 
 	links := []protocol.DocumentLink{}
 
-	d.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+	d.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
 		links = append(links, d.extractLinksFromNode(ctx, node)...)
 		return true
 	})
@@ -110,7 +110,7 @@ func (d *document) tryCreateLinkFromAttribute(ctx context.Context, node *ast_dom
 // Returns *protocol.DocumentLink which links to the partial component file, or nil if the
 // alias cannot be resolved.
 func (d *document) resolvePartialLink(ctx context.Context, node *ast_domain.TemplateNode, alias string, attributeLocation ast_domain.Location) *protocol.DocumentLink {
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return nil
 	}
 
@@ -148,7 +148,7 @@ func (d *document) getInvokerComponent(node *ast_domain.TemplateNode) *annotator
 		return nil
 	}
 
-	invokerComp, ok := d.AnnotationResult.VirtualModule.ComponentsByHash[invokerHashedName]
+	invokerComp, ok := d.annotation().VirtualModule.ComponentsByHash[invokerHashedName]
 	if !ok {
 		return nil
 	}
@@ -180,12 +180,12 @@ func (d *document) resolvePartialToURI(ctx context.Context, partialPath, invoker
 // Returns protocol.DocumentURI which is the resolved file URI, or empty if the path
 // cannot be found.
 func (d *document) resolvePartialViaVirtualModule(partialPath string) protocol.DocumentURI {
-	partialHashedName, ok := d.AnnotationResult.VirtualModule.Graph.PathToHashedName[partialPath]
+	partialHashedName, ok := d.annotation().VirtualModule.Graph.PathToHashedName[partialPath]
 	if !ok {
 		return ""
 	}
 
-	partialComp, ok := d.AnnotationResult.VirtualModule.ComponentsByHash[partialHashedName]
+	partialComp, ok := d.annotation().VirtualModule.ComponentsByHash[partialHashedName]
 	if !ok {
 		return ""
 	}
@@ -220,8 +220,8 @@ func (d *document) createAssetLink(ctx context.Context, assetPath string, attrib
 		return nil
 	}
 
-	valueStartLine := safeconv.IntToUint32(attributeLocation.Line - 1)
-	valueStartChar := safeconv.IntToUint32(attributeLocation.Column - 1)
+	valueStartLine := safeconv.Int32ToUint32(attributeLocation.Line - 1)
+	valueStartChar := safeconv.Int32ToUint32(attributeLocation.Column - 1)
 	valueEndChar := valueStartChar + safeconv.IntToUint32(len(assetPath))
 
 	return &protocol.DocumentLink{
@@ -259,8 +259,8 @@ func findPartialImportPath(comp *annotator_dto.VirtualComponent, alias string) s
 //
 // Returns *protocol.DocumentLink which is the configured link ready for use.
 func buildDocumentLink(value string, attributeLocation ast_domain.Location, targetURI protocol.DocumentURI, tooltip string) *protocol.DocumentLink {
-	valueStartLine := safeconv.IntToUint32(attributeLocation.Line - 1)
-	valueStartChar := safeconv.IntToUint32(attributeLocation.Column - 1)
+	valueStartLine := safeconv.Int32ToUint32(attributeLocation.Line - 1)
+	valueStartChar := safeconv.Int32ToUint32(attributeLocation.Column - 1)
 	valueEndChar := valueStartChar + safeconv.IntToUint32(len(value))
 
 	return &protocol.DocumentLink{

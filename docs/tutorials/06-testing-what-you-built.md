@@ -4,23 +4,25 @@ description: Add pikotest coverage over the task manager. Component tests, actio
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "side-quest"
     order: 60
 ---
 
 # Testing what you built
 
-In this tutorial we add a test suite to the task manager from [Data-backed pages with the querier](05-data-backed-pages.md). The suite covers a component test for the task list, an action test for the Create action, and a snapshot over the empty state.
+In this tutorial we add a test suite to the task manager from [Data-backed pages with the querier](05-data-backed-pages.md). The suite covers component tests for the task list, action tests for the Create action, and a markup test for the empty state.
 
 <p align="center">
   <img src="../diagrams/tutorial-06-preview.svg"
-       alt="Preview of the finished test suite: a terminal window showing go test output. Three green passing lines cover a component test, an action test, and a snapshot test, with a final badge confirming three of three tests succeeded in under a second."
+       alt="Preview of the finished test suite: a terminal window showing go test output. Three green passing lines cover a component test, an action test and a markup test, with a final badge confirming three of three tests succeeded in under a second."
        width="500"/>
 </p>
 
+Before starting, complete [Data-backed pages with the querier](05-data-backed-pages.md), because every test here runs against that project.
+
 ## Step 1: Add a database test helper
 
-Create `testhelpers/db.go`:
+Each test needs its own empty database, so we start with a helper that opens one in memory and creates the `tasks` table. Create `testhelpers/db.go`:
 
 ```go
 package testhelpers
@@ -78,7 +80,7 @@ func SeedTasks(t *testing.T, db *sql.DB, titles ...string) {
 
 ## Step 2: Make the app read the database from context
 
-Tests need to inject their own connection. Create `dbconn/conn.go`:
+At the moment the partial and the actions look up the registered database themselves, so a test has no way to hand them an in-memory one. A small package that checks the request context first solves this. Create `dbconn/conn.go`:
 
 ```go
 package dbconn
@@ -104,19 +106,19 @@ func Conn(ctx context.Context) (*sql.DB, error) {
 }
 ```
 
-Update the task-list partial to use the new helper. In `partials/task-list.pk`, swap the connection lookup:
+Update the task list partial to use the new helper. In `partials/task-list.pk`, replace the connection lookup with:
 
 ```go
 conn, err := dbconn.Conn(r.Context())
 ```
 
-Apply the same change to `actions/tasks/create.go`, replacing `db.GetDatabaseConnection("tasks")` with `dbconn.Conn(a.Ctx())`. The toggle and delete actions follow the same pattern.
+Apply the same change to `actions/tasks/create.go`, `toggle.go` and `delete.go`, replacing `db.GetDatabaseConnection("tasks")` with `dbconn.Conn(a.Ctx())`. In each of these files, and in the partial, add `"myapp/dbconn"` to the imports and remove the `piko.sh/piko/wdk/db` import (named `pikoDb` in the partial), which is no longer used.
 
-Production behaviour is identical because `Conn` falls through to the bootstrap registry when no test connection is present.
+Production behaviour does not change, because `Conn` falls back to the registered database when no test connection is present.
 
 ## Step 3: Write the first component test
 
-Create `src/partials/task_list_pikotest_test.go` next to the partial. The generator emits a per-partial Go package under `dist/partials/`. List it to find the exact import path:
+A component test renders the partial and checks the result. Create `partials/task_list_pikotest_test.go` next to the partial. The test imports the Go package that the generator writes for the partial under `dist/partials/`, so list that folder to find the exact import path:
 
 ```bash
 ls dist/partials | grep task_list
@@ -157,14 +159,14 @@ func TestTaskListPartial_EmptyState(t *testing.T) {
 Run the test:
 
 ```bash
-go test ./src/partials/...
+go test ./partials/...
 ```
 
-A single pass.
+The test passes.
 
 ## Step 4: Cover the populated state
 
-Add a second test to the same file:
+An empty list is only half the story, so add a second test to the same file that seeds three tasks first:
 
 ```go
 func TestTaskListPartial_PopulatedState(t *testing.T) {
@@ -183,16 +185,16 @@ func TestTaskListPartial_PopulatedState(t *testing.T) {
 }
 ```
 
-Re-run `go test ./src/partials/...`. Both tests pass. `SeedTasks` uses increasing timestamps so the partial's `ORDER BY created_at DESC` puts "write tests" first.
+Run `go test ./partials/...` again, and both tests pass. `SeedTasks` uses increasing timestamps, so the partial's `ORDER BY created_at DESC` puts "write tests" first.
 
 ## Step 5: Tighten the Create action
 
-Add an explicit title guard at the top of `Call` so the action validates its own input. See [about the action protocol](../explanation/about-the-action-protocol.md) for why `validate:"..."` tags do not fire under `pikotest`.
+The `validate:"..."` tags do not run under `pikotest`, so we add an explicit title check at the top of `Call` that the action test can exercise. See [about the action protocol](../explanation/about-the-action-protocol.md) for the reason.
 
 Update `actions/tasks/create.go`:
 
 ```go
-func (a CreateAction) Call(input CreateInput) (CreateResponse, error) {
+func (a *CreateAction) Call(input CreateInput) (CreateResponse, error) {
     if strings.TrimSpace(input.Title) == "" {
         return CreateResponse{}, piko.ValidationField("title", "Title is required.")
     }
@@ -215,11 +217,11 @@ func (a CreateAction) Call(input CreateInput) (CreateResponse, error) {
 }
 ```
 
-Add `"strings"` to the import block. The action tester surfaces the resulting error through `result.AssertError()` and `result.AssertErrorContains(...)`. See [errors reference](../reference/errors.md) for `ValidationField` and the 422 mapping.
+Add `"strings"` to the import block. The action tester reports the resulting error through `result.AssertError()` and `result.AssertErrorContains(...)`. See the [errors reference](../reference/errors.md) for `ValidationField` and the 422 mapping.
 
 ## Step 6: Write an action test
 
-Add a registry helper at `testhelpers/actions.go`:
+An action test needs the generated entry for the action it calls, so add a helper that looks it up by name in `testhelpers/actions.go`:
 
 ```go
 package testhelpers
@@ -297,13 +299,13 @@ func TestCreateAction_ValidationError(t *testing.T) {
 }
 ```
 
-Run `go test ./actions/tasks/...`. Both tests pass. The empty title trips the manual guard added in step 5 and the action returns a `ValidationError` before touching the database.
+Run `go test ./actions/tasks/...`, and both tests pass. The empty title trips the check you added in step 5, so the action returns a validation error before it touches the database.
 
-For the full `*ActionResultView` assertion surface see [testing API reference](../reference/testing-api.md#action-tester).
+For every `*ActionResultView` assertion, see the [testing API reference](../reference/testing-api.md#action-tester).
 
 ## Step 7: Pin the empty-state markup
 
-Snapshot tests in `pikotest` require a wired `RenderService`, which is only constructed by the framework's bootstrap pipeline. The default `piko.NewComponentTester` runs without one so most assertions stay fast and dependency-free. For tutorial-grade markup pinning, AST queries cover the same ground without a renderer. Add to the partial test:
+The last test pins the empty-state markup with AST queries, which check the structure without a golden file to maintain. Add it to the partial test file:
 
 ```go
 func TestTaskListPartial_EmptyStateMarkup(t *testing.T) {
@@ -321,11 +323,11 @@ func TestTaskListPartial_EmptyStateMarkup(t *testing.T) {
 }
 ```
 
-Each assertion targets one structural promise. If a future change drops the empty-message paragraph, replaces the wrapper class, or surfaces the list early, the relevant line fails with a clear diagnostic. Diffs in a pull request make visual changes reviewable without a golden file to maintain.
-
-> **Note:** True HTML snapshots (`view.MatchSnapshot(...)`) require attaching a `RenderService` via the internal `pikotest_domain.WithRenderer` option, which is not part of the public API surface. AST queries are the supported surface for partial-level structural tests.
+Each assertion checks one part of the structure. If a future change drops the empty-message paragraph, renames the wrapper class or shows the list too early, the matching line fails with a clear message, and the change to the test shows up plainly in a pull request.
 
 ## Step 8: Run everything
+
+Finally, run every test in the project, including the home page test that the wizard scaffolded:
 
 ```bash
 go test ./...
@@ -335,8 +337,10 @@ The full suite passes in well under a second.
 
 ## Where to next
 
+When you are ready, continue with one of these:
+
 - Next tutorial: [Going multilingual](07-going-multilingual.md) adds i18n to the blog from tutorial 04.
-- Reference: [Testing API reference](../reference/testing-api.md) for the full builder, tester, and assertion surface; [browser testing reference](../reference/browser-testing.md).
+- Reference: [Testing API reference](../reference/testing-api.md) for the full builder, tester and assertion API, and [browser testing reference](../reference/browser-testing.md).
 - Explanation: [About browser testing](../explanation/about-browser-testing.md) covers the runtime model used by the headless harness.
-- How-to: [Testing](../how-to/testing.md) for mocking, benchmarking, and table-driven patterns; [browser testing](../how-to/browser-testing.md) for client-side and middleware coverage.
+- How-to: [Testing](../how-to/testing.md) for mocking, benchmarking and table-driven patterns, and [browser testing](../how-to/browser-testing.md) for client-side and middleware coverage.
 - Runnable source: [`examples/scenarios/022_database_sqlite/`](../../examples/scenarios/022_database_sqlite/) is the canonical task-manager scenario this tutorial extends.

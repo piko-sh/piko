@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const createtaskwithdedup = `INSERT INTO orchestrator_tasks (
+const createTaskWithDedup = `INSERT INTO orchestrator_tasks (
     id, workflow_id, executor, priority, payload, config, status, execute_at, attempt, created_at, updated_at,
     deduplication_key, build_tag, is_fatal, scheduled_execute_at, background, owner_instance, last_error, result
 ) VALUES (
@@ -38,7 +38,7 @@ type CreateTaskWithDedupParams struct {
 }
 
 func (queries *Queries) CreateTaskWithDedup(ctx context.Context, params CreateTaskWithDedupParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, createtaskwithdedup, params.ID, params.WorkflowID, params.Executor, params.Priority, params.Payload, params.Config, params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
+	results, err := queries.writer.ExecContext(ctx, createTaskWithDedup, params.ID, params.WorkflowID, params.Executor, params.Priority, params.Payload, params.Config, params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
 	if err != nil {
 		return 0, err
 	}

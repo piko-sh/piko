@@ -135,8 +135,6 @@ piko.Metadata{
     Description:    "Meta description",
     Language:       "en",
     CanonicalURL:   "https://example.com/page",
-    Status:         200,
-    StatusText:     "Not Found",      // Custom text for non-200 status
     ClientRedirect: "/new-location",  // HTTP redirect
     ServerRedirect: "/internal-page", // Internal rewrite
     RedirectStatus: 301,              // Default: 302 (valid: 301, 302, 303, 307)

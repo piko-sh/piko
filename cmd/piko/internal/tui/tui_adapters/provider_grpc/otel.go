@@ -86,7 +86,7 @@ func refreshProvider[T any](ctx context.Context, fetch func(context.Context) (T,
 	return instrumentedCall(ctx, func() error {
 		data, err := fetch(ctx)
 		if err != nil {
-			l.Debug("Failed to fetch "+resourceName, logger.Error(err))
+			l.Debug(ctx, "Failed to fetch "+resourceName, logger.Error(err))
 			return fmt.Errorf("fetching %s: %w", resourceName, err)
 		}
 

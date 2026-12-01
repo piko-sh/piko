@@ -27,6 +27,8 @@ import (
 func init() {
 	pretouchTypes := []reflect.Type{
 		reflect.TypeFor[overlayJSON](),
+		reflect.TypeFor[goListPkg](),
+		reflect.TypeFor[persistedListing](),
 	}
 
 	for _, t := range pretouchTypes {

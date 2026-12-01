@@ -19,6 +19,7 @@
 package annotator_domain
 
 import (
+	"context"
 	"fmt"
 
 	goast "go/ast"
@@ -30,10 +31,16 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/safeconv"
 )
 
 // unmapVirtualLocationToOriginal converts a position from a virtual .go file back to the
 // original .pk file coordinates.
+//
+// The position is first relocated through the module's declaration moves, so a
+// declaration a body-only edit moved since type introspection is placed where it is now,
+// then mapped through the component's declaration source map, so a declared name lands
+// exactly on its script declaration.
 //
 // Takes ctx (*AnalysisContext) which provides the current package path.
 // Takes declaringFilePath (string) which is the file the declaration was found in.
@@ -51,12 +58,10 @@ func (tr *TypeResolver) unmapVirtualLocationToOriginal(
 		return virtualLocation
 	}
 
-	scriptStart := vc.Source.Script.ScriptStartLocation
-
+	line, column := vc.SourcePosition(tr.virtualModule.RelocateDeclaration(vc.VirtualGoFilePath, int(virtualLocation.Line), int(virtualLocation.Column)))
 	return ast_domain.Location{
-		Line:   scriptStart.Line + (virtualLocation.Line - 1),
-		Column: virtualLocation.Column,
-		Offset: 0,
+		Line:   safeconv.IntToInt32(line),
+		Column: safeconv.IntToInt32(column),
 	}
 }
 
@@ -161,8 +166,8 @@ func getAnnotationFromExpression(expression ast_domain.Expression) *ast_domain.G
 
 // handleUndefinedIdentifier creates a diagnostic for an undefined identifier.
 //
-// Takes ctx (*AnalysisContext) which provides the symbol table for suggestions and the
-// diagnostics collector.
+// Takes analysisContext (*AnalysisContext) which provides the symbol table for
+// suggestions and the diagnostics collector.
 // Takes n (*ast_domain.Identifier) which is the undefined identifier that triggered the
 // error.
 // Takes location (ast_domain.Location) which specifies the source location of the
@@ -170,19 +175,21 @@ func getAnnotationFromExpression(expression ast_domain.Expression) *ast_domain.G
 //
 // Returns *ast_domain.GoGeneratorAnnotation which is a fallback annotation with the "any"
 // type for error recovery.
-func handleUndefinedIdentifier(ctx *AnalysisContext, n *ast_domain.Identifier, location ast_domain.Location, _ int) *ast_domain.GoGeneratorAnnotation {
+func handleUndefinedIdentifier(ctx context.Context, analysisContext *AnalysisContext, n *ast_domain.Identifier, location ast_domain.Location, _ int) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	message := fmt.Sprintf("Undefined variable: %s", n.Name)
-	suggestion := findClosestMatch(n.Name, ctx.Symbols.AllSymbolNames())
+	suggestion := findClosestMatch(n.Name, analysisContext.Symbols.AllSymbolNames())
 	if suggestion != "" {
 		message += fmt.Sprintf(". Did you mean '%s'?", suggestion)
 	}
-	ctx.Logger.Trace("Diagnostic", logger_domain.String("message", message))
-	ctx.addDiagnostic(ast_domain.Error, message, n.Name, location.Add(n.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeUndefinedVariable)
+	l.Trace(ctx, "Diagnostic", logger_domain.String("message", message))
+	analysisContext.addDiagnostic(ast_domain.Error, message, n.Name, location.Add(n.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeUndefinedVariable)
 	return newAnnotationWithTypeAndStringability(
 		&ast_domain.ResolvedTypeInfo{
 			TypeExpression:          goast.NewIdent(typeAny),
 			PackageAlias:            "",
 			CanonicalPackagePath:    "",
+			CanonicalTypeString:     "",
 			IsSynthetic:             false,
 			IsExportedPackageSymbol: false,
 			InitialPackagePath:      "",
@@ -199,7 +206,7 @@ func handleUndefinedIdentifier(ctx *AnalysisContext, n *ast_domain.Identifier, l
 // (lowercase) function from a template. Template code is generated separately and can
 // only access exported (capitalised) functions.
 //
-// Takes ctx (*AnalysisContext) which provides the diagnostics collector and logger.
+// Takes analysisContext (*AnalysisContext) which collects the diagnostics.
 // Takes n (*ast_domain.Identifier) which is the unexported identifier that triggered the
 // error.
 // Takes location (ast_domain.Location) which specifies the source location for the
@@ -207,16 +214,18 @@ func handleUndefinedIdentifier(ctx *AnalysisContext, n *ast_domain.Identifier, l
 //
 // Returns *ast_domain.GoGeneratorAnnotation which is a fallback annotation with the "any"
 // type for error recovery.
-func handleUnexportedFunctionAccess(ctx *AnalysisContext, n *ast_domain.Identifier, location ast_domain.Location, _ int) *ast_domain.GoGeneratorAnnotation {
+func handleUnexportedFunctionAccess(ctx context.Context, analysisContext *AnalysisContext, n *ast_domain.Identifier, location ast_domain.Location, _ int) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	capitalised := capitaliseFirstLetter(n.Name)
 	message := fmt.Sprintf("Cannot access unexported function '%s' from template. Rename to '%s' (capitalised) to make it accessible.", n.Name, capitalised)
-	ctx.Logger.Trace("Diagnostic", logger_domain.String("message", message))
-	ctx.addDiagnostic(ast_domain.Error, message, n.Name, location.Add(n.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeUndefinedVariable)
+	l.Trace(ctx, "Diagnostic", logger_domain.String("message", message))
+	analysisContext.addDiagnostic(ast_domain.Error, message, n.Name, location.Add(n.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeUndefinedVariable)
 	return newAnnotationWithTypeAndStringability(
 		&ast_domain.ResolvedTypeInfo{
 			TypeExpression:          goast.NewIdent(typeAny),
 			PackageAlias:            "",
 			CanonicalPackagePath:    "",
+			CanonicalTypeString:     "",
 			IsSynthetic:             false,
 			IsExportedPackageSymbol: false,
 			InitialPackagePath:      "",
@@ -258,6 +267,7 @@ func createBlankIdentifierAnnotation() *ast_domain.GoGeneratorAnnotation {
 		TypeExpression:          goast.NewIdent("int"),
 		PackageAlias:            "",
 		CanonicalPackagePath:    "",
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",

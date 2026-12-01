@@ -69,7 +69,7 @@ func buildPropsAST(
 	linkHrefExpr := collectDynamicAttrs(n, properties, isLink, booleanProps, registry)
 	linkHrefExpr = collectBindProps(n, properties, isLink, booleanProps, linkHrefExpr, registry)
 
-	if n.DirModel != nil && !isLink {
+	if n.GetDirective(ast_domain.DirectiveModel) != nil && !isLink {
 		if err := handleModelDirective(ctx, n, properties, multiValueProps, events, loopVars); err != nil {
 			return js_ast.Expr{}, fmt.Errorf("building p-model binding: %w", err)
 		}
@@ -94,28 +94,28 @@ func buildPropsAST(
 // expressions.
 // Takes registry (*RegistryContext) which provides the context for AST transformation.
 func collectDirectiveProps(n *ast_domain.TemplateNode, properties map[string]js_ast.Expr, registry *RegistryContext) {
-	if n.DirShow != nil {
-		jsExpr, _ := transformOurASTtoJSAST(n.DirShow.Expression, registry)
+	if n.GetDirective(ast_domain.DirectiveShow) != nil {
+		jsExpr, _ := transformOurASTtoJSAST(n.GetDirective(ast_domain.DirectiveShow).Expression, registry)
 		if jsExpr.Data != nil {
 			properties["_s"] = jsExpr
 		}
 	}
-	if n.DirClass != nil {
-		properties["_class"], _ = transformOurASTtoJSAST(n.DirClass.Expression, registry)
+	if n.GetDirective(ast_domain.DirectiveClass) != nil {
+		properties["_class"], _ = transformOurASTtoJSAST(n.GetDirective(ast_domain.DirectiveClass).Expression, registry)
 	}
-	if n.DirStyle != nil {
-		properties["_style"], _ = transformOurASTtoJSAST(n.DirStyle.Expression, registry)
+	if n.GetDirective(ast_domain.DirectiveStyle) != nil {
+		properties["_style"], _ = transformOurASTtoJSAST(n.GetDirective(ast_domain.DirectiveStyle).Expression, registry)
 	}
-	if n.DirRef != nil && n.DirRef.RawExpression != "" {
-		properties["_ref"] = newStringLiteral(n.DirRef.RawExpression)
+	if n.GetDirective(ast_domain.DirectiveRef) != nil && n.GetDirective(ast_domain.DirectiveRef).RawExpression != "" {
+		properties["_ref"] = newStringLiteral(n.GetDirective(ast_domain.DirectiveRef).RawExpression)
 	}
-	if n.DirMemo != nil {
-		jsExpr, _ := transformOurASTtoJSAST(n.DirMemo.Expression, registry)
+	if n.GetDirective(ast_domain.DirectiveMemo) != nil {
+		jsExpr, _ := transformOurASTtoJSAST(n.GetDirective(ast_domain.DirectiveMemo).Expression, registry)
 		if jsExpr.Data != nil {
 			properties[memoPropName] = jsExpr
 		}
 	}
-	for arg, dir := range n.TimelineDirectives {
+	for arg, dir := range n.TimelineDirectives() {
 		val := ""
 		if dir.RawExpression != "" {
 			val = dir.RawExpression
@@ -154,8 +154,8 @@ func collectStaticAttrs(n *ast_domain.TemplateNode, properties map[string]js_ast
 func collectDynamicAttrs(n *ast_domain.TemplateNode, properties map[string]js_ast.Expr, isLink bool, booleanProps []string, registry *RegistryContext) js_ast.Expr {
 	var linkHrefExpr js_ast.Expr
 
-	for dynamicAttributeIndex := range n.DynamicAttributes {
-		dynamicAttribute := &n.DynamicAttributes[dynamicAttributeIndex]
+	for dynamicAttributeIndex := range n.DynamicAttributes() {
+		dynamicAttribute := &n.DynamicAttributes()[dynamicAttributeIndex]
 		jsExpr, _ := transformOurASTtoJSAST(dynamicAttribute.Expression, registry)
 		if jsExpr.Data == nil {
 			continue
@@ -191,11 +191,11 @@ func collectDynamicAttrs(n *ast_domain.TemplateNode, properties map[string]js_as
 // Returns js_ast.Expr which is the updated link href expression, or the original if
 // unchanged.
 func collectBindProps(n *ast_domain.TemplateNode, properties map[string]js_ast.Expr, isLink bool, booleanProps []string, linkHrefExpr js_ast.Expr, registry *RegistryContext) js_ast.Expr {
-	if n.Binds == nil {
+	if n.Binds() == nil {
 		return linkHrefExpr
 	}
 
-	for attributeName, bindDirective := range n.Binds {
+	for attributeName, bindDirective := range n.Binds() {
 		jsExpr, err := transformOurASTtoJSAST(bindDirective.Expression, registry)
 		if err != nil || jsExpr.Data == nil {
 			continue
@@ -248,10 +248,10 @@ func collectEventHandlers(
 
 	titleCaser := cases.Title(language.English)
 
-	onEventNames := slices.Sorted(maps.Keys(n.OnEvents))
+	onEventNames := slices.Sorted(maps.Keys(n.OnEvents()))
 
 	for _, evtName := range onEventNames {
-		directiveSlice := n.OnEvents[evtName]
+		directiveSlice := n.OnEvents()[evtName]
 		if strings.EqualFold(evtName, "click") {
 			userClicked = true
 		}
@@ -265,10 +265,10 @@ func collectEventHandlers(
 		}
 	}
 
-	customEventNames := slices.Sorted(maps.Keys(n.CustomEvents))
+	customEventNames := slices.Sorted(maps.Keys(n.CustomEvents()))
 
 	for _, custName := range customEventNames {
-		directiveSlice := n.CustomEvents[custName]
+		directiveSlice := n.CustomEvents()[custName]
 		for directiveIndex := range directiveSlice {
 			d := directiveSlice[directiveIndex]
 			propKey := "pe:" + custName + buildListenerOptionSuffix(d.EventModifiers)
@@ -400,7 +400,7 @@ func handleModelDirective(
 	loopVars map[string]bool,
 ) error {
 	registry := events.getRegistry()
-	modelExpr, err := transformOurASTtoJSAST(n.DirModel.Expression, registry)
+	modelExpr, err := transformOurASTtoJSAST(n.GetDirective(ast_domain.DirectiveModel).Expression, registry)
 	if err != nil {
 		return fmt.Errorf("transforming p-model expression: %w", err)
 	}

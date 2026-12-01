@@ -87,6 +87,34 @@ func TestCoreRuntimeBuild_RuntimeVersionIsOwnedByEachBuild(t *testing.T) {
 	assert.Empty(t, CoreRuntimeBuildProduction.VersionOf(""), "without a bundle version the URLs stay unversioned")
 }
 
+func TestCoreRuntimeBuild_ModuleURLsAreDerivedOnceAndCostNothingPerPage(t *testing.T) {
+	testCases := []struct {
+		name  string
+		build CoreRuntimeBuild
+	}{
+		{name: "the development build", build: CoreRuntimeBuildDevelopment},
+		{name: "the production build", build: CoreRuntimeBuildProduction},
+		{name: "a build without a variant table derives its URLs on each call", build: CoreRuntimeBuild(7)},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			version := testCase.build.VersionOf(RuntimeVersion())
+			assert.Equal(t, version, testCase.build.RuntimeVersion())
+			assert.Equal(t, runtimeAssetURLFor(version, coreModuleFile), testCase.build.CoreModuleURL())
+			assert.Equal(t, runtimeAssetURLFor(version, componentsModuleFile), testCase.build.ComponentsModuleURL())
+			assert.Equal(t, testCase.build.CoreModuleURL(), testCase.build.ModuleURL(coreModuleFile))
+		})
+	}
+	for _, build := range []CoreRuntimeBuild{CoreRuntimeBuildDevelopment, CoreRuntimeBuildProduction} {
+		allocations := testing.AllocsPerRun(100, func() {
+			_ = build.RuntimeVersion()
+			_ = build.CoreModuleURL()
+			_ = build.ComponentsModuleURL()
+		})
+		assert.Zero(t, allocations, "pages read the runtime version and module URLs on every request")
+	}
+}
+
 func TestCoreRuntimeBuild_ModuleSRIHashNamesTheServedFile(t *testing.T) {
 	ResetSRIState()
 	t.Cleanup(ResetSRIState)

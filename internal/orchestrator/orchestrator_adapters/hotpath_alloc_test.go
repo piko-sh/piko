@@ -79,7 +79,7 @@ func TestAllocBudget_Envelope(t *testing.T) {
 			if err := json.Unmarshal(encoded, &decoded); err != nil {
 				t.Fatalf("decoding: %v", err)
 			}
-			if _, err := dispatcher.taskFromPayload(decoded.Payload); err != nil {
+			if _, err := dispatcher.taskFromPayload(t.Context(), decoded.Payload); err != nil {
 				t.Fatalf("decoding task: %v", err)
 			}
 		})

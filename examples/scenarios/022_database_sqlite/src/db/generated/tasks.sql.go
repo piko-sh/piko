@@ -4,7 +4,7 @@ package generated
 
 import "context"
 
-const createtask = `INSERT INTO tasks (title, completed, created_at)
+const createTask = `INSERT INTO tasks (title, completed, created_at)
 VALUES (?1, 0, ?2)
 RETURNING id, title, completed, created_at;`
 
@@ -21,21 +21,21 @@ type CreateTaskRow struct {
 
 func (queries *Queries) CreateTask(ctx context.Context, params CreateTaskParams) (CreateTaskRow, error) {
 	var row CreateTaskRow
-	err := queries.writer.QueryRowContext(ctx, createtask, params.Title, params.CreatedAt).Scan(&row.ID, &row.Title, &row.Completed, &row.CreatedAt)
+	err := queries.writer.QueryRowContext(ctx, createTask, params.Title, params.CreatedAt).Scan(&row.ID, &row.Title, pikoScanNumber(&row.Completed), pikoScanNumber(&row.CreatedAt))
 	if err != nil {
 		return CreateTaskRow{}, err
 	}
 	return row, nil
 }
 
-const deletetask = `DELETE FROM tasks WHERE id = ?1;`
+const deleteTask = `DELETE FROM tasks WHERE id = ?1;`
 
 func (queries *Queries) DeleteTask(ctx context.Context, id int64) error {
-	_, err := queries.writer.ExecContext(ctx, deletetask, id)
+	_, err := queries.writer.ExecContext(ctx, deleteTask, id)
 	return err
 }
 
-const listtasks = `SELECT id, title, completed, created_at
+const listTasks = `SELECT id, title, completed, created_at
 FROM tasks
 ORDER BY created_at DESC;`
 
@@ -47,18 +47,22 @@ type ListTasksRow struct {
 }
 
 func (queries *Queries) ListTasks(ctx context.Context) ([]ListTasksRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listtasks)
+	rows, err := queries.reader.QueryContext(ctx, listTasks)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListTasksRow
-	for rows.Next() {
+	if rows.Next() {
 		var row ListTasksRow
-		if err := rows.Scan(&row.ID, &row.Title, &row.Completed, &row.CreatedAt); err != nil {
-			return nil, err
+		scanArgs := []any{&row.ID, &row.Title, pikoScanNumber(&row.Completed), pikoScanNumber(&row.CreatedAt)}
+		for more := true; more; more = rows.Next() {
+			row = ListTasksRow{}
+			if err := rows.Scan(scanArgs...); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
 		}
-		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -66,10 +70,10 @@ func (queries *Queries) ListTasks(ctx context.Context) ([]ListTasksRow, error) {
 	return results, nil
 }
 
-const togglecomplete = `UPDATE tasks SET completed = CASE WHEN completed = 0 THEN 1 ELSE 0 END
+const toggleComplete = `UPDATE tasks SET completed = CASE WHEN completed = 0 THEN 1 ELSE 0 END
 WHERE id = ?1;`
 
 func (queries *Queries) ToggleComplete(ctx context.Context, id int64) error {
-	_, err := queries.writer.ExecContext(ctx, togglecomplete, id)
+	_, err := queries.writer.ExecContext(ctx, toggleComplete, id)
 	return err
 }

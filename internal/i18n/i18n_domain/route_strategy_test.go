@@ -267,3 +267,34 @@ func TestValidateLocaleCodes_RejectsUnsafeCodes(t *testing.T) {
 		})
 	}
 }
+
+func TestValidateRouteStrategy(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		strategy string
+		valid    bool
+	}{
+		{name: "empty uses the default", strategy: "", valid: true},
+		{name: "prefix", strategy: StrategyPrefix, valid: true},
+		{name: "prefix except default", strategy: StrategyPrefixExceptDefault, valid: true},
+		{name: "query only", strategy: StrategyQueryOnly, valid: true},
+		{name: "disabled", strategy: StrategyDisabled, valid: true},
+		{name: "underscore spelling", strategy: "query_only", valid: false},
+		{name: "unknown", strategy: "subdomain", valid: false},
+		{name: "case differs", strategy: "Prefix", valid: false},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			err := ValidateRouteStrategy(tc.strategy)
+			if tc.valid {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrInvalidRouteStrategy)
+		})
+	}
+}

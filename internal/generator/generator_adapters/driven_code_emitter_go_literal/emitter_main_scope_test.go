@@ -53,8 +53,8 @@ func TestResetStateSetsMainComponentScope(t *testing.T) {
 	em.AnnotationResult = annotationResultForScope(t, "pages/main.pk", "pages_main_aaaa1111")
 	em.resetState()
 
-	require.Equal(t, "pages_main_aaaa1111", em.astBuilder.staticEmitter.mainComponentScope,
-		"The static emitter must know the main component scope, because it decides the CSS "+
+	require.Equal(t, "outer pages_main_aaaa1111", slottedScope(em, "pages_main_aaaa1111"),
+		"The attribute planner must know the main component scope, because it decides the CSS "+
 			"scope ID applied to slotted static content")
 }
 
@@ -66,13 +66,17 @@ func TestResetStateDoesNotCarryScopeBetweenArtefacts(t *testing.T) {
 
 	em.AnnotationResult = annotationResultForScope(t, "pages/first.pk", "pages_first_aaaa1111")
 	em.resetState()
-	require.Equal(t, "pages_first_aaaa1111", em.astBuilder.staticEmitter.mainComponentScope)
+	require.Equal(t, "outer pages_first_aaaa1111", slottedScope(em, "pages_first_aaaa1111"))
 
 	em.AnnotationResult = annotationResultForScope(t, "pages/second.pk", "pages_second_bbbb2222")
 	em.resetState()
 
-	require.Equal(t, "pages_second_bbbb2222", em.astBuilder.staticEmitter.mainComponentScope,
+	require.Equal(t, "outer pages_second_bbbb2222", slottedScope(em, "pages_second_bbbb2222"),
 		"A second artefact must not inherit the first artefact's scope. Pooling the ast "+
 			"builder previously reused a static emitter whose scope was never reassigned, so "+
 			"slotted content was scoped by whichever artefact happened to run before it")
+}
+
+func slottedScope(em *emitter, alias string) string {
+	return em.attributePlanner.EffectiveScopeID(&ast_domain.TemplateNode{GoAnnotations: &ast_domain.GoGeneratorAnnotation{OriginalPackageAlias: &alias}}, "outer")
 }

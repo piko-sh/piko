@@ -24,6 +24,8 @@ import (
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // binaryOpEmitter handles code generation for binary expressions.
@@ -86,8 +88,8 @@ func (be *binaryOpEmitter) applyTypeCoercion(
 	rightGoExpr goast.Expr,
 	allStmts []goast.Stmt,
 ) coercionResult {
-	leftAnn := getAnnotationFromExpression(n.Left)
-	rightAnn := getAnnotationFromExpression(n.Right)
+	leftAnn := optimisation.AnnotationFromExpression(n.Left)
+	rightAnn := optimisation.AnnotationFromExpression(n.Right)
 
 	var finalLeftType *ast_domain.ResolvedTypeInfo
 	if leftAnn != nil {
@@ -123,9 +125,10 @@ func (be *binaryOpEmitter) applyTypeCoercion(
 	}
 }
 
-// emitLogicalOperator keeps the right operand inside the short-circuited branch.
+// emitLogicalOperator evaluates the right operand only when selected.
 //
-// The temporary for || is scoped to avoid shadowing names in the fallback expression.
+// It emits Go's || directly when both operands and the result are boolean. Otherwise the
+// temporary for a value-selecting OR is scoped to avoid shadowing names in the fallback.
 //
 // Takes n (*ast_domain.BinaryExpression) which is the logical expression to emit.
 // Takes left (goast.Expr) which is the emitted left operand.
@@ -141,6 +144,12 @@ func emitLogicalOperator(n *ast_domain.BinaryExpression, left, right goast.Expr,
 		}
 		return &goast.BinaryExpr{X: wrapInTruthinessCallIfNeeded(left, n.Left), Op: token.LAND, Y: right}
 	}
+	if isProvenBoolOr(n) {
+		if len(rightStmts) > 0 {
+			right = logicalBranch("bool", rightStmts, right)
+		}
+		return &goast.BinaryExpr{X: left, Op: token.LOR, Y: right}
+	}
 	value := goast.NewIdent("value")
 	chooseLeft := &goast.IfStmt{
 		Init: &goast.AssignStmt{Lhs: []goast.Expr{value}, Tok: token.DEFINE, Rhs: []goast.Expr{&goast.CallExpr{Fun: goast.NewIdent("any"), Args: []goast.Expr{left}}}},
@@ -149,6 +158,28 @@ func emitLogicalOperator(n *ast_domain.BinaryExpression, left, right goast.Expr,
 	}
 	body := append([]goast.Stmt{chooseLeft}, rightStmts...)
 	return wrapWithTypeAssertion(logicalBranch("any", body, right), n.GoAnnotations)
+}
+
+// isProvenBoolOr reports whether the annotator proved both operands and the result of a
+// logical OR to be bool, so the generated code may use Go's || operator.
+//
+// Takes n (*ast_domain.BinaryExpression) which is the logical OR expression.
+//
+// Returns bool which is true when the left operand, the right operand and the expression
+// itself are all annotated as bool.
+func isProvenBoolOr(n *ast_domain.BinaryExpression) bool {
+	return isAnnotatedBool(n.GoAnnotations) &&
+		isAnnotatedBool(optimisation.AnnotationFromExpression(n.Left)) &&
+		isAnnotatedBool(optimisation.AnnotationFromExpression(n.Right))
+}
+
+// isAnnotatedBool reports whether an annotation resolves to the predeclared bool type.
+//
+// Takes ann (*ast_domain.GoGeneratorAnnotation) which is the annotation to check.
+//
+// Returns bool which is true when the resolved type is bool.
+func isAnnotatedBool(ann *ast_domain.GoGeneratorAnnotation) bool {
+	return ann != nil && ann.ResolvedType != nil && optimisation.IsBoolType(ann.ResolvedType.TypeExpression)
 }
 
 // logicalBranch wraps statements and their result in an immediately called function.
@@ -260,23 +291,43 @@ func (be *binaryOpEmitter) emitNativeOrHelperOpWithContext(ctx *binaryOpContext)
 //
 // Returns goast.Expr which is the resulting binary expression with any necessary type
 // casts applied.
-func (*binaryOpEmitter) emitNativeBinaryOp(operator token.Token, left goast.Expr, leftType *ast_domain.ResolvedTypeInfo, right goast.Expr, rightType *ast_domain.ResolvedTypeInfo) goast.Expr {
+func (be *binaryOpEmitter) emitNativeBinaryOp(operator token.Token, left goast.Expr, leftType *ast_domain.ResolvedTypeInfo, right goast.Expr, rightType *ast_domain.ResolvedTypeInfo) goast.Expr {
 	if isNumeric(leftType) && isNumeric(rightType) {
-		promotedTypeInfo := promoteNumericTypes(leftType, rightType)
+		promotedTypeInfo := leftType
+		if typefacts.Promote(leftType.TypeRef(), rightType.TypeRef()) == typefacts.SideRight {
+			promotedTypeInfo = rightType
+		}
 		promotedTypeString := goastutil.ASTToTypeString(promotedTypeInfo.TypeExpression, promotedTypeInfo.PackageAlias)
 
 		leftTypeString := goastutil.ASTToTypeString(leftType.TypeExpression, leftType.PackageAlias)
 		rightTypeString := goastutil.ASTToTypeString(rightType.TypeExpression, rightType.PackageAlias)
 
 		if leftTypeString != promotedTypeString {
-			left = &goast.CallExpr{Fun: cachedIdent(promotedTypeString), Args: []goast.Expr{left}}
+			left = &goast.CallExpr{Fun: be.conversionType(promotedTypeInfo, promotedTypeString), Args: []goast.Expr{left}}
 		}
 		if rightTypeString != promotedTypeString {
-			right = &goast.CallExpr{Fun: cachedIdent(promotedTypeString), Args: []goast.Expr{right}}
+			right = &goast.CallExpr{Fun: be.conversionType(promotedTypeInfo, promotedTypeString), Args: []goast.Expr{right}}
 		}
 	}
 
 	return &goast.BinaryExpr{X: left, Op: operator, Y: right}
+}
+
+// conversionType returns the type expression an operand is converted to when a numeric
+// expression promotes it.
+//
+// Predeclared types are named directly. A named numeric type is qualified for the
+// generated file, importing its package when needed.
+//
+// Takes promotedTypeInfo (*ast_domain.ResolvedTypeInfo) which is the promoted type.
+// Takes promotedTypeString (string) which is the promoted type rendered as a string.
+//
+// Returns goast.Expr which is the conversion's function expression.
+func (be *binaryOpEmitter) conversionType(promotedTypeInfo *ast_domain.ResolvedTypeInfo, promotedTypeString string) goast.Expr {
+	if isBasicGoType(promotedTypeInfo.TypeExpression) {
+		return cachedIdent(promotedTypeString)
+	}
+	return be.expressionEmitter.getTypeExprForVarDecl(createTempAnnotation(promotedTypeInfo))
 }
 
 // emitHelperBinaryOp calls a runtime helper for a binary expression.
@@ -330,7 +381,7 @@ func (be *binaryOpEmitter) coerceToNumber(expression goast.Expr, ann *ast_domain
 	if ann == nil {
 		return expression, nil, nil
 	}
-	if ann.ResolvedType == nil || !isBoolType(ann.ResolvedType.TypeExpression) {
+	if ann.ResolvedType == nil || !optimisation.IsBoolType(ann.ResolvedType.TypeExpression) {
 		return expression, nil, ann.ResolvedType
 	}
 	tempVar := cachedIdent(be.emitter.nextTempName())
@@ -410,7 +461,7 @@ func resolveArithmeticResultAnnotation(n *ast_domain.BinaryExpression) *ast_doma
 		}
 	}
 
-	if leftAnn := getAnnotationFromExpression(n.Left); leftAnn != nil && leftAnn.ResolvedType != nil && leftAnn.ResolvedType.TypeExpression != nil {
+	if leftAnn := optimisation.AnnotationFromExpression(n.Left); leftAnn != nil && leftAnn.ResolvedType != nil && leftAnn.ResolvedType.TypeExpression != nil {
 		if !isAnyType(leftAnn.ResolvedType.TypeExpression) {
 			return leftAnn
 		}
@@ -456,6 +507,7 @@ func makeMathsAnnotation(typeName string) *ast_domain.GoGeneratorAnnotation {
 		PackageAlias:            "maths",
 		UnderlyingTypeString:    "",
 		CanonicalPackagePath:    "",
+		CanonicalTypeString:     "",
 		InitialPackagePath:      "",
 		InitialFilePath:         "",
 		IsSynthetic:             false,
@@ -522,7 +574,7 @@ func tryNilComparison(ctx *binaryOpContext) (goast.Expr, bool) {
 		return nil, false
 	}
 
-	if !isNillableType(nillableType.TypeExpression) {
+	if !isNillableType(nillableType) {
 		return nil, false
 	}
 
@@ -601,25 +653,6 @@ func getNativeBinaryOp(operator ast_domain.BinaryOp, leftAnn, rightAnn *ast_doma
 	return token.ILLEGAL, false
 }
 
-// isComparablePrimitiveUnderlying checks whether the underlying type is a go primitive,
-// which is fit for native equality checks.
-//
-// Takes underlyingType (string) which names the underlying Go type to check for primitive
-// comparability.
-//
-// Returns bool which is true if the underlying type is a primitive
-func isComparablePrimitiveUnderlying(underlyingType string) bool {
-	switch underlyingType {
-	case IntTypeName, Int8TypeName, Int16TypeName, Int32TypeName, Int64TypeName,
-		UintTypeName, Uint8TypeName, Uint16TypeName, Uint32TypeName, Uint64TypeName,
-		Float32TypeName, Float64TypeName, "complex64", "complex128", "uintptr",
-		StringTypeName, BoolTypeName, "rune", ByteTypeName:
-		return true
-	default:
-		return false
-	}
-}
-
 // isSameComparableDefinedType reports whether both operands are the same defined type and
 // validates that their underlying type is comparable.
 //
@@ -641,7 +674,7 @@ func isSameComparableDefinedType(left, right *ast_domain.ResolvedTypeInfo) bool 
 		return false
 	}
 
-	if !isComparablePrimitiveUnderlying(left.UnderlyingTypeString) {
+	if !typefacts.IsComparablePrimitive(left.UnderlyingTypeString) {
 		return false
 	}
 
@@ -678,7 +711,7 @@ func hasTypeInformation(leftAnn, rightAnn *ast_domain.GoGeneratorAnnotation) boo
 //
 // Returns bool which is true if either operand has a boolean type.
 func hasBoolOperand(leftTypeInfo, rightTypeInfo *ast_domain.ResolvedTypeInfo) bool {
-	return isBoolType(leftTypeInfo.TypeExpression) || isBoolType(rightTypeInfo.TypeExpression)
+	return optimisation.IsBoolType(leftTypeInfo.TypeExpression) || optimisation.IsBoolType(rightTypeInfo.TypeExpression)
 }
 
 // isOrderedComparisonOperator reports whether operator is an ordered comparison operator
@@ -716,7 +749,7 @@ func isEqualityOperator(operator ast_domain.BinaryOp) bool {
 func typesAreComparable(leftTypeInfo, rightTypeInfo *ast_domain.ResolvedTypeInfo) bool {
 	return (isNumeric(leftTypeInfo) && isNumeric(rightTypeInfo)) ||
 		(isExpressionStringType(leftTypeInfo) && isExpressionStringType(rightTypeInfo)) ||
-		(isBoolType(leftTypeInfo.TypeExpression) && isBoolType(rightTypeInfo.TypeExpression)) ||
+		(optimisation.IsBoolType(leftTypeInfo.TypeExpression) && optimisation.IsBoolType(rightTypeInfo.TypeExpression)) ||
 		isSameComparableDefinedType(leftTypeInfo, rightTypeInfo)
 }
 
@@ -796,49 +829,4 @@ func tryStringConcatenation(operator ast_domain.BinaryOp, leftTypeInfo, rightTyp
 		return token.ADD, true
 	}
 	return token.ILLEGAL, false
-}
-
-// getNumericRank returns a rank value for numeric type promotion.
-//
-// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which provides the type to rank.
-//
-// Returns int which is the numeric rank for the given type, or NumericRankUnknown if the
-// type is nil or not a known numeric type.
-func getNumericRank(typeInfo *ast_domain.ResolvedTypeInfo) int {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return NumericRankUnknown
-	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	switch typeString {
-	case "float64":
-		return NumericRankFloat64
-	case "float32":
-		return NumericRankFloat32
-	case "int64", "uint64":
-		return NumericRankInt64
-	case "int", "uint", "uintptr":
-		return NumericRankInt
-	case "int32", "uint32", "rune":
-		return NumericRankInt32
-	case "int16", "uint16":
-		return NumericRankInt16
-	case "int8", "uint8", "byte":
-		return NumericRankInt8
-	default:
-		return NumericRankUnknown
-	}
-}
-
-// promoteNumericTypes returns the type with the higher rank for casting.
-//
-// Takes left (*ast_domain.ResolvedTypeInfo) which is the first type to compare.
-// Takes right (*ast_domain.ResolvedTypeInfo) which is the second type to compare.
-//
-// Returns *ast_domain.ResolvedTypeInfo which is the type with the higher numeric rank,
-// used to find the target type for numeric conversions.
-func promoteNumericTypes(left, right *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
-	if getNumericRank(left) >= getNumericRank(right) {
-		return left
-	}
-	return right
 }

@@ -42,6 +42,11 @@ const (
 	fieldNamePadWidth = 20
 )
 
+var (
+	// errNoGoScript reports component content without a Go script block.
+	errNoGoScript = errors.New("no Go script block found")
+)
+
 // findLocalSymbolDefinition searches for any symbol (type, field, variable) in the
 // original .pk script. This is the main entry point for .pk-local definition lookup.
 //
@@ -62,30 +67,30 @@ func (d *document) findLocalSymbolDefinition(ctx context.Context, symbolName str
 	}
 
 	if typeLocation := findTypeDefinitionInAST(scriptResult.AST, scriptResult.Fset, symbolName); typeLocation != nil {
-		adjustedLine := scriptResult.Offset.Line + typeLocation.Line - 1
-		l.Trace("findLocalSymbolDefinition: Found as type definition",
+		adjustedLine, adjustedColumn := scriptResult.filePosition(typeLocation)
+		l.Trace(ctx, "findLocalSymbolDefinition: Found as type definition",
 			logger_domain.String("symbolName", symbolName),
 			logger_domain.Int("line", adjustedLine),
-			logger_domain.Int("column", typeLocation.Column))
-		return buildProtocolLocation(d.URI, symbolName, adjustedLine, typeLocation.Column)
+			logger_domain.Int("column", adjustedColumn))
+		return buildProtocolLocation(d.URI, symbolName, adjustedLine, adjustedColumn)
 	}
 
 	if fieldLocation := findAnyFieldDefinition(scriptResult.AST, scriptResult.Fset, symbolName); fieldLocation != nil {
-		adjustedLine := scriptResult.Offset.Line + fieldLocation.Line - 1
-		l.Trace("findLocalSymbolDefinition: Found as field definition",
+		adjustedLine, adjustedColumn := scriptResult.filePosition(fieldLocation)
+		l.Trace(ctx, "findLocalSymbolDefinition: Found as field definition",
 			logger_domain.String("symbolName", symbolName),
 			logger_domain.Int("line", adjustedLine),
-			logger_domain.Int("column", fieldLocation.Column))
-		return buildProtocolLocation(d.URI, symbolName, adjustedLine, fieldLocation.Column)
+			logger_domain.Int("column", adjustedColumn))
+		return buildProtocolLocation(d.URI, symbolName, adjustedLine, adjustedColumn)
 	}
 
 	if funcLocation := findFunctionDefinitionInAST(scriptResult.AST, scriptResult.Fset, symbolName); funcLocation != nil {
-		adjustedLine := scriptResult.Offset.Line + funcLocation.Line - 1
-		l.Trace("findLocalSymbolDefinition: Found as function definition",
+		adjustedLine, adjustedColumn := scriptResult.filePosition(funcLocation)
+		l.Trace(ctx, "findLocalSymbolDefinition: Found as function definition",
 			logger_domain.String("symbolName", symbolName),
 			logger_domain.Int("line", adjustedLine),
-			logger_domain.Int("column", funcLocation.Column))
-		return buildProtocolLocation(d.URI, symbolName, adjustedLine, funcLocation.Column)
+			logger_domain.Int("column", adjustedColumn))
+		return buildProtocolLocation(d.URI, symbolName, adjustedLine, adjustedColumn)
 	}
 
 	return nil
@@ -109,7 +114,7 @@ func (d *document) findLocalPKTypeDefinition(ctx context.Context, typeName strin
 
 	scriptResult, err := d.parseOriginalScriptBlock()
 	if err != nil || scriptResult == nil {
-		l.Trace("findLocalPKTypeDefinition: Could not parse script block",
+		l.Trace(ctx, "findLocalPKTypeDefinition: Could not parse script block",
 			logger_domain.Error(err))
 		return nil
 	}
@@ -119,16 +124,16 @@ func (d *document) findLocalPKTypeDefinition(ctx context.Context, typeName strin
 		return nil
 	}
 
-	adjustedLine := scriptResult.Offset.Line + location.Line - 1
+	adjustedLine, adjustedColumn := scriptResult.filePosition(location)
 
-	l.Trace("findLocalPKTypeDefinition: Found local type definition",
+	l.Trace(ctx, "findLocalPKTypeDefinition: Found local type definition",
 		logger_domain.String("typeName", typeName),
 		logger_domain.Int("scriptLine", location.Line),
 		logger_domain.Int("scriptColumn", location.Column),
 		logger_domain.Int("realLine", adjustedLine),
-		logger_domain.Int("realColumn", location.Column))
+		logger_domain.Int("realColumn", adjustedColumn))
 
-	return buildProtocolLocation(d.URI, typeName, adjustedLine, location.Column)
+	return buildProtocolLocation(d.URI, typeName, adjustedLine, adjustedColumn)
 }
 
 // scriptParseResult holds the result of parsing a .pk script block.
@@ -141,41 +146,69 @@ type scriptParseResult struct {
 
 	// Offset is the position in the source file where the parsed script begins.
 	Offset *sfcparser.Location
+
+	// Content is the script's text as parsed.
+	Content string
+
+	// FirstLineUTF16Column is the 1-based UTF-16 column at which the script's first line
+	// starts in the source file.
+	FirstLineUTF16Column int
 }
 
-// parseOriginalScriptBlock reads the current .pk file content and extracts the Go script
-// block AST.
+// filePosition maps a script position to the component file, accounting for the opening
+// tag on the script's first line.
+//
+// Takes location (*typeDefLocation) which is the 1-based script line and byte column.
+//
+// Returns line (int) which is the 1-based line in the component file.
+// Returns column (int) which is the 1-based UTF-16 column in the component file.
+func (s *scriptParseResult) filePosition(location *typeDefLocation) (line, column int) {
+	line = s.Offset.Line + location.Line - 1
+	column = 1 + byteOffsetToUTF16Column(nthLineOfString(s.Content, location.Line), location.Column-1)
+	if location.Line == 1 && s.FirstLineUTF16Column > 1 {
+		column += s.FirstLineUTF16Column - 1
+	}
+	return line, column
+}
+
+// nthLineOfString reads one line without its line ending.
+//
+// Takes text (string) which is the text to index into.
+// Takes line (int) which is the 1-based line number.
+//
+// Returns string which is the line text, or empty when the line is out of range.
+func nthLineOfString(text string, line int) string {
+	current := 0
+	for candidate := range strings.Lines(text) {
+		current++
+		if current == line {
+			return strings.TrimSuffix(strings.TrimSuffix(candidate, "\n"), "\r")
+		}
+	}
+	return ""
+}
+
+// parseOriginalScriptBlock parses the document's Go script block once per snapshot.
+// Callers share the result and must treat it as read-only.
 //
 // Returns *scriptParseResult which contains the parsed AST, FileSet, and the script's
 // start location offset within the .pk file.
 // Returns error when the content is empty, SFC parsing fails, no Go script block is
 // found, or the script content cannot be parsed as Go code.
 func (d *document) parseOriginalScriptBlock() (*scriptParseResult, error) {
-	if len(d.Content) == 0 {
-		return nil, errors.New("no content available for .pk file")
-	}
-
-	sfcResult := d.getSFCResult()
-	if sfcResult == nil {
-		return nil, errors.New("failed to parse SFC")
-	}
-
-	goScript, found := sfcResult.GoScript()
-	if !found || goScript.Content == "" {
-		return nil, errors.New("no Go script block found")
-	}
-
-	fset := token.NewFileSet()
-	scriptAST, err := parser.ParseFile(fset, "script.go", goScript.Content, parser.AllErrors)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse script content: %w", err)
-	}
-
-	return &scriptParseResult{
-		AST:    scriptAST,
-		Fset:   fset,
-		Offset: &goScript.ContentLocation,
-	}, nil
+	d.scriptOnce.Do(func() {
+		if len(d.Content) == 0 {
+			d.scriptErr = errors.New("no content available for .pk file")
+			return
+		}
+		sfcResult := d.getSFCResult()
+		if sfcResult == nil {
+			d.scriptErr = errors.New("failed to parse SFC")
+			return
+		}
+		d.script, d.scriptErr = parseGoScriptBlock(d.Content, sfcResult)
+	})
+	return d.script, d.scriptErr
 }
 
 // findStateTypeDefinition handles the special "state" identifier. It finds the Render
@@ -197,11 +230,11 @@ func (d *document) findStateTypeDefinition(ctx context.Context) *protocol.Locati
 
 	returnTypeName := findRenderReturnType(scriptResult.AST)
 	if returnTypeName == "" {
-		l.Trace("findStateTypeDefinition: Could not find Render return type")
+		l.Trace(ctx, "findStateTypeDefinition: Could not find Render return type")
 		return nil
 	}
 
-	l.Trace("findStateTypeDefinition: Found Render return type",
+	l.Trace(ctx, "findStateTypeDefinition: Found Render return type",
 		logger_domain.String("typeName", returnTypeName))
 
 	return d.findLocalPKTypeDefinition(ctx, returnTypeName)
@@ -585,13 +618,12 @@ func formatLocalFieldLine(field *ast.Field, fieldName string) string {
 	return fmt.Sprintf("%s %s", paddedName, typeString)
 }
 
-// buildProtocolLocation creates a protocol.Location for a symbol at the given position.
-// The line and column are 1-based (as returned by token.Position).
+// buildProtocolLocation maps a symbol's 1-based source position to a protocol range.
 //
 // Takes uri (protocol.DocumentURI) which specifies the document containing the symbol.
 // Takes symbolName (string) which determines the range length for the location.
 // Takes line (int) which is the 1-based line number of the symbol.
-// Takes column (int) which is the 1-based column number of the symbol.
+// Takes column (int) which is the 1-based UTF-16 column of the symbol.
 //
 // Returns *protocol.Location which contains the 0-based position range.
 func buildProtocolLocation(uri protocol.DocumentURI, symbolName string, line, column int) *protocol.Location {
@@ -604,8 +636,35 @@ func buildProtocolLocation(uri protocol.DocumentURI, symbolName string, line, co
 			},
 			End: protocol.Position{
 				Line:      safeconv.IntToUint32(line - 1),
-				Character: safeconv.IntToUint32(column - 1 + len(symbolName)),
+				Character: safeconv.IntToUint32(column - 1 + utf16Length(symbolName)),
 			},
 		},
 	}
+}
+
+// parseGoScriptBlock parses the Go script block of a parsed component.
+//
+// Takes content ([]byte) which is the component's .pk content.
+// Takes sfcResult (*sfcparser.ParseResult) which is the parsed component.
+//
+// Returns *scriptParseResult which holds the script's AST, its text and its offset in the
+// file.
+// Returns error when there is no script or it cannot be parsed.
+func parseGoScriptBlock(content []byte, sfcResult *sfcparser.ParseResult) (*scriptParseResult, error) {
+	goScript, found := sfcResult.GoScript()
+	if !found || goScript.Content == "" {
+		return nil, errNoGoScript
+	}
+	fset := token.NewFileSet()
+	scriptAST, err := parser.ParseFile(fset, "script.go", goScript.Content, parser.AllErrors)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse script content: %w", err)
+	}
+	return &scriptParseResult{
+		AST:                  scriptAST,
+		Fset:                 fset,
+		Offset:               &goScript.ContentLocation,
+		Content:              goScript.Content,
+		FirstLineUTF16Column: firstContentLineUTF16Column(content, goScript.ContentLocation),
+	}, nil
 }

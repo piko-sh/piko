@@ -54,12 +54,12 @@ func (b *robotsBuilder) Build(ctx context.Context, sitemapURL string) ([]byte, e
 
 	if b.config.BlockAiBots {
 		content.Groups = append(content.Groups, b.generateAIBotRules())
-		l.Trace("Added AI bot blocking rules to robots.txt")
+		l.Trace(ctx, "Added AI bot blocking rules to robots.txt")
 	}
 
 	if b.config.BlockNonSeoBots {
 		content.Groups = append(content.Groups, b.generateNonSEOBotRules())
-		l.Trace("Added non-SEO bot blocking rules to robots.txt")
+		l.Trace(ctx, "Added non-SEO bot blocking rules to robots.txt")
 	}
 
 	for _, customRule := range b.config.CustomRules {
@@ -72,7 +72,7 @@ func (b *robotsBuilder) Build(ctx context.Context, sitemapURL string) ([]byte, e
 
 	textContent := content.RenderToString(sitemapURL)
 
-	l.Trace("Generated robots.txt", logger_domain.Int("rule_groups", len(content.Groups)))
+	l.Trace(ctx, "Generated robots.txt", logger_domain.Int("rule_groups", len(content.Groups)))
 	return []byte(textContent), nil
 }
 

@@ -163,25 +163,25 @@ func (b *IngestBuilder) Do(ctx context.Context) error {
 		return errors.New("loader is required")
 	}
 
-	return l.RunInSpan(ctx, "IngestBuilder.Do", b.executeIngestion,
+	return l.RunInSpan(ctx, "IngestBuilder.Do", func(spanCtx context.Context) error {
+		return b.executeIngestion(spanCtx)
+	},
 		logger_domain.String("namespace", b.namespace),
 	)
 }
 
 // executeIngestion runs the load-transform-split-store pipeline within a tracing span.
 //
-// Takes spanCtx (context.Context) which carries the span and cancellation.
-// Takes spanLog (logger_domain.Logger) which provides structured logging.
-//
 // Returns error when any pipeline stage fails.
-func (b *IngestBuilder) executeIngestion(spanCtx context.Context, spanLog logger_domain.Logger) error {
-	docs, err := b.loader.Load(spanCtx)
+func (b *IngestBuilder) executeIngestion(ctx context.Context) error {
+	ctx, l := logger_domain.From(ctx, log)
+	docs, err := b.loader.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("loading documents: %w", err)
 	}
-	spanLog.Internal("Loaded documents", logger_domain.Int("count", len(docs)))
+	l.Internal(ctx, "Loaded documents", logger_domain.Int("count", len(docs)))
 
-	if err := spanCtx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("context cancelled before applying transforms: %w", err)
 	}
 
@@ -191,29 +191,28 @@ func (b *IngestBuilder) executeIngestion(spanCtx context.Context, spanLog logger
 		}
 	}
 
-	finalDocuments := b.splitDocuments(docs, spanLog)
+	finalDocuments := b.splitDocuments(ctx, docs)
 
-	if err := spanCtx.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("context cancelled before adding documents to vector store: %w", err)
 	}
 
-	finalDocuments = b.applyPostSplitTransforms(finalDocuments, spanLog)
+	finalDocuments = b.applyPostSplitTransforms(ctx, finalDocuments)
 
-	if err := b.service.AddDocuments(spanCtx, b.namespace, finalDocuments); err != nil {
+	if err := b.service.AddDocuments(ctx, b.namespace, finalDocuments); err != nil {
 		return fmt.Errorf("adding documents to vector store: %w", err)
 	}
 
-	spanLog.Internal("Ingestion completed successfully", logger_domain.Int("final_count", len(finalDocuments)))
+	l.Internal(ctx, "Ingestion completed successfully", logger_domain.Int("final_count", len(finalDocuments)))
 	return nil
 }
 
 // splitDocuments applies the splitter to loaded documents when configured.
 //
 // Takes docs ([]Document) which contains the loaded documents.
-// Takes spanLog (logger_domain.Logger) which provides structured logging.
 //
 // Returns []Document which contains the split chunks or the original documents.
-func (b *IngestBuilder) splitDocuments(docs []Document, spanLog logger_domain.Logger) []Document {
+func (b *IngestBuilder) splitDocuments(ctx context.Context, docs []Document) []Document {
 	if b.splitter == nil {
 		return docs
 	}
@@ -223,7 +222,8 @@ func (b *IngestBuilder) splitDocuments(docs []Document, spanLog logger_domain.Lo
 		chunks := b.splitter.Split(document)
 		finalDocuments = append(finalDocuments, chunks...)
 	}
-	spanLog.Internal("Split documents into chunks", logger_domain.Int("chunk_count", len(finalDocuments)))
+	_, l := logger_domain.From(ctx, log)
+	l.Internal(ctx, "Split documents into chunks", logger_domain.Int("chunk_count", len(finalDocuments)))
 	return finalDocuments
 }
 
@@ -231,10 +231,9 @@ func (b *IngestBuilder) splitDocuments(docs []Document, spanLog logger_domain.Lo
 // empty content.
 //
 // Takes docs ([]Document) which contains the chunks to transform.
-// Takes spanLog (logger_domain.Logger) which provides structured logging.
 //
 // Returns []Document which contains the transformed and filtered chunks.
-func (b *IngestBuilder) applyPostSplitTransforms(docs []Document, spanLog logger_domain.Logger) []Document {
+func (b *IngestBuilder) applyPostSplitTransforms(ctx context.Context, docs []Document) []Document {
 	if len(b.postSplitTransforms) == 0 {
 		return docs
 	}
@@ -252,7 +251,8 @@ func (b *IngestBuilder) applyPostSplitTransforms(docs []Document, spanLog logger
 		}
 	}
 	if dropped := len(docs) - len(kept); dropped > 0 {
-		spanLog.Internal("Filtered chunks after post-split transforms",
+		_, l := logger_domain.From(ctx, log)
+		l.Internal(ctx, "Filtered chunks after post-split transforms",
 			logger_domain.Int("dropped", dropped),
 			logger_domain.Int("remaining", len(kept)),
 		)

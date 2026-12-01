@@ -4,25 +4,22 @@ description: Patterns for one-shot startup work, periodic jobs, and post-request
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 110
+    subsection: "lifecycle"
+    order: 20
 ---
 
 # How to run background tasks
 
-Combine the lifecycle and clock facades with ordinary goroutines for one-shot startup work, periodic jobs, and post-request follow-ups. No public dispatcher facade ships yet. See [lifecycle API reference](../reference/lifecycle-api.md) and [clock API reference](../reference/clock-api.md) for the surface.
+Piko has no built-in job queue, so this guide combines the lifecycle and clock facades with ordinary goroutines to run one-shot startup work, periodic jobs and follow-up work after a request.
 
 ## Run a one-shot task at startup
 
-Put the work inside a `LifecycleComponent.OnStart`. Piko calls it once during managed startup, before serving traffic, and a non-nil return aborts boot.
+To run work once when the server starts, put it inside the `OnStart` method of a lifecycle component. Piko calls `OnStart` once during managed startup, before it serves traffic, and stops the boot if the method returns an error:
 
 ```go
 package components
 
-import (
-    "context"
-    "piko.sh/piko"
-)
+import "context"
 
 type WarmCacheComponent struct{ store CacheStore }
 
@@ -35,18 +32,18 @@ func (c *WarmCacheComponent) OnStart(ctx context.Context) error {
 func (c *WarmCacheComponent) OnStop(ctx context.Context) error { return nil }
 ```
 
-Register it on the server at bootstrap.
+Then register the component on the server at bootstrap:
 
 ```go
 ssr := piko.New()
 ssr.RegisterLifecycle(&components.WarmCacheComponent{store: store})
 ```
 
-See [how to register a lifecycle component](lifecycle.md) for the full interface, the start timeout, and health probes.
+[How to register a lifecycle component](lifecycle.md) covers the full interface, the start timeout and health probes.
 
 ## Run a periodic task
 
-Spawn a goroutine in `OnStart` that ranges over a `clock.Ticker`. Cancel it from `OnStop` so shutdown is clean. Always take the clock from the facade instead of calling `time.NewTicker` directly, so tests can advance virtual time.
+To repeat a job on a schedule, start a goroutine in `OnStart` that waits on a `clock.Ticker`, and cancel it from `OnStop` so that shutdown is clean. Take the clock from the `clock` facade rather than calling `time.NewTicker` directly, because tests can then advance virtual time:
 
 ```go
 package components
@@ -100,11 +97,11 @@ func (c *NightlyReport) OnStop(ctx context.Context) error {
 func (c *NightlyReport) runOnce(ctx context.Context) { /* report */ }
 ```
 
-For "every Tuesday at 03:00", check `c.clock.Now()` inside `runOnce` and skip when the wall clock does not match. There is no cron parser in `wdk/`. For coarser external scheduling, point a system cron at an authenticated action endpoint.
+For a schedule such as "every Tuesday at 03:00", check `c.clock.Now()` inside `runOnce` and skip the run when the wall clock does not match, because `wdk/` has no cron parser. If you would rather schedule the job outside the application, point a system cron job at an authenticated action endpoint.
 
 ## Defer work after a request returns
 
-Some follow-up work is best-effort, such as analytics, audit logs, or cache priming. When the action's response can ship immediately, spawn a goroutine with a fresh context that survives the request. Do not pass the request context. Piko cancels it once it writes the response.
+Some follow-up work is best-effort, such as analytics, audit logs or cache priming. When the action's response can ship straight away, start a goroutine with a fresh context that outlives the request. Do not pass the request context itself, because Piko cancels it as soon as it writes the response:
 
 ```go
 package main
@@ -131,7 +128,7 @@ type RegisterAction struct {
     piko.ActionMetadata
     users     UserStore
     analytics AnalyticsRecorder
-    log       logger.Logger
+    log       *logger.Logger
 }
 
 func (a *RegisterAction) Call(input RegisterInput) (RegisterResponse, error) {
@@ -149,7 +146,7 @@ func (a *RegisterAction) Call(input RegisterInput) (RegisterResponse, error) {
         defer cancel()
         runCtx, log := logger.From(bgCtx, a.log)
         if err := a.analytics.Record(runCtx, "user_registered", input.UserID); err != nil {
-            log.Warn("post-response analytics failed", logger.Error(err))
+            log.Warn(runCtx, "post-response analytics failed", logger.Error(err))
         }
     }()
 
@@ -157,14 +154,16 @@ func (a *RegisterAction) Call(input RegisterInput) (RegisterResponse, error) {
 }
 ```
 
-Use `context.WithoutCancel(ctx)` to retain request values (request ID, locale) without inheriting the cancellation. Always add a timeout cause. Capture the context returned by `logger.From(ctx, log)`.
+`context.WithoutCancel(ctx)` keeps request values such as the request ID and locale without inheriting the cancellation, so add a timeout with a cause to stop the goroutine from running forever. Then use the context that `logger.From(ctx, log)` returns, so that log lines carry the request values.
 
-This pattern has no retry and dies with the process. For durable work (email batches, uploads, flaky third-party APIs), drive a lifecycle-managed worker that polls a table or queue you own.
+This pattern has no retry and stops when the process stops. For work that must survive a restart, such as email batches, uploads or calls to unreliable third-party APIs, run a lifecycle-managed worker that polls a table or queue you own.
 
 ## See also
+
+The following pages cover the pieces this guide combines:
 
 - [How to register a lifecycle component](lifecycle.md) for `OnStart` and `OnStop` mechanics.
 - [Lifecycle API reference](../reference/lifecycle-api.md) for the interfaces.
 - [Clock API reference](../reference/clock-api.md) for `Clock`, `Ticker`, and the mock used in tests.
-- [How to notifications](notifications.md) for sending out-of-band messages from a background worker.
-- [How to email templates](email-templates.md) for rendering the messages those workers send.
+- [How to send notifications](notifications.md) for sending out-of-band messages from a background worker.
+- [How to write email templates](email-templates.md) for rendering the messages those workers send.

@@ -18,6 +18,10 @@
 
 package captcha_dto
 
+import (
+	"strings"
+)
+
 // ProviderType identifies which captcha provider to use and implements fmt.Stringer.
 type ProviderType string
 
@@ -59,4 +63,25 @@ func (p ProviderType) IsValid() bool {
 	default:
 		return false
 	}
+}
+
+// SanitiseRecaptchaAction maps an action name onto the characters reCAPTCHA v3 accepts in
+// an action (A-Z, a-z, 0-9, "/" and "_"). Every other character becomes "_", so a Piko
+// action name such as "contact.Submit" becomes "contact_Submit".
+//
+// The reCAPTCHA v3 init script applies the same rule before it requests a token, so the
+// server and the client agree on the action name.
+//
+// Takes action (string) which is the action name to sanitise.
+//
+// Returns string which holds only characters reCAPTCHA v3 accepts.
+func SanitiseRecaptchaAction(action string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '/', r == '_':
+			return r
+		default:
+			return '_'
+		}
+	}, action)
 }

@@ -13,6 +13,8 @@
           "defined_in_file_path": "38_file_scoped_context_switch/src/services/service.go",
           "type_string": "services.UserService",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_38_file_scoped_context_switch/services.UserService",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -26,6 +28,9 @@
                 "params": null,
                 "results": [
                   "*models.User"
+                ],
+                "canonical_results": [
+                  "*testcase_38_file_scoped_context_switch/models.User"
                 ]
               },
               "definition_line": 25,

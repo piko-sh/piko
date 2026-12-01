@@ -32,6 +32,8 @@ import type {FormStateManager} from '@/services/FormStateManager';
 import {applyLoadingIndicator, removeLoadingIndicator} from '@/pk/loadingState';
 import {runtimeVersionGate} from '@/core/RuntimeVersion';
 import {ActionRepeatGuard, guardHoldMilliseconds} from '@/core/actionRepeatGuard';
+import {sendWithCaptchaToken} from '@/core/captchaTokens';
+import {ActionQueryEncodingError, buildQueryURL, marshalActionArgs} from '@/core/actionArguments';
 
 /**
  * Holds data for a helper call from server response.
@@ -53,6 +55,8 @@ interface ActionResponseData {
     message?: string;
     /** Error message when the action fails. */
     error?: string;
+    /** code carries the server's machine-readable error code. */
+    code?: string;
     /** Validation errors keyed by field name. */
     errors?: Record<string, string | string[]>;
     /** Response payload data. */
@@ -71,6 +75,17 @@ export type GlobalActionErrorHandler = (
 
 /** HTTP status code for unprocessable entity (validation errors). */
 const HTTP_STATUS_UNPROCESSABLE = 422;
+
+/** HTTP_STATUS_BAD_REQUEST identifies requests the client cannot encode as specified. */
+const HTTP_STATUS_BAD_REQUEST = 400;
+
+/** HTTP_STATUS_NO_CONTENT identifies successful responses with no body. */
+const HTTP_STATUS_NO_CONTENT = 204;
+
+/**
+ * INVALID_ARGUMENTS_CODE identifies arguments that a GET or HEAD request cannot carry.
+ */
+const INVALID_ARGUMENTS_CODE = 'invalid_arguments';
 
 /** HTTP status code for forbidden (CSRF errors). */
 const HTTP_STATUS_FORBIDDEN = 403;
@@ -460,30 +475,6 @@ interface ExecuteOptions {
 }
 
 /**
- * Marshal action arguments into the shape the server binds from.
- *
- * @param args - The action arguments to marshal.
- * @returns The argument object to send.
- */
-export function marshalActionArgs(args: unknown[]): Record<string, unknown> {
-    const marshalled: Record<string, unknown> = {};
-
-    if (args.length === 0) {
-        return marshalled;
-    }
-
-    if (args.length === 1 && typeof args[0] === 'object' && args[0] !== null) {
-        Object.assign(marshalled, args[0] as Record<string, unknown>);
-        return marshalled;
-    }
-
-    marshalled['args'] = args
-        .map((value, index) => ({[index]: value}))
-        .reduce((accumulator, entry) => ({...accumulator, ...entry}), {});
-    return marshalled;
-}
-
-/**
  * Marshal action arguments and the ephemeral token into a request body.
  *
  * Detect File/Blob values and return FormData when files are present,
@@ -526,6 +517,47 @@ function buildActionBody(
     return {body: JSON.stringify(bodyData), headers};
 }
 
+/** BODILESS_METHODS lists the methods that send action arguments in the query string. */
+const BODILESS_METHODS = new Set(['GET', 'HEAD']);
+
+/**
+ * methodCarriesBody reports whether an HTTP method sends its action arguments in a
+ * request body.
+ *
+ * @param method - The HTTP method.
+ * @returns False for GET and HEAD, whose arguments travel in the query string.
+ */
+export function methodCarriesBody(method: string): boolean {
+    return !BODILESS_METHODS.has(method.toUpperCase());
+}
+
+/**
+ * buildActionRequest prepares an action request and puts GET and HEAD arguments and the
+ * ephemeral token in the URL.
+ *
+ * @param actionName - The action name.
+ * @param args - The action arguments.
+ * @param method - The HTTP method.
+ * @param ephemeralToken - The CSRF ephemeral token to include.
+ * @returns The request URL, the body (undefined for GET and HEAD) and any extra headers.
+ * @throws ActionQueryEncodingError when GET or HEAD arguments cannot go in a query
+ * string.
+ */
+function buildActionRequest(
+    actionName: string,
+    args: unknown[],
+    method: string,
+    ephemeralToken: string | null
+): {url: string; body: BodyInit | undefined; headers: HeadersInit} {
+    const url = `/_piko/actions/${actionName}`;
+
+    if (methodCarriesBody(method)) {
+        return {url, ...buildActionBody(args, ephemeralToken)};
+    }
+
+    return {url: buildQueryURL(actionName, url, args, ephemeralToken), body: undefined, headers: {}};
+}
+
 /**
  * Create an AbortController linked to an optional external signal and timeout.
  *
@@ -555,13 +587,51 @@ function createRequestAbortController(options?: ExecuteOptions): {
 }
 
 /**
- * Parse a fetch Response as JSON and throw an ActionError when the status is not OK.
+ * responseHasNoBody recognises HEAD and 204 responses.
+ *
+ * @param response - The fetch Response.
+ * @param method - The HTTP method of the request.
+ * @returns True when the response has no body.
+ */
+function responseHasNoBody(response: Response, method: string): boolean {
+    return method.toUpperCase() === 'HEAD' || response.status === HTTP_STATUS_NO_CONTENT;
+}
+
+/**
+ * failedResponseError builds an ActionError from an unsuccessful HTTP response. Its data
+ * comes from the first non-null response field among `error`, `code` and `data`.
+ *
+ * @param status - The HTTP status of the response.
+ * @param responseData - The parsed response body, or an empty object when there is none.
+ * @returns The action error.
+ */
+function failedResponseError(status: number, responseData: ActionResponseData): ActionError {
+    return createActionError(
+        status,
+        responseData.message ?? responseData.error ?? `Action failed with status ${status}`,
+        status === HTTP_STATUS_UNPROCESSABLE ? responseData.errors : undefined,
+        responseData.error ?? responseData.code ?? responseData.data,
+        responseData._helpers
+    );
+}
+
+/**
+ * parseActionResponse reads an action response as JSON. Successful HEAD and 204 responses
+ * return only their status.
  *
  * @param response - The fetch Response to parse.
+ * @param method - The HTTP method of the request.
  * @returns The parsed action response data.
- * @throws ActionError when the response indicates a failure.
+ * @throws ActionError when the status indicates a failure or the body is invalid JSON.
  */
-async function parseActionResponse(response: Response): Promise<ActionResponseData> {
+async function parseActionResponse(response: Response, method: string): Promise<ActionResponseData> {
+    if (responseHasNoBody(response, method)) {
+        if (!response.ok) {
+            throw failedResponseError(response.status, {});
+        }
+        return {status: response.status};
+    }
+
     let responseData: ActionResponseData;
     try {
         responseData = (await response.json()) as ActionResponseData;
@@ -575,20 +645,47 @@ async function parseActionResponse(response: Response): Promise<ActionResponseDa
     }
 
     if (!response.ok) {
-        const validationErrors = response.status === HTTP_STATUS_UNPROCESSABLE
-            ? responseData.errors
-            : undefined;
-
-        throw createActionError(
-            response.status,
-            responseData.message ?? responseData.error ?? `Action failed with status ${response.status}`,
-            validationErrors,
-            responseData.error ?? responseData.data,
-            responseData._helpers
-        );
+        throw failedResponseError(response.status, responseData);
     }
 
     return responseData;
+}
+
+/**
+ * isAbortError recognises AbortError by name across JavaScript realms.
+ *
+ * @param error - The caught error.
+ * @returns True when the error is named AbortError.
+ */
+function isAbortError(error: unknown): boolean {
+    return typeof error === 'object' && error !== null && (error as {name?: unknown}).name === 'AbortError';
+}
+
+/**
+ * rethrowAsActionError translates aborts, query encoding errors and network errors into
+ * ActionError and rethrows other failures unchanged. An abort becomes a timeout or
+ * cancellation, an encoding error receives status 400 and a network error receives status
+ * 0.
+ *
+ * @param error - The caught error.
+ * @param options - Optional execute options for timeout detection.
+ * @throws ActionError for a recognised failure, or the original error otherwise.
+ */
+function rethrowAsActionError(error: unknown, options?: ExecuteOptions): never {
+    if (isAbortError(error)) {
+        const isTimeout = options?.timeout && !options.signal?.aborted;
+        throw createActionError(
+            isTimeout ? HTTP_STATUS_TIMEOUT : 0,
+            isTimeout ? 'Request timeout' : 'Request cancelled'
+        );
+    }
+    if (error instanceof ActionQueryEncodingError) {
+        throw createActionError(HTTP_STATUS_BAD_REQUEST, error.message, undefined, INVALID_ARGUMENTS_CODE);
+    }
+    if (error instanceof TypeError) {
+        throw createActionError(0, error.message);
+    }
+    throw error;
 }
 
 /**
@@ -610,34 +707,30 @@ async function executeServerAction(
     ephemeralToken: string | null,
     options?: ExecuteOptions
 ): Promise<unknown> {
-    const {body, headers} = buildActionBody(args, ephemeralToken);
-
-    if (actionToken) {
-        (headers as Record<string, string>)['X-CSRF-Action-Token'] = actionToken;
-    }
-
     const {controller, timeoutId} = createRequestAbortController(options);
 
     try {
-        const response = await fetch(`/_piko/actions/${actionName}`, {
-            method,
-            headers,
-            credentials: 'same-origin',
-            body,
-            signal: controller.signal
-        });
-        runtimeVersionGate.observe(response.headers);
+        return await sendWithCaptchaToken(actionName, args, controller.signal, async (preparedArgs) => {
+            const {url, body, headers} = buildActionRequest(actionName, preparedArgs, method, ephemeralToken);
 
-        return await parseActionResponse(response);
+            if (actionToken) {
+                (headers as Record<string, string>)['X-CSRF-Action-Token'] = actionToken;
+            }
+
+            const response = await fetch(url, {
+                method,
+                headers,
+                credentials: 'same-origin',
+                body,
+                signal: controller.signal
+            });
+            runtimeVersionGate.observe(response.headers);
+
+            return parseActionResponse(response, method);
+        });
     } catch (error) {
-        if (error instanceof DOMException && error.name === 'AbortError') {
-            const isTimeout = options?.timeout && !options.signal?.aborted;
-            throw createActionError(
-                isTimeout ? HTTP_STATUS_TIMEOUT : 0,
-                isTimeout ? 'Request timeout' : 'Request cancelled',
-                undefined,
-                undefined
-            );
+        if (isAbortError(error) || error instanceof ActionQueryEncodingError) {
+            return rethrowAsActionError(error, options);
         }
         throw error;
     } finally {
@@ -1191,6 +1284,11 @@ interface SSEInternalParams {
     lastEventId?: string;
     /** Callback invoked when an event with an id field is received. */
     onEventId?: (id: string) => void;
+    /**
+     * onArgumentsPrepared receives the arguments used for the request after captcha
+     * refresh.
+     */
+    onArgumentsPrepared?: (args: unknown[]) => void;
 }
 
 /**
@@ -1239,143 +1337,114 @@ function buildSSEUrl(actionName: string, actionToken: string | null, ephemeralTo
 }
 
 /**
- * Builds the request body for an SSE request.
+ * readErrorBody reads the body of a failed response for its error details.
  *
- * @param args - The action arguments.
- * @returns The body data object.
+ * @param response - The fetch Response whose status is not OK.
+ * @param method - The HTTP method of the request.
+ * @returns The parsed body, or an empty object when there is no body or it is not JSON.
  */
-function buildSSEBody(args: unknown[]): Record<string, unknown> {
-    const bodyData: Record<string, unknown> = {};
-
-    if (args.length > 0) {
-        if (args.length === 1 && typeof args[0] === 'object' && args[0] !== null) {
-            Object.assign(bodyData, args[0] as Record<string, unknown>);
-        } else {
-            bodyData['args'] = args
-                .map((v, i) => ({[i]: v}))
-                .reduce((acc, b) => ({...acc, ...b}), {});
-        }
+async function readErrorBody(response: Response, method: string): Promise<ActionResponseData> {
+    if (responseHasNoBody(response, method)) {
+        return {};
     }
-
-    return bodyData;
-}
-
-/**
- * Creates an AbortController linked to optional external signal and timeout.
- *
- * @param options - Optional timeout and abort signal.
- * @returns The controller and timeout ID.
- */
-function setupAbortControl(options?: ExecuteOptions): {controller: AbortController; timeoutId: ReturnType<typeof setTimeout> | undefined} {
-    const controller = new AbortController();
-    let timeoutId: ReturnType<typeof setTimeout> | undefined;
-
-    if (options?.signal) {
-        if (options.signal.aborted) {
-            controller.abort();
-        } else {
-            options.signal.addEventListener('abort', () => controller.abort());
-        }
-    }
-
-    if (options?.timeout && options.timeout > 0) {
-        timeoutId = setTimeout(() => controller.abort(), options.timeout);
-    }
-
-    return {controller, timeoutId};
-}
-
-/**
- * Parses an error response and throws it as an ActionError.
- *
- * @param response - The HTTP response with a non-OK status.
- * @throws ActionError with the parsed response details.
- */
-async function throwSSEErrorResponse(response: Response): Promise<never> {
-    let responseData: ActionResponseData;
     try {
-        responseData = (await response.json()) as ActionResponseData;
+        return (await response.json()) as ActionResponseData;
     } catch {
-        throw createActionError(response.status, `Action failed with status ${response.status}`);
+        return {};
     }
-
-    const validationErrors = response.status === HTTP_STATUS_UNPROCESSABLE
-        ? responseData.errors
-        : undefined;
-
-    throw createActionError(
-        response.status,
-        responseData.message ?? responseData.error ?? `Action failed with status ${response.status}`,
-        validationErrors,
-        responseData.error ?? responseData.data,
-        responseData._helpers
-    );
 }
 
 /**
- * Re-throws an error as an ActionError, converting AbortErrors to timeout or cancellation.
+ * buildSSERequest builds the URL and body for an SSE request. GET and HEAD requests carry
+ * their arguments in the query string and every other method carries them in a JSON body.
  *
- * @param error - The caught error.
- * @param options - Optional execute options for timeout detection.
- * @throws ActionError.
+ * @param actionName - The action name.
+ * @param args - The action arguments.
+ * @param method - The HTTP method.
+ * @param actionToken - CSRF action token.
+ * @param ephemeralToken - CSRF ephemeral token.
+ * @returns The request URL and body.
+ * @throws ActionQueryEncodingError when GET or HEAD arguments cannot go in a query
+ * string.
  */
-function rethrowAsActionError(error: unknown, options?: ExecuteOptions): never {
-    if (error instanceof DOMException && error.name === 'AbortError') {
-        const isTimeout = options?.timeout && !options.signal?.aborted;
-        throw createActionError(
-            isTimeout ? HTTP_STATUS_TIMEOUT : 0,
-            isTimeout ? 'Request timeout' : 'Request cancelled'
-        );
+function buildSSERequest(
+    actionName: string,
+    args: unknown[],
+    method: string,
+    actionToken: string | null,
+    ephemeralToken: string | null
+): {url: string; body: string | undefined} {
+    if (methodCarriesBody(method)) {
+        return {url: buildSSEUrl(actionName, actionToken, ephemeralToken), body: JSON.stringify(marshalActionArgs(args))};
     }
-    if (error instanceof TypeError) {
-        throw createActionError(0, error.message);
-    }
-    throw error;
+    const queryToken = actionToken ? ephemeralToken : null;
+    return {url: buildQueryURL(actionName, `/_piko/actions/${actionName}`, args, queryToken), body: undefined};
 }
 
 /**
- * Sends a POST with Accept: text/event-stream. If the server responds with SSE,
- * reads the stream and routes events to the progress callback. Falls back to
- * standard JSON response parsing if the server does not support SSE.
+ * readSSEResponse reads a successful response as an event stream or JSON. Successful HEAD
+ * and 204 responses resolve to undefined.
+ *
+ * @param response - The fetch Response.
+ * @param method - The HTTP method of the request.
+ * @param handlers - Receive each stream event and event id.
+ * @param signal - Stops reading the stream when the request is aborted.
+ * @returns The completion data from the stream, the parsed JSON body, or undefined.
+ * @throws ActionError when the status is not OK or the body is not valid JSON.
+ */
+async function readSSEResponse(
+    response: Response,
+    method: string,
+    handlers: Parameters<typeof readSSEStream>[1],
+    signal: AbortSignal
+): Promise<unknown> {
+    if (!response.ok) {
+        throw failedResponseError(response.status, await readErrorBody(response, method));
+    }
+    if (responseHasNoBody(response, method)) {
+        return undefined;
+    }
+
+    const contentType = response.headers.get('Content-Type') ?? '';
+    if (contentType.startsWith(SSE_CONTENT_TYPE) && response.body) {
+        return readSSEStream(response.body, handlers, signal);
+    }
+
+    try {
+        return (await response.json()) as ActionResponseData;
+    } catch {
+        throw createActionError(response.status, 'Failed to parse server response');
+    }
+}
+
+/**
+ * executeServerActionSSEInternal sends an action request and forwards streamed events to
+ * the progress callback. Each attempt refreshes its single-use captcha token within the
+ * request timeout. A JSON response supplies the result when the server does not stream.
  *
  * @param params - The SSE request parameters.
- * @returns The completion data from the SSE stream or JSON response.
+ * @returns The stream result, the JSON response or undefined for HEAD and 204 responses.
  */
 async function executeServerActionSSEInternal(params: SSEInternalParams): Promise<unknown> {
     const {actionName, args, method, actionToken, ephemeralToken, onProgress, options, lastEventId, onEventId} = params;
 
     const headers = buildSSEHeaders(actionToken, ephemeralToken, lastEventId);
-    const url = buildSSEUrl(actionName, actionToken, ephemeralToken);
-    const bodyData = buildSSEBody(args);
-    const {controller, timeoutId} = setupAbortControl(options);
+    const {controller, timeoutId} = createRequestAbortController(options);
 
     try {
-        const response = await fetch(url, {
-            method,
-            headers,
-            credentials: 'same-origin',
-            body: JSON.stringify(bodyData),
-            signal: controller.signal
+        return await sendWithCaptchaToken(actionName, args, controller.signal, async (preparedArgs) => {
+            params.onArgumentsPrepared?.(preparedArgs);
+            const {url, body} = buildSSERequest(actionName, preparedArgs, method, actionToken, ephemeralToken);
+            const response = await fetch(url, {
+                method,
+                headers,
+                credentials: 'same-origin',
+                body,
+                signal: controller.signal
+            });
+            runtimeVersionGate.observe(response.headers);
+            return readSSEResponse(response, method, {onEvent: onProgress, onEventId}, controller.signal);
         });
-        runtimeVersionGate.observe(response.headers);
-
-        if (!response.ok) {
-            await throwSSEErrorResponse(response);
-        }
-
-        const contentType = response.headers.get('Content-Type') ?? '';
-
-        if (contentType.startsWith(SSE_CONTENT_TYPE) && response.body) {
-            return await readSSEStream(response.body, {onEvent: onProgress, onEventId}, controller.signal);
-        }
-
-        let responseData: ActionResponseData;
-        try {
-            responseData = (await response.json()) as ActionResponseData;
-        } catch {
-            throw createActionError(response.status, 'Failed to parse server response');
-        }
-        return responseData;
     } catch (error) {
         return rethrowAsActionError(error, options);
     } finally {
@@ -1423,9 +1492,8 @@ interface SSERetryParams {
 }
 
 /**
- * Detects a CSRF expiry/invalid error surfaced through the SSE transport. The
- * server's error code is carried in the ActionError `data` field (set by
- * {@link throwSSEErrorResponse}), not the top-level response body.
+ * isSSECSRFError recognises a forbidden SSE request with an expired or invalid CSRF
+ * token.
  *
  * @param error - The action error to inspect.
  * @returns True when the error is a recoverable CSRF failure.
@@ -1526,22 +1594,20 @@ async function handleSSEStreamError(
 }
 
 /**
- * Executes a server action via SSE transport with auto-reconnection.
+ * executeServerActionSSEWithRetry reconnects after transport failures, retryable HTTP
+ * statuses and recoverable CSRF errors. Cancellation and application errors end the
+ * stream.
  *
- * Wraps the internal SSE implementation in a reconnection loop. Reconnects on
- * transport-level drops, transient HTTP statuses, and recoverable CSRF errors
- * (refreshing tokens between attempts). Throws immediately on explicit
- * cancellation or deliberate application error events.
- *
- * Tracks the last received event ID and sends it as Last-Event-ID on reconnect,
- * allowing the server action to skip already-sent events.
+ * On reconnect, the client sends the last event ID so the server can resume. It refreshes
+ * tokens using the arguments sent on the previous attempt.
  *
  * @param params - The SSE retry parameters.
  * @returns The completion data from the SSE stream.
  */
 async function executeServerActionSSEWithRetry(params: SSERetryParams): Promise<unknown> {
-    const {actionName, args, method, onProgress, retryConfig, options} = params;
+    const {actionName, method, onProgress, retryConfig, options} = params;
     let tokens = {actionToken: params.actionToken, ephemeralToken: params.ephemeralToken};
+    let args = params.args;
     let reconnectCount = 0;
     let lastEventId: string | undefined;
 
@@ -1563,7 +1629,8 @@ async function executeServerActionSSEWithRetry(params: SSERetryParams): Promise<
                 onProgress: wrappedOnProgress,
                 options,
                 lastEventId,
-                onEventId: (id: string) => { lastEventId = id; }
+                onEventId: (id: string) => { lastEventId = id; },
+                onArgumentsPrepared: (prepared: unknown[]) => { args = prepared; }
             });
         } catch (error) {
             tokens = await handleSSEStreamError(error, reconnectCount, tokens, params);

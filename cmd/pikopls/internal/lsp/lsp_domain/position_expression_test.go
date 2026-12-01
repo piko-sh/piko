@@ -19,10 +19,10 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
 )
 
@@ -476,80 +476,67 @@ func TestCreateSyntheticStringLiteral(t *testing.T) {
 	}
 }
 
-func TestCopyAnnotationToExpression(t *testing.T) {
+func TestWithInvokerAnnotation(t *testing.T) {
 	t.Run("nil expression", func(t *testing.T) {
-		ann := &ast_domain.GoGeneratorAnnotation{}
-
-		copyAnnotationToExpression(nil, ann)
+		require.Nil(t, withInvokerAnnotation(nil, &ast_domain.GoGeneratorAnnotation{}))
 	})
 
-	t.Run("nil annotation", func(t *testing.T) {
+	t.Run("nil annotation keeps the expression", func(t *testing.T) {
 		expression := &ast_domain.Identifier{Name: "test"}
 
-		copyAnnotationToExpression(expression, nil)
+		require.Same(t, expression, withInvokerAnnotation(expression, nil))
 	})
 
-	t.Run("expression without annotation gets annotation set", func(t *testing.T) {
+	t.Run("expression without annotation gets a copy carrying the annotation", func(t *testing.T) {
 		expression := &ast_domain.Identifier{Name: "test"}
 		ann := &ast_domain.GoGeneratorAnnotation{
-			ResolvedType: &ast_domain.ResolvedTypeInfo{
-				CanonicalPackagePath: "example.com/pkg",
-			},
+			ResolvedType: &ast_domain.ResolvedTypeInfo{CanonicalPackagePath: "example.com/pkg"},
 		}
 
-		copyAnnotationToExpression(expression, ann)
+		result := withInvokerAnnotation(expression, ann)
 
-		if expression.GoAnnotations != ann {
-			t.Error("expected annotation to be set on expression")
-		}
+		require.NotSame(t, expression, result)
+		require.Same(t, ann, result.GetGoAnnotation())
+		require.Nil(t, expression.GoAnnotations, "the tree's expression is never written")
 	})
 
-	t.Run("expression with annotation merges fields", func(t *testing.T) {
-		existingType := &ast_domain.ResolvedTypeInfo{
-			CanonicalPackagePath: "existing",
-		}
-		expression := &ast_domain.Identifier{
-			Name: "test",
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				ResolvedType: existingType,
-			},
-		}
+	t.Run("expression with annotation gets a merged copy", func(t *testing.T) {
+		existingType := &ast_domain.ResolvedTypeInfo{CanonicalPackagePath: "existing"}
+		existingAnnotation := &ast_domain.GoGeneratorAnnotation{ResolvedType: existingType}
+		expression := &ast_domain.Identifier{Name: "test", GoAnnotations: existingAnnotation}
 		newSymbol := &ast_domain.ResolvedSymbol{Name: "newSymbol"}
-		ann := &ast_domain.GoGeneratorAnnotation{
-			Symbol: newSymbol,
-		}
 
-		copyAnnotationToExpression(expression, ann)
+		result := withInvokerAnnotation(expression, &ast_domain.GoGeneratorAnnotation{Symbol: newSymbol})
 
-		if expression.GoAnnotations.ResolvedType != existingType {
-			t.Error("expected existing ResolvedType to be preserved")
-		}
-
-		if expression.GoAnnotations.Symbol != newSymbol {
-			t.Error("expected Symbol to be merged")
-		}
+		require.NotSame(t, expression, result)
+		require.Equal(t, "existing", result.GetGoAnnotation().ResolvedType.CanonicalPackagePath)
+		require.Same(t, newSymbol, result.GetGoAnnotation().Symbol)
+		require.Same(t, existingAnnotation, expression.GoAnnotations)
+		require.Nil(t, existingAnnotation.Symbol, "the shared annotation is never written")
 	})
 
-	t.Run("expression with nil fields gets new values", func(t *testing.T) {
-		expression := &ast_domain.Identifier{
-			Name:          "test",
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-		}
+	t.Run("expression with nil fields gets both values", func(t *testing.T) {
+		expression := &ast_domain.Identifier{Name: "test", GoAnnotations: &ast_domain.GoGeneratorAnnotation{}}
 		newType := &ast_domain.ResolvedTypeInfo{CanonicalPackagePath: "new"}
 		newSymbol := &ast_domain.ResolvedSymbol{Name: "sym"}
-		ann := &ast_domain.GoGeneratorAnnotation{
-			ResolvedType: newType,
-			Symbol:       newSymbol,
-		}
 
-		copyAnnotationToExpression(expression, ann)
+		result := withInvokerAnnotation(expression, &ast_domain.GoGeneratorAnnotation{ResolvedType: newType, Symbol: newSymbol})
 
-		if expression.GoAnnotations.ResolvedType != newType {
-			t.Error("expected ResolvedType to be set")
-		}
-		if expression.GoAnnotations.Symbol != newSymbol {
-			t.Error("expected Symbol to be set")
-		}
+		require.Same(t, newType, result.GetGoAnnotation().ResolvedType)
+		require.Same(t, newSymbol, result.GetGoAnnotation().Symbol)
+		require.Nil(t, expression.GoAnnotations.ResolvedType)
+		require.Nil(t, expression.GoAnnotations.Symbol)
+	})
+
+	t.Run("expression already carrying both keeps itself", func(t *testing.T) {
+		expression := &ast_domain.Identifier{Name: "test", GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			ResolvedType: &ast_domain.ResolvedTypeInfo{},
+			Symbol:       &ast_domain.ResolvedSymbol{Name: "own"},
+		}}
+
+		result := withInvokerAnnotation(expression, &ast_domain.GoGeneratorAnnotation{Symbol: &ast_domain.ResolvedSymbol{Name: "other"}})
+
+		require.Same(t, expression, result)
 	})
 }
 
@@ -853,7 +840,7 @@ func TestFindExprInRichText(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			expression, _ := findExprInRichText(context.Background(), tc.parts, tc.position)
+			expression, _ := findExprInRichText(t.Context(), tc.parts, tc.position)
 			if tc.expectNil && expression != nil {
 				t.Error("expected nil expression")
 			}
@@ -1059,33 +1046,29 @@ func TestFindTopLevelExpressionOnNode(t *testing.T) {
 		},
 		{
 			name: "finds expression in dynamic attribute",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Expression: &ast_domain.Identifier{Name: "val"},
-						Location:   ast_domain.Location{Line: 1, Column: 5},
-						AttributeRange: ast_domain.Range{
-							Start: ast_domain.Location{Line: 1, Column: 1},
-							End:   ast_domain.Location{Line: 1, Column: 20},
-						},
+			node: (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Expression: &ast_domain.Identifier{Name: "val"},
+					Location:   ast_domain.Location{Line: 1, Column: 5},
+					AttributeRange: ast_domain.Range{
+						Start: ast_domain.Location{Line: 1, Column: 1},
+						End:   ast_domain.Location{Line: 1, Column: 20},
 					},
 				},
-			},
+			}),
 			position:  protocol.Position{Line: 0, Character: 5},
 			expectNil: false,
 		},
 		{
 			name: "finds expression in directive",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
-					Expression: &ast_domain.Identifier{Name: "cond"},
-					Location:   ast_domain.Location{Line: 1, Column: 10},
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 25},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Expression: &ast_domain.Identifier{Name: "cond"},
+				Location:   ast_domain.Location{Line: 1, Column: 10},
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 25},
 				},
-			},
+			}),
 			position:  protocol.Position{Line: 0, Character: 10},
 			expectNil: false,
 		},
@@ -1093,7 +1076,7 @@ func TestFindTopLevelExpressionOnNode(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			expression, _ := findTopLevelExpressionOnNode(context.Background(), tc.node, tc.position)
+			expression, _ := findTopLevelExpressionOnNode(t.Context(), tc.node, tc.position)
 			if tc.expectNil && expression != nil {
 				t.Errorf("expected nil, got %T", expression)
 			}
@@ -1165,7 +1148,7 @@ func TestFindExprInPassedProps(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			expression, _ := findExprInPassedProps(context.Background(), tc.node, tc.position)
+			expression, _ := findExprInPassedProps(t.Context(), tc.node, tc.position)
 			if tc.expectNil && expression != nil {
 				t.Errorf("expected nil, got %T", expression)
 			}
@@ -1191,67 +1174,59 @@ func TestFindExprInNodeDirectives(t *testing.T) {
 		},
 		{
 			name: "finds DirIf",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
-					Expression: &ast_domain.Identifier{Name: "show"},
-					Location:   ast_domain.Location{Line: 1, Column: 5},
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 20},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Expression: &ast_domain.Identifier{Name: "show"},
+				Location:   ast_domain.Location{Line: 1, Column: 5},
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 20},
 				},
-			},
+			}),
 			position:  protocol.Position{Line: 0, Character: 5},
 			expectNil: false,
 		},
 		{
 			name: "finds bind directive",
-			node: &ast_domain.TemplateNode{
-				Binds: map[string]*ast_domain.Directive{
-					"class": {
-						Expression: &ast_domain.Identifier{Name: "cls"},
-						Location:   ast_domain.Location{Line: 2, Column: 3},
-						AttributeRange: ast_domain.Range{
-							Start: ast_domain.Location{Line: 2, Column: 1},
-							End:   ast_domain.Location{Line: 2, Column: 25},
-						},
+			node: (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+				"class": {
+					Expression: &ast_domain.Identifier{Name: "cls"},
+					Location:   ast_domain.Location{Line: 2, Column: 3},
+					AttributeRange: ast_domain.Range{
+						Start: ast_domain.Location{Line: 2, Column: 1},
+						End:   ast_domain.Location{Line: 2, Column: 25},
 					},
 				},
-			},
+			}),
 			position:  protocol.Position{Line: 1, Character: 10},
 			expectNil: false,
 		},
 		{
 			name: "finds event directive",
-			node: &ast_domain.TemplateNode{
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{
-							Expression: &ast_domain.Identifier{Name: "handler"},
-							Location:   ast_domain.Location{Line: 3, Column: 5},
-							AttributeRange: ast_domain.Range{
-								Start: ast_domain.Location{Line: 3, Column: 1},
-								End:   ast_domain.Location{Line: 3, Column: 30},
-							},
+			node: (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{
+						Expression: &ast_domain.Identifier{Name: "handler"},
+						Location:   ast_domain.Location{Line: 3, Column: 5},
+						AttributeRange: ast_domain.Range{
+							Start: ast_domain.Location{Line: 3, Column: 1},
+							End:   ast_domain.Location{Line: 3, Column: 30},
 						},
 					},
 				},
-			},
+			}),
 			position:  protocol.Position{Line: 2, Character: 10},
 			expectNil: false,
 		},
 		{
 			name: "position outside all directives",
-			node: &ast_domain.TemplateNode{
-				DirIf: &ast_domain.Directive{
-					Expression: &ast_domain.Identifier{Name: "cond"},
-					Location:   ast_domain.Location{Line: 1, Column: 5},
-					AttributeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1},
-						End:   ast_domain.Location{Line: 1, Column: 20},
-					},
+			node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Expression: &ast_domain.Identifier{Name: "cond"},
+				Location:   ast_domain.Location{Line: 1, Column: 5},
+				AttributeRange: ast_domain.Range{
+					Start: ast_domain.Location{Line: 1, Column: 1},
+					End:   ast_domain.Location{Line: 1, Column: 20},
 				},
-			},
+			}),
 			position:  protocol.Position{Line: 5, Character: 10},
 			expectNil: true,
 		},

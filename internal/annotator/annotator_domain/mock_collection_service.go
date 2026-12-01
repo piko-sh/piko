@@ -45,6 +45,9 @@ type MockCollectionService struct {
 		directive *collection_dto.CollectionDirectiveInfo,
 	) ([]*collection_dto.CollectionEntryPoint, error)
 
+	// ContentVersionFunc is the function called by ContentVersion.
+	ContentVersionFunc func(ctx context.Context, directive *collection_dto.CollectionDirectiveInfo) (string, bool, error)
+
 	// ProcessGetCollectionCallCallCount tracks how many times ProcessGetCollectionCall was
 	// called.
 	ProcessGetCollectionCallCallCount atomic.Int64
@@ -95,4 +98,19 @@ func (m *MockCollectionService) ProcessCollectionDirective(
 		return m.ProcessCollectionDirectiveFunc(ctx, directive)
 	}
 	return nil, nil
+}
+
+// ContentVersion delegates to ContentVersionFunc if set.
+//
+// Takes directive (*collection_dto.CollectionDirectiveInfo) which names the collection.
+//
+// Returns string which is the digest.
+// Returns bool which is false when the collection cannot be versioned, as when
+// ContentVersionFunc is nil.
+// Returns error when ContentVersionFunc returns one.
+func (m *MockCollectionService) ContentVersion(ctx context.Context, directive *collection_dto.CollectionDirectiveInfo) (string, bool, error) {
+	if m.ContentVersionFunc != nil {
+		return m.ContentVersionFunc(ctx, directive)
+	}
+	return "", false, nil
 }

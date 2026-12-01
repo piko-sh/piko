@@ -100,7 +100,7 @@ func InstallCrashOutput(ctx context.Context, container *Container) (closeFn func
 
 	file, cleanPath, openErr := openCrashOutputFile(path)
 	if openErr != nil {
-		l.Warn("Failed to open crash output file via sandbox; continuing without crash mirroring",
+		l.Warn(ctx, "Failed to open crash output file via sandbox; continuing without crash mirroring",
 			logger_domain.String(crashOutputPathLogField, path),
 			logger_domain.Error(openErr),
 		)
@@ -128,7 +128,7 @@ func applyCrashTraceback(ctx context.Context, level string) error {
 	}
 	debug.SetTraceback(level)
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Configured runtime traceback level",
+	l.Internal(ctx, "Configured runtime traceback level",
 		logger_domain.String("level", level),
 	)
 	return nil
@@ -150,14 +150,14 @@ func registerCrashFile(ctx context.Context, file *os.File, cleanPath string) (fu
 
 	if registerErr := debug.SetCrashOutput(file, debug.CrashOptions{}); registerErr != nil {
 		_ = file.Close()
-		l.Warn("Failed to register crash output file with runtime; continuing without crash mirroring",
+		l.Warn(ctx, "Failed to register crash output file with runtime; continuing without crash mirroring",
 			logger_domain.String(crashOutputPathLogField, cleanPath),
 			logger_domain.Error(registerErr),
 		)
 		return nil, nil
 	}
 
-	l.Internal("Crash output mirroring enabled",
+	l.Internal(ctx, "Crash output mirroring enabled",
 		logger_domain.String(crashOutputPathLogField, cleanPath),
 	)
 

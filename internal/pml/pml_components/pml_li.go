@@ -54,7 +54,7 @@ func (*ListItem) TagName() string {
 //
 // Returns []string which contains the allowed parent component names.
 func (*ListItem) AllowedParents() []string {
-	return []string{"pml-ol"}
+	return []string{"pml-ol", "pml-ul"}
 }
 
 var (
@@ -323,14 +323,14 @@ func buildListItemAttributes(liStyles map[string]string, cssClasses []string) []
 	return liAttrs
 }
 
-// isNestedListNode checks if a child node is a nested list. This includes pml-ol elements
-// or ul/ol elements wrapped in a div.
+// isNestedListNode checks if a child node is a nested list. This includes pml-ol and
+// pml-ul elements, or ul/ol elements wrapped in a div.
 //
 // Takes child (*ast_domain.TemplateNode) which is the node to check.
 //
 // Returns bool which is true when the child is a nested list node.
 func isNestedListNode(child *ast_domain.TemplateNode) bool {
-	if child.TagName == "pml-ol" {
+	if child.TagName == "pml-ol" || child.TagName == "pml-ul" {
 		return true
 	}
 	if child.NodeType == ast_domain.NodeElement && child.TagName == ElementDiv && len(child.Children) > 0 {

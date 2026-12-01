@@ -19,12 +19,10 @@
 package collection
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 
 	coll_fb "piko.sh/piko/internal/collection/collection_schema/collection_schema_gen"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 var (
@@ -51,6 +49,10 @@ type ContentItem struct {
 
 	// Route is the URL path for this item.
 	Route string `json:"route"`
+
+	// MetadataError describes invalid metadata JSON and is empty for absent or valid
+	// metadata.
+	MetadataError string `json:"metadata_error,omitempty"`
 
 	// ContentSize is the byte size of the content AST payload.
 	ContentSize int `json:"content_size,omitempty"`
@@ -113,28 +115,26 @@ func convertItems(fb *coll_fb.StaticCollectionFB) []ContentItem {
 //
 // Takes fb (*coll_fb.ContentItemFB) which is the FlatBuffer content item to convert.
 //
-// Returns ContentItem which contains the extracted route, metadata, and size information.
+// Returns ContentItem which contains the extracted route, metadata, and size information,
+// with MetadataError set when the metadata JSON cannot be decoded.
 func convertContentItem(fb *coll_fb.ContentItemFB) ContentItem {
-	metadataJSON := fb.MetadataJsonBytes()
 	contentAST := fb.ContentAstBytes()
 	excerptAST := fb.ExcerptAstBytes()
+	item := ContentItem{
+		Route:         string(fb.Route()),
+		Metadata:      nil,
+		MetadataError: "",
+		HasContent:    len(contentAST) > 0,
+		ContentSize:   len(contentAST),
+		HasExcerpt:    len(excerptAST) > 0,
+		ExcerptSize:   len(excerptAST),
+	}
 
-	var metadata any
-	if len(metadataJSON) > 0 {
-		if unmarshalError := json.Unmarshal(metadataJSON, &metadata); unmarshalError != nil {
-			_, warningLogger := logger_domain.From(context.Background(), nil)
-			warningLogger.Warn("failed to unmarshal FlatBuffer metadata",
-				logger_domain.String("route", string(fb.Route())),
-				logger_domain.Error(unmarshalError))
+	if metadataJSON := fb.MetadataJsonBytes(); len(metadataJSON) > 0 {
+		if err := json.Unmarshal(metadataJSON, &item.Metadata); err != nil {
+			item.MetadataError = err.Error()
 		}
 	}
 
-	return ContentItem{
-		Route:       string(fb.Route()),
-		Metadata:    metadata,
-		HasContent:  len(contentAST) > 0,
-		ContentSize: len(contentAST),
-		HasExcerpt:  len(excerptAST) > 0,
-		ExcerptSize: len(excerptAST),
-	}
+	return item
 }

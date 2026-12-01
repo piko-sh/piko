@@ -622,15 +622,13 @@ func TestReadFileContent(t *testing.T) {
 		},
 		{
 			name:    "nil docCache returns error",
-			ws:      &workspace{},
+			ws:      newTestWorkspace(nil),
 			uri:     "file:///test.pk",
 			wantErr: true,
 		},
 		{
-			name: "file not in cache returns error",
-			ws: &workspace{
-				docCache: NewDocumentCache(),
-			},
+			name:    "file not in cache returns error",
+			ws:      newTestWorkspace(nil),
 			uri:     "file:///missing.pk",
 			wantErr: true,
 		},
@@ -639,7 +637,9 @@ func TestReadFileContent(t *testing.T) {
 			ws: func() *workspace {
 				dc := NewDocumentCache()
 				dc.Set("file:///test.pk", []byte("hello world"))
-				return &workspace{docCache: dc}
+				return newTestWorkspace(func(testWorkspace *workspace) {
+					testWorkspace.docCache = dc
+				})
 			}(),
 			uri:     "file:///test.pk",
 			wantErr: false,

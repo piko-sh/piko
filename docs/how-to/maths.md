@@ -4,17 +4,17 @@ description: Tax calculations, invoice splitting, multi-currency conversion, and
 nav:
   sidebar:
     section: "how-to"
-    subsection: "utilities"
-    order: 30
+    subsection: "services"
+    order: 150
 ---
 
-# Financial arithmetic with decimal and money types
+# How to do financial arithmetic with Decimal and Money
 
-This guide covers the common money-handling recipes. For the full method surface see [maths API reference](../reference/maths-api.md). For why Piko ships BigInt, Decimal, and Money types instead of `float64` see [about maths](../explanation/about-maths.md).
+This guide covers the common recipes for handling money in Piko.
 
 ## Compute a total with VAT
 
-Never multiply money values with `float64`. Use `Decimal`:
+Never multiply money values with `float64`, because binary floating point cannot represent most decimal amounts exactly. Use `Decimal` instead:
 
 ```go
 import "piko.sh/piko/wdk/maths"
@@ -33,11 +33,11 @@ if err := total.Err(); err != nil {
 // total.MustString() == "71.96"
 ```
 
-`AddPercent` is shorthand for `Multiply(1 + percent/100)`. `Round(2)` uses banker's rounding to two decimal places. The error check lives at the end of the chain. Any error earlier in the chain propagates through to `total.Err()`.
+`AddPercent` is shorthand for `Multiply(1 + percent/100)`, and `Round(2)` uses banker's rounding to two decimal places. You only need to check the error at the end of the chain, because any earlier error carries through to `total.Err()`.
 
 ## Split an invoice without losing a penny
 
-`BigInt.Allocate` distributes a value across ratios while making sure the parts sum to the original. This is the right primitive when the caller has to divide an integer number of pennies unevenly.
+`BigInt.Allocate` distributes a value across ratios while making sure that the parts add up to the original. Use it when you have to divide a whole number of pennies unevenly:
 
 ```go
 totalMinor := maths.NewBigIntFromInt(10000) // £100.00 in pence
@@ -51,11 +51,11 @@ if err != nil {
 // parts == [2500, 5000, 2500] (pence)
 ```
 
-A naive `Divide(2500, 5000, 2500)` risks losing a penny to rounding. `Allocate` guarantees the parts sum to the input.
+Dividing the total by each share and rounding the results can lose a penny, but `Allocate` guarantees that the parts add up to the input.
 
 ## Work in minor units
 
-Store currency in minor units (pence, cents) to avoid fractional math entirely:
+Store currency in minor units, such as pence or cents, to avoid fractional arithmetic entirely:
 
 ```go
 cart := maths.NewMoneyFromMinorInt(2499, "GBP")   // £24.99
@@ -69,11 +69,11 @@ if err := total.Err(); err != nil {
 // total == £29.98
 ```
 
-`Add` refuses to mix currency codes at runtime. Mixing GBP and USD returns an error instead of a silently wrong value.
+`Add` refuses to mix currency codes at run time, so adding GBP to USD returns an error instead of a silently wrong value.
 
 ## Convert between currencies
 
-Single-base conversions use `NewConverter`:
+To convert through a single base currency, build a set of exchange rates and pass them to `NewConverter`:
 
 ```go
 rates, err := maths.NewExchangeRates("USD", map[string]maths.Decimal{
@@ -91,7 +91,7 @@ priceUSD := maths.NewMoneyFromString("29.99", "USD")
 priceGBP := converter.Convert(priceUSD, "GBP")
 ```
 
-All conversions route through the base currency (`USD` above). For cross-rate accuracy (EUR to JPY without rounding twice), use the matrix form:
+All conversions go through the base currency, which is `USD` above. When you need an exact cross rate, such as EUR to JPY without rounding twice, use the matrix form:
 
 ```go
 matrix := maths.NewMatrixConverter(maths.RateMatrix{
@@ -102,8 +102,10 @@ matrix := maths.NewMatrixConverter(maths.RateMatrix{
     },
 })
 
+priceEUR := maths.NewMoneyFromString("49.00", "EUR")
 if matrix.CanConvert("EUR", "JPY") {
     priceJPY := matrix.Convert(priceEUR, "JPY")
+    fmt.Println(priceJPY.DefaultFormat())
 }
 ```
 
@@ -111,7 +113,7 @@ The matrix form stores direct pair rates for every currency pair, and the conver
 
 ## Sort and aggregate
 
-Aggregate helpers exist for each type:
+Each type has helpers that sum, average, compare and sort a set of values. This example uses the `Decimal` helpers:
 
 ```go
 prices := []maths.Decimal{
@@ -129,11 +131,11 @@ if err := maths.SortDecimalsReverse(prices); err != nil { // in-place descending
 }
 ```
 
-Equivalents for `BigInt` (`SumBigInts`, `SortBigInts`, and so on) and `Money` (`SumMoneys`, `SortMoneys`, and so on) follow the same shape.
+`BigInt` and `Money` have matching helpers, such as `SumBigInts` and `SortBigInts` for `BigInt`, and `SumMoney` and `SortMoney` for `Money`.
 
 ## Use the error-propagation pattern
 
-Every type carries an optional error through fluent chains. If any step fails (parse error, currency mismatch, division by zero), the chain short-circuits and preserves the error:
+Every type carries an optional error through a chain of calls. If any step fails, for example because of a parse error, a currency mismatch or a division by zero, the remaining steps do nothing and the chain keeps the first error:
 
 ```go
 result := maths.NewDecimalFromString("not a number").
@@ -146,30 +148,32 @@ if err := result.Err(); err != nil {
 }
 ```
 
-This removes the need for `if err != nil` after every step. Check once at the end.
+Because the error carries through the chain, you check it once at the end rather than after every step.
 
-For hot paths where allocation pressure matters, use the in-place variants (`AddInPlace`, `SubtractInPlace`, `MultiplyInPlace`). They mutate the receiver and skip the per-step allocation, at the cost of being harder to reason about. The fluent chain is the default.
+On hot paths where memory allocation matters, use the in-place variants `AddInPlace`, `SubtractInPlace` and `MultiplyInPlace`. They change the receiver and skip the allocation at each step, but the code is harder to reason about, so use the ordinary chain unless profiling shows a need.
 
 ## Round for display
 
-Rounding modes:
+`Decimal` offers four ways to round, as the following table shows:
 
 | Method | Behaviour |
 |---|---|
-| `Round(places)` | Banker's rounding. Half-to-even. |
-| `Ceil()` | Up. |
-| `Floor()` | Down. |
-| `Truncate()` | Towards zero. |
+| `Round(places)` | Rounds half to even, also called banker's rounding. |
+| `Ceil()` | Rounds up to the next integer. |
+| `Floor()` | Rounds down to the next integer. |
+| `Truncate()` | Drops the fractional part, rounding towards zero. |
 
-For currency display:
+To show an amount as currency, round it to two places and convert it to a string:
 
 ```go
 label := total.Round(2).MustString()
 ```
 
-`Decimal.String()` returns `(string, error)`. Use `MustString()` when the chain has already been error-checked. `Money` also offers `RoundedDefaultFormat()` which applies locale-aware thousands separators and the currency symbol.
+`Decimal.String()` returns `(string, error)`, so use `MustString()` only when you have already checked the chain's error. `Money` also offers `Format(localeID)`, which adds the currency symbol and the grouping and decimal separators for a locale, and `DefaultFormat()`, which does the same for the `en_GB` locale.
 
 ## Register a non-standard currency
+
+To work with a currency that ISO 4217 does not define, such as a cryptocurrency, a test currency or an internal unit, register it at bootstrap:
 
 ```go
 maths.RegisterCurrency("XTK", maths.CurrencyDefinition{
@@ -181,12 +185,9 @@ maths.RegisterCurrency("XTK", maths.CurrencyDefinition{
 balance := maths.NewMoneyFromString("0.12345678", "XTK")
 ```
 
-`CurrencyDefinition` is the upstream `bojanz/currency.Definition` shape. `NumericCode` is an ISO-4217-style three-digit identifier. Use a private-use value such as `"999"` for non-standard codes. `Digits` is the number of fractional digits. `DefaultSymbol` overrides the rendered symbol across locales. `RegisterCurrency` does not return an error. It overwrites any prior registration for the same code.
-
-Useful for cryptocurrencies, test currencies, or legacy internal units. Register once at bootstrap.
+`NumericCode` is a three-digit code in the style of ISO 4217, so use a private-use value such as `"999"` for a code that ISO does not define. `Digits` sets the number of fractional digits, and `DefaultSymbol` sets the symbol shown in every locale. `RegisterCurrency` returns no error and replaces any earlier registration for the same code, so register each currency once at bootstrap.
 
 ## See also
 
-- [Maths API reference](../reference/maths-api.md) for the complete method surface.
-- [About maths](../explanation/about-maths.md) for IEEE-754 pitfalls and the immutability/error-chaining trade-offs.
-- [`wdk/maths/doc.go`](https://github.com/piko-sh/piko/blob/master/wdk/maths/doc.go) for the precision rationale in source form.
+- [Maths API reference](../reference/maths-api.md) for every method.
+- [About maths](../explanation/about-maths.md) for the pitfalls of IEEE 754 floating point and the trade-offs of immutable values and error chaining.

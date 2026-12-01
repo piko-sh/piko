@@ -26,10 +26,10 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/layouter/layouter_adapters"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/internal/templater/templater_adapters"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -430,8 +430,8 @@ func loadLayoutManifestStore(ctx context.Context, manifestPath string) (store *t
 		}
 	}()
 
-	provider := generator_adapters.NewFlatBufferManifestProvider(
-		manifestPath, generator_adapters.WithFlatBufferManifestSandbox(sandbox),
+	provider := pagecontract_adapters.NewFlatBufferManifestProvider(
+		manifestPath, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox),
 	)
 	store, err = templater_adapters.NewManifestStore(ctx, provider)
 	if err != nil {

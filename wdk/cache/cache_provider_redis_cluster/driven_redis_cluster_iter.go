@@ -92,14 +92,14 @@ func (a *RedisClusterAdapter[K, V]) yieldScannedKeys(ctx context.Context, keys [
 	for _, keyString := range keys {
 		key, err := a.decodeKey(keyString)
 		if err != nil {
-			l.Trace("Failed to decode key during iteration",
+			l.Trace(ctx, "Failed to decode key during iteration",
 				logger.String(logKeyField, keyString), logger.Error(err))
 			continue
 		}
 
 		value, ok, getErr := a.GetIfPresent(ctx, key)
 		if getErr != nil {
-			l.Trace("Failed to get value during iteration",
+			l.Trace(ctx, "Failed to get value during iteration",
 				logger.String(logKeyField, keyString), logger.Error(getErr))
 			continue
 		}
@@ -282,7 +282,7 @@ func (a *RedisClusterAdapter[K, V]) EstimatedSize() int {
 		})
 
 		if err != nil {
-			l.Warn("Failed to get DBSize from Redis Cluster", logger.Error(err))
+			l.Warn(ctx, "Failed to get DBSize from Redis Cluster", logger.Error(err))
 			return 0
 		}
 
@@ -300,7 +300,7 @@ func (a *RedisClusterAdapter[K, V]) EstimatedSize() int {
 	})
 
 	if err != nil {
-		l.Warn("Failed to scan keys for EstimatedSize", logger.Error(err))
+		l.Warn(ctx, "Failed to scan keys for EstimatedSize", logger.Error(err))
 	}
 
 	return int(count.Load())
@@ -318,13 +318,13 @@ func (*RedisClusterAdapter[K, V]) parseRedisStatsInfo(ctx context.Context, info 
 	for line := range strings.SplitSeq(info, "\r\n") {
 		if strings.HasPrefix(line, "keyspace_hits:") {
 			if _, err := fmt.Sscanf(line, "keyspace_hits:%d", &hits); err != nil {
-				l.Trace("Failed to parse keyspace_hits from cluster node",
+				l.Trace(ctx, "Failed to parse keyspace_hits from cluster node",
 					logger.String("line", line), logger.Error(err))
 			}
 		}
 		if strings.HasPrefix(line, "keyspace_misses:") {
 			if _, err := fmt.Sscanf(line, "keyspace_misses:%d", &misses); err != nil {
-				l.Trace("Failed to parse keyspace_misses from cluster node",
+				l.Trace(ctx, "Failed to parse keyspace_misses from cluster node",
 					logger.String("line", line), logger.Error(err))
 			}
 		}
@@ -360,7 +360,7 @@ func (a *RedisClusterAdapter[K, V]) Stats() cache.Stats {
 	})
 
 	if err != nil {
-		l.Warn("Failed to get INFO from Redis Cluster", logger.Error(err))
+		l.Warn(ctx, "Failed to get INFO from Redis Cluster", logger.Error(err))
 		return cache.Stats{}
 	}
 
@@ -455,8 +455,8 @@ func (a *RedisClusterAdapter[K, V]) GetMaximum() uint64 {
 // SetMaximum is not supported by the Redis Cluster provider as it is a server-level
 // configuration.
 func (*RedisClusterAdapter[K, V]) SetMaximum(_ uint64) {
-	_, l := logger.From(context.Background(), log)
-	l.Warn("SetMaximum is not supported by the Redis Cluster provider and will have no effect.")
+	ctx, l := logger.From(context.Background(), log)
+	l.Warn(ctx, "SetMaximum is not supported by the Redis Cluster provider and will have no effect.")
 }
 
 // WeightedSize returns the total memory usage across all cluster nodes.
@@ -481,7 +481,7 @@ func (a *RedisClusterAdapter[K, V]) WeightedSize() uint64 {
 			if strings.HasPrefix(line, "used_memory:") {
 				var used uint64
 				if _, err := fmt.Sscanf(line, "used_memory:%d", &used); err != nil {
-					innerL.Trace("Failed to parse used_memory from cluster node", logger.String("line", line), logger.Error(err))
+					innerL.Trace(ctx, "Failed to parse used_memory from cluster node", logger.String("line", line), logger.Error(err))
 					break
 				}
 				totalUsed.Add(used)
@@ -492,7 +492,7 @@ func (a *RedisClusterAdapter[K, V]) WeightedSize() uint64 {
 	})
 
 	if err != nil {
-		l.Warn("Failed to get memory info from Redis Cluster", logger.Error(err))
+		l.Warn(ctx, "Failed to get memory info from Redis Cluster", logger.Error(err))
 		return 0
 	}
 
@@ -506,7 +506,7 @@ func (a *RedisClusterAdapter[K, V]) WeightedSize() uint64 {
 func (*RedisClusterAdapter[K, V]) SetRefreshableAfter(ctx context.Context, _ K, _ time.Duration) error {
 	_, l := logger.From(ctx, log)
 
-	l.Internal("SetRefreshableAfter is not natively supported by the Redis Cluster provider.")
+	l.Internal(ctx, "SetRefreshableAfter is not natively supported by the Redis Cluster provider.")
 	return nil
 }
 

@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	goast "go/ast"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -31,6 +32,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -113,6 +115,10 @@ type invocationLinker struct {
 
 	// canonicalProps stores props after validation with defaults applied.
 	canonicalProps map[string]ast_domain.PropValue
+
+	// analysis shares prop schemas between the components of one run, or nil to collect them
+	// per invocation.
+	analysis *buildAnalysisContext
 }
 
 // aliasResolver follows one type alias to its target.
@@ -129,7 +135,7 @@ func (il *invocationLinker) process(ctx context.Context) (*finalisedInvocationDa
 	}
 
 	var err error
-	il.validProps, err = getValidPropsForComponent(il.partialVirtualComponent, il.typeResolver.inspector, il.invokerCtx)
+	il.validProps, err = il.analysis.validPropsFor(ctx, il.partialVirtualComponent, il.typeResolver.inspector, il.invokerCtx)
 	if err != nil {
 		return nil, fmt.Errorf("getting valid props for partial %q: %w", il.invocation.PartialAlias, err)
 	}
@@ -258,7 +264,7 @@ func (il *invocationLinker) resolveAndStoreProp(
 		PropInfo:         propInfo,
 		SourceAnnotation: il.typeResolver.Resolve(ctx, il.invokerCtx, sourceExpression, location),
 		DestTypeInfo:     il.buildDestinationTypeInfo(propInfo),
-		IsLoopDependent:  il.isExpressionLoopDependent(sourceExpression, propName),
+		IsLoopDependent:  il.isExpressionLoopDependent(ctx, sourceExpression, propName),
 	}
 
 	if il.tryDirectAssignment(params) {
@@ -291,6 +297,7 @@ func (il *invocationLinker) buildDestinationTypeInfo(propInfo validPropInfo) *as
 		TypeExpression:          propInfo.DestinationType,
 		PackageAlias:            il.partialVirtualComponent.RewrittenScriptAST.Name.Name,
 		CanonicalPackagePath:    il.partialVirtualComponent.CanonicalGoPackagePath,
+		CanonicalTypeString:     propInfo.DestinationCanonicalType,
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -301,24 +308,19 @@ func (il *invocationLinker) buildDestinationTypeInfo(propInfo validPropInfo) *as
 
 // isExpressionLoopDependent checks whether the given expression uses any loop variable.
 //
+// The check is the shared scope-aware ast_domain.ExpressionUsesName, so member properties
+// and linked-message key paths never count as loop variable reads.
+//
 // Takes sourceExpression (ast_domain.Expression) which is the expression to check.
 // Takes propName (string) which is the property name used for logging.
 //
 // Returns bool which is true if the expression depends on a loop variable.
-func (il *invocationLinker) isExpressionLoopDependent(sourceExpression ast_domain.Expression, propName string) bool {
-	isLoopDependent := false
-	ast_domain.VisitExpression(sourceExpression, func(expression ast_domain.Expression) bool {
-		if identifier, ok := expression.(*ast_domain.Identifier); ok {
-			if il.isLoopVariable(identifier.Name) {
-				isLoopDependent = true
-				return false
-			}
-		}
-		return !isLoopDependent
-	})
+func (il *invocationLinker) isExpressionLoopDependent(ctx context.Context, sourceExpression ast_domain.Expression, propName string) bool {
+	isLoopDependent := ast_domain.ExpressionUsesName(sourceExpression, il.isLoopVariable)
 
 	if isLoopDependent {
-		il.invokerCtx.Logger.Trace("[LINKER] Detected loop-dependent prop",
+		_, l := logger_domain.From(ctx, log)
+		l.Trace(ctx, "[LINKER] Detected loop-dependent prop",
 			logger_domain.String("prop", propName),
 			logger_domain.String("expr", sourceExpression.String()),
 		)
@@ -334,13 +336,13 @@ func (il *invocationLinker) isExpressionLoopDependent(sourceExpression ast_domai
 // parent scope.
 func (il *invocationLinker) isLoopVariable(name string) bool {
 	currentScope := il.invokerCtx.Symbols
-	if _, inCurrent := currentScope.symbols[name]; !inCurrent {
+	if !currentScope.DefinesInCurrentScope(name) {
 		return false
 	}
-	if currentScope.parent == nil {
+	if currentScope.Parent() == nil {
 		return false
 	}
-	_, inParent := currentScope.parent.Find(name)
+	_, inParent := currentScope.Parent().Find(name)
 	return !inParent
 }
 
@@ -395,6 +397,10 @@ func isAssignableToProp(source, dest *ast_domain.ResolvedTypeInfo, fieldPackage 
 
 // resolveTypeAlias finds the named target of a type alias.
 //
+// The target is read from the alias's canonical type string, which names the declaring
+// package of the type the alias finally denotes. No import alias of the declaring file is
+// consulted. Pointer and instantiated targets name no single type.
+//
 // Takes packagePath (string) which is the canonical path of the declaring package.
 // Takes typeName (string) which is the declared type name.
 //
@@ -413,22 +419,14 @@ func (il *invocationLinker) resolveTypeAlias(packagePath, typeName string) (targ
 	if !found || named == nil || !named.IsAlias {
 		return "", "", false
 	}
-	switch target := goastutil.TypeStringToAST(named.TypeString).(type) {
-	case *goast.Ident:
-		return packagePath, target.Name, true
-	case *goast.SelectorExpr:
-		qualifier, isIdentifier := target.X.(*goast.Ident)
-		if !isIdentifier {
-			return "", "", false
-		}
-		targetPackage := il.typeResolver.inspector.ResolvePackageAlias(qualifier.Name, packagePath, named.DefinedInFilePath)
-		if targetPackage == "" {
-			return "", "", false
-		}
-		return targetPackage, target.Sel.Name, true
-	default:
+	if strings.ContainsAny(named.CanonicalTypeString, "[*") {
 		return "", "", false
 	}
+	target, ok := typefacts.KeyOfCanonical(named.CanonicalTypeString)
+	if !ok || target.PackagePath == "" {
+		return "", "", false
+	}
+	return target.PackagePath, target.Name, true
 }
 
 // tryCoercionAssignment tries to convert a value and store it as a property.
@@ -482,10 +480,12 @@ func (il *invocationLinker) reportTypeMismatch(ctx context.Context, p *propAssig
 // Returns *ast_domain.GoGeneratorAnnotation which is the new or original annotation.
 // Returns bool which indicates whether coercion was applied.
 func (il *invocationLinker) tryCoerceToString(
+	ctx context.Context,
 	sourceExpression ast_domain.Expression,
 	sourceAnnotation *ast_domain.GoGeneratorAnnotation,
 	propName string,
 ) (ast_domain.Expression, *ast_domain.GoGeneratorAnnotation, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	if inspector_dto.StringabilityMethod(sourceAnnotation.Stringability) == inspector_dto.StringableNone {
 		return sourceExpression, sourceAnnotation, false
 	}
@@ -495,7 +495,7 @@ func (il *invocationLinker) tryCoerceToString(
 		return sourceExpression, sourceAnnotation, false
 	}
 
-	il.invokerCtx.Logger.Trace("[COERCE] Applying coercion to string",
+	l.Trace(ctx, "[COERCE] Applying coercion to string",
 		logger_domain.String("prop", propName),
 		logger_domain.String("from", sourceTypeString),
 		logger_domain.String("to", typeString))
@@ -503,9 +503,10 @@ func (il *invocationLinker) tryCoerceToString(
 	transformedExpr := il.buildStringConversionAST(sourceExpression, sourceAnnotation)
 	newAnnotation := &ast_domain.GoGeneratorAnnotation{}
 	newAnnotation.ResolvedType = &ast_domain.ResolvedTypeInfo{
-		TypeExpression:          goastutil.TypeStringToAST(typeString),
+		TypeExpression:          goast.NewIdent(typeString),
 		PackageAlias:            "",
 		CanonicalPackagePath:    "",
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -578,7 +579,7 @@ func (il *invocationLinker) tryCoerce(
 	isDestString := isStringType(destinationTypeInfo)
 
 	if isDestString {
-		if expression, ann, coerced := il.tryCoerceToString(sourceExpression, sourceAnnotation, propName); coerced {
+		if expression, ann, coerced := il.tryCoerceToString(ctx, sourceExpression, sourceAnnotation, propName); coerced {
 			return expression, ann, true
 		}
 	}
@@ -735,8 +736,11 @@ func (il *invocationLinker) getFinalExprAfterCoercion(propName string, sourceExp
 
 // processOmittedProps handles props that were not provided, checking for required tags
 // and injecting defaults.
+//
+// Props are visited in name order so diagnostics come out in a stable order.
 func (il *invocationLinker) processOmittedProps(ctx context.Context) {
-	for propName, propInfo := range il.validProps {
+	for _, propName := range slices.Sorted(maps.Keys(il.validProps)) {
+		propInfo := il.validProps[propName]
 		if _, wasProvided := il.providedPropOrigins[propName]; wasProvided {
 			continue
 		}
@@ -790,16 +794,7 @@ func (il *invocationLinker) handleFactoryDefault(ctx context.Context, propName s
 
 	factoryAnnotation := il.typeResolver.Resolve(ctx, il.invokerCtx, factoryCallExpr, il.invocation.Location)
 	if isTypeCheckable(factoryAnnotation) {
-		destinationTypeInfo := &ast_domain.ResolvedTypeInfo{
-			TypeExpression:          propInfo.DestinationType,
-			PackageAlias:            il.partialVirtualComponent.RewrittenScriptAST.Name.Name,
-			CanonicalPackagePath:    il.partialVirtualComponent.CanonicalGoPackagePath,
-			IsSynthetic:             false,
-			IsExportedPackageSymbol: false,
-			InitialPackagePath:      "",
-			InitialFilePath:         "",
-			UnderlyingTypeString:    "",
-		}
+		destinationTypeInfo := il.buildDestinationTypeInfo(propInfo)
 		if !isAssignable(factoryAnnotation.ResolvedType, destinationTypeInfo) {
 			sourceTypeString := goastutil.ASTToTypeString(factoryAnnotation.ResolvedType.TypeExpression, factoryAnnotation.ResolvedType.PackageAlias)
 			destTypeString := goastutil.ASTToTypeString(destinationTypeInfo.TypeExpression, destinationTypeInfo.PackageAlias)
@@ -937,6 +932,7 @@ func getInvocationLinker(
 	il.providedPropOrigins = make(map[string]propOrigin)
 	il.canonicalProps = make(map[string]ast_domain.PropValue)
 	il.validProps = nil
+	il.analysis = nil
 
 	return il, nil
 }
@@ -953,6 +949,7 @@ func putInvocationLinker(il *invocationLinker) {
 	il.validProps = nil
 	il.providedPropOrigins = nil
 	il.canonicalProps = nil
+	il.analysis = nil
 	invocationLinkerPool.Put(il)
 }
 
@@ -988,6 +985,7 @@ func newInvocationLinker(
 		providedPropOrigins:     make(map[string]propOrigin),
 		canonicalProps:          make(map[string]ast_domain.PropValue),
 		validProps:              nil,
+		analysis:                nil,
 	}, nil
 }
 
@@ -1088,9 +1086,10 @@ func createAnnotatedIdentifier(name, packageAlias, packagePath string) *ast_doma
 		GeneratedSourcePath:     nil,
 		DynamicAttributeOrigins: nil,
 		ResolvedType: &ast_domain.ResolvedTypeInfo{
-			TypeExpression:          goastutil.TypeStringToAST(name),
+			TypeExpression:          goast.NewIdent(name),
 			PackageAlias:            packageAlias,
 			CanonicalPackagePath:    packagePath,
+			CanonicalTypeString:     "",
 			IsSynthetic:             false,
 			IsExportedPackageSymbol: false,
 			InitialPackagePath:      "",

@@ -20,12 +20,19 @@ package hnsw
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"math"
 	"slices"
 
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/vectormaths"
+)
+
+const (
+	// cancellationCheckInterval sets the number of nodes between cancellation checks in an
+	// exhaustive search.
+	cancellationCheckInterval = 1024
 )
 
 var (
@@ -46,21 +53,24 @@ type rankedNode[K comparable] struct {
 	distance float32
 }
 
-// Search finds the topK nearest neighbours to the query vector.
+// Search finds up to topK neighbours using beam search.
 //
-// Calls can run concurrently with other graph operations.
+// The query is validated before checking topK or the size of the graph. If topK covers
+// the graph or beam search finds too few neighbours, Search ranks every node. Calls may
+// run concurrently with other graph operations.
 //
 // Takes query ([]float32) which is the vector to search for.
 // Takes topK (int) which is the maximum number of results to return.
-// Takes efSearch (int) which is the search-time candidate list size. A value of 0 uses
-// the graph's default.
+// Takes efSearch (int) which sets the candidate count. Nonpositive values use the graph's
+// default, and the count is at least topK.
 //
 // Returns []Result[K] which is sorted by distance, nearest first, or nil for an empty
 // graph or zero or negative topK after a valid query.
 // Returns error which wraps ErrVectorDimensionMismatch, ErrZeroVector or
-// ErrNonFiniteVector when the query fails validation, even if the graph is empty or topK
-// is zero or negative.
-func (g *Graph[K]) Search(query []float32, topK, efSearch int) ([]Result[K], error) {
+// ErrNonFiniteVector for an invalid query, or the cancellation cause if an exhaustive
+// scan is interrupted.
+func (g *Graph[K]) Search(ctx context.Context, query []float32, topK, efSearch int) ([]Result[K], error) {
+	ctx, l := logger_domain.From(ctx, log)
 	if err := g.validateVector(query); err != nil {
 		return nil, fmt.Errorf("checking query vector: %w", err)
 	}
@@ -68,9 +78,12 @@ func (g *Graph[K]) Search(query []float32, topK, efSearch int) ([]Result[K], err
 		return nil, nil
 	}
 
-	results, reachable, nodeCount := g.searchLocked(query, topK, efSearch)
+	results, reachable, nodeCount, err := g.searchLocked(ctx, query, topK, efSearch)
+	if err != nil {
+		return nil, err
+	}
 	if reachable >= 0 {
-		log.Debug("HNSW search fell back to an exhaustive scan",
+		l.Debug(ctx, "HNSW search fell back to an exhaustive scan",
 			logger_domain.Int("reachable", reachable),
 			logger_domain.Int("top_k", topK),
 			logger_domain.Int("nodes", nodeCount))
@@ -82,25 +95,28 @@ func (g *Graph[K]) Search(query []float32, topK, efSearch int) ([]Result[K], err
 //
 // Takes query ([]float32) which is the validated query vector.
 // Takes topK (int) which is the positive number of results to return.
-// Takes efSearch (int) which is the search-time candidate list size, or 0 for the graph's
+// Takes efSearch (int) which sets the candidate count. Nonpositive values use the graph's
 // default.
 //
-// Returns []Result[K] which is sorted by distance, nearest first.
+// Returns []Result[K] which lists the neighbours by increasing distance.
 // Returns reachable (int) which is the number of candidates the beam search reached when
 // it found too few and the search ranked every node instead, or -1 otherwise.
 // Returns nodeCount (int) which is the number of nodes in the graph.
+// Returns err (error) which wraps the cancellation cause if the exhaustive scan is
+// interrupted.
 //
 // Concurrency: Takes the read lock.
-func (g *Graph[K]) searchLocked(query []float32, topK, efSearch int) (results []Result[K], reachable, nodeCount int) {
+func (g *Graph[K]) searchLocked(ctx context.Context, query []float32, topK, efSearch int) (results []Result[K], reachable, nodeCount int, err error) {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 
 	nodeCount = len(g.nodes)
 	if nodeCount == 0 {
-		return nil, -1, 0
+		return nil, -1, 0, nil
 	}
 	if topK >= nodeCount {
-		return g.searchAll(query, nodeCount), -1, nodeCount
+		results, err = g.searchAll(ctx, query, nodeCount)
+		return results, -1, nodeCount, err
 	}
 
 	if efSearch <= 0 {
@@ -123,7 +139,8 @@ func (g *Graph[K]) searchLocked(query []float32, topK, efSearch int) (results []
 	if len(candidates) < topK {
 		reachable = len(candidates)
 		g.putPQSlice(candidates)
-		return g.searchAll(query, topK), reachable, nodeCount
+		results, err = g.searchAll(ctx, query, topK)
+		return results, reachable, nodeCount, err
 	}
 
 	if len(candidates) > topK {
@@ -140,22 +157,28 @@ func (g *Graph[K]) searchLocked(query []float32, topK, efSearch int) (results []
 
 	g.putPQSlice(candidates)
 
-	return results, -1, nodeCount
+	return results, -1, nodeCount, nil
 }
 
-// searchAll ranks every live node, including nodes unreachable from the entry point, and
-// keeps the nearest limit of them in a bounded heap.
+// searchAll ranks all live nodes, including those unreachable from the entry point.
 //
-// Callers must hold the graph lock.
+// Callers must hold the graph lock. The scan checks for cancellation every
+// cancellationCheckInterval nodes.
 //
 // Takes query ([]float32) which is the validated query vector.
 // Takes limit (int) which is the positive number of results to keep.
 //
 // Returns []Result[K] which is ordered by distance, with node IDs breaking ties.
-func (g *Graph[K]) searchAll(query []float32, limit int) []Result[K] {
+// Returns error which wraps the context's cause when the context ends during the scan.
+func (g *Graph[K]) searchAll(ctx context.Context, query []float32, limit int) ([]Result[K], error) {
 	limit = min(limit, len(g.nodes))
 	nearest := make([]rankedNode[K], 0, limit)
+	scanned := 0
 	for key, node := range g.nodes {
+		if scanned%cancellationCheckInterval == 0 && ctx.Err() != nil {
+			return nil, fmt.Errorf("ranking every node: %w", context.Cause(ctx))
+		}
+		scanned++
 		candidate := rankedNode[K]{key: key, id: node.id, distance: g.distance(node.vector, query)}
 		if len(nearest) < limit {
 			nearest = append(nearest, candidate)
@@ -173,7 +196,7 @@ func (g *Graph[K]) searchAll(query []float32, limit int) []Result[K] {
 	for index, ranked := range nearest {
 		results[index] = Result[K]{Key: ranked.key, Distance: ranked.distance}
 	}
-	return results
+	return results, nil
 }
 
 // searchLayer performs a beam search at the given layer, returning the closest

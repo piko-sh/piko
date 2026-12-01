@@ -57,10 +57,10 @@ func CompileComponent(compiler compiler_domain.CompilerService) capabilities_dom
 		)
 		defer span.End()
 
-		l.Trace("Starting compile component capability execution")
+		l.Trace(ctx, "Starting compile component capability execution")
 
 		if err := ctx.Err(); err != nil {
-			l.Warn("Context cancelled during execution", logger_domain.String(logger_domain.KeyError, err.Error()))
+			l.Warn(ctx, "Context cancelled during execution", logger_domain.String(logger_domain.KeyError, err.Error()))
 			span.RecordError(err)
 			return nil, fmt.Errorf("compile component context cancelled: %w", err)
 		}
@@ -110,7 +110,7 @@ func extractSourcePath(ctx context.Context, params capabilities_domain.Capabilit
 	sourcePath, ok := params[paramSourcePath]
 	if !ok || sourcePath == "" {
 		err := errors.New("compile-component capability requires a 'sourcePath' parameter")
-		l.ReportError(span, err, "Missing required sourcePath parameter")
+		l.ReportError(ctx, span, err, "Missing required sourcePath parameter")
 		return "", err
 	}
 	return sourcePath, nil
@@ -125,10 +125,10 @@ func extractSourcePath(ctx context.Context, params capabilities_domain.Capabilit
 // Returns error when the input stream cannot be read.
 func readInputData(ctx context.Context, span trace.Span, inputData io.Reader) ([]byte, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Buffering input stream for compiler")
+	l.Trace(ctx, "Buffering input stream for compiler")
 
 	var inputBytes []byte
-	err := l.RunInSpan(ctx, "ReadInputData", func(_ context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "ReadInputData", func(_ context.Context) error {
 		var err error
 		inputBytes, err = io.ReadAll(inputData)
 		if err != nil {
@@ -137,7 +137,7 @@ func readInputData(ctx context.Context, span trace.Span, inputData io.Reader) ([
 		return nil
 	})
 	if err != nil {
-		l.ReportError(span, err, "Failed to read input stream")
+		l.ReportError(ctx, span, err, "Failed to read input stream")
 		return nil, fmt.Errorf("failed to read component source stream: %w", err)
 	}
 	return inputBytes, nil
@@ -158,12 +158,12 @@ func compileSource(
 	inputBytes []byte,
 ) (*compiler_dto.CompiledArtefact, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Compiling component")
+	l.Trace(ctx, "Compiling component")
 
 	var artefact *compiler_dto.CompiledArtefact
 	startTime := time.Now()
 
-	err := l.RunInSpan(ctx, "CompileSFCBytes", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "CompileSFCBytes", func(spanCtx context.Context) error {
 		var err error
 		artefact, err = compiler.CompileSFCBytes(spanCtx, sourcePath, inputBytes)
 		if err != nil {
@@ -198,7 +198,7 @@ func extractOutput(
 	span trace.Span,
 ) (string, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Looking for output JS in compiled artefact",
+	l.Trace(ctx, "Looking for output JS in compiled artefact",
 		logger_domain.String("baseJSPath", artefact.BaseJSPath),
 		logger_domain.Int("fileCount", len(artefact.Files)))
 	span.SetAttributes(
@@ -213,7 +213,7 @@ func extractOutput(
 	outputJS, ok := artefact.Files[artefact.BaseJSPath]
 	if !ok {
 		err := fmt.Errorf("compiled artefact for '%s' did not contain expected entrypoint file '%s'", sourcePath, artefact.BaseJSPath)
-		l.ReportError(span, err, "Expected entrypoint file not found")
+		l.ReportError(ctx, span, err, "Expected entrypoint file not found")
 		return "", err
 	}
 	return outputJS, nil
@@ -241,14 +241,14 @@ func checkArtefactDiagnostics(
 		case compiler_dto.DiagnosticSeverityError:
 			failures = append(failures, errors.New(diagnostic.Message))
 		case compiler_dto.DiagnosticSeverityWarning:
-			l.Warn("Component compiled with a warning",
+			l.Warn(ctx, "Component compiled with a warning",
 				logger_domain.String(paramSourcePath, sourcePath),
 				logger_domain.String("code", diagnostic.Code),
 				logger_domain.Int("line", diagnostic.Line),
 				logger_domain.Int("column", diagnostic.Column),
 				logger_domain.String("diagnostic", diagnostic.Message))
 		default:
-			l.Trace("Component compiled with a diagnostic",
+			l.Trace(ctx, "Component compiled with a diagnostic",
 				logger_domain.String(paramSourcePath, sourcePath),
 				logger_domain.String("severity", diagnostic.Severity),
 				logger_domain.String("diagnostic", diagnostic.Message))
@@ -259,7 +259,7 @@ func checkArtefactDiagnostics(
 	}
 
 	err := fmt.Errorf("compiled artefact for '%s' reported %d error(s): %w", sourcePath, len(failures), errors.Join(failures...))
-	l.ReportError(span, err, "Compiled artefact reported errors")
+	l.ReportError(ctx, span, err, "Compiled artefact reported errors")
 	return err
 }
 
@@ -273,5 +273,5 @@ func recordSuccess(ctx context.Context, span trace.Span, outputJS string) {
 	compiledComponentSize.Record(ctx, int64(outputSize))
 	span.SetAttributes(attribute.Int("outputSize", outputSize))
 	span.SetStatus(codes.Ok, "Component compilation successful")
-	l.Trace("Component compilation successful", logger_domain.Int("outputSize", outputSize))
+	l.Trace(ctx, "Component compilation successful", logger_domain.Int("outputSize", outputSize))
 }

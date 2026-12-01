@@ -50,7 +50,7 @@ func generateCoerceFix(ctx context.Context, diagnostic protocol.Diagnostic, _ *d
 	}
 
 	if fixData.PropDefPath == "" || fixData.PropName == "" {
-		l.Debug("generateCoerceFix: missing required data",
+		l.Debug(ctx, "generateCoerceFix: missing required data",
 			logger_domain.String("propDefPath", fixData.PropDefPath),
 			logger_domain.String("propName", fixData.PropName))
 		return nil
@@ -59,7 +59,7 @@ func generateCoerceFix(ctx context.Context, diagnostic protocol.Diagnostic, _ *d
 	targetURI := documentURIForPath(fixData.PropDefPath)
 	modifiedCode, goScript, err := prepareCoerceTagModification(ws, targetURI, fixData.PropName)
 	if err != nil {
-		l.Debug("generateCoerceFix: failed to prepare modification", logger_domain.Error(err))
+		l.Debug(ctx, "generateCoerceFix: failed to prepare modification", logger_domain.Error(err))
 		return nil
 	}
 

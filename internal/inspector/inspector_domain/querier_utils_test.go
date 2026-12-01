@@ -853,7 +853,7 @@ func TestFindPropsType(t *testing.T) {
 
 	t.Run("should return nil for missing file", func(t *testing.T) {
 		t.Parallel()
-		querier := &TypeQuerier{localPackageFiles: map[string]*goast.File{}}
+		querier := &TypeQuerier{localFiles: newEagerLocalFiles(map[string]*goast.File{})}
 		assert.Nil(t, querier.FindPropsType("/missing.go"))
 	})
 
@@ -868,9 +868,9 @@ type User struct { Name string }
 		require.NoError(t, err)
 
 		querier := &TypeQuerier{
-			localPackageFiles: map[string]*goast.File{
+			localFiles: newEagerLocalFiles(map[string]*goast.File{
 				"/src/main.go": file,
-			},
+			}),
 		}
 		assert.Nil(t, querier.FindPropsType("/src/main.go"))
 	})
@@ -886,9 +886,9 @@ type Props struct { Title string }
 		require.NoError(t, err)
 
 		querier := &TypeQuerier{
-			localPackageFiles: map[string]*goast.File{
+			localFiles: newEagerLocalFiles(map[string]*goast.File{
 				"/src/main.go": file,
-			},
+			}),
 		}
 		result := querier.FindPropsType("/src/main.go")
 		require.NotNil(t, result)
@@ -958,6 +958,6 @@ func TestGetAllFieldsAndMethods(t *testing.T) {
 				Packages: map[string]*inspector_dto.Package{},
 			},
 		}
-		assert.Nil(t, querier.GetAllFieldsAndMethods(nil, "pkg/a", "/src/a.go"))
+		assert.Nil(t, querier.GetAllFieldsAndMethods(t.Context(), nil, "pkg/a", "/src/a.go"))
 	})
 }

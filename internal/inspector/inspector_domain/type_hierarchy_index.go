@@ -19,6 +19,8 @@
 package inspector_domain
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -135,8 +137,16 @@ func (idx *TypeHierarchyIndex) buildFromTypeData(typeData *inspector_dto.TypeDat
 	if typeData == nil || typeData.Packages == nil {
 		return
 	}
+	idx.addPackages(typeData.Packages, typeData)
+	idx.sortSubtypes()
+}
 
-	for packagePath, pkg := range typeData.Packages {
+// addPackages records the embeddings of every type in a set of packages.
+//
+// Takes packages (map[string]*inspector_dto.Package) which holds the types to scan.
+// Takes lookup (*inspector_dto.TypeData) which resolves embedded types' definitions.
+func (idx *TypeHierarchyIndex) addPackages(packages map[string]*inspector_dto.Package, lookup *inspector_dto.TypeData) {
+	for packagePath, pkg := range packages {
 		if pkg == nil || pkg.NamedTypes == nil {
 			continue
 		}
@@ -144,9 +154,27 @@ func (idx *TypeHierarchyIndex) buildFromTypeData(typeData *inspector_dto.TypeDat
 			if typeInfo == nil {
 				continue
 			}
-			idx.processTypeEmbeddings(packagePath, typeName, typeInfo, typeData)
+			idx.processTypeEmbeddings(packagePath, typeName, typeInfo, lookup)
 		}
 	}
+}
+
+// sortSubtypes orders every embedded type's embedders by package path and type name, so
+// the index does not depend on map iteration order. Supertypes keep their field order.
+func (idx *TypeHierarchyIndex) sortSubtypes() {
+	for _, embedders := range idx.embeddedToTypes {
+		slices.SortFunc(embedders, compareEmbedders)
+	}
+}
+
+// compareEmbedders orders embedders by package path, then type name.
+//
+// Takes a (EmbedderInfo) which is the first embedder.
+// Takes b (EmbedderInfo) which is the second embedder.
+//
+// Returns int which is negative, zero or positive as a sorts before, with or after b.
+func compareEmbedders(a, b EmbedderInfo) int {
+	return cmp.Or(cmp.Compare(a.PackagePath, b.PackagePath), cmp.Compare(a.TypeName, b.TypeName))
 }
 
 // processTypeEmbeddings processes embedded fields for a single type.

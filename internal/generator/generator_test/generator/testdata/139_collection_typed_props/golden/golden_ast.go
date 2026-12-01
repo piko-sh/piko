@@ -131,8 +131,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 17,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   40,
-												Column: 2,
+												Line:   42,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("pageData"),
@@ -160,8 +160,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Column: 17,
 										},
 										DeclarationLocation: ast_domain.Location{
-											Line:   40,
-											Column: 2,
+											Line:   42,
+											Column: 5,
 										},
 									},
 									BaseCodeGenVarName:  new("pageData"),
@@ -183,8 +183,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										Column: 17,
 									},
 									DeclarationLocation: ast_domain.Location{
-										Line:   40,
-										Column: 2,
+										Line:   42,
+										Column: 5,
 									},
 								},
 								BaseCodeGenVarName:  new("pageData"),
@@ -312,8 +312,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 16,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   41,
-												Column: 2,
+												Line:   43,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("pageData"),
@@ -341,8 +341,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Column: 16,
 										},
 										DeclarationLocation: ast_domain.Location{
-											Line:   41,
-											Column: 2,
+											Line:   43,
+											Column: 5,
 										},
 									},
 									BaseCodeGenVarName:  new("pageData"),
@@ -364,8 +364,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										Column: 16,
 									},
 									DeclarationLocation: ast_domain.Location{
-										Line:   41,
-										Column: 2,
+										Line:   43,
+										Column: 5,
 									},
 								},
 								BaseCodeGenVarName:  new("pageData"),
@@ -433,8 +433,6 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							OriginalPackageAlias: new("pages_blog_slug_989a4cf3"),
 							OriginalSourcePath:   new("pages/blog/{slug}.pk"),
-							IsStatic:             true,
-							IsStructurallyStatic: true,
 						},
 						Key: &ast_domain.StringLiteral{
 							Value: "r.0:2",

@@ -148,52 +148,35 @@ func WithWebhookHeaders(headers http.Header) WebhookOption {
 	}
 }
 
-// WithWebhookBatchSize sets the maximum number of events per batch. Defaults to 10.
+// WithWebhookBatchSize sets the maximum number of events per batch.
 //
-// Takes size (int) which is the batch capacity.
+// Takes size (int) which must be positive. The default is 10 events.
 //
 // Returns WebhookOption which configures the batch size.
 func WithWebhookBatchSize(size int) WebhookOption {
 	return func(wc *WebhookCollector) {
-		if size <= 0 {
-			log.Warn("WithWebhookBatchSize ignored non-positive value",
-				logger_domain.Int("size", size))
-			return
-		}
 		wc.batchSize = size
 	}
 }
 
-// WithWebhookFlushInterval sets the time between automatic batch flushes. Defaults to 5
-// seconds.
+// WithWebhookFlushInterval sets the time between automatic batch flushes.
 //
-// Takes d (time.Duration) which is the flush interval.
+// Takes d (time.Duration) which must be positive. The default is five seconds.
 //
 // Returns WebhookOption which configures the interval.
 func WithWebhookFlushInterval(d time.Duration) WebhookOption {
 	return func(wc *WebhookCollector) {
-		if d <= 0 {
-			log.Warn("WithWebhookFlushInterval ignored non-positive value",
-				logger_domain.String("duration", d.String()))
-			return
-		}
 		wc.flushInterval = d
 	}
 }
 
-// WithWebhookTimeout sets the HTTP client timeout for batch POSTs. Defaults to 10
-// seconds.
+// WithWebhookTimeout sets the HTTP timeout for sending a batch.
 //
-// Takes d (time.Duration) which is the client timeout.
+// Takes d (time.Duration) which must be positive. The default is ten seconds.
 //
 // Returns WebhookOption which configures the timeout.
 func WithWebhookTimeout(d time.Duration) WebhookOption {
 	return func(wc *WebhookCollector) {
-		if d <= 0 {
-			log.Warn("WithWebhookTimeout ignored non-positive value",
-				logger_domain.String("duration", d.String()))
-			return
-		}
 		wc.client.Timeout = d
 	}
 }
@@ -277,7 +260,9 @@ type WebhookCollector struct {
 // Takes opts (...WebhookOption) which configure the collector.
 //
 // Returns *WebhookCollector which is the configured collector.
-// Returns error when the endpoint or configuration is invalid.
+// Returns error when the endpoint or configuration is invalid. Nonpositive settings wrap
+// analytics_domain.ErrNonPositiveBatchSize, ErrNonPositiveFlushInterval or
+// ErrNonPositiveTimeout.
 func NewWebhookCollector(endpoint string, opts ...WebhookOption) (*WebhookCollector, error) {
 	if endpoint == "" {
 		return nil, errors.New("analytics: webhook URL must not be empty")
@@ -303,6 +288,9 @@ func NewWebhookCollector(endpoint string, opts ...WebhookOption) (*WebhookCollec
 	}
 	for _, opt := range opts {
 		opt(wc)
+	}
+	if wc.client.Timeout <= 0 {
+		return nil, fmt.Errorf("analytics: webhook collector: %w: %s", analytics_domain.ErrNonPositiveTimeout, wc.client.Timeout)
 	}
 
 	batcher, err := analytics_domain.NewBatcher[eventSnapshot](
@@ -413,7 +401,7 @@ func (wc *WebhookCollector) sendBatch(ctx context.Context, batch []eventSnapshot
 	body, err := encodeBatch(batch)
 	if err != nil {
 		webhookErrorCount.Add(ctx, 1)
-		l.Warn("Analytics webhook JSON encoding failed", logger_domain.Error(err))
+		l.Warn(ctx, "Analytics webhook JSON encoding failed", logger_domain.Error(err))
 		return err
 	}
 
@@ -469,7 +457,7 @@ func (wc *WebhookCollector) postBatch(ctx context.Context, body []byte) error {
 
 	if err != nil {
 		webhookErrorCount.Add(ctx, 1)
-		l.Warn("Analytics webhook POST failed", logger_domain.Error(err))
+		l.Warn(ctx, "Analytics webhook POST failed", logger_domain.Error(err))
 		return fmt.Errorf("posting analytics batch: %w", err)
 	}
 	defer func() {
@@ -482,7 +470,7 @@ func (wc *WebhookCollector) postBatch(ctx context.Context, body []byte) error {
 
 	if response.StatusCode >= httpStatusErrorThreshold {
 		webhookErrorCount.Add(ctx, 1)
-		l.Warn("Analytics webhook returned error status",
+		l.Warn(ctx, "Analytics webhook returned error status",
 			logger_domain.Int("status_code", response.StatusCode))
 		return fmt.Errorf("analytics webhook returned status %d", response.StatusCode)
 	}

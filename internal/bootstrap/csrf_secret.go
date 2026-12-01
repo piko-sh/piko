@@ -94,9 +94,9 @@ var (
 // Takes configSecret (string) which is the value from settings, may be empty.
 //
 // Returns []byte which is the CSRF secret, always non-empty.
-func resolveCSRFSecret(configSecret string) []byte {
+func resolveCSRFSecret(ctx context.Context, configSecret string) []byte {
 	csrfSecretOnce.Do(func() {
-		resolvedCSRFSecret = doResolveCSRFSecret(configSecret)
+		resolvedCSRFSecret = doResolveCSRFSecret(ctx, configSecret)
 	})
 
 	return resolvedCSRFSecret
@@ -112,11 +112,11 @@ func resolveCSRFSecret(configSecret string) []byte {
 // Takes configSecret (string) which specifies a secret to use directly.
 //
 // Returns []byte which is the resolved or newly created CSRF secret.
-func doResolveCSRFSecret(configSecret string) []byte {
-	_, l := logger_domain.From(context.Background(), log)
+func doResolveCSRFSecret(ctx context.Context, configSecret string) []byte {
+	ctx, l := logger_domain.From(ctx, log)
 
 	if configSecret != "" {
-		l.Notice("Using CSRF secret from configuration")
+		l.Notice(ctx, "Using CSRF secret from configuration")
 
 		return []byte(configSecret)
 	}
@@ -129,32 +129,32 @@ func doResolveCSRFSecret(configSecret string) []byte {
 		sandbox, err = createTempSandbox()
 	}
 	if err != nil {
-		l.Warn("Failed to create temp sandbox, generating ephemeral CSRF secret",
+		l.Warn(ctx, "Failed to create temp sandbox, generating ephemeral CSRF secret",
 			logger_domain.Error(err),
 		)
 
-		return generateCSRFSecret()
+		return generateCSRFSecret(ctx)
 	}
 	defer func() { _ = sandbox.Close() }()
 
 	secret, err := readCSRFSecretFromSandbox(sandbox)
 	if err == nil {
-		l.Notice("Using persisted CSRF secret from temp file",
+		l.Notice(ctx, "Using persisted CSRF secret from temp file",
 			logger_domain.String("path", sandbox.Root()),
 		)
 
 		return secret
 	}
 
-	secret = generateCSRFSecret()
+	secret = generateCSRFSecret(ctx)
 
 	err = writeCSRFSecretToSandbox(sandbox, secret)
 	if err != nil {
-		l.Warn("Generated ephemeral CSRF secret (failed to persist to temp file)",
+		l.Warn(ctx, "Generated ephemeral CSRF secret (failed to persist to temp file)",
 			logger_domain.Error(err),
 		)
 	} else {
-		l.Notice("Generated new CSRF secret and persisted to temp file",
+		l.Notice(ctx, "Generated new CSRF secret and persisted to temp file",
 			logger_domain.String("path", sandbox.Root()),
 		)
 	}
@@ -221,13 +221,13 @@ func writeCSRFSecretToSandbox(sandbox safedisk.Sandbox, secret []byte) error {
 // When the secure random source fails, falls back to a less secure method.
 //
 // Returns []byte which is the generated secret.
-func generateCSRFSecret() []byte {
+func generateCSRFSecret(ctx context.Context) []byte {
 	secret := make([]byte, csrfSecretLength)
 
 	_, err := rand.Read(secret)
 	if err != nil {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Error("crypto/rand failed, using fallback", logger_domain.Error(err))
+		ctx, l := logger_domain.From(ctx, log)
+		l.Error(ctx, "crypto/rand failed, using fallback", logger_domain.Error(err))
 
 		return generateFallbackSecret()
 	}

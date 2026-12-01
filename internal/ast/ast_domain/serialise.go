@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Serialises TemplateAST structures into Go source code as struct literals for caching
-// and code generation. Converts parsed templates into compilable Go code with proper
-// formatting, imports, and package declarations.
-
 import (
 	"fmt"
 	goast "go/ast"
@@ -76,6 +72,20 @@ func SerialiseNodeString(node *TemplateNode) string {
 		return "/* Node is nil */"
 	}
 	return formatASTNode(SerialiseNode(node))
+}
+
+// SerialiseNodeStringWithoutAttributes writes a subtree as Go source, omitting static
+// attributes from every node.
+//
+// Takes node (*TemplateNode) which is the template node to convert.
+//
+// Returns string which is the formatted Go source code. When node is nil, returns a
+// comment that states the node is nil.
+func SerialiseNodeStringWithoutAttributes(node *TemplateNode) string {
+	if node == nil {
+		return "/* Node is nil */"
+	}
+	return formatASTNode(buildIIFE(typeTemplateNode, buildNodeLiteralOf(node, false)))
 }
 
 // SerialiseAST converts a TemplateAST into a Go AST expression.

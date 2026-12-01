@@ -22,6 +22,9 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/ast/ast_domain"
 )
 
@@ -37,44 +40,37 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_Directives(t *testing.T) {
 		{
 			name: "p-text directive with expression",
 			setupNode: func() *ast_domain.TemplateNode {
-				return &ast_domain.TemplateNode{
-					DirText: &ast_domain.Directive{
-						Type:       ast_domain.DirectiveText,
-						Expression: &ast_domain.Identifier{Name: "title"},
-						Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-					},
-				}
+				return (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+					Type:       ast_domain.DirectiveText,
+					Expression: &ast_domain.Identifier{Name: "title"},
+					Location:   ast_domain.Location{Line: 1, Column: 1},
+				})
 			},
 			expectTextResolved: true,
 		},
 		{
 			name: "p-html directive with expression",
 			setupNode: func() *ast_domain.TemplateNode {
-				return &ast_domain.TemplateNode{
-					DirHTML: &ast_domain.Directive{
-						Type:       ast_domain.DirectiveHTML,
-						Expression: &ast_domain.Identifier{Name: "content"},
-						Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-					},
-				}
+				return (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+					Type:       ast_domain.DirectiveHTML,
+					Expression: &ast_domain.Identifier{Name: "content"},
+					Location:   ast_domain.Location{Line: 1, Column: 1},
+				})
 			},
 			expectHTMLResolved: true,
 		},
 		{
 			name: "both directives present",
 			setupNode: func() *ast_domain.TemplateNode {
-				return &ast_domain.TemplateNode{
-					DirText: &ast_domain.Directive{
-						Type:       ast_domain.DirectiveText,
-						Expression: &ast_domain.Identifier{Name: "text"},
-						Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-					},
-					DirHTML: &ast_domain.Directive{
-						Type:       ast_domain.DirectiveHTML,
-						Expression: &ast_domain.Identifier{Name: "html"},
-						Location:   ast_domain.Location{Line: 2, Column: 1, Offset: 0},
-					},
-				}
+				return (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+					Type:       ast_domain.DirectiveText,
+					Expression: &ast_domain.Identifier{Name: "text"},
+					Location:   ast_domain.Location{Line: 1, Column: 1},
+				}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+					Type:       ast_domain.DirectiveHTML,
+					Expression: &ast_domain.Identifier{Name: "html"},
+					Location:   ast_domain.Location{Line: 2, Column: 1},
+				})
 			},
 			expectTextResolved: true,
 			expectHTMLResolved: true,
@@ -116,15 +112,11 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_Directives(t *testing.T) {
 
 			analyser.AnalyseInternalExpressions(context.Background(), node, ctx, nil)
 
-			if tt.expectTextResolved && node.DirText != nil {
-				if node.DirText.GoAnnotations == nil {
-					t.Error("Expected DirText.GoAnnotations to be set, but it was nil")
-				}
+			if tt.expectTextResolved && node.GetDirective(ast_domain.DirectiveText) != nil {
+				assert.NotNil(t, node.GetDirective(ast_domain.DirectiveText).GoAnnotations, "Expected DirText.GoAnnotations to be set, but it was nil")
 			}
-			if tt.expectHTMLResolved && node.DirHTML != nil {
-				if node.DirHTML.GoAnnotations == nil {
-					t.Error("Expected DirHTML.GoAnnotations to be set, but it was nil")
-				}
+			if tt.expectHTMLResolved && node.GetDirective(ast_domain.DirectiveHTML) != nil {
+				assert.NotNil(t, node.GetDirective(ast_domain.DirectiveHTML).GoAnnotations, "Expected DirHTML.GoAnnotations to be set, but it was nil")
 			}
 		})
 	}
@@ -144,7 +136,7 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_RichText(t *testing.T) {
 				{
 					IsLiteral: true,
 					Literal:   "Hello World",
-					Location:  ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+					Location:  ast_domain.Location{Line: 1, Column: 1},
 				},
 			},
 			expectedResolved: []bool{false},
@@ -155,7 +147,7 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_RichText(t *testing.T) {
 				{
 					IsLiteral:  false,
 					Expression: &ast_domain.Identifier{Name: "username"},
-					Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+					Location:   ast_domain.Location{Line: 1, Column: 1},
 				},
 			},
 			expectedResolved: []bool{true},
@@ -166,27 +158,27 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_RichText(t *testing.T) {
 				{
 					IsLiteral: true,
 					Literal:   "Hello ",
-					Location:  ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+					Location:  ast_domain.Location{Line: 1, Column: 1},
 				},
 				{
 					IsLiteral:  false,
 					Expression: &ast_domain.Identifier{Name: "username"},
-					Location:   ast_domain.Location{Line: 1, Column: 7, Offset: 0},
+					Location:   ast_domain.Location{Line: 1, Column: 7},
 				},
 				{
 					IsLiteral: true,
 					Literal:   ", you have ",
-					Location:  ast_domain.Location{Line: 1, Column: 20, Offset: 0},
+					Location:  ast_domain.Location{Line: 1, Column: 20},
 				},
 				{
 					IsLiteral:  false,
 					Expression: &ast_domain.Identifier{Name: "count"},
-					Location:   ast_domain.Location{Line: 1, Column: 32, Offset: 0},
+					Location:   ast_domain.Location{Line: 1, Column: 32},
 				},
 				{
 					IsLiteral: true,
 					Literal:   " messages",
-					Location:  ast_domain.Location{Line: 1, Column: 40, Offset: 0},
+					Location:  ast_domain.Location{Line: 1, Column: 40},
 				},
 			},
 			expectedResolved: []bool{false, true, false, true, false},
@@ -217,27 +209,19 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_RichText(t *testing.T) {
 
 			analyser := newInternalsAnalyser(resolver)
 
-			node := &ast_domain.TemplateNode{
-				RichText: tt.richTextParts,
-			}
+			node := (&ast_domain.TemplateNode{}).SetRichText(tt.richTextParts)
 
 			analyser.AnalyseInternalExpressions(context.Background(), node, ctx, nil)
 
-			if len(node.RichText) != len(tt.expectedResolved) {
-				t.Fatalf("Test setup error: expected %d parts, got %d", len(tt.expectedResolved), len(node.RichText))
-			}
+			require.Len(t, node.RichText(), len(tt.expectedResolved))
 
 			for i, shouldBeResolved := range tt.expectedResolved {
-				part := &node.RichText[i]
+				part := &node.RichText()[i]
 				if shouldBeResolved {
-					if part.GoAnnotations == nil {
-						t.Errorf("Part %d: Expected GoAnnotations to be set for expression, but it was nil", i)
-					}
+					assert.NotNil(t, part.GoAnnotations, "Part %d: Expected GoAnnotations to be set for expression, but it was nil", i)
 				} else {
 
-					if part.GoAnnotations != nil {
-						t.Errorf("Part %d: Expected GoAnnotations to be nil for literal, but it was set", i)
-					}
+					assert.Nil(t, part.GoAnnotations, "Part %d: Expected GoAnnotations to be nil for literal, but it was set", i)
 				}
 			}
 		})
@@ -261,9 +245,7 @@ func TestInternalsAnalyser_AnalyseInternalExpressions_NilNode(t *testing.T) {
 
 	analyser.AnalyseInternalExpressions(context.Background(), nil, ctx, nil)
 
-	if len(diagnostics) != 0 {
-		t.Errorf("Expected no diagnostics for nil node, got %d", len(diagnostics))
-	}
+	assert.Empty(t, diagnostics)
 }
 
 func createMockTypeResolver(t *testing.T) *TypeResolver {

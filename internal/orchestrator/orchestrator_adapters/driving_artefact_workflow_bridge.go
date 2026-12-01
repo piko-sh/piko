@@ -294,13 +294,13 @@ func (b *ArtefactWorkflowBridge) setupHandlerSubscriptions(ctx context.Context, 
 	ctx, span, l := l.Span(ctx, "ArtefactWorkflowBridge.setupHandlerSubscriptions")
 	defer span.End()
 
-	l.Trace("Subscribing to artefact events with handler",
+	l.Trace(ctx, "Subscribing to artefact events with handler",
 		logger_domain.Int(logKeyTopicCount, len(registry_domain.ArtefactTopics)))
 
 	for _, topic := range registry_domain.ArtefactTopics {
 		topicCopy := topic
 		err := bus.SubscribeWithHandler(ctx, topicCopy, func(eventCtx context.Context, event orchestrator_domain.Event) error {
-			l.Trace("Received artefact event",
+			l.Trace(ctx, "Received artefact event",
 				logger_domain.String(logKeyTopic, topicCopy),
 				logger_domain.String(logKeyEventType, string(event.Type)),
 				logger_domain.Int("payloadSize", len(event.Payload)))
@@ -311,22 +311,22 @@ func (b *ArtefactWorkflowBridge) setupHandlerSubscriptions(ctx context.Context, 
 		})
 
 		if err != nil {
-			l.ReportError(span, err, "Failed to subscribe with handler",
+			l.ReportError(ctx, span, err, "Failed to subscribe with handler",
 				logger_domain.String(logKeyTopic, topicCopy))
 			BridgeEventHandlingErrorCount.Add(ctx, 1)
 			return nil, fmt.Errorf("subscribing to topic %q: %w", topicCopy, err)
 		}
 
-		l.Trace("Subscribed to topic", logger_domain.String(logKeyTopic, topicCopy))
+		l.Trace(ctx, "Subscribed to topic", logger_domain.String(logKeyTopic, topicCopy))
 	}
 
-	l.Internal("Handler subscriptions established",
+	l.Internal(ctx, "Handler subscriptions established",
 		logger_domain.Int(logKeyTopicCount, len(registry_domain.ArtefactTopics)),
 		logger_domain.Strings("topics", registry_domain.ArtefactTopics))
 
 	return func() {
 		<-ctx.Done()
-		l.Trace("Context cancelled, handler subscriptions will be cleaned up by EventBus")
+		l.Trace(ctx, "Context cancelled, handler subscriptions will be cleaned up by EventBus")
 	}, nil
 }
 
@@ -344,13 +344,13 @@ func (b *ArtefactWorkflowBridge) listenWithHandler(ctx context.Context, bus orch
 	ctx, span, l := l.Span(ctx, "ArtefactWorkflowBridge.listenWithHandler")
 	defer span.End()
 
-	l.Trace("Subscribing to artefact events with handler",
+	l.Trace(ctx, "Subscribing to artefact events with handler",
 		logger_domain.Int(logKeyTopicCount, len(registry_domain.ArtefactTopics)))
 
 	for _, topic := range registry_domain.ArtefactTopics {
 		topicCopy := topic
 		err := bus.SubscribeWithHandler(ctx, topicCopy, func(eventCtx context.Context, event orchestrator_domain.Event) error {
-			l.Trace("Received event via handler",
+			l.Trace(ctx, "Received event via handler",
 				logger_domain.String(logKeyTopic, topicCopy),
 				logger_domain.String(logKeyEventType, string(event.Type)),
 				logger_domain.Int("payloadSize", len(event.Payload)))
@@ -361,21 +361,21 @@ func (b *ArtefactWorkflowBridge) listenWithHandler(ctx context.Context, bus orch
 		})
 
 		if err != nil {
-			l.ReportError(span, err, "Failed to subscribe with handler",
+			l.ReportError(ctx, span, err, "Failed to subscribe with handler",
 				logger_domain.String(logKeyTopic, topicCopy))
 			BridgeEventHandlingErrorCount.Add(ctx, 1)
 			return
 		}
 
-		l.Trace("Subscribed to topic", logger_domain.String(logKeyTopic, topicCopy))
+		l.Trace(ctx, "Subscribed to topic", logger_domain.String(logKeyTopic, topicCopy))
 	}
 
-	l.Internal("Handler subscriptions established",
+	l.Internal(ctx, "Handler subscriptions established",
 		logger_domain.Int(logKeyTopicCount, len(registry_domain.ArtefactTopics)),
 		logger_domain.Strings("topics", registry_domain.ArtefactTopics))
 
 	<-ctx.Done()
-	l.Trace("Context cancelled, handler subscriptions will be cleaned up by EventBus")
+	l.Trace(ctx, "Context cancelled, handler subscriptions will be cleaned up by EventBus")
 }
 
 // handleEventWithAck wraps handleEvent to return Ack or Nack signals.
@@ -393,7 +393,7 @@ func (b *ArtefactWorkflowBridge) handleEventWithAck(ctx context.Context, event o
 
 	artefactID, ok := event.Payload[logKeyArtefactID].(string)
 	if !ok || artefactID == "" {
-		l.Warn("Received event with missing or invalid artefactID, Acking to prevent redelivery")
+		l.Warn(ctx, "Received event with missing or invalid artefactID, Acking to prevent redelivery")
 		BridgeEventHandlingErrorCount.Add(ctx, 1)
 		return nil
 	}
@@ -428,7 +428,7 @@ func (b *ArtefactWorkflowBridge) handleEventAttempt(ctx context.Context, event o
 	)
 	defer span.End()
 
-	l.Trace("Processing artefact event",
+	l.Trace(ctx, "Processing artefact event",
 		logger_domain.String(logKeyEventType, string(event.Type)),
 		logger_domain.Field("payload", event.Payload))
 
@@ -436,9 +436,9 @@ func (b *ArtefactWorkflowBridge) handleEventAttempt(ctx context.Context, event o
 
 	artefactID, ok := event.Payload[logKeyArtefactID].(string)
 	if !ok || artefactID == "" {
-		l.Warn("Received event with missing or invalid artefactID",
+		l.Warn(ctx, "Received event with missing or invalid artefactID",
 			logger_domain.Field("payload", event.Payload))
-		l.ReportError(span, errors.New("missing or invalid artefactID"), "Missing or invalid artefactID")
+		l.ReportError(ctx, span, errors.New("missing or invalid artefactID"), "Missing or invalid artefactID")
 		BridgeEventHandlingErrorCount.Add(ctx, 1)
 		return
 	}
@@ -452,7 +452,7 @@ func (b *ArtefactWorkflowBridge) handleEventAttempt(ctx context.Context, event o
 
 	if err != nil && attempt < bridgeEventMaxAttempts && isRetryableBridgeError(err) && ctx.Err() == nil {
 		delay := bridgeEventRetryDelay << (attempt - 1)
-		l.Warn("Artefact event failed; handling it again",
+		l.Warn(ctx, "Artefact event failed; handling it again",
 			logger_domain.Error(err),
 			logger_domain.Int("attempt", attempt),
 			logger_domain.Duration("retryIn", delay))
@@ -494,18 +494,18 @@ func (b *ArtefactWorkflowBridge) processArtefactEvent(
 	artefactID string,
 ) (any, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Singleflight: Processing unique artefact event",
+	l.Trace(ctx, "Singleflight: Processing unique artefact event",
 		logger_domain.String("key", string(event.Type)+":"+artefactID))
 
 	if event.Type == registry_domain.EventArtefactDeleted {
-		l.Trace("Artefact deleted, no further processing needed")
+		l.Trace(ctx, "Artefact deleted, no further processing needed")
 		span.SetStatus(codes.Ok, "Artefact deleted, no further processing needed")
 		return nil, nil
 	}
 
 	artefact, err := b.fetchArtefact(ctx, artefactID)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get artefact after receiving event")
+		l.ReportError(ctx, span, err, "Failed to get artefact after receiving event")
 		BridgeArtefactFetchErrorCount.Add(ctx, 1)
 		BridgeEventHandlingErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("fetching artefact %q: %w", artefactID, err)
@@ -513,7 +513,7 @@ func (b *ArtefactWorkflowBridge) processArtefactEvent(
 
 	variantStatus := buildVariantStatusMap(artefact.ActualVariants)
 
-	l.Trace("Evaluating desired profiles",
+	l.Trace(ctx, "Evaluating desired profiles",
 		logger_domain.Int("profileCount", len(artefact.DesiredProfiles)),
 		logger_domain.Int("existingVariantCount", len(artefact.ActualVariants)),
 	)
@@ -540,12 +540,12 @@ func (b *ArtefactWorkflowBridge) fetchArtefact(
 	artefactID string,
 ) (*registry_dto.ArtefactMeta, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Fetching artefact details from registry")
+	l.Trace(ctx, "Fetching artefact details from registry")
 
 	var artefact *registry_dto.ArtefactMeta
 	var fetchErr error
 
-	err := l.RunInSpan(ctx, "FetchArtefact", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "FetchArtefact", func(ctx context.Context) error {
 		fetchStartTime := time.Now()
 		artefact, fetchErr = b.registryService.GetArtefact(ctx, artefactID)
 		BridgeArtefactFetchDuration.Record(ctx, float64(time.Since(fetchStartTime).Milliseconds()))
@@ -622,14 +622,14 @@ func (b *ArtefactWorkflowBridge) evaluateAndDispatchProfile(
 
 	if isProfileAlreadyReady(variantStatus, profileName) ||
 		b.emptyOutputs.BuiltEmpty(artefact, profileName, profile.DependsOn.First()) {
-		profileLogger.Trace("Profile already built, skipping",
+		profileLogger.Trace(profileCtx, "Profile already built, skipping",
 			logger_domain.String("payloadKeyDeduplicationKey", dedupKey))
 		return false, nil
 	}
 
 	missingDependencies := findMissingDependencies(&profile.DependsOn, variantStatus)
 	if len(missingDependencies) > 0 {
-		profileLogger.Trace("Dependencies not met, skipping",
+		profileLogger.Trace(profileCtx, "Dependencies not met, skipping",
 			logger_domain.String("payloadKeyDeduplicationKey", dedupKey),
 			logger_domain.Field("missing", missingDependencies))
 		profileSpan.SetAttributes(attribute.StringSlice("missingDependencies", missingDependencies))
@@ -660,7 +660,7 @@ func (b *ArtefactWorkflowBridge) dispatchProfileTask(
 	dedupKey string,
 ) (bool, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("All dependencies met, dispatching task",
+	l.Trace(ctx, "All dependencies met, dispatching task",
 		logger_domain.String("payloadKeyDeduplicationKey", dedupKey),
 		logger_domain.String("artefactID", artefact.ID),
 		logger_domain.String("profileName", profileName))
@@ -680,22 +680,22 @@ func (b *ArtefactWorkflowBridge) dispatchProfileTask(
 	required := b.profileDispatchRequirement(artefact.ID, profileName)
 	if err := b.taskDispatcher.DispatchIfRequired(ctx, task, required); err != nil {
 		if errors.Is(err, orchestrator_domain.ErrDuplicateTask) {
-			l.Trace("Task already exists for profile, skipping duplicate",
+			l.Trace(ctx, "Task already exists for profile, skipping duplicate",
 				logger_domain.String(payloadKeyDeduplicationKey, dedupKey))
 			orchestrator_domain.TaskDeduplicationBlockedCount.Add(ctx, 1)
 			return false, nil
 		}
 		if errors.Is(err, orchestrator_domain.ErrTaskNotRequired) {
-			l.Trace("Profile was built after it was evaluated, skipping dispatch",
+			l.Trace(ctx, "Profile was built after it was evaluated, skipping dispatch",
 				logger_domain.String(payloadKeyDeduplicationKey, dedupKey))
 			return false, nil
 		}
-		l.ReportError(span, err, "Failed to dispatch task to priority topic")
+		l.ReportError(ctx, span, err, "Failed to dispatch task to priority topic")
 		BridgeTaskDispatchErrorCount.Add(ctx, 1)
 		return false, fmt.Errorf("dispatching profile %q of artefact %q: %w", profileName, artefact.ID, err)
 	}
 
-	l.Trace("Task dispatched successfully",
+	l.Trace(ctx, "Task dispatched successfully",
 		logger_domain.String("taskID", task.ID),
 		logger_domain.String(payloadKeyDeduplicationKey, dedupKey))
 	BridgeTasksDispatchedCount.Add(ctx, 1)
@@ -762,7 +762,7 @@ func (b *ArtefactWorkflowBridge) finaliseEventHandling(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 	if err != nil {
-		l.Error("Event handling failed inside singleflight",
+		l.Error(ctx, "Event handling failed inside singleflight",
 			logger_domain.String(logKeyArtefactID, artefactID),
 			logger_domain.Error(err))
 		span.SetStatus(codes.Error, "Event handling failed")

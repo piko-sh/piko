@@ -1182,7 +1182,7 @@ func startHost(ctx context.Context, launch hostLaunch) (*hostProcess, error) {
 // Concurrency: The host runs in a goroutine until stopped or its context ends. Wait for
 // the done channel before reading its output or exit error.
 func launchHost(ctx context.Context, launch hostLaunch) (*hostProcess, error) {
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp4", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("listen: %w", err)
 	}

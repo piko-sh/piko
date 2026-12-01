@@ -25,9 +25,11 @@ import (
 	"reflect"
 	"slices"
 	"strconv"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 const (
@@ -68,6 +70,14 @@ const (
 	nibbleBits = 4
 	// lowNibbleMask keeps the low four bits of a byte.
 	lowNibbleMask = 0x0f
+
+	// secondNibbleShift is the shift that brings the second hex digit of a UTF-16 code unit
+	// into the low nibble.
+	secondNibbleShift = 8
+
+	// highNibbleShift is the shift that brings the first hex digit of a UTF-16 code unit
+	// into the low nibble.
+	highNibbleShift = 12
 )
 
 // EncodeActionPayloadBytes encodes an ActionPayload to a base64 URL-safe byte slice using
@@ -80,11 +90,11 @@ const (
 // The returned buffer must be tracked by the caller for later release. Pass the result to
 // DirectWriter.AppendPooledBytes() which will track and release it.
 //
-// Takes payload (templater_dto.ActionPayload) which is the action payload to encode.
+// Takes payload (pagecontract_dto.ActionPayload) which is the action payload to encode.
 //
 // Returns *[]byte which is a pooled buffer containing the base64-encoded payload, or nil
 // on error.
-func EncodeActionPayloadBytes(payload templater_dto.ActionPayload) *[]byte {
+func EncodeActionPayloadBytes(payload pagecontract_dto.ActionPayload) *[]byte {
 	bufferPointer := ast_domain.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -115,11 +125,11 @@ func EncodeActionPayloadBytes0(function string) *[]byte {
 // slice allocation that occurs with the variadic form.
 //
 // Takes function (string) which is the function name to encode.
-// Takes argument0 (templater_dto.ActionArgument) which is the first argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first argument.
 //
 // Returns *[]byte which is a pooled buffer containing the base64-encoded payload, or nil
 // on error.
-func EncodeActionPayloadBytes1(function string, argument0 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes1(function string, argument0 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := ast_domain.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -133,12 +143,12 @@ func EncodeActionPayloadBytes1(function string, argument0 templater_dto.ActionAr
 // slice allocation that occurs with the variadic form.
 //
 // Takes function (string) which is the function name to encode.
-// Takes argument0 (templater_dto.ActionArgument) which is the first argument.
-// Takes argument1 (templater_dto.ActionArgument) which is the second argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first argument.
+// Takes argument1 (pagecontract_dto.ActionArgument) which is the second argument.
 //
 // Returns *[]byte which is a pooled buffer containing the base64-encoded payload, or nil
 // on error.
-func EncodeActionPayloadBytes2(function string, argument0, argument1 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes2(function string, argument0, argument1 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := ast_domain.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -152,13 +162,13 @@ func EncodeActionPayloadBytes2(function string, argument0, argument1 templater_d
 // the slice allocation that occurs with the variadic form.
 //
 // Takes function (string) which is the function name to encode.
-// Takes argument0 (templater_dto.ActionArgument) which is the first argument.
-// Takes argument1 (templater_dto.ActionArgument) which is the second argument.
-// Takes argument2 (templater_dto.ActionArgument) which is the third argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first argument.
+// Takes argument1 (pagecontract_dto.ActionArgument) which is the second argument.
+// Takes argument2 (pagecontract_dto.ActionArgument) which is the third argument.
 //
 // Returns *[]byte which is a pooled buffer containing the base64-encoded payload, or nil
 // on error.
-func EncodeActionPayloadBytes3(function string, argument0, argument1, argument2 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes3(function string, argument0, argument1, argument2 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := ast_domain.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -172,14 +182,14 @@ func EncodeActionPayloadBytes3(function string, argument0, argument1, argument2 
 // slice allocation that occurs with the variadic form.
 //
 // Takes function (string) which is the function name to encode.
-// Takes argument0 (templater_dto.ActionArgument) which is the first argument.
-// Takes argument1 (templater_dto.ActionArgument) which is the second argument.
-// Takes argument2 (templater_dto.ActionArgument) which is the third argument.
-// Takes argument3 (templater_dto.ActionArgument) which is the fourth argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first argument.
+// Takes argument1 (pagecontract_dto.ActionArgument) which is the second argument.
+// Takes argument2 (pagecontract_dto.ActionArgument) which is the third argument.
+// Takes argument3 (pagecontract_dto.ActionArgument) which is the fourth argument.
 //
 // Returns *[]byte which is a pooled buffer containing the base64-encoded payload, or nil
 // on error.
-func EncodeActionPayloadBytes4(function string, argument0, argument1, argument2, argument3 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes4(function string, argument0, argument1, argument2, argument3 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := ast_domain.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -189,32 +199,26 @@ func EncodeActionPayloadBytes4(function string, argument0, argument1, argument2,
 	return bufferPointer
 }
 
-// EncodeStaticActionPayload encodes an ActionPayload to a base64 URL-safe string at code
-// generation time. Unlike EncodeActionPayloadBytes*, this returns a plain string suitable
-// for embedding directly in generated code as a static attribute value.
+// EncodeStaticActionPayload encodes a static action payload as URL-safe base64 using the
+// same bytes as the runtime encoder.
 //
-// This is used by the static emitter to pre-encode action payloads for events that are
-// fully static (no dynamic arguments). The payload is computed once at code generation
-// time rather than at each request.
-//
-// Takes payload (templater_dto.ActionPayload) which is the action payload to encode.
+// Takes payload (pagecontract_dto.ActionPayload) which is the action payload to encode.
 //
 // Returns string which is the base64-encoded payload.
-func EncodeStaticActionPayload(payload templater_dto.ActionPayload) string {
+func EncodeStaticActionPayload(payload pagecontract_dto.ActionPayload) string {
 	var buffer []byte
 	encodePayloadJSON(&buffer, &payload)
-	encoded := make([]byte, base64.RawURLEncoding.EncodedLen(len(buffer)))
-	base64.RawURLEncoding.Encode(encoded, buffer)
-	return string(encoded)
+	encodeBase64InPlace(&buffer)
+	return string(buffer)
 }
 
 // EncodeActionPayloadBytesArena is the arena-aware version of EncodeActionPayloadBytes.
 //
 // Takes arena (*ast_domain.RenderArena) which provides the byte buffer.
-// Takes payload (templater_dto.ActionPayload) which contains the action data.
+// Takes payload (pagecontract_dto.ActionPayload) which contains the action data.
 //
 // Returns *[]byte which contains the base64-encoded JSON payload.
-func EncodeActionPayloadBytesArena(arena *ast_domain.RenderArena, payload templater_dto.ActionPayload) *[]byte {
+func EncodeActionPayloadBytesArena(arena *ast_domain.RenderArena, payload pagecontract_dto.ActionPayload) *[]byte {
 	bufferPointer := arena.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -245,10 +249,10 @@ func EncodeActionPayloadBytes0Arena(arena *ast_domain.RenderArena, function stri
 //
 // Takes arena (*ast_domain.RenderArena) which provides the byte buffer pool.
 // Takes function (string) which specifies the action function name.
-// Takes argument0 (templater_dto.ActionArgument) which contains the action argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which contains the action argument.
 //
 // Returns *[]byte which contains the base64-encoded JSON payload.
-func EncodeActionPayloadBytes1Arena(arena *ast_domain.RenderArena, function string, argument0 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes1Arena(arena *ast_domain.RenderArena, function string, argument0 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := arena.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -262,11 +266,11 @@ func EncodeActionPayloadBytes1Arena(arena *ast_domain.RenderArena, function stri
 //
 // Takes arena (*ast_domain.RenderArena) which provides the byte buffer pool.
 // Takes function (string) which specifies the action function name.
-// Takes argument0 (templater_dto.ActionArgument) which is the first action argument.
-// Takes argument1 (templater_dto.ActionArgument) which is the second action argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first action argument.
+// Takes argument1 (pagecontract_dto.ActionArgument) which is the second action argument.
 //
 // Returns *[]byte which contains the base64-encoded JSON payload.
-func EncodeActionPayloadBytes2Arena(arena *ast_domain.RenderArena, function string, argument0, argument1 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes2Arena(arena *ast_domain.RenderArena, function string, argument0, argument1 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := arena.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -280,12 +284,12 @@ func EncodeActionPayloadBytes2Arena(arena *ast_domain.RenderArena, function stri
 //
 // Takes arena (*ast_domain.RenderArena) which provides buffer allocation.
 // Takes function (string) which specifies the action function name.
-// Takes argument0 (templater_dto.ActionArgument) which is the first action argument.
-// Takes argument1 (templater_dto.ActionArgument) which is the second action argument.
-// Takes argument2 (templater_dto.ActionArgument) which is the third action argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first action argument.
+// Takes argument1 (pagecontract_dto.ActionArgument) which is the second action argument.
+// Takes argument2 (pagecontract_dto.ActionArgument) which is the third action argument.
 //
 // Returns *[]byte which contains the base64-encoded JSON payload.
-func EncodeActionPayloadBytes3Arena(arena *ast_domain.RenderArena, function string, argument0, argument1, argument2 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes3Arena(arena *ast_domain.RenderArena, function string, argument0, argument1, argument2 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := arena.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -299,13 +303,13 @@ func EncodeActionPayloadBytes3Arena(arena *ast_domain.RenderArena, function stri
 //
 // Takes arena (*ast_domain.RenderArena) which provides the byte buffer pool.
 // Takes function (string) which specifies the action function name.
-// Takes argument0 (templater_dto.ActionArgument) which is the first action argument.
-// Takes argument1 (templater_dto.ActionArgument) which is the second action argument.
-// Takes argument2 (templater_dto.ActionArgument) which is the third action argument.
-// Takes argument3 (templater_dto.ActionArgument) which is the fourth action argument.
+// Takes argument0 (pagecontract_dto.ActionArgument) which is the first action argument.
+// Takes argument1 (pagecontract_dto.ActionArgument) which is the second action argument.
+// Takes argument2 (pagecontract_dto.ActionArgument) which is the third action argument.
+// Takes argument3 (pagecontract_dto.ActionArgument) which is the fourth action argument.
 //
 // Returns *[]byte which contains the base64-encoded JSON payload.
-func EncodeActionPayloadBytes4Arena(arena *ast_domain.RenderArena, function string, argument0, argument1, argument2, argument3 templater_dto.ActionArgument) *[]byte {
+func EncodeActionPayloadBytes4Arena(arena *ast_domain.RenderArena, function string, argument0, argument1, argument2, argument3 pagecontract_dto.ActionArgument) *[]byte {
 	bufferPointer := arena.GetByteBuf()
 	*bufferPointer = (*bufferPointer)[:0]
 
@@ -318,9 +322,9 @@ func EncodeActionPayloadBytes4Arena(arena *ast_domain.RenderArena, function stri
 // encodePayloadJSON builds the JSON representation directly into the buffer.
 //
 // Takes bufferPointer (*[]byte) which points to the buffer to append JSON data to.
-// Takes payload (*templater_dto.ActionPayload) which contains the function name and
+// Takes payload (*pagecontract_dto.ActionPayload) which contains the function name and
 // arguments to encode.
-func encodePayloadJSON(bufferPointer *[]byte, payload *templater_dto.ActionPayload) {
+func encodePayloadJSON(bufferPointer *[]byte, payload *pagecontract_dto.ActionPayload) {
 	*bufferPointer = append(*bufferPointer, jsonPayloadPrefix...)
 	escapeJSONString(bufferPointer, payload.Function)
 	*bufferPointer = append(*bufferPointer, jsonArgsPrefixNoOpen...)
@@ -333,9 +337,9 @@ func encodePayloadJSON(bufferPointer *[]byte, payload *templater_dto.ActionPaylo
 //
 // Takes bufferPointer (*[]byte) which points to the buffer to append the encoded output
 // to.
-// Takes arguments ([]templater_dto.ActionArgument) which contains the arguments to
+// Takes arguments ([]pagecontract_dto.ActionArgument) which contains the arguments to
 // encode.
-func encodeArgs(bufferPointer *[]byte, arguments []templater_dto.ActionArgument) {
+func encodeArgs(bufferPointer *[]byte, arguments []pagecontract_dto.ActionArgument) {
 	if arguments == nil {
 		*bufferPointer = append(*bufferPointer, jsonNull...)
 		return
@@ -359,8 +363,8 @@ func encodeArgs(bufferPointer *[]byte, arguments []templater_dto.ActionArgument)
 // encodeArg encodes a single ActionArgument as JSON.
 //
 // Takes bufferPointer (*[]byte) which points to the buffer to append to.
-// Takes argument (*templater_dto.ActionArgument) which is the argument to encode.
-func encodeArg(bufferPointer *[]byte, argument *templater_dto.ActionArgument) {
+// Takes argument (*pagecontract_dto.ActionArgument) which is the argument to encode.
+func encodeArg(bufferPointer *[]byte, argument *pagecontract_dto.ActionArgument) {
 	*bufferPointer = append(*bufferPointer, `{"t":"`...)
 	escapeJSONString(bufferPointer, argument.Type)
 	*bufferPointer = append(*bufferPointer, '"')
@@ -555,45 +559,84 @@ func convertValueToString(v any) string {
 	}
 }
 
-// escapeJSONString appends a JSON-escaped string to the buffer. Handles all characters
-// requiring escaping per RFC 8259.
+// escapeJSONString appends an ASCII-only JSON string for clients that decode payloads
+// with atob.
+//
+// Non-ASCII runes use Unicode escapes, including UTF-16 surrogate pairs when needed. Each
+// invalid UTF-8 byte becomes a replacement character.
 //
 // Takes bufferPointer (*[]byte) which points to the buffer to append escaped bytes to.
 // Takes s (string) which is the string to escape.
 func escapeJSONString(bufferPointer *[]byte, s string) {
-	for i := range len(s) {
+	for i := 0; i < len(s); {
 		c := s[i]
-		switch c {
-		case '"':
-			*bufferPointer = append(*bufferPointer, '\\', '"')
-		case '\\':
-			*bufferPointer = append(*bufferPointer, '\\', '\\')
-		case '\n':
-			*bufferPointer = append(*bufferPointer, '\\', 'n')
-		case '\r':
-			*bufferPointer = append(*bufferPointer, '\\', 'r')
-		case '\t':
-			*bufferPointer = append(*bufferPointer, '\\', 't')
-		case '\b':
-			*bufferPointer = append(*bufferPointer, '\\', 'b')
-		case '\f':
-			*bufferPointer = append(*bufferPointer, '\\', 'f')
-		default:
-			if c < controlCharMax {
-				appendControlChar(bufferPointer, c)
-			} else {
-				*bufferPointer = append(*bufferPointer, c)
-			}
+		if c >= utf8.RuneSelf {
+			r, size := utf8.DecodeRuneInString(s[i:])
+			appendRuneEscape(bufferPointer, r)
+			i += size
+			continue
+		}
+		appendASCIIEscaped(bufferPointer, c)
+		i++
+	}
+}
+
+// appendASCIIEscaped appends one ASCII byte to the buffer, escaping it when JSON
+// requires.
+//
+// Takes bufferPointer (*[]byte) which points to the buffer to append to.
+// Takes c (byte) which is the ASCII byte to append.
+func appendASCIIEscaped(bufferPointer *[]byte, c byte) {
+	switch c {
+	case '"':
+		*bufferPointer = append(*bufferPointer, '\\', '"')
+	case '\\':
+		*bufferPointer = append(*bufferPointer, '\\', '\\')
+	case '\n':
+		*bufferPointer = append(*bufferPointer, '\\', 'n')
+	case '\r':
+		*bufferPointer = append(*bufferPointer, '\\', 'r')
+	case '\t':
+		*bufferPointer = append(*bufferPointer, '\\', 't')
+	case '\b':
+		*bufferPointer = append(*bufferPointer, '\\', 'b')
+	case '\f':
+		*bufferPointer = append(*bufferPointer, '\\', 'f')
+	default:
+		if c < controlCharMax {
+			appendUnicodeEscape(bufferPointer, rune(c))
+		} else {
+			*bufferPointer = append(*bufferPointer, c)
 		}
 	}
 }
 
-// appendControlChar appends a control character as a \u00XX escape sequence.
+// appendRuneEscape appends a non-ASCII rune as one \uXXXX escape, or as a UTF-16
+// surrogate pair of escapes when the rune lies outside the Basic Multilingual Plane.
+// utf8.RuneError, which also stands for an invalid byte, is written as \ufffd.
 //
 // Takes bufferPointer (*[]byte) which points to the buffer to append to.
-// Takes c (byte) which is the control character to escape.
-func appendControlChar(bufferPointer *[]byte, c byte) {
-	*bufferPointer = append(*bufferPointer, '\\', 'u', '0', '0', hexDigits[c>>nibbleBits], hexDigits[c&lowNibbleMask])
+// Takes r (rune) which is the decoded rune to escape.
+func appendRuneEscape(bufferPointer *[]byte, r rune) {
+	if high, low := utf16.EncodeRune(r); high != utf8.RuneError {
+		appendUnicodeEscape(bufferPointer, high)
+		appendUnicodeEscape(bufferPointer, low)
+		return
+	}
+	appendUnicodeEscape(bufferPointer, r)
+}
+
+// appendUnicodeEscape appends one UTF-16 code unit as a lower-case \uXXXX escape
+// sequence.
+//
+// Takes bufferPointer (*[]byte) which points to the buffer to append to.
+// Takes codeUnit (rune) which is the UTF-16 code unit to escape, at most 0xFFFF.
+func appendUnicodeEscape(bufferPointer *[]byte, codeUnit rune) {
+	*bufferPointer = append(*bufferPointer, '\\', 'u',
+		hexDigits[(codeUnit>>highNibbleShift)&lowNibbleMask],
+		hexDigits[(codeUnit>>secondNibbleShift)&lowNibbleMask],
+		hexDigits[(codeUnit>>nibbleBits)&lowNibbleMask],
+		hexDigits[codeUnit&lowNibbleMask])
 }
 
 // encodeBase64InPlace performs base64 encoding in-place within the buffer.
@@ -646,8 +689,8 @@ func encodePayloadJSON0(bufferPointer *[]byte, function string) {
 //
 // Takes bufferPointer (*[]byte) which points to the buffer to append the JSON to.
 // Takes function (string) which is the function name to include in the payload.
-// Takes argument0 (*templater_dto.ActionArgument) which is the argument to encode.
-func encodePayloadJSON1(bufferPointer *[]byte, function string, argument0 *templater_dto.ActionArgument) {
+// Takes argument0 (*pagecontract_dto.ActionArgument) which is the argument to encode.
+func encodePayloadJSON1(bufferPointer *[]byte, function string, argument0 *pagecontract_dto.ActionArgument) {
 	*bufferPointer = append(*bufferPointer, jsonPayloadPrefix...)
 	escapeJSONString(bufferPointer, function)
 	*bufferPointer = append(*bufferPointer, jsonArgsPrefix...)
@@ -659,9 +702,9 @@ func encodePayloadJSON1(bufferPointer *[]byte, function string, argument0 *templ
 //
 // Takes bufferPointer (*[]byte) which receives the encoded JSON output.
 // Takes function (string) which specifies the function name in the payload.
-// Takes argument0 (*templater_dto.ActionArgument) which provides the first argument.
-// Takes argument1 (*templater_dto.ActionArgument) which provides the second argument.
-func encodePayloadJSON2(bufferPointer *[]byte, function string, argument0, argument1 *templater_dto.ActionArgument) {
+// Takes argument0 (*pagecontract_dto.ActionArgument) which provides the first argument.
+// Takes argument1 (*pagecontract_dto.ActionArgument) which provides the second argument.
+func encodePayloadJSON2(bufferPointer *[]byte, function string, argument0, argument1 *pagecontract_dto.ActionArgument) {
 	*bufferPointer = append(*bufferPointer, jsonPayloadPrefix...)
 	escapeJSONString(bufferPointer, function)
 	*bufferPointer = append(*bufferPointer, jsonArgsPrefix...)
@@ -675,10 +718,10 @@ func encodePayloadJSON2(bufferPointer *[]byte, function string, argument0, argum
 //
 // Takes bufferPointer (*[]byte) which receives the encoded JSON output.
 // Takes function (string) which specifies the function name in the payload.
-// Takes argument0 (*templater_dto.ActionArgument) which provides the first argument.
-// Takes argument1 (*templater_dto.ActionArgument) which provides the second argument.
-// Takes argument2 (*templater_dto.ActionArgument) which provides the third argument.
-func encodePayloadJSON3(bufferPointer *[]byte, function string, argument0, argument1, argument2 *templater_dto.ActionArgument) {
+// Takes argument0 (*pagecontract_dto.ActionArgument) which provides the first argument.
+// Takes argument1 (*pagecontract_dto.ActionArgument) which provides the second argument.
+// Takes argument2 (*pagecontract_dto.ActionArgument) which provides the third argument.
+func encodePayloadJSON3(bufferPointer *[]byte, function string, argument0, argument1, argument2 *pagecontract_dto.ActionArgument) {
 	*bufferPointer = append(*bufferPointer, jsonPayloadPrefix...)
 	escapeJSONString(bufferPointer, function)
 	*bufferPointer = append(*bufferPointer, jsonArgsPrefix...)
@@ -694,11 +737,11 @@ func encodePayloadJSON3(bufferPointer *[]byte, function string, argument0, argum
 //
 // Takes bufferPointer (*[]byte) which is the buffer to append the JSON to.
 // Takes function (string) which is the function name to encode.
-// Takes argument0 (*templater_dto.ActionArgument) which is the first argument.
-// Takes argument1 (*templater_dto.ActionArgument) which is the second argument.
-// Takes argument2 (*templater_dto.ActionArgument) which is the third argument.
-// Takes argument3 (*templater_dto.ActionArgument) which is the fourth argument.
-func encodePayloadJSON4(bufferPointer *[]byte, function string, argument0, argument1, argument2, argument3 *templater_dto.ActionArgument) {
+// Takes argument0 (*pagecontract_dto.ActionArgument) which is the first argument.
+// Takes argument1 (*pagecontract_dto.ActionArgument) which is the second argument.
+// Takes argument2 (*pagecontract_dto.ActionArgument) which is the third argument.
+// Takes argument3 (*pagecontract_dto.ActionArgument) which is the fourth argument.
+func encodePayloadJSON4(bufferPointer *[]byte, function string, argument0, argument1, argument2, argument3 *pagecontract_dto.ActionArgument) {
 	*bufferPointer = append(*bufferPointer, jsonPayloadPrefix...)
 	escapeJSONString(bufferPointer, function)
 	*bufferPointer = append(*bufferPointer, jsonArgsPrefix...)

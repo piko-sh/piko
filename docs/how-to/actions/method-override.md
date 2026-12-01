@@ -1,6 +1,6 @@
 ---
 title: How to override an action's HTTP method
-description: Current behaviour of the Method() override on a server action.
+description: Register a server action under GET, PUT, PATCH, DELETE, HEAD or OPTIONS with a Method() receiver.
 nav:
   sidebar:
     section: "how-to"
@@ -10,12 +10,11 @@ nav:
 
 # How to override an action's HTTP method
 
-Actions respond to POST by default. The action protocol reserves a `Method()` receiver that returns a `piko.HTTPMethod`, intended to let you switch an action to GET, PUT, PATCH, DELETE, HEAD, or OPTIONS. For the action surface see [server actions reference](../../reference/server-actions.md). For the rationale behind the action protocol see [about the action protocol](../../explanation/about-the-action-protocol.md).
-
-> [!IMPORTANT]
-> The annotator currently registers every action with `Method()` as POST regardless of return value. If you need a non-POST endpoint today, use a normal HTTP handler instead. See [about the action protocol](../../explanation/about-the-action-protocol.md#http-method-override) for why.
+Actions respond to POST by default. An action that declares a `Method()` receiver returning a `piko.HTTPMethod` registers under that method instead, and the generated client calls it with the same method.
 
 ## Available constants
+
+The root package exports one constant for each method:
 
 | Constant | HTTP method |
 |---|---|
@@ -27,9 +26,9 @@ Actions respond to POST by default. The action protocol reserves a `Method()` re
 | `piko.MethodHead` | HEAD |
 | `piko.MethodOptions` | OPTIONS |
 
-Piko exports the constants and they are safe to reference today, even though the annotator does not yet honour the return value.
+## Declare the method
 
-## Declare an intended method
+Add a `Method()` receiver whose body returns one of the constants:
 
 ```go
 func (a DeleteAction) Method() piko.HTTPMethod {
@@ -37,14 +36,19 @@ func (a DeleteAction) Method() piko.HTTPMethod {
 }
 ```
 
-After regeneration the action mounts at `/_piko/actions/<package>.<StructName minus "Action">` and accepts only POST. Declaring `Method()` keeps the source aligned with the planned interface for when codegen begins reading the return value.
+After regeneration the action mounts at `/_piko/actions/<package>.<StructName minus "Action">` and accepts only DELETE. The generated client sends DELETE as well, so calls to `action.<package>.<Name>(...)` in templates and PKC components keep working without changes.
 
-## Compose with other interfaces
+Keep the body to a single `return` of a `piko.Method*` constant, of a method string such as `"GET"` or of `piko.HTTPMethod("GET")`, because Piko reads the method from the source during generation. If the body works the method out at run time, for example by branching on a field, generation fails with a `T147` error that points at the receiver.
 
-`Cacheable`, `RateLimitable`, and `ResourceLimitable` all compose freely on the same struct. Implement them on the same type to combine behaviours. See [How to cache action responses](caching.md), [How to rate-limit an action](rate-limiting.md), and [How to set resource limits on an action](resource-limits.md).
+## Pass arguments to a GET or HEAD action
+
+A GET or HEAD request has no body, so the client sends the arguments in the query string instead. Because query values arrive as text, take an input struct when a GET action needs numbers, booleans or lists, and Piko then converts each value to the field's Go type. The client sends a list as indexed keys, such as `?tag[0]=a&tag[1]=b`, and a nested field as a quoted key, such as `?address['city']=London`.
+
+A GET or HEAD request carries at most 1000 argument values and a URL of at most 8192 characters, and it cannot carry files. An action with several parameters also cannot take an object or a list over GET or HEAD, so use POST in those cases. PUT, PATCH, DELETE and OPTIONS actions send a JSON body, just as POST actions do.
 
 ## See also
 
-- [Server actions reference](../../reference/server-actions.md) for the full action surface.
+- [Server actions reference](../../reference/server-actions.md) for the full action API.
+- [How to cache action responses](caching.md), [How to rate-limit an action](rate-limiting.md) and [How to set resource limits on an action](resource-limits.md) for the other interfaces an action can implement on the same struct.
 - [About the action protocol](../../explanation/about-the-action-protocol.md) for the design rationale.
-- [How to test actions](../testing.md) for `NewActionTester` and method-aware assertions.
+- [How to test pages, components and actions](../testing.md) for `NewActionTester` and method-aware assertions.

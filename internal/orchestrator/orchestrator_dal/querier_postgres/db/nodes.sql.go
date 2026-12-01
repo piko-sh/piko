@@ -4,14 +4,14 @@ package db
 
 import "context"
 
-const deletenode = `DELETE FROM orchestrator_nodes WHERE instance = $1;`
+const deleteNode = `DELETE FROM orchestrator_nodes WHERE instance = $1;`
 
 func (queries *Queries) DeleteNode(ctx context.Context, instance string) error {
-	_, err := queries.writer.ExecContext(ctx, deletenode, instance)
+	_, err := queries.writer.ExecContext(ctx, deleteNode, instance)
 	return err
 }
 
-const listexpirednodes = `SELECT instance FROM orchestrator_nodes
+const listExpiredNodes = `SELECT instance FROM orchestrator_nodes
 WHERE expires_at < $1
 ORDER BY instance
 LIMIT $2;`
@@ -25,13 +25,16 @@ type ListExpiredNodesRow struct {
 }
 
 func (queries *Queries) ListExpiredNodes(ctx context.Context, params ListExpiredNodesParams) ([]ListExpiredNodesRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listexpirednodes, params.ExpiresAt, params.Limit)
+	rows, err := queries.reader.QueryContext(ctx, listExpiredNodes, params.ExpiresAt, params.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListExpiredNodesRow
 	if rows.Next() {
+		if params.Limit > 0 {
+			results = make([]ListExpiredNodesRow, 0, min(params.Limit, 256))
+		}
 		var row ListExpiredNodesRow
 		scanArgs := []any{&row.Instance}
 		for more := true; more; more = rows.Next() {
@@ -48,7 +51,7 @@ func (queries *Queries) ListExpiredNodes(ctx context.Context, params ListExpired
 	return results, nil
 }
 
-const renewnode = `UPDATE orchestrator_nodes
+const renewNode = `UPDATE orchestrator_nodes
 SET renewed_at = $1, expires_at = $2
 WHERE instance = $3;`
 
@@ -59,14 +62,14 @@ type RenewNodeParams struct {
 }
 
 func (queries *Queries) RenewNode(ctx context.Context, params RenewNodeParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, renewnode, params.RenewedAt, params.ExpiresAt, params.Instance)
+	results, err := queries.writer.ExecContext(ctx, renewNode, params.RenewedAt, params.ExpiresAt, params.Instance)
 	if err != nil {
 		return 0, err
 	}
 	return results.RowsAffected()
 }
 
-const touchownedtasks = `UPDATE orchestrator_tasks
+const touchOwnedTasks = `UPDATE orchestrator_tasks
 SET updated_at = $1
 WHERE owner_instance = $2 AND status = 'PROCESSING';`
 
@@ -76,14 +79,14 @@ type TouchOwnedTasksParams struct {
 }
 
 func (queries *Queries) TouchOwnedTasks(ctx context.Context, params TouchOwnedTasksParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, touchownedtasks, params.UpdatedAt, params.OwnerInstance)
+	results, err := queries.writer.ExecContext(ctx, touchOwnedTasks, params.UpdatedAt, params.OwnerInstance)
 	if err != nil {
 		return 0, err
 	}
 	return results.RowsAffected()
 }
 
-const upsertnode = `INSERT INTO orchestrator_nodes (instance, node_id, started_at, renewed_at, expires_at)
+const upsertNode = `INSERT INTO orchestrator_nodes (instance, node_id, started_at, renewed_at, expires_at)
 VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT(instance) DO UPDATE SET
     node_id = excluded.node_id,
@@ -100,6 +103,6 @@ type UpsertNodeParams struct {
 }
 
 func (queries *Queries) UpsertNode(ctx context.Context, params UpsertNodeParams) error {
-	_, err := queries.writer.ExecContext(ctx, upsertnode, params.Instance, params.NodeID, params.StartedAt, params.RenewedAt, params.ExpiresAt)
+	_, err := queries.writer.ExecContext(ctx, upsertNode, params.Instance, params.NodeID, params.StartedAt, params.RenewedAt, params.ExpiresAt)
 	return err
 }

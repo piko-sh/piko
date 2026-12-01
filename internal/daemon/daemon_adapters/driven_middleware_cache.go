@@ -465,22 +465,22 @@ func (m *CacheMiddleware) servesFromCache(
 ) bool {
 	_, l := logger_domain.From(ctx, log)
 	if policy.NoStore {
-		l.Trace("Cache policy sets NoStore. Streaming response that no cache may keep.")
+		l.Trace(ctx, "Cache policy sets NoStore. Streaming response that no cache may keep.")
 		setNoStoreCacheControl(h)
 		return false
 	}
 	if !policy.Enabled || !policy.Static {
-		l.Trace("Static page cache policy disabled or not a static page. Streaming response.",
+		l.Trace(ctx, "Static page cache policy disabled or not a static page. Streaming response.",
 			logger_domain.Bool("enabled", policy.Enabled),
 			logger_domain.Bool("static", policy.Static))
 		return false
 	}
 	if m.config.CSPUsesRequestTokens {
-		l.Trace("Static page cache is off because the CSP uses per-request tokens. Streaming response.")
+		l.Trace(ctx, "Static page cache is off because the CSP uses per-request tokens. Streaming response.")
 		return false
 	}
 	if !isCacheableMethod(method) {
-		l.Trace("Static page cache serves only GET and HEAD. Streaming response.",
+		l.Trace(ctx, "Static page cache serves only GET and HEAD. Streaming response.",
 			logger_domain.String(logger_domain.KeyMethod, method))
 		return false
 	}
@@ -497,7 +497,7 @@ func (m *CacheMiddleware) lookupManifestKey(ctx context.Context) (string, bool) 
 	pattern := strings.TrimSpace(routeCtx.RoutePattern())
 	manifestKey, ok := m.routeMap[pattern]
 	if !ok {
-		l.Trace("No cache mapping for route pattern, passing through",
+		l.Trace(ctx, "No cache mapping for route pattern, passing through",
 			logger_domain.String("pattern", routeCtx.RoutePattern()))
 		return "", false
 	}
@@ -517,8 +517,8 @@ func (m *CacheMiddleware) getCachePolicy(
 ) (templater_dto.CachePolicy, bool) {
 	pageEntry, ok := m.manifest.GetPageEntry(manifestKey)
 	if !ok {
-		_, l := logger_domain.From(r.Context(), log)
-		l.Debug("Route maps to a page the manifest does not hold; serving uncached",
+		ctx, l := logger_domain.From(r.Context(), log)
+		l.Debug(ctx, "Route maps to a page the manifest does not hold; serving uncached",
 			logger_domain.String("manifest_key", manifestKey))
 		return templater_dto.CachePolicy{}, false
 	}
@@ -543,21 +543,21 @@ func (m *CacheMiddleware) tryCacheHit(
 	ctx, l := logger_domain.From(ctx, log)
 	artefact, err := m.registryService.GetArtefact(ctx, artefactID)
 	if err != nil {
-		l.Trace("Cache miss, generating content")
+		l.Trace(ctx, "Cache miss, generating content")
 		w.Header()[headerXCacheStatus] = headerValCacheStatusMiss
 		cacheMissCount.Add(ctx, 1)
 		return false
 	}
 
 	if time.Since(artefact.UpdatedAt) <= time.Duration(maxAgeSeconds)*time.Second {
-		l.Trace("Cache hit, serving from cache")
+		l.Trace(ctx, "Cache hit, serving from cache")
 		w.Header()[headerXCacheStatus] = headerValCacheStatusHit
 		cacheHitCount.Add(ctx, 1)
 		m.serveFromCache(w, r.WithContext(ctx), artefact, maxAgeSeconds)
 		return true
 	}
 
-	l.Trace("Cache stale, regenerating",
+	l.Trace(ctx, "Cache stale, regenerating",
 		logger_domain.Duration("age", time.Since(artefact.UpdatedAt)),
 		logger_domain.Duration("maxAge", time.Duration(maxAgeSeconds)*time.Second))
 	w.Header()[headerXCacheStatus] = headerValCacheStatusStale
@@ -582,7 +582,7 @@ func (m *CacheMiddleware) generateAndServeResponse(
 	maxAgeSeconds int,
 ) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Generating response with singleflight protection")
+	l.Trace(ctx, "Generating response with singleflight protection")
 	generationStartTime := time.Now()
 	rendered := false
 	result, err, _ := m.requestGroup.Do(artefactID, func() (any, error) {
@@ -594,18 +594,18 @@ func (m *CacheMiddleware) generateAndServeResponse(
 
 	if err != nil {
 		if errors.Is(err, errEmptyBody) {
-			l.Trace("Empty body returned, sending 204 No Content")
+			l.Trace(ctx, "Empty body returned, sending 204 No Content")
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		l.Error("Handler/cache generation failed", logger_domain.Error(err))
+		l.Error(ctx, "Handler/cache generation failed", logger_domain.Error(err))
 		http.Error(w, "Could not generate page", http.StatusInternalServerError)
 		return
 	}
 
 	jit, ok := result.(*jitResult)
 	if !ok {
-		l.Error("Shared page generation returned an unexpected result",
+		l.Error(ctx, "Shared page generation returned an unexpected result",
 			logger_domain.String("result_type", fmt.Sprintf("%T", result)))
 		http.Error(w, "Could not generate page", http.StatusInternalServerError)
 		return
@@ -638,7 +638,7 @@ func (m *CacheMiddleware) readAndCompressStream(
 		return content, nil
 	}
 
-	l.Trace("Preparing JIT compression stream", logger_domain.String("encoding", encoding))
+	l.Trace(ctx, "Preparing JIT compression stream", logger_domain.String("encoding", encoding))
 	compressedStream, err := m.capabilityService.Execute(ctx, capability.String(), stream, nil)
 	if err != nil {
 		return nil, fmt.Errorf("starting compression stream: %w", err)
@@ -692,7 +692,7 @@ func (m *CacheMiddleware) generateAndCacheResponse(
 
 	upstream := <-upstreamStatus
 	if upstream.isForwarded() {
-		l.Trace("Upstream handler answered without 200 OK; forwarding the response without caching it",
+		l.Trace(ctx, "Upstream handler answered without 200 OK; forwarding the response without caching it",
 			logger_domain.Int("status", upstream.statusCode))
 		return newForwardedResult(upstream, encodingForUser, contentForUser, rawHTMLBuffer.Len()), nil
 	}
@@ -700,12 +700,12 @@ func (m *CacheMiddleware) generateAndCacheResponse(
 		return nil, fmt.Errorf("%w: status %d", errHandlerNonSuccess, upstream.statusCode)
 	}
 	if rawHTMLBuffer.Len() == 0 {
-		l.Warn("Handler returned empty body")
+		l.Warn(ctx, "Handler returned empty body")
 		return nil, errEmptyBody
 	}
 
 	if m.config.PersistenceDisabled {
-		l.Trace("Registry is read-only; serving just-in-time without persisting the rendered page")
+		l.Trace(ctx, "Registry is read-only; serving just-in-time without persisting the rendered page")
 	} else {
 		bufferHandedOff = m.startBackgroundPersistence(ctx, artefactID, r.URL.String(), rawHTMLBuffer, upstream.links)
 	}
@@ -746,12 +746,12 @@ func (m *CacheMiddleware) startBackgroundPersistence(
 	case m.writeLimiter <- struct{}{}:
 	default:
 		cachePersistSkippedCount.Add(ctx, 1)
-		l.Debug("Serving the page without storing it because every cache write slot is busy",
+		l.Debug(ctx, "Serving the page without storing it because every cache write slot is busy",
 			logger_domain.String(logFieldArtefactID, artefactID))
 		return false
 	}
 
-	l.Trace("Scheduling background persistence of artefact", logger_domain.Int("size", rawHTML.Len()))
+	l.Trace(ctx, "Scheduling background persistence of artefact", logger_domain.Int("size", rawHTML.Len()))
 	go m.persistArtefactInBackground(daemon_dto.DetachRequestContext(ctx), artefactID, sourcePath, rawHTML, links)
 	return true
 }
@@ -784,18 +784,18 @@ func (m *CacheMiddleware) persistArtefactInBackground(
 
 	profiles, err := pageCacheProfilesWithLinks(links)
 	if err != nil {
-		l.Warn("Caching the page without its Link headers",
+		l.Warn(ctx, "Caching the page without its Link headers",
 			logger_domain.String(logFieldArtefactID, artefactID),
 			logger_domain.Error(err))
 	}
 
 	_, err = m.registryService.UpsertArtefact(ctx, artefactID, sourcePath, rawHTML, blobStoreID, profiles)
 	if err != nil {
-		l.Error("Background cache persistence failed",
+		l.Error(ctx, "Background cache persistence failed",
 			logger_domain.String(logFieldArtefactID, artefactID),
 			logger_domain.Error(err))
 	} else {
-		l.Trace("Successfully upserted cache artefact. Orchestrator will process variants.",
+		l.Trace(ctx, "Successfully upserted cache artefact. Orchestrator will process variants.",
 			logger_domain.String(logFieldArtefactID, artefactID))
 	}
 }
@@ -825,13 +825,13 @@ func (m *CacheMiddleware) serveCachedVariant(
 	ctx, l := logger_domain.From(ctx, log)
 	blobStream, err := m.registryService.GetVariantData(ctx, variant)
 	if err != nil {
-		l.Error("Failed to read blob for cached artefact", logger_domain.Error(err))
+		l.Error(ctx, "Failed to read blob for cached artefact", logger_domain.Error(err))
 		http.Error(w, "Failed to read from cache", http.StatusInternalServerError)
 		return
 	}
 	defer func() {
 		if closeErr := blobStream.Close(); closeErr != nil {
-			l.Warn("Failed to close the cached page blob", logger_domain.Error(closeErr))
+			l.Warn(ctx, "Failed to close the cached page blob", logger_domain.Error(closeErr))
 		}
 	}()
 
@@ -839,9 +839,9 @@ func (m *CacheMiddleware) serveCachedVariant(
 
 	bytesWritten, err := io.Copy(w, blobStream)
 	if err != nil {
-		l.Error("Error writing response body", logger_domain.Error(err))
+		l.Error(ctx, "Error writing response body", logger_domain.Error(err))
 	} else {
-		l.Trace("Response successfully written", logger_domain.Int64(logFieldBytesWritten, bytesWritten))
+		l.Trace(ctx, "Response successfully written", logger_domain.Int64(logFieldBytesWritten, bytesWritten))
 	}
 }
 
@@ -857,30 +857,30 @@ func (m *CacheMiddleware) serveFromCache(w http.ResponseWriter, r *http.Request,
 	ctx, l := logger_domain.From(ctx, log)
 
 	acceptEncoding := r.Header.Get("Accept-Encoding")
-	l.Trace("Finding best variant based on Accept-Encoding",
+	l.Trace(ctx, "Finding best variant based on Accept-Encoding",
 		logger_domain.String("acceptEncoding", acceptEncoding))
 
 	result := selectBestVariantForRequest(artefact, acceptEncoding)
 	if result.variant == nil {
-		l.Error("No suitable variant found",
+		l.Error(ctx, "No suitable variant found",
 			logger_domain.Int("variantCount", len(artefact.ActualVariants)))
 		http.Error(w, "Cache consistency error: no suitable variant found", http.StatusInternalServerError)
 		return
 	}
 
-	l.Trace("Selected variant", logger_domain.String("variant", result.variantName))
+	l.Trace(ctx, "Selected variant", logger_domain.String("variant", result.variantName))
 
 	etag := variantETag(result.variant)
 
 	if ifNoneMatchSatisfied(r.Header.Get(headerIfNoneMatch), etag) {
-		l.Trace("ETag matched, returning 304 Not Modified")
+		l.Trace(ctx, "ETag matched, returning 304 Not Modified")
 		setStaticPageHeaders(ctx, w.Header(), etag, maxAge)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
 	if r.Method == http.MethodHead {
-		l.Trace("Answering HEAD from the cache without reading the page body")
+		l.Trace(ctx, "Answering HEAD from the cache without reading the page body")
 		writeCachedVariantHeaders(ctx, w, result.variant, maxAge, storedPageLinks(artefact))
 		return
 	}
@@ -899,19 +899,19 @@ func (*CacheMiddleware) serveJITResult(w http.ResponseWriter, r *http.Request, r
 	ctx := r.Context()
 	_, l := logger_domain.From(ctx, log)
 	if result.ForwardedHeader != nil {
-		l.Trace("Forwarding the page response", logger_domain.Int("statusCode", result.StatusCode))
+		l.Trace(ctx, "Forwarding the page response", logger_domain.Int("statusCode", result.StatusCode))
 		serveForwardedResult(w, r, result)
 		return
 	}
 
 	if ifNoneMatchSatisfied(r.Header.Get(headerIfNoneMatch), result.ETag) {
-		l.Trace("ETag matched, returning 304 Not Modified")
+		l.Trace(ctx, "ETag matched, returning 304 Not Modified")
 		setStaticPageHeaders(ctx, w.Header(), result.ETag, maxAgeSeconds)
 		w.WriteHeader(http.StatusNotModified)
 		return
 	}
 
-	l.Trace("Serving JIT result",
+	l.Trace(ctx, "Serving JIT result",
 		logger_domain.Int("contentLength", len(result.Content)),
 		logger_domain.Int("statusCode", result.StatusCode))
 
@@ -928,9 +928,9 @@ func (*CacheMiddleware) serveJITResult(w http.ResponseWriter, r *http.Request, r
 
 	bytesWritten, err := w.Write(result.Content)
 	if err != nil {
-		l.Error("Error writing JIT response body", logger_domain.Error(err))
+		l.Error(ctx, "Error writing JIT response body", logger_domain.Error(err))
 	} else {
-		l.Trace("JIT response successfully written", logger_domain.Int(logFieldBytesWritten, bytesWritten))
+		l.Trace(ctx, "JIT response successfully written", logger_domain.Int(logFieldBytesWritten, bytesWritten))
 	}
 }
 
@@ -1124,7 +1124,7 @@ func serveForwardedResult(w http.ResponseWriter, r *http.Request, result *jitRes
 	}
 	if _, err := w.Write(result.Content); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Error writing forwarded response body", logger_domain.Error(err))
+		l.Error(ctx, "Error writing forwarded response body", logger_domain.Error(err))
 	}
 }
 
@@ -1206,7 +1206,7 @@ func writeCachedVariantHeaders(
 	links []string,
 ) {
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Preparing response headers",
+	l.Trace(ctx, "Preparing response headers",
 		logger_domain.Int64("contentLength", variant.SizeBytes),
 		logger_domain.Int("maxAge", maxAge))
 

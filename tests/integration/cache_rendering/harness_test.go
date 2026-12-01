@@ -107,7 +107,7 @@ func setupServer(t *testing.T, tc testCase) (*piko.SSRServer, string, func()) {
 func makeRequest(t *testing.T, handler http.Handler, url string) requestResult {
 	t.Helper()
 
-	request := httptest.NewRequest("GET", url, nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", url, nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)

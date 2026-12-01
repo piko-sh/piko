@@ -112,7 +112,7 @@ func (p *MetricsProvider) Refresh(ctx context.Context) error {
 	return instrumentedCall(ctx, func() error {
 		response, err := p.conn.metricsClient.GetMetrics(ctx, &pb.GetMetricsRequest{})
 		if err != nil {
-			l.Debug("Failed to fetch metrics", logger.Error(err))
+			l.Debug(ctx, "Failed to fetch metrics", logger.Error(err))
 			return fmt.Errorf("fetching metrics: %w", err)
 		}
 

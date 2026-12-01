@@ -95,7 +95,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar5.NodeType = pikoruntime.NodeText
 	tempVar6 := arena.GetDirectWriter()
 	tempVar6.AppendString("Total: ")
-	tempVar6.AppendString(strconv.FormatInt(int64(pageData.Total), 10))
+	tempVar6.AppendInt(int64(pageData.Total))
 	tempVar6.AppendString(" products")
 	tempVar5.TextContentWriter = tempVar6
 	tempVar3.Children = append(tempVar3.Children, tempVar5)
@@ -115,126 +115,110 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar9 := arena.GetNode()
 			tempVar9.NodeType = pikoruntime.NodeElement
 			tempVar9.TagName = "li"
-			_, tempVar10Slice := arena.GetAttrSlice(3)
-			tempVar9.Attributes = tempVar10Slice
-			_, tempVar11Slice := arena.GetAttrWriterSlice(1)
-			tempVar9.AttributeWriters = tempVar11Slice
-			_, tempVar12Slice := arena.GetChildSlice(4)
-			tempVar9.Children = tempVar12Slice
-			tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"})
-			tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "data-id", Value: "{{ product.ID }}"})
-			tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "product-item"})
-			tempVar13 := arena.GetDirectWriter()
-			tempVar13.SetName("p-key")
-			tempVar13.AppendString("r.0:2:0.")
-			tempVar13.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-			tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar13)
+			tempVar9.Attributes = staticAttrs_4
+			_, tempVar10Slice := arena.GetAttrWriterSlice(1)
+			tempVar9.AttributeWriters = tempVar10Slice
+			_, tempVar11Slice := arena.GetChildSlice(4)
+			tempVar9.Children = tempVar11Slice
+			tempVar12 := arena.GetDirectWriter()
+			tempVar12.SetName("p-key")
+			tempVar12.AppendString("r.0:2:0.")
+			tempVar12.AppendInt(int64(__pikoLoopIdx))
+			tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar12)
 			// line pages/products.pk:60
-			tempVar14 := arena.GetNode()
-			tempVar14.NodeType = pikoruntime.NodeElement
-			tempVar14.TagName = "span"
-			_, tempVar15Slice := arena.GetAttrSlice(2)
-			tempVar14.Attributes = tempVar15Slice
-			_, tempVar16Slice := arena.GetAttrWriterSlice(1)
-			tempVar14.AttributeWriters = tempVar16Slice
-			_, tempVar17Slice := arena.GetChildSlice(1)
-			tempVar14.Children = tempVar17Slice
-			tempVar14.Attributes = append(tempVar14.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"})
-			tempVar14.Attributes = append(tempVar14.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "product-name"})
+			tempVar13 := arena.GetNode()
+			tempVar13.NodeType = pikoruntime.NodeElement
+			tempVar13.TagName = "span"
+			tempVar13.Attributes = staticAttrs_5
+			_, tempVar14Slice := arena.GetAttrWriterSlice(1)
+			tempVar13.AttributeWriters = tempVar14Slice
+			_, tempVar15Slice := arena.GetChildSlice(1)
+			tempVar13.Children = tempVar15Slice
+			tempVar16 := arena.GetDirectWriter()
+			tempVar16.SetName("p-key")
+			tempVar16.AppendString("r.0:2:0.")
+			tempVar16.AppendInt(int64(__pikoLoopIdx))
+			tempVar16.AppendString(":0")
+			tempVar13.AttributeWriters = append(tempVar13.AttributeWriters, tempVar16)
+			// line pages/products.pk:60
+			tempVar17 := arena.GetNode()
+			tempVar17.NodeType = pikoruntime.NodeText
 			tempVar18 := arena.GetDirectWriter()
-			tempVar18.SetName("p-key")
-			tempVar18.AppendString("r.0:2:0.")
-			tempVar18.AppendFNVString(pikoruntime.ValueToString(product))
-			tempVar18.AppendString(":0")
-			tempVar14.AttributeWriters = append(tempVar14.AttributeWriters, tempVar18)
-			// line pages/products.pk:60
+			tempVar18.AppendEscapeString(product.Name)
+			tempVar17.TextContentWriter = tempVar18
+			tempVar13.Children = append(tempVar13.Children, tempVar17)
+			tempVar9.Children = append(tempVar9.Children, tempVar13)
+			// line pages/products.pk:61
 			tempVar19 := arena.GetNode()
-			tempVar19.NodeType = pikoruntime.NodeText
-			tempVar20 := arena.GetDirectWriter()
-			tempVar20.AppendEscapeString(product.Name)
-			tempVar19.TextContentWriter = tempVar20
-			tempVar14.Children = append(tempVar14.Children, tempVar19)
-			tempVar9.Children = append(tempVar9.Children, tempVar14)
+			tempVar19.NodeType = pikoruntime.NodeElement
+			tempVar19.TagName = "span"
+			tempVar19.Attributes = staticAttrs_6
+			_, tempVar20Slice := arena.GetAttrWriterSlice(1)
+			tempVar19.AttributeWriters = tempVar20Slice
+			_, tempVar21Slice := arena.GetChildSlice(1)
+			tempVar19.Children = tempVar21Slice
+			tempVar22 := arena.GetDirectWriter()
+			tempVar22.SetName("p-key")
+			tempVar22.AppendString("r.0:2:0.")
+			tempVar22.AppendInt(int64(__pikoLoopIdx))
+			tempVar22.AppendString(":1")
+			tempVar19.AttributeWriters = append(tempVar19.AttributeWriters, tempVar22)
 			// line pages/products.pk:61
-			tempVar21 := arena.GetNode()
-			tempVar21.NodeType = pikoruntime.NodeElement
-			tempVar21.TagName = "span"
-			_, tempVar22Slice := arena.GetAttrSlice(2)
-			tempVar21.Attributes = tempVar22Slice
-			_, tempVar23Slice := arena.GetAttrWriterSlice(1)
-			tempVar21.AttributeWriters = tempVar23Slice
-			_, tempVar24Slice := arena.GetChildSlice(1)
-			tempVar21.Children = tempVar24Slice
-			tempVar21.Attributes = append(tempVar21.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"})
-			tempVar21.Attributes = append(tempVar21.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "product-price"})
-			tempVar25 := arena.GetDirectWriter()
-			tempVar25.SetName("p-key")
-			tempVar25.AppendString("r.0:2:0.")
-			tempVar25.AppendFNVString(pikoruntime.ValueToString(product))
-			tempVar25.AppendString(":1")
-			tempVar21.AttributeWriters = append(tempVar21.AttributeWriters, tempVar25)
-			// line pages/products.pk:61
-			tempVar26 := arena.GetNode()
-			tempVar26.NodeType = pikoruntime.NodeText
-			tempVar27 := arena.GetDirectWriter()
-			tempVar27.AppendString("$")
-			tempVar27.AppendString(strconv.FormatFloat(product.Price, 'f', -1, 64))
-			tempVar26.TextContentWriter = tempVar27
-			tempVar21.Children = append(tempVar21.Children, tempVar26)
-			tempVar9.Children = append(tempVar9.Children, tempVar21)
+			tempVar23 := arena.GetNode()
+			tempVar23.NodeType = pikoruntime.NodeText
+			tempVar24 := arena.GetDirectWriter()
+			tempVar24.AppendString("$")
+			tempVar24.AppendFloat(product.Price)
+			tempVar23.TextContentWriter = tempVar24
+			tempVar19.Children = append(tempVar19.Children, tempVar23)
+			tempVar9.Children = append(tempVar9.Children, tempVar19)
 			// line pages/products.pk:62:11
 			if product.InStock {
 				// line pages/products.pk:62
-				tempVar28 := arena.GetNode()
-				tempVar28.NodeType = pikoruntime.NodeElement
-				tempVar28.TagName = "span"
-				_, tempVar29Slice := arena.GetAttrSlice(2)
-				tempVar28.Attributes = tempVar29Slice
-				_, tempVar30Slice := arena.GetAttrWriterSlice(1)
-				tempVar28.AttributeWriters = tempVar30Slice
-				_, tempVar31Slice := arena.GetChildSlice(1)
-				tempVar28.Children = tempVar31Slice
-				tempVar28.Attributes = append(tempVar28.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"})
-				tempVar28.Attributes = append(tempVar28.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "in-stock"})
-				tempVar32 := arena.GetDirectWriter()
-				tempVar32.SetName("p-key")
-				tempVar32.AppendString("r.0:2:0.")
-				tempVar32.AppendFNVString(pikoruntime.ValueToString(product))
-				tempVar32.AppendString(":2")
-				tempVar28.AttributeWriters = append(tempVar28.AttributeWriters, tempVar32)
+				tempVar25 := arena.GetNode()
+				tempVar25.NodeType = pikoruntime.NodeElement
+				tempVar25.TagName = "span"
+				tempVar25.Attributes = staticAttrs_7
+				_, tempVar26Slice := arena.GetAttrWriterSlice(1)
+				tempVar25.AttributeWriters = tempVar26Slice
+				_, tempVar27Slice := arena.GetChildSlice(1)
+				tempVar25.Children = tempVar27Slice
+				tempVar28 := arena.GetDirectWriter()
+				tempVar28.SetName("p-key")
+				tempVar28.AppendString("r.0:2:0.")
+				tempVar28.AppendInt(int64(__pikoLoopIdx))
+				tempVar28.AppendString(":2")
+				tempVar25.AttributeWriters = append(tempVar25.AttributeWriters, tempVar28)
 				// line pages/products.pk:62
-				tempVar33 := arena.GetNode()
-				tempVar33.NodeType = pikoruntime.NodeText
-				tempVar33.TextContent = "In Stock"
-				tempVar28.Children = append(tempVar28.Children, tempVar33)
-				tempVar9.Children = append(tempVar9.Children, tempVar28)
+				tempVar29 := arena.GetNode()
+				tempVar29.NodeType = pikoruntime.NodeText
+				tempVar29.TextContent = "In Stock"
+				tempVar25.Children = append(tempVar25.Children, tempVar29)
+				tempVar9.Children = append(tempVar9.Children, tempVar25)
 			}
 			// line pages/products.pk:63:11
 			if !product.InStock {
 				// line pages/products.pk:63
-				tempVar34 := arena.GetNode()
-				tempVar34.NodeType = pikoruntime.NodeElement
-				tempVar34.TagName = "span"
-				_, tempVar35Slice := arena.GetAttrSlice(2)
-				tempVar34.Attributes = tempVar35Slice
-				_, tempVar36Slice := arena.GetAttrWriterSlice(1)
-				tempVar34.AttributeWriters = tempVar36Slice
-				_, tempVar37Slice := arena.GetChildSlice(1)
-				tempVar34.Children = tempVar37Slice
-				tempVar34.Attributes = append(tempVar34.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"})
-				tempVar34.Attributes = append(tempVar34.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "out-of-stock"})
-				tempVar38 := arena.GetDirectWriter()
-				tempVar38.SetName("p-key")
-				tempVar38.AppendString("r.0:2:0.")
-				tempVar38.AppendFNVString(pikoruntime.ValueToString(product))
-				tempVar38.AppendString(":3")
-				tempVar34.AttributeWriters = append(tempVar34.AttributeWriters, tempVar38)
+				tempVar30 := arena.GetNode()
+				tempVar30.NodeType = pikoruntime.NodeElement
+				tempVar30.TagName = "span"
+				tempVar30.Attributes = staticAttrs_8
+				_, tempVar31Slice := arena.GetAttrWriterSlice(1)
+				tempVar30.AttributeWriters = tempVar31Slice
+				_, tempVar32Slice := arena.GetChildSlice(1)
+				tempVar30.Children = tempVar32Slice
+				tempVar33 := arena.GetDirectWriter()
+				tempVar33.SetName("p-key")
+				tempVar33.AppendString("r.0:2:0.")
+				tempVar33.AppendInt(int64(__pikoLoopIdx))
+				tempVar33.AppendString(":3")
+				tempVar30.AttributeWriters = append(tempVar30.AttributeWriters, tempVar33)
 				// line pages/products.pk:63
-				tempVar39 := arena.GetNode()
-				tempVar39.NodeType = pikoruntime.NodeText
-				tempVar39.TextContent = "Out of Stock"
-				tempVar34.Children = append(tempVar34.Children, tempVar39)
-				tempVar9.Children = append(tempVar9.Children, tempVar34)
+				tempVar34 := arena.GetNode()
+				tempVar34.NodeType = pikoruntime.NodeText
+				tempVar34.TextContent = "Out of Stock"
+				tempVar30.Children = append(tempVar30.Children, tempVar34)
+				tempVar9.Children = append(tempVar9.Children, tempVar30)
 			}
 			tempVar7.Children = append(tempVar7.Children, tempVar9)
 		}
@@ -252,6 +236,11 @@ var (
 	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 54
 	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 56
 	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 58
+	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 59
+	staticAttrs_5        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 60
+	staticAttrs_6        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 61
+	staticAttrs_7        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 62
+	staticAttrs_8        []pikoruntime.HTMLAttribute // SOURCE: pages/products.pk, LINE: 63
 	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/products.pk, LINE: 55
 	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/products.pk, LINE: 55
 )
@@ -271,6 +260,11 @@ func init() {
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "total"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "product-list"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "product-item"}, pikoruntime.HTMLAttribute{Name: "data-id", Value: "{{ product.ID }}"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "product-name"}}
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "product-price"}}
+	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "in-stock"}}
+	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_products_b86a96d7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "out-of-stock"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_04_loop_iteration/dist/pages/pages_products_b86a96d7", BuildAST)

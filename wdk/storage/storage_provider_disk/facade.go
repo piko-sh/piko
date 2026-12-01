@@ -19,12 +19,45 @@
 package storage_provider_disk
 
 import (
+	"context"
+
 	"piko.sh/piko/internal/storage/storage_adapters/provider_disk"
 	"piko.sh/piko/wdk/storage"
 )
 
 // Config holds settings for the disk storage provider.
 type Config = provider_disk.Config
+
+// Durability selects when the disk provider makes writes durable. Set it through
+// Config.Durability.
+type Durability = provider_disk.Durability
+
+const (
+	// DurabilityImmediate syncs each object and its directory before Put returns. It is the
+	// default.
+	DurabilityImmediate = provider_disk.DurabilityImmediate
+
+	// DurabilityDeferred postpones filesystem synchronisation until Flush or Close.
+	//
+	// Writes remain atomic, but a power or kernel failure before the flush may lose them.
+	// Platforms without support fall back to DurabilityImmediate.
+	DurabilityDeferred = provider_disk.DurabilityDeferred
+)
+
+// Flusher makes deferred disk writes durable before shutdown.
+//
+// The provider returned by NewDiskProvider implements Flusher and flushes on Close. In
+// immediate mode Flush does nothing.
+type Flusher interface {
+	// Flush makes every object written so far durable.
+	//
+	// Returns error when the filesystem cannot be synced.
+	Flush(ctx context.Context) error
+}
+
+var (
+	_ Flusher = (*provider_disk.DiskProvider)(nil)
+)
 
 // NewDiskProvider creates a new disk-based storage provider. It stores objects on the
 // local filesystem within the configured base directory.

@@ -21,15 +21,16 @@ package lsp_adapters
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net"
 	"testing"
+	"time"
 
 	protocol "github.com/politepixels/golang-language-server"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.lsp.dev/jsonrpc2"
 	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_domain"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/goroutine"
 )
 
@@ -62,6 +63,14 @@ func (initialisingProtocolServer) Initialize(context.Context, *protocol.Initiali
 
 func (initialisingProtocolServer) Shutdown(context.Context) error {
 	return nil
+}
+
+type releaseKey struct{}
+
+type orderedRecorder struct {
+	replies chan string
+	handled chan string
+	gates   map[string]chan struct{}
 }
 
 func TestRecoverHandlerPanics(t *testing.T) {
@@ -122,7 +131,7 @@ func TestRecoverHandlerPanics(t *testing.T) {
 				return nil
 			}
 
-			err = recoverHandlerPanics(testCase.handler)(context.Background(), reply, request)
+			err = recoverHandlerPanics(testCase.handler)(t.Context(), reply, request)
 
 			require.Len(t, replyErrors, testCase.wantReplies)
 			switch {
@@ -142,7 +151,7 @@ func TestServeProtocolAnswersPanickingRequestsWithErrors(t *testing.T) {
 	t.Parallel()
 
 	serverEnd, clientEnd := net.Pipe()
-	serverConn, _ := serveProtocol(t.Context(), panickingProtocolServer{}, jsonrpc2.NewStream(serverEnd), slog.Default())
+	serverConn, _, _ := serveProtocol(t.Context(), panickingProtocolServer{}, jsonrpc2.NewStream(serverEnd), DefaultMaxPendingMessages)
 	clientConn := jsonrpc2.NewConn(jsonrpc2.NewStream(clientEnd))
 	clientConn.Go(t.Context(), jsonrpc2.MethodNotFoundHandler)
 	t.Cleanup(func() {
@@ -184,7 +193,7 @@ func TestServeProtocolAdvertisesExtensionCapabilitiesOnInitialise(t *testing.T) 
 	t.Parallel()
 
 	serverEnd, clientEnd := net.Pipe()
-	serverConn, _ := serveProtocol(t.Context(), initialisingProtocolServer{}, jsonrpc2.NewStream(serverEnd), slog.Default())
+	serverConn, _, _ := serveProtocol(t.Context(), initialisingProtocolServer{}, jsonrpc2.NewStream(serverEnd), DefaultMaxPendingMessages)
 	clientConn := jsonrpc2.NewConn(jsonrpc2.NewStream(clientEnd))
 	clientConn.Go(t.Context(), jsonrpc2.MethodNotFoundHandler)
 	t.Cleanup(func() {
@@ -255,4 +264,246 @@ func TestAdvertiseExtensionCapabilities(t *testing.T) {
 			assert.Equal(t, testCase.result, replied)
 		})
 	}
+}
+
+type orderingProtocolServer struct {
+	protocol.Server
+	started           chan struct{}
+	changed           chan struct{}
+	completionUnblock chan struct{}
+	order             chan string
+}
+
+func (s *orderingProtocolServer) Completion(ctx context.Context, _ *protocol.CompletionParams) (*protocol.CompletionList, error) {
+	close(s.started)
+	select {
+	case <-s.completionUnblock:
+	case <-ctx.Done():
+	}
+	s.order <- "completion"
+	return &protocol.CompletionList{}, nil
+}
+
+func (s *orderingProtocolServer) DidChange(context.Context, *protocol.DidChangeTextDocumentParams) error {
+	s.order <- "didChange"
+	close(s.changed)
+	return nil
+}
+
+func (*orderingProtocolServer) Shutdown(context.Context) error {
+	return nil
+}
+
+func startOrderingConnection(t *testing.T, server *orderingProtocolServer) jsonrpc2.Conn {
+	t.Helper()
+	serverEnd, clientEnd := net.Pipe()
+	serverConn, _, _ := serveProtocol(t.Context(), server, jsonrpc2.NewStream(serverEnd), DefaultMaxPendingMessages)
+	clientConn := jsonrpc2.NewConn(jsonrpc2.NewStream(clientEnd))
+	clientConn.Go(t.Context(), jsonrpc2.MethodNotFoundHandler)
+	t.Cleanup(func() {
+		_ = clientConn.Close()
+		_ = serverConn.Close()
+		<-clientConn.Done()
+		<-serverConn.Done()
+	})
+	return clientConn
+}
+
+func TestServeProtocolKeepsMessagesInOrderWithoutARelease(t *testing.T) {
+	t.Parallel()
+
+	server := &orderingProtocolServer{
+		started:           make(chan struct{}),
+		changed:           make(chan struct{}),
+		completionUnblock: make(chan struct{}),
+		order:             make(chan string, 2),
+	}
+	clientConn := startOrderingConnection(t, server)
+	completionDone := make(chan error, 1)
+	go func() {
+		var result any
+		params := &protocol.CompletionParams{}
+		params.TextDocument.URI = "file:///page.pk"
+		_, err := clientConn.Call(context.WithoutCancel(t.Context()), protocol.MethodTextDocumentCompletion, params, &result)
+		completionDone <- err
+	}()
+	<-server.started
+	change := &protocol.DidChangeTextDocumentParams{}
+	change.TextDocument.URI = "file:///page.pk"
+	require.NoError(t, clientConn.Notify(t.Context(), protocol.MethodTextDocumentDidChange, change))
+	close(server.completionUnblock)
+
+	require.NoError(t, <-completionDone)
+	<-server.changed
+	assert.Equal(t, "completion", <-server.order)
+	assert.Equal(t, "didChange", <-server.order)
+}
+
+func newOrderedRecorder(gated ...string) *orderedRecorder {
+	recorder := &orderedRecorder{
+		replies: make(chan string, 8),
+		handled: make(chan string, 8),
+		gates:   make(map[string]chan struct{}, len(gated)),
+	}
+	for _, method := range gated {
+		recorder.gates[method] = make(chan struct{})
+	}
+	return recorder
+}
+
+func (r *orderedRecorder) handler(ctx context.Context, reply jsonrpc2.Replier, request jsonrpc2.Request) error {
+	r.handled <- request.Method()
+	if gate, gated := r.gates[request.Method()]; gated {
+		if release, ok := ctx.Value(releaseKey{}).(func()); ok && request.Method() == "release/first" {
+			release()
+		}
+		<-gate
+	}
+	return reply(ctx, request.Method(), nil)
+}
+
+func (r *orderedRecorder) reply(method string) jsonrpc2.Replier {
+	return func(_ context.Context, _ any, err error) error {
+		if errors.Is(err, protocol.ErrRequestCancelled) {
+			r.replies <- method + ":cancelled"
+			return nil
+		}
+		r.replies <- method
+		return nil
+	}
+}
+
+func attachTestRelease(ctx context.Context, release func()) context.Context {
+	return context.WithValue(ctx, releaseKey{}, release)
+}
+
+func mustCall(t *testing.T, id int32, method string) jsonrpc2.Request {
+	t.Helper()
+	call, err := jsonrpc2.NewCall(jsonrpc2.NewNumberID(id), method, nil)
+	require.NoError(t, err)
+	return call
+}
+
+func mustNotify(t *testing.T, method string) jsonrpc2.Request {
+	t.Helper()
+	notification, err := jsonrpc2.NewNotification(method, nil)
+	require.NoError(t, err)
+	return notification
+}
+
+func TestOrderedHandler_ARequestThatReleasesLetsTheNextMessageRun(t *testing.T) {
+	recorder := newOrderedRecorder("release/first")
+	handler := newOrderedDispatcher(recorder.handler, attachTestRelease, nil, DefaultMaxPendingMessages).handle
+
+	require.NoError(t, handler(t.Context(), recorder.reply("release/first"), mustCall(t, 1, "release/first")))
+	require.NoError(t, handler(t.Context(), recorder.reply("textDocument/didChange"), mustNotify(t, "textDocument/didChange")))
+
+	assert.Equal(t, "release/first", <-recorder.handled)
+	assert.Equal(t, "textDocument/didChange", <-recorder.handled, "the edit runs while the released request still waits")
+	assert.Equal(t, "textDocument/didChange", <-recorder.replies)
+	close(recorder.gates["release/first"])
+	assert.Equal(t, "release/first", <-recorder.replies)
+}
+
+func TestOrderedHandler_AQueuedRequestCancelledWhileWaitingIsAnsweredAtOnce(t *testing.T) {
+	recorder := newOrderedRecorder("slow/first")
+	handler := newOrderedDispatcher(recorder.handler, attachTestRelease, nil, DefaultMaxPendingMessages).handle
+	cancelledCtx, cancel := context.WithCancelCause(t.Context())
+
+	require.NoError(t, handler(t.Context(), recorder.reply("slow/first"), mustCall(t, 1, "slow/first")))
+	assert.Equal(t, "slow/first", <-recorder.handled)
+	require.NoError(t, handler(cancelledCtx, recorder.reply("queued/second"), mustCall(t, 2, "queued/second")))
+	require.NoError(t, handler(t.Context(), recorder.reply("textDocument/didChange"), mustNotify(t, "textDocument/didChange")))
+	cancel(errors.New("client cancelled the request"))
+
+	assert.Equal(t, "queued/second:cancelled", <-recorder.replies, "the cancelled request does not wait for its turn to be answered")
+	select {
+	case method := <-recorder.handled:
+		t.Fatalf("%s ran before the request ahead of it replied", method)
+	default:
+	}
+	close(recorder.gates["slow/first"])
+
+	assert.Equal(t, "slow/first", <-recorder.replies)
+	assert.Equal(t, "textDocument/didChange", <-recorder.handled, "the chain stays in order: the edit runs after the first request")
+	assert.Equal(t, "textDocument/didChange", <-recorder.replies)
+}
+
+func TestOrderedHandler_ANotificationAlwaysWaitsItsTurn(t *testing.T) {
+	recorder := newOrderedRecorder("slow/first")
+	handler := newOrderedDispatcher(recorder.handler, attachTestRelease, nil, DefaultMaxPendingMessages).handle
+	cancelledCtx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("connection closing"))
+
+	require.NoError(t, handler(t.Context(), recorder.reply("slow/first"), mustCall(t, 1, "slow/first")))
+	assert.Equal(t, "slow/first", <-recorder.handled)
+	require.NoError(t, handler(cancelledCtx, recorder.reply("textDocument/didChange"), mustNotify(t, "textDocument/didChange")))
+	close(recorder.gates["slow/first"])
+
+	assert.Equal(t, "slow/first", <-recorder.replies)
+	assert.Equal(t, "textDocument/didChange", <-recorder.handled, "an edit is never skipped")
+}
+
+func TestOrderedDispatcher_FailsTheConnectionWhenTooManyMessagesArePending(t *testing.T) {
+	recorder := newOrderedRecorder("slow/first")
+	dispatcher := newOrderedDispatcher(recorder.handler, attachTestRelease, nil, 1)
+
+	require.NoError(t, dispatcher.handle(t.Context(), recorder.reply("slow/first"), mustCall(t, 1, "slow/first")))
+	assert.Equal(t, "slow/first", <-recorder.handled)
+
+	err := dispatcher.handle(t.Context(), recorder.reply("textDocument/didChange"), mustNotify(t, "textDocument/didChange"))
+	require.ErrorIs(t, err, errTooManyPendingMessages)
+
+	close(recorder.gates["slow/first"])
+	assert.Equal(t, "slow/first", <-recorder.replies)
+	require.True(t, dispatcher.handlers.wait(clock.RealClock(), testTrackerTimeout))
+	require.NoError(t, dispatcher.handle(t.Context(), recorder.reply("textDocument/didChange"), mustNotify(t, "textDocument/didChange")),
+		"a freed slot accepts the next message")
+	assert.Equal(t, "textDocument/didChange", <-recorder.handled)
+	assert.Equal(t, "textDocument/didChange", <-recorder.replies)
+	require.True(t, dispatcher.drain(clock.RealClock(), testTrackerTimeout))
+}
+
+func TestOrderedDispatcher_AMessageWaitingWhenTheConnectionEndsNeverRuns(t *testing.T) {
+	recorder := newOrderedRecorder("slow/first")
+	connectionDone := make(chan struct{})
+	dispatcher := newOrderedDispatcher(recorder.handler, attachTestRelease, connectionDone, DefaultMaxPendingMessages)
+
+	require.NoError(t, dispatcher.handle(t.Context(), recorder.reply("slow/first"), mustCall(t, 1, "slow/first")))
+	assert.Equal(t, "slow/first", <-recorder.handled)
+	require.NoError(t, dispatcher.handle(t.Context(), recorder.reply("textDocument/didChange"), mustNotify(t, "textDocument/didChange")))
+
+	close(connectionDone)
+	require.Eventually(t, func() bool {
+		dispatcher.handlers.mu.Lock()
+		defer dispatcher.handlers.mu.Unlock()
+		return dispatcher.handlers.running == 1
+	}, testTimerSetupWait, time.Millisecond, "the waiting notification returns without its turn")
+
+	close(recorder.gates["slow/first"])
+	assert.Equal(t, "slow/first", <-recorder.replies)
+	require.True(t, dispatcher.drain(clock.RealClock(), testTrackerTimeout))
+	assert.Empty(t, recorder.handled, "the notification never ran")
+}
+
+func TestOrderedDispatcher_DrainCancelsTheHandlers(t *testing.T) {
+	started := make(chan struct{})
+	handler := func(ctx context.Context, reply jsonrpc2.Replier, _ jsonrpc2.Request) error {
+		close(started)
+		<-ctx.Done()
+		return reply(ctx, nil, context.Cause(ctx))
+	}
+	handlerCtx, cancelHandlers := context.WithCancelCause(t.Context())
+	dispatcher := newOrderedDispatcher(handler, attachTestRelease, nil, DefaultMaxPendingMessages)
+	dispatcher.cancelHandlers = cancelHandlers
+	replies := make(chan error, 1)
+
+	require.NoError(t, dispatcher.handle(handlerCtx, func(_ context.Context, _ any, err error) error {
+		replies <- err
+		return nil
+	}, mustCall(t, 1, "slow/first")))
+	<-started
+
+	require.True(t, dispatcher.drain(clock.RealClock(), testTrackerTimeout))
+	assert.ErrorIs(t, <-replies, errConnectionClosed)
 }

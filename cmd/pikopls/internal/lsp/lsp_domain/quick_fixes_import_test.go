@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -66,10 +65,9 @@ func TestGenerateAddImportFix(t *testing.T) {
 				URI:     "file:///test.pk",
 				Content: []byte(`<template><div></div></template>`),
 			}
-			ws := &workspace{
-				documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-				docCache:  NewDocumentCache(),
-			}
+			ws := newTestWorkspace(func(testWorkspace *workspace) {
+				testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+			})
 
 			diagnostic := protocol.Diagnostic{
 				Range: protocol.Range{
@@ -79,7 +77,7 @@ func TestGenerateAddImportFix(t *testing.T) {
 				Data: tc.data,
 			}
 
-			action := generateAddImportFix(context.Background(), diagnostic, testDocument, ws)
+			action := generateAddImportFix(t.Context(), diagnostic, testDocument, ws)
 
 			if tc.wantNil {
 				if action != nil {
@@ -107,10 +105,9 @@ func Render() {}
 		URI:     "file:///test.pk",
 		Content: []byte(sfcContent),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -123,7 +120,7 @@ func Render() {}
 		},
 	}
 
-	action := generateAddImportFix(context.Background(), diagnostic, testDocument, ws)
+	action := generateAddImportFix(t.Context(), diagnostic, testDocument, ws)
 
 	if action == nil {
 		t.Fatal("expected non-nil action")

@@ -13,6 +13,8 @@
           "defined_in_file_path": "32_func_returning_func/src/main.go",
           "type_string": "main.Middleware",
           "underlying_type_string": "func(http.Handler) http.Handler",
+          "canonical_type_string": "testcase_32_func_returning_func.Middleware",
+          "canonical_underlying_type_string": "func(net/http.Handler) net/http.Handler",
           "fields": null,
           "methods": [],
           "type_params": [],
@@ -31,6 +33,9 @@
           "signature": {
             "params": null,
             "results": [
+              "func(string) (int, error)"
+            ],
+            "canonical_results": [
               "func(string) (int, error)"
             ]
           },

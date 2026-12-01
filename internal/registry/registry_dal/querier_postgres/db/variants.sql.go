@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const deletevarianttagsforartefact = `DELETE FROM registry_variant_tag WHERE artefact_id = $1 AND release_id = $2;`
+const deleteVariantTagsForArtefact = `DELETE FROM registry_variant_tag WHERE artefact_id = $1 AND release_id = $2;`
 
 type DeleteVariantTagsForArtefactParams struct {
 	ArtefactID string
@@ -12,11 +12,11 @@ type DeleteVariantTagsForArtefactParams struct {
 }
 
 func (queries *Queries) DeleteVariantTagsForArtefact(ctx context.Context, params DeleteVariantTagsForArtefactParams) error {
-	_, err := queries.writer.ExecContext(ctx, deletevarianttagsforartefact, params.ArtefactID, params.ReleaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteVariantTagsForArtefact, params.ArtefactID, params.ReleaseID)
 	return err
 }
 
-const deletevariantsforartefact = `DELETE FROM registry_variant WHERE artefact_id = $1 AND release_id = $2;`
+const deleteVariantsForArtefact = `DELETE FROM registry_variant WHERE artefact_id = $1 AND release_id = $2;`
 
 type DeleteVariantsForArtefactParams struct {
 	ArtefactID string
@@ -24,11 +24,11 @@ type DeleteVariantsForArtefactParams struct {
 }
 
 func (queries *Queries) DeleteVariantsForArtefact(ctx context.Context, params DeleteVariantsForArtefactParams) error {
-	_, err := queries.writer.ExecContext(ctx, deletevariantsforartefact, params.ArtefactID, params.ReleaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteVariantsForArtefact, params.ArtefactID, params.ReleaseID)
 	return err
 }
 
-const getalltagsforartefact = `SELECT variant_id, tag_key, tag_value
+const getAllTagsForArtefact = `SELECT variant_id, tag_key, tag_value
 FROM registry_variant_tag
 WHERE artefact_id = $1;`
 
@@ -39,7 +39,7 @@ type GetAllTagsForArtefactRow struct {
 }
 
 func (queries *Queries) GetAllTagsForArtefact(ctx context.Context, artefactID string) ([]GetAllTagsForArtefactRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getalltagsforartefact, artefactID)
+	rows, err := queries.reader.QueryContext(ctx, getAllTagsForArtefact, artefactID)
 	if err != nil {
 		return nil, err
 	}
@@ -62,7 +62,7 @@ func (queries *Queries) GetAllTagsForArtefact(ctx context.Context, artefactID st
 	return results, nil
 }
 
-const gettagsforartefactids = `SELECT artefact_id, variant_id, tag_key, tag_value
+const getTagsForArtefactIDs = `SELECT artefact_id, variant_id, tag_key, tag_value
 FROM registry_variant_tag
 WHERE artefact_id = ANY($1);`
 
@@ -77,7 +77,7 @@ type GetTagsForArtefactIDsRow struct {
 }
 
 func (queries *Queries) GetTagsForArtefactIDs(ctx context.Context, params GetTagsForArtefactIDsParams) ([]GetTagsForArtefactIDsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, gettagsforartefactids, pikoArrayLiteral(params.IDs))
+	rows, err := queries.reader.QueryContext(ctx, getTagsForArtefactIDs, pikoArrayLiteral(params.IDs))
 	if err != nil {
 		return nil, err
 	}
@@ -100,7 +100,7 @@ func (queries *Queries) GetTagsForArtefactIDs(ctx context.Context, params GetTag
 	return results, nil
 }
 
-const gettagsforvariant = `SELECT tag_key, tag_value
+const getTagsForVariant = `SELECT tag_key, tag_value
 FROM registry_variant_tag
 WHERE artefact_id = $1 AND variant_id = $2;`
 
@@ -114,7 +114,7 @@ type GetTagsForVariantRow struct {
 }
 
 func (queries *Queries) GetTagsForVariant(ctx context.Context, params GetTagsForVariantParams) ([]GetTagsForVariantRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, gettagsforvariant, params.ArtefactID, params.VariantID)
+	rows, err := queries.reader.QueryContext(ctx, getTagsForVariant, params.ArtefactID, params.VariantID)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ func (queries *Queries) GetTagsForVariant(ctx context.Context, params GetTagsFor
 	return results, nil
 }
 
-const getvariantsforartefact = `SELECT variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at
+const getVariantsForArtefact = `SELECT variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at
 FROM registry_variant
 WHERE artefact_id = $1;`
 
@@ -152,7 +152,7 @@ type GetVariantsForArtefactRow struct {
 }
 
 func (queries *Queries) GetVariantsForArtefact(ctx context.Context, artefactID string) ([]GetVariantsForArtefactRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getvariantsforartefact, artefactID)
+	rows, err := queries.reader.QueryContext(ctx, getVariantsForArtefact, artefactID)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (queries *Queries) GetVariantsForArtefact(ctx context.Context, artefactID s
 	return results, nil
 }
 
-const getvariantsforartefactids = `SELECT artefact_id, variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at
+const getVariantsForArtefactIDs = `SELECT artefact_id, variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at
 FROM registry_variant
 WHERE artefact_id = ANY($1);`
 
@@ -194,7 +194,7 @@ type GetVariantsForArtefactIDsRow struct {
 }
 
 func (queries *Queries) GetVariantsForArtefactIDs(ctx context.Context, params GetVariantsForArtefactIDsParams) ([]GetVariantsForArtefactIDsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getvariantsforartefactids, pikoArrayLiteral(params.IDs))
+	rows, err := queries.reader.QueryContext(ctx, getVariantsForArtefactIDs, pikoArrayLiteral(params.IDs))
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func (queries *Queries) GetVariantsForArtefactIDs(ctx context.Context, params Ge
 	return results, nil
 }
 
-const insertvariant = `INSERT INTO registry_variant (artefact_id, release_id, variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at)
+const insertVariant = `INSERT INTO registry_variant (artefact_id, release_id, variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);`
 
 type InsertVariantParams struct {
@@ -233,11 +233,11 @@ type InsertVariantParams struct {
 }
 
 func (queries *Queries) InsertVariant(ctx context.Context, params InsertVariantParams) error {
-	_, err := queries.writer.ExecContext(ctx, insertvariant, params.ArtefactID, params.ReleaseID, params.VariantID, params.StorageKey, params.StorageBackendID, params.MimeType, params.SizeBytes, params.Status, params.CreatedAt)
+	_, err := queries.writer.ExecContext(ctx, insertVariant, params.ArtefactID, params.ReleaseID, params.VariantID, params.StorageKey, params.StorageBackendID, params.MimeType, params.SizeBytes, params.Status, params.CreatedAt)
 	return err
 }
 
-const insertvarianttag = `INSERT INTO registry_variant_tag (artefact_id, release_id, variant_id, tag_key, tag_value)
+const insertVariantTag = `INSERT INTO registry_variant_tag (artefact_id, release_id, variant_id, tag_key, tag_value)
 VALUES ($1, $2, $3, $4, $5);`
 
 type InsertVariantTagParams struct {
@@ -249,6 +249,6 @@ type InsertVariantTagParams struct {
 }
 
 func (queries *Queries) InsertVariantTag(ctx context.Context, params InsertVariantTagParams) error {
-	_, err := queries.writer.ExecContext(ctx, insertvarianttag, params.ArtefactID, params.ReleaseID, params.VariantID, params.TagKey, params.TagValue)
+	_, err := queries.writer.ExecContext(ctx, insertVariantTag, params.ArtefactID, params.ReleaseID, params.VariantID, params.TagKey, params.TagValue)
 	return err
 }

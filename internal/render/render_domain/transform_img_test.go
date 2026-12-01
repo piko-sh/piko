@@ -419,15 +419,14 @@ func TestRenderPikoImg_WithEventDirectives(t *testing.T) {
 		WithCSRFService(mockCSRF).
 		Build()
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		TagName: "piko:img",
 		Attributes: []ast_domain.HTMLAttribute{
 			{Name: "src", Value: "github.com/example/image.png"},
 		},
-		OnEvents: map[string][]ast_domain.Directive{
-			"click": {{RawExpression: "handleClick"}},
-		},
-	}
+	}).SetOnEvents(map[string][]ast_domain.Directive{
+		"click": {{RawExpression: "handleClick"}},
+	})
 
 	var buffer bytes.Buffer
 	qw := qt.AcquireWriter(&buffer)

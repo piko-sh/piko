@@ -4,17 +4,17 @@ description: Enable the Modals and Toasts frontend modules, tune their behaviour
 nav:
   sidebar:
     section: "how-to"
-    subsection: "frontend"
-    order: 10
+    subsection: "client-components"
+    order: 60
 ---
 
 # How to configure modals and toasts
 
-Piko ships three built-in frontend modules (`ModuleAnalytics`, `ModuleModals`, `ModuleToasts`). A project opts into the modules it uses and configures them at bootstrap. Actions can then trigger modal and toast behaviour by adding response helpers. This guide covers the modal and toast modules. See the [server actions reference](../reference/server-actions.md) for the helper mechanism and the [bootstrap options reference](../reference/bootstrap-options.md) for the surrounding API.
+Piko ships three built-in frontend modules, `ModuleAnalytics`, `ModuleModals` and `ModuleToasts`, which are optional pieces of browser code that a project turns on when it needs them. Once a module is on, your actions can open and close modals or show toasts by adding response helpers. This guide covers the modal and toast modules.
 
 ## Enable the modules
 
-Pass each module into `WithFrontendModule`. Some modules accept a typed config value:
+Pass each module you want to `WithFrontendModule` when you create the server. Some modules also accept a typed configuration value:
 
 ```go
 ssr := piko.New(
@@ -30,30 +30,24 @@ ssr := piko.New(
 )
 ```
 
-`WithFrontendModule` accepts an optional typed config as the second argument. Omit it to take the module's defaults.
+The configuration value is the optional second argument, so omit it to keep the module's defaults. In a project created with the Piko wizard, add these options to `baseOptions` in `internal/piko.go`.
 
-## Modals configuration
+## Mark an element as a modal
 
-`piko.ModalsConfig`:
+The modals module does not render modals itself. Instead, you give your own modal element a `modal` attribute. The element can be a PKC component or a plain `<dialog>`, and the module then closes it when the user presses Escape or clicks its backdrop. If the element's backdrop is a child rather than the element itself, add a `modal-backdrop` attribute to that child.
 
-| Field | Default | Behaviour |
-|---|---|---|
-| `DisableCloseOnEscape` | `false` | When `false`, pressing Escape closes the modal. Set to `true` to require an explicit close. |
-| `DisableCloseOnBackdrop` | `false` | When `false`, clicking the backdrop closes the modal. Set to `true` to force the user to use a Close button. |
+```piko
+<dialog modal="customer-edit">
+  <div modal-backdrop></div>
+  <form>...</form>
+</dialog>
+```
 
-## Toasts configuration
-
-`piko.ToastsConfig`:
-
-| Field | Default | Purpose |
-|---|---|---|
-| `Position` | `"bottom-right"` | One of `"top-right"`, `"top-left"`, `"bottom-right"`, `"bottom-left"`, `"top-centre"`, `"bottom-centre"`. |
-| `DefaultDuration` | `5000` | Display time in milliseconds. Set per-toast with the fourth argument to `showToast`. |
-| `MaxVisible` | `5` | Maximum number of toasts visible at once; older ones dismiss. |
+To make the user close a modal with an explicit button, set `DisableCloseOnEscape` or `DisableCloseOnBackdrop` to `true`. The module then stops those events before they reach the modal, so a component that closes itself on Escape stays open as well.
 
 ## Trigger from an action
 
-Use `a.Response().AddHelper(...)` to queue client-side calls that the frontend runtime interprets after the action returns:
+Call `a.Response().AddHelper(...)` to queue browser-side calls that the frontend runtime runs after the action returns. The `showToast` helper comes from the toasts module, while `closeModal`, `updateModal` and `reloadPartial` come from the modals module, so turn on whichever modules your helpers need:
 
 ```go
 func (a *CustomerSaveAction) Call(input CustomerSaveInput) (CustomerSaveResponse, error) {
@@ -65,47 +59,19 @@ func (a *CustomerSaveAction) Call(input CustomerSaveInput) (CustomerSaveResponse
 
     a.Response().AddHelper("showToast", "Customer saved", "success", 3000)
     a.Response().AddHelper("closeModal")
-    a.Response().AddHelper("reloadPartial", "customer-list")
+    a.Response().AddHelper("reloadPartial", "#customer-list")
 
     return CustomerSaveResponse{ID: customer.ID}, nil
 }
 ```
 
-### `showToast` arguments
-
-| Position | Type | Purpose |
-|---|---|---|
-| 1 | `string` | Message body. |
-| 2 | `string` | Severity: `"success"`, `"error"`, `"warning"`, `"info"`. |
-| 3 | `number` (optional) | Duration in milliseconds; overrides `DefaultDuration` for this toast. |
-
-### `closeModal` arguments
-
-| Position | Type | Purpose |
-|---|---|---|
-| 1 | `string` (optional) | Modal name. Closes the modal whose `modal="<name>"` attribute matches. When omitted, the helper falls back to the nearest ancestor `[modal]` of the trigger element. |
-
-### `updateModal` arguments
-
-| Position | Type | Purpose |
-|---|---|---|
-| 1 | `string` (optional) | Modal name, matched against the `modal="<name>"` attribute. When omitted, the helper updates the nearest ancestor `[modal]` of the trigger element. |
-
-Calls the modal element's `update()` method, which refetches the modal body from the server and swaps it in. Use after a server action mutates the data the modal renders.
-
-### `reloadPartial` arguments
-
-| Position | Type | Purpose |
-|---|---|---|
-| 1 | `string` | CSS selector for the partial element. |
-
-The runtime finds the matching partial element in the DOM, refetches it from the server, and swaps it in without a full-page reload.
+Pass `0` as the third `showToast` argument when the user must dismiss the toast themselves. Call `updateModal` after an action changes the data that an open modal shows, so that the modal fetches its body again. When you call `reloadPartial`, pass a CSS selector such as `#customer-list`, because a bare name such as `customer-list` matches a `<customer-list>` element rather than a partial with that name. The [modals and toasts reference](../reference/frontend-modals-and-toasts.md#response-helpers) lists every helper argument.
 
 ## Trigger from client TypeScript
 
-The names `showToast`, `showModal`, `closeModal`, `updateModal`, and `reloadPartial` are server-side helper identifiers. The frontend runtime registers them via `pk.registerHelper(...)`, and they fire when the action response queues them through `Response().AddHelper(...)`. They are **not** flat methods on the `piko` namespace, so calls such as `piko.showModal(...)` from client code are not the public API.
+From client code, call `pk.modal.open(...)` to open a modal, because the helper names `showToast`, `showModal`, `closeModal`, `updateModal` and `reloadPartial` only work when an action response queues them. The frontend runtime registers each helper with `pk.registerHelper(...)` and runs it when an action queues it through `Response().AddHelper(...)`, so the helpers are not methods on the `piko` namespace and calls such as `piko.showModal(...)` are not part of the public API.
 
-To open a modal programmatically from a PKC component, call `pk.modal.open(...)` with a `ModalRequestOptions` object:
+To open a modal from a PKC component, pass a `ModalRequestOptions` object to `pk.modal.open(...)`:
 
 ```typescript
 await pk.modal.open({
@@ -116,37 +82,52 @@ await pk.modal.open({
 });
 ```
 
-`selector` resolves to the modal element in the current DOM (typically rendered conditionally behind a `p-if`). `triggerElement` lets the runtime scope events and animations correctly. `params` flows through to the modal body request as query parameters.
+`selector` finds the modal element in the current DOM, which is often rendered behind a `p-if`. `triggerElement` lets the runtime scope events and animations correctly, and `params` reaches the modal body request as query parameters.
 
-To dispatch a toast from client code, fire the `pk-show-toast` custom event the toast extension listens for:
+To show a toast from client code, dispatch the `pk-show-toast` custom event that the toasts module listens for:
 
 ```typescript
 document.dispatchEvent(new CustomEvent("pk-show-toast", {
     detail: { message: "Saved", variant: "success", duration: 5000 },
+    cancelable: true,
 }));
 ```
 
-To close a modal you already hold a reference to, call its `close()` method directly. The same applies to `update()` for refreshing the body and `reload()` on a partial element.
+To close a modal you already hold a reference to, call its `close()` method directly. In the same way, call `update()` on a modal to refresh its body, or `reload()` on a partial element to fetch it again.
 
-## Style modals and toasts
+## Draw toasts yourself
 
-Both modules ship default styles that match Piko's design tokens. Override them with CSS custom properties at the document root:
+When you want toasts to look or behave differently from the module's own, keep the module on and take over its event. Add a `pk-show-toast` listener and call `event.preventDefault()` in it, and the module then skips its own rendering for that event:
+
+```typescript
+document.addEventListener("pk-show-toast", (event) => {
+    event.preventDefault();
+    const { message, variant } = (event as CustomEvent).detail;
+    myToastLibrary.show(message, variant);
+});
+```
+
+This works for toasts that actions queue as well, because the `showToast` helper always dispatches a cancelable event.
+
+## Style toasts
+
+The toasts module ships default styles, and you change them by setting its CSS custom properties at the document root:
 
 ```css
 :root {
     --piko-toast-background: #1f2937;
     --piko-toast-color: #f9fafb;
     --piko-toast-border-radius: 8px;
-
-    --piko-modal-backdrop: rgba(0, 0, 0, 0.6);
-    --piko-modal-border-radius: 12px;
+    --piko-toast-success: #16a34a;
+    --piko-toast-error: #dc2626;
 }
 ```
 
-The exact variable names ship with the modules. Inspect the rendered DOM to see which variables the current version uses.
+Rules in your own stylesheet always win over the defaults, so you can also restyle the toast classes directly. The [modals and toasts reference](../reference/frontend-modals-and-toasts.md#toast-styling) lists every variable and class. The modals module ships no styles, so style your modal element as you would any other component.
 
 ## See also
 
+- [Frontend modals and toasts modules](../reference/frontend-modals-and-toasts.md) for the configuration fields, helper arguments and styling hooks.
 - [Server actions reference](../reference/server-actions.md) for `Response().AddHelper` and the full helper list.
 - [Bootstrap options reference](../reference/bootstrap-options.md) for `WithFrontendModule` and `WithCustomFrontendModule`.
-- [How to forms](actions/forms.md) for a form flow that triggers toasts after submission.
+- [How to handle form submissions with actions](actions/forms.md) for a form flow that triggers toasts after submission.

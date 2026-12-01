@@ -670,7 +670,7 @@ func TestHandler_AllowedRequest_PassesThrough(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/test", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})
@@ -714,7 +714,7 @@ func TestHandler_DeniedRequest_Returns429(t *testing.T) {
 		handlerCalled = true
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/test", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})
@@ -753,7 +753,7 @@ func TestHandler_ExemptPath_BypassesRateLimit(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/health", nil)
 	recorder := httptest.NewRecorder()
 
 	m.Handler(next).ServeHTTP(recorder, request)
@@ -788,7 +788,7 @@ func TestHandler_HeadersDisabled_NoRateLimitHeaders(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/api/test", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})
@@ -825,7 +825,7 @@ func TestActionHandler_AllowedRequest_ReturnsTrue(t *testing.T) {
 	}
 	m := newRateLimitMiddleware(config, mockService)
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "192.168.1.1",
 	})
@@ -863,7 +863,7 @@ func TestActionHandler_DeniedRequest_ReturnsFalse(t *testing.T) {
 	}
 	m := newRateLimitMiddleware(config, mockService)
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "192.168.1.1",
 	})
@@ -909,7 +909,7 @@ func TestActionHandler_WithOverride_UsesCustomSettings(t *testing.T) {
 		KeySuffix:         "login",
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "192.168.1.1",
 	})
@@ -953,7 +953,7 @@ func TestActionHandler_OverridePartialFields(t *testing.T) {
 		RequestsPerMinute: 100,
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})
@@ -991,7 +991,7 @@ func TestActionHandler_HeadersDisabled_NoHeaders(t *testing.T) {
 	}
 	m := newRateLimitMiddleware(config, mockService)
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})
@@ -1033,7 +1033,7 @@ func TestWithRateLimitClock_OverridesDefaultClock(t *testing.T) {
 func TestExtractOTelContextFromRequest_AlreadyExtracted_ReturnsSameContext(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("traceparent", "00-abc123-def456-01")
 
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
@@ -1050,7 +1050,7 @@ func TestExtractOTelContextFromRequest_AlreadyExtracted_ReturnsSameContext(t *te
 func TestExtractOTelContextFromRequest_NotExtracted_ExtractsAndMarks(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{})
@@ -1069,7 +1069,7 @@ func TestExtractOTelContextFromRequest_NotExtracted_ExtractsAndMarks(t *testing.
 func TestExtractOTelContextFromRequest_NoHeaders_StillMarksExtracted(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{})
 	request = request.WithContext(ctx)
@@ -1431,7 +1431,7 @@ func TestActionHandler_OverrideRequestsPerMinute_PassedToService(t *testing.T) {
 		RequestsPerMinute: 200,
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})
@@ -1469,7 +1469,7 @@ func TestActionHandler_NilOverride_UsesDefaultActionConfig(t *testing.T) {
 		config:  config,
 	}
 
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		ClientIP: "10.0.0.1",
 	})

@@ -117,13 +117,14 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										ResolvedType: &ast_domain.ResolvedTypeInfo{
 											TypeExpression:       typeExprFromString("models.Options"),
 											PackageAlias:         "models",
-											CanonicalPackagePath: "",
+											CanonicalPackagePath: "testcase_15_complex_default_value_parsing/models",
+											UnderlyingTypeString: "struct{Size int; Shape string}",
 										},
 										PropDataSource: &ast_domain.PropDataSource{
 											ResolvedType: &ast_domain.ResolvedTypeInfo{
 												TypeExpression:       typeExprFromString("models.Options"),
 												PackageAlias:         "models",
-												CanonicalPackagePath: "",
+												CanonicalPackagePath: "testcase_15_complex_default_value_parsing/models",
 											},
 											BaseCodeGenVarName: new("partials_avatar_c3a790d9"),
 										},

@@ -285,14 +285,14 @@ func TestHandleNonHybridMode(t *testing.T) {
 		expectLiteral bool
 	}{
 		{
-			name: "with StaticCollectionLiteral returns literal and warning",
+			name: "with StaticCollectionLiteral returns literal and error",
 			ann: &ast_domain.GoGeneratorAnnotation{
 				StaticCollectionLiteral: staticLiteral,
 			},
 			expectLiteral: true,
 		},
 		{
-			name:          "without StaticCollectionLiteral returns nil ident and warning",
+			name:          "without StaticCollectionLiteral returns nil ident and error",
 			ann:           &ast_domain.GoGeneratorAnnotation{},
 			expectLiteral: false,
 		},
@@ -306,7 +306,7 @@ func TestHandleNonHybridMode(t *testing.T) {
 
 			assert.Nil(t, statements, "Should not produce any statements")
 			require.Len(t, diagnostics, 1, "Should produce exactly one diagnostic")
-			assert.Equal(t, ast_domain.Warning, diagnostics[0].Severity)
+			assert.Equal(t, ast_domain.Error, diagnostics[0].Severity)
 			assert.Contains(t, diagnostics[0].Message, "HybridMode is false")
 
 			if tc.expectLiteral {
@@ -367,7 +367,7 @@ func TestEmitHybridCollectionFetcher(t *testing.T) {
 			diagSeverity:  ast_domain.Error,
 		},
 		{
-			name: "non-hybrid mode with literal returns literal and warning",
+			name: "non-hybrid mode with literal returns literal and error",
 			ann: &ast_domain.GoGeneratorAnnotation{
 				IsHybridCollection:      true,
 				DynamicCollectionInfo:   &collection_dto.DynamicCollectionInfo{},
@@ -375,10 +375,10 @@ func TestEmitHybridCollectionFetcher(t *testing.T) {
 			},
 			expectLiteral: true,
 			expectDiag:    true,
-			diagSeverity:  ast_domain.Warning,
+			diagSeverity:  ast_domain.Error,
 		},
 		{
-			name: "non-hybrid mode without literal returns nil and warning",
+			name: "non-hybrid mode without literal returns nil and error",
 			ann: &ast_domain.GoGeneratorAnnotation{
 				IsHybridCollection:      true,
 				DynamicCollectionInfo:   &collection_dto.DynamicCollectionInfo{},
@@ -386,7 +386,7 @@ func TestEmitHybridCollectionFetcher(t *testing.T) {
 			},
 			expectNilExpr: true,
 			expectDiag:    true,
-			diagSeverity:  ast_domain.Warning,
+			diagSeverity:  ast_domain.Error,
 		},
 		{
 			name: "hybrid mode generates getter call expression",

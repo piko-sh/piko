@@ -23,7 +23,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestExtractPackageName_SimplePackage(t *testing.T) {
@@ -75,16 +75,16 @@ func TestExtractPackageName_PackageInCommentOnly(t *testing.T) {
 
 func TestCreatePageEntryFromManifest_FoundInPages(t *testing.T) {
 
-	manifest := &generator_dto.Manifest{
-		Pages: map[string]generator_dto.ManifestPageEntry{
+	manifest := &pagecontract_dto.Manifest{
+		Pages: map[string]pagecontract_dto.ManifestPageEntry{
 			"src/pages/home.go": {
 				PackagePath:        "example.com/pages/home",
 				OriginalSourcePath: "src/pages/home.go",
 				RoutePatterns:      map[string]string{"/": "/"},
 			},
 		},
-		Partials: map[string]generator_dto.ManifestPartialEntry{},
-		Emails:   map[string]generator_dto.ManifestEmailEntry{},
+		Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+		Emails:   map[string]pagecontract_dto.ManifestEmailEntry{},
 	}
 
 	entry := createPageEntryFromManifest(manifest, "src/pages/home.go")
@@ -96,9 +96,9 @@ func TestCreatePageEntryFromManifest_FoundInPages(t *testing.T) {
 
 func TestCreatePageEntryFromManifest_FoundInPartials(t *testing.T) {
 
-	manifest := &generator_dto.Manifest{
-		Pages: map[string]generator_dto.ManifestPageEntry{},
-		Partials: map[string]generator_dto.ManifestPartialEntry{
+	manifest := &pagecontract_dto.Manifest{
+		Pages: map[string]pagecontract_dto.ManifestPageEntry{},
+		Partials: map[string]pagecontract_dto.ManifestPartialEntry{
 			"src/partials/header.go": {
 				PackagePath:        "example.com/partials/header",
 				OriginalSourcePath: "src/partials/header.go",
@@ -106,7 +106,7 @@ func TestCreatePageEntryFromManifest_FoundInPartials(t *testing.T) {
 				StyleBlock:         "h1 { color: red }",
 			},
 		},
-		Emails: map[string]generator_dto.ManifestEmailEntry{},
+		Emails: map[string]pagecontract_dto.ManifestEmailEntry{},
 	}
 
 	entry := createPageEntryFromManifest(manifest, "src/partials/header.go")
@@ -120,10 +120,10 @@ func TestCreatePageEntryFromManifest_FoundInPartials(t *testing.T) {
 
 func TestCreatePageEntryFromManifest_FoundInEmails(t *testing.T) {
 
-	manifest := &generator_dto.Manifest{
-		Pages:    map[string]generator_dto.ManifestPageEntry{},
-		Partials: map[string]generator_dto.ManifestPartialEntry{},
-		Emails: map[string]generator_dto.ManifestEmailEntry{
+	manifest := &pagecontract_dto.Manifest{
+		Pages:    map[string]pagecontract_dto.ManifestPageEntry{},
+		Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+		Emails: map[string]pagecontract_dto.ManifestEmailEntry{
 			"src/emails/welcome.go": {
 				PackagePath:        "example.com/emails/welcome",
 				OriginalSourcePath: "src/emails/welcome.go",
@@ -141,10 +141,10 @@ func TestCreatePageEntryFromManifest_FoundInEmails(t *testing.T) {
 
 func TestCreatePageEntryFromManifest_NotFound(t *testing.T) {
 
-	manifest := &generator_dto.Manifest{
-		Pages:    map[string]generator_dto.ManifestPageEntry{},
-		Partials: map[string]generator_dto.ManifestPartialEntry{},
-		Emails:   map[string]generator_dto.ManifestEmailEntry{},
+	manifest := &pagecontract_dto.Manifest{
+		Pages:    map[string]pagecontract_dto.ManifestPageEntry{},
+		Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+		Emails:   map[string]pagecontract_dto.ManifestEmailEntry{},
 	}
 
 	entry := createPageEntryFromManifest(manifest, "src/nonexistent.go")
@@ -153,14 +153,14 @@ func TestCreatePageEntryFromManifest_NotFound(t *testing.T) {
 
 func TestCreatePageEntryFromManifest_PagesHasPriority(t *testing.T) {
 
-	manifest := &generator_dto.Manifest{
-		Pages: map[string]generator_dto.ManifestPageEntry{
+	manifest := &pagecontract_dto.Manifest{
+		Pages: map[string]pagecontract_dto.ManifestPageEntry{
 			"src/comp.go": {PackagePath: "page-pkg"},
 		},
-		Partials: map[string]generator_dto.ManifestPartialEntry{
+		Partials: map[string]pagecontract_dto.ManifestPartialEntry{
 			"src/comp.go": {PackagePath: "partial-pkg"},
 		},
-		Emails: map[string]generator_dto.ManifestEmailEntry{},
+		Emails: map[string]pagecontract_dto.ManifestEmailEntry{},
 	}
 
 	entry := createPageEntryFromManifest(manifest, "src/comp.go")

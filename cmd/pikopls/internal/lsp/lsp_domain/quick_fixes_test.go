@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -149,12 +148,11 @@ func TestGenerateQuickFixes_NoDiagnosticCode_ReturnsFallbackFixes(t *testing.T) 
 		Content: []byte(`<template><div>{{ undefined }}</div></template>`),
 	}
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			testDocument.URI: testDocument,
-		},
-		docCache: NewDocumentCache(),
-	}
+		}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -166,7 +164,7 @@ func TestGenerateQuickFixes_NoDiagnosticCode_ReturnsFallbackFixes(t *testing.T) 
 		Code:     nil,
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 
 	if len(actions) == 0 {
 		t.Log("no actions generated (expected when fallback can extract variable)")
@@ -179,12 +177,11 @@ func TestGenerateQuickFixes_UnknownCode_ReturnsFallbackFixes(t *testing.T) {
 		Content: []byte(`<template><div>test</div></template>`),
 	}
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			testDocument.URI: testDocument,
-		},
-		docCache: NewDocumentCache(),
-	}
+		}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -196,7 +193,7 @@ func TestGenerateQuickFixes_UnknownCode_ReturnsFallbackFixes(t *testing.T) {
 		Code:     "unknown_code",
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 
 	_ = actions
 }
@@ -207,12 +204,11 @@ func TestGenerateFallbackFixes_UndefinedMessage_GeneratesAction(t *testing.T) {
 		Content: []byte(`<template><div>test</div></template>`),
 	}
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			testDocument.URI: testDocument,
-		},
-		docCache: NewDocumentCache(),
-	}
+		}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -248,12 +244,11 @@ func TestGenerateFallbackFixes_NotFoundMessage_GeneratesAction(t *testing.T) {
 		Content: []byte(`<template><div>test</div></template>`),
 	}
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			testDocument.URI: testDocument,
-		},
-		docCache: NewDocumentCache(),
-	}
+		}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -276,10 +271,9 @@ func TestGenerateQuickFixes_TypeMismatchCode_DispatchesToCoerceFix(t *testing.T)
 		URI:     "file:///test.pk",
 		Content: []byte(`<template><div></div></template>`),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -292,7 +286,7 @@ func TestGenerateQuickFixes_TypeMismatchCode_DispatchesToCoerceFix(t *testing.T)
 		},
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 
 	if len(actions) != 0 {
 		t.Errorf("expected 0 actions for type mismatch with can_coerce=false, got %d", len(actions))
@@ -304,10 +298,9 @@ func TestGenerateQuickFixes_UndefinedVariableCode_DispatchesToVariableFixes(t *t
 		URI:     "file:///test.pk",
 		Content: []byte(`<template><div></div></template>`),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -320,7 +313,7 @@ func TestGenerateQuickFixes_UndefinedVariableCode_DispatchesToVariableFixes(t *t
 		},
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 	if len(actions) != 1 {
 		t.Fatalf("expected 1 action, got %d", len(actions))
 	}
@@ -335,10 +328,9 @@ func TestGenerateQuickFixes_UndefinedPartialAliasCode(t *testing.T) {
 		URI:     "file:///test.pk",
 		Content: []byte(`<template><div></div></template>`),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -351,7 +343,7 @@ func TestGenerateQuickFixes_UndefinedPartialAliasCode(t *testing.T) {
 		},
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 	if len(actions) != 1 {
 		t.Fatalf("expected 1 action, got %d", len(actions))
 	}
@@ -362,10 +354,9 @@ func TestGenerateQuickFixes_MissingRequiredPropCode(t *testing.T) {
 		URI:     "file:///test.pk",
 		Content: []byte(`<template><div></div></template>`),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -376,7 +367,7 @@ func TestGenerateQuickFixes_MissingRequiredPropCode(t *testing.T) {
 		Data: nil,
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 	if len(actions) != 0 {
 		t.Errorf("expected 0 actions for nil data, got %d", len(actions))
 	}
@@ -387,10 +378,9 @@ func TestGenerateQuickFixes_MissingImportCode(t *testing.T) {
 		URI:     "file:///test.pk",
 		Content: []byte(`<template><div></div></template>`),
 	}
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{testDocument.URI: testDocument},
-		docCache:  NewDocumentCache(),
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{testDocument.URI: testDocument}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -401,7 +391,7 @@ func TestGenerateQuickFixes_MissingImportCode(t *testing.T) {
 		Data: nil,
 	}
 
-	actions := generateQuickFixes(context.Background(), diagnostic, testDocument, ws)
+	actions := generateQuickFixes(t.Context(), diagnostic, testDocument, ws)
 	if len(actions) != 0 {
 		t.Errorf("expected 0 actions for nil data, got %d", len(actions))
 	}
@@ -413,12 +403,11 @@ func TestGenerateFallbackFixes_NoMatchingPattern_ReturnsEmpty(t *testing.T) {
 		Content: []byte(`<template><div>test</div></template>`),
 	}
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			testDocument.URI: testDocument,
-		},
-		docCache: NewDocumentCache(),
-	}
+		}
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{

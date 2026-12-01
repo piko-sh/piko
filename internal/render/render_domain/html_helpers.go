@@ -41,6 +41,10 @@ type htmlLinksCache struct {
 }
 
 const (
+	// themeVariablePrefix is the prefix put before each website theme key to form its CSS
+	// custom property name (written as "--g-<key>").
+	themeVariablePrefix = "g-"
+
 	// frameworkThemeCSS holds the rules for elements the framework itself writes.
 	//
 	// They live in theme.css rather than in style attributes, so a Content Security Policy
@@ -220,7 +224,7 @@ func (ro *RenderOrchestrator) BuildThemeCSS(
 
 	if websiteConfig == nil {
 		err := errors.New("no website config provided for theme CSS")
-		l.Error("Missing website config", logger_domain.Error(err))
+		l.Error(ctx, "Missing website config", logger_domain.Error(err))
 		BuildThemeCSSErrorCount.Add(ctx, 1)
 		return nil, err
 	}
@@ -408,7 +412,7 @@ func writeThemeVariables(builder *strings.Builder, websiteConfig *config.Website
 
 		for _, key := range themeKeys {
 			value := websiteConfig.Theme[key]
-			builder.WriteString("  --g-")
+			builder.WriteString("  --" + themeVariablePrefix)
 			builder.WriteString(key)
 			builder.WriteString(": ")
 			builder.WriteString(value)

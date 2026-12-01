@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const dispatchablepage = `SELECT
+const dispatchablePage = `SELECT
     id, workflow_id, executor, priority,
     payload, config,
     result, status, execute_at, attempt, last_error, created_at, updated_at, deduplication_key,
@@ -51,13 +51,16 @@ type DispatchablePageRow struct {
 }
 
 func (queries *Queries) DispatchablePage(ctx context.Context, params DispatchablePageParams) ([]DispatchablePageRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, dispatchablepage, params.ExecuteAt, params.ExecuteAt2, params.ID, params.LastPublishedAt, params.Limit)
+	rows, err := queries.reader.QueryContext(ctx, dispatchablePage, params.ExecuteAt, params.ExecuteAt2, params.ID, params.LastPublishedAt, params.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []DispatchablePageRow
 	if rows.Next() {
+		if params.Limit > 0 {
+			results = make([]DispatchablePageRow, 0, min(params.Limit, 256))
+		}
 		var row DispatchablePageRow
 		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig}
 		for more := true; more; more = rows.Next() {
@@ -74,7 +77,7 @@ func (queries *Queries) DispatchablePage(ctx context.Context, params Dispatchabl
 	return results, nil
 }
 
-const listorphanedtasks = `SELECT
+const listOrphanedTasks = `SELECT
     id, workflow_id, executor, priority,
     payload, config,
     result, status, execute_at, attempt, last_error, created_at, updated_at, deduplication_key,
@@ -121,13 +124,16 @@ type ListOrphanedTasksRow struct {
 }
 
 func (queries *Queries) ListOrphanedTasks(ctx context.Context, params ListOrphanedTasksParams) ([]ListOrphanedTasksRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listorphanedtasks, params.UpdatedAt, params.ExpiresAt, params.Limit)
+	rows, err := queries.reader.QueryContext(ctx, listOrphanedTasks, params.UpdatedAt, params.ExpiresAt, params.Limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListOrphanedTasksRow
 	if rows.Next() {
+		if params.Limit > 0 {
+			results = make([]ListOrphanedTasksRow, 0, min(params.Limit, 256))
+		}
 		var row ListOrphanedTasksRow
 		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig}
 		for more := true; more; more = rows.Next() {
@@ -144,7 +150,7 @@ func (queries *Queries) ListOrphanedTasks(ctx context.Context, params ListOrphan
 	return results, nil
 }
 
-const markpublished = `UPDATE orchestrator_tasks
+const markPublished = `UPDATE orchestrator_tasks
 SET last_published_at = $1
 WHERE id = ANY($2);`
 
@@ -154,11 +160,11 @@ type MarkPublishedParams struct {
 }
 
 func (queries *Queries) MarkPublished(ctx context.Context, params MarkPublishedParams) error {
-	_, err := queries.writer.ExecContext(ctx, markpublished, params.LastPublishedAt, pikoArrayLiteral(params.IDs))
+	_, err := queries.writer.ExecContext(ctx, markPublished, params.LastPublishedAt, pikoArrayLiteral(params.IDs))
 	return err
 }
 
-const purgeterminaltasks = `DELETE FROM orchestrator_tasks
+const purgeTerminalTasks = `DELETE FROM orchestrator_tasks
 WHERE id IN (
     SELECT id FROM orchestrator_tasks
     WHERE status IN ('COMPLETE', 'FAILED') AND updated_at < $1
@@ -177,7 +183,7 @@ type PurgeTerminalTasksParams struct {
 }
 
 func (queries *Queries) PurgeTerminalTasks(ctx context.Context, params PurgeTerminalTasksParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, purgeterminaltasks, params.UpdatedAt, params.Limit)
+	results, err := queries.writer.ExecContext(ctx, purgeTerminalTasks, params.UpdatedAt, params.Limit)
 	if err != nil {
 		return 0, err
 	}

@@ -99,7 +99,7 @@ func (s *buildSeedSink) PrepareExternalRoots(ctx context.Context, roots []string
 		return
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Created sandbox factory for external modules", logger_domain.Int("allowed_paths", len(roots)))
+	l.Internal(ctx, "Created sandbox factory for external modules", logger_domain.Int("allowed_paths", len(roots)))
 	s.external.Store(&externalSandboxes{factory: factory})
 }
 

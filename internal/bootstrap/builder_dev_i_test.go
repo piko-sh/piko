@@ -37,8 +37,8 @@ import (
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/security/security_domain"
@@ -58,7 +58,7 @@ func (*registeringInterpreterPool) Get() (templater_domain.InterpreterPort, erro
 
 func (*registeringInterpreter) CompileAndExecute(_ context.Context, modulePath string, packages map[string]map[string]string) error {
 	for packagePath := range packages {
-		templater_domain.RegisterASTFunc(modulePath+"/"+packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+		templater_domain.RegisterASTFunc(modulePath+"/"+packagePath, func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 			return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 		})
 	}

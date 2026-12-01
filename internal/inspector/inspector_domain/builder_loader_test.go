@@ -20,8 +20,10 @@ package inspector_domain
 
 import (
 	"context"
+	"go/token"
 	"testing"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/packages"
@@ -204,4 +206,19 @@ func TestLoaderBuildFlagsDisablesVCSStamping(t *testing.T) {
 	configured := []string{"-tags=x"}
 	_ = loaderBuildFlags(configured)
 	assert.Equal(t, []string{"-tags=x"}, configured, "the caller's flags must not be modified")
+}
+
+func TestParsedSourceRecorderRecordsTheBytesHandedToTheParser(t *testing.T) {
+	t.Parallel()
+
+	recorder := newParsedSourceRecorder()
+	file, err := recorder.parseFile(token.NewFileSet(), "a.go", []byte("package a\n"))
+	require.NoError(t, err)
+	hashes := recorder.hashes()
+	_, err = recorder.parseFile(token.NewFileSet(), "b.go", []byte("package b\n"))
+	require.NoError(t, err)
+
+	assert.Equal(t, "a", file.Name.Name)
+	assert.Equal(t, map[string]uint64{"a.go": xxhash.Sum64String("package a\n")}, hashes)
+	assert.Len(t, recorder.hashes(), 2)
 }

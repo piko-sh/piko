@@ -31,11 +31,6 @@ import (
 // EmitterConfig holds settings for code generation. It is created once per EmitCode call
 // and never changed, with field ordering set for memory alignment.
 type EmitterConfig struct {
-	// SourcePathHasClientScript maps source file paths to whether they contain client-side
-	// scripts. When a path is present, its boolean value is returned directly; when absent,
-	// the script detection falls back to other methods.
-	SourcePathHasClientScript map[string]bool
-
 	// CanonicalGoPackagePath is the full import path of the package being generated.
 	CanonicalGoPackagePath string
 
@@ -65,29 +60,8 @@ type EmitterConfig struct {
 	// IsPage indicates whether the node is a full page rather than a partial.
 	IsPage bool
 
-	// HasClientScript indicates whether the template has client-side scripts.
-	HasClientScript bool
-
-	// EnablePrerendering controls whether static nodes are prerendered to HTML bytes. When
-	// false, all nodes use AST fallback rendering.
-	EnablePrerendering bool
-
-	// EnableStaticHoisting controls whether static nodes are hoisted to package-level
-	// variables. When false, all nodes are built dynamically at render time.
-	EnableStaticHoisting bool
-
-	// StripHTMLComments controls whether comment nodes are omitted from output.
-	StripHTMLComments bool
-
-	// EnableDwarfLineDirectives controls whether //line directives are valid DWARF
-	// directives (true) or plain comments with a space (false).
-	EnableDwarfLineDirectives bool
-
-	// FormatGeneratedCode runs go/format.Source on the emitted code so it is
-	// gofmt-canonical. Off by default: the direct printer output is already valid,
-	// compilable Go, and skipping the format pass avoids its per-artefact parse+reprint (the
-	// dominant build allocation).
-	FormatGeneratedCode bool
+	// Policy is the emission policy the component is emitted under.
+	Policy generator_dto.EmissionPolicy
 }
 
 // LoopIterableInfo holds information about an extracted p-for collection variable. This
@@ -178,7 +152,7 @@ func resolveBaseDirectory(ctx context.Context, baseDirectory string, absolute fu
 	absoluteDirectory, err := absolute(baseDirectory)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Could not make the base directory absolute; source paths in generated comments may be wrong",
+		l.Warn(ctx, "Could not make the base directory absolute; source paths in generated comments may be wrong",
 			logger_domain.String("baseDir", baseDirectory),
 			logger_domain.Error(err))
 		return baseDirectory

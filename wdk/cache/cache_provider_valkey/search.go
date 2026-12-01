@@ -90,7 +90,7 @@ func (a *ValkeyAdapter[K, V]) ensureIndexExists(ctx context.Context) error {
 	err := a.client.Do(ctx, a.client.B().Arbitrary("FT.INFO").Keys(a.indexName).Build()).Error()
 	if err == nil {
 		a.indexCreated = true
-		l.Internal("Valkey Search index already exists", logger.String(logKeyIndex, a.indexName))
+		l.Internal(ctx, "Valkey Search index already exists", logger.String(logKeyIndex, a.indexName))
 		return nil
 	}
 
@@ -124,12 +124,12 @@ func (a *ValkeyAdapter[K, V]) createIndex(ctx context.Context) error {
 
 		switch field.Type {
 		case cache.FieldTypeText:
-			l.Internal("Skipping TEXT field in Valkey Search index; Valkey Search does not support TEXT fields",
+			l.Internal(ctx, "Skipping TEXT field in Valkey Search index; Valkey Search does not support TEXT fields",
 				logger.String("field", field.Name),
 				logger.String(logKeyIndex, a.indexName))
 			continue
 		case cache.FieldTypeGeo:
-			l.Internal("Skipping GEO field in Valkey Search index; Valkey Search does not support GEO fields",
+			l.Internal(ctx, "Skipping GEO field in Valkey Search index; Valkey Search does not support GEO fields",
 				logger.String("field", field.Name),
 				logger.String(logKeyIndex, a.indexName))
 			continue
@@ -161,7 +161,7 @@ func (a *ValkeyAdapter[K, V]) createIndex(ctx context.Context) error {
 		return fmt.Errorf("failed to create Valkey Search index %s: %w", a.indexName, err)
 	}
 
-	l.Internal("Created Valkey Search index",
+	l.Internal(ctx, "Created Valkey Search index",
 		logger.String(logKeyIndex, a.indexName),
 		logger.Int("fields", fieldCount))
 
@@ -343,7 +343,7 @@ func (a *ValkeyAdapter[K, V]) parseSearchHit(ctx context.Context, rawResults []v
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key from search result",
+		l.Trace(ctx, "Failed to decode key from search result",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -365,7 +365,7 @@ func (a *ValkeyAdapter[K, V]) parseSearchHit(ctx context.Context, rawResults []v
 
 	var value V
 	if err := json.Unmarshal([]byte(jsonString), &value); err != nil {
-		l.Trace("Failed to unmarshal search result value",
+		l.Trace(ctx, "Failed to unmarshal search result value",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -407,14 +407,14 @@ func (a *ValkeyAdapter[K, V]) indexDocument(ctx context.Context, keyString strin
 	}
 
 	if err := a.ensureIndexExists(ctx); err != nil {
-		l.Warn("Failed to ensure search index exists",
+		l.Warn(ctx, "Failed to ensure search index exists",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return
 	}
 
 	if err := a.setJSONValue(ctx, keyString, value); err != nil {
-		l.Warn("Failed to index document",
+		l.Warn(ctx, "Failed to index document",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 	}
@@ -519,7 +519,7 @@ func (a *ValkeyAdapter[K, V]) dropIndex(ctx context.Context) {
 	command := a.client.B().Arbitrary("FT.DROPINDEX").Keys(a.indexName)
 	if err := a.client.Do(ctx, command.Build()).Error(); err != nil {
 		if !isUnknownIndexError(err) {
-			l.Warn("Failed to drop search index",
+			l.Warn(ctx, "Failed to drop search index",
 				logger.String(logKeyIndex, a.indexName),
 				logger.Error(err))
 		}
@@ -654,7 +654,7 @@ func (a *ValkeyAdapter[K, V]) parseVectorSearchHit(ctx context.Context, rawResul
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key from vector search result",
+		l.Trace(ctx, "Failed to decode key from vector search result",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -676,7 +676,7 @@ func (a *ValkeyAdapter[K, V]) parseVectorSearchHit(ctx context.Context, rawResul
 
 	var value V
 	if err := json.Unmarshal([]byte(jsonString), &value); err != nil {
-		l.Trace("Failed to unmarshal vector search result value",
+		l.Trace(ctx, "Failed to unmarshal vector search result value",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false

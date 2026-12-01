@@ -667,7 +667,7 @@ func TestFindEnclosingCallExpr(t *testing.T) {
 			name: "finds call expression containing position",
 			tree: func() *ast_domain.TemplateAST {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 20)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.CallExpression{
 						Callee: &ast_domain.Identifier{
 							Name:             "myFunc",
@@ -686,7 +686,7 @@ func TestFindEnclosingCallExpr(t *testing.T) {
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     10,
 					},
-				}
+				})
 				return newTestAnnotatedAST(node)
 			}(),
 			position:     protocol.Position{Line: 0, Character: 8},

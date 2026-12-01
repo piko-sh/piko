@@ -25,6 +25,7 @@ import (
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
+	"piko.sh/piko/internal/premailer"
 )
 
 // Service provides email sending capabilities through multiple providers.
@@ -63,10 +64,49 @@ type EmailBuilder = email_domain.EmailBuilder
 // TemplatedEmailBuilder provides a fluent interface for constructing templated emails.
 type TemplatedEmailBuilder[PropsT any] = email_domain.TemplatedEmailBuilder[PropsT]
 
+// PremailerOptions holds the CSS inlining settings for a templated email. Pass it to
+// TemplatedEmailBuilder.PremailerOptions, starting from DefaultPremailerOptions.
+type PremailerOptions = premailer.Options
+
+// ProviderOption configures an email provider, such as its rate limit. Pass it to a
+// provider constructor.
+type ProviderOption = email_domain.ProviderOption
+
 const (
 	// EmailNameDefault is the default name used for email addresses.
 	EmailNameDefault = email_dto.EmailNameDefault
 )
+
+// DefaultPremailerOptions returns the CSS inlining settings for templated emails.
+//
+// Start with these defaults to retain shorthand expansion and !important handling. An
+// empty Theme resolves var() references against the site theme. A custom Theme maps
+// property names without the leading "--" to their values.
+//
+// Returns PremailerOptions which holds the default inlining settings.
+func DefaultPremailerOptions() PremailerOptions {
+	return email_domain.DefaultPremailerOptions()
+}
+
+// WithRateLimit sets the sustained request rate and maximum burst for an email
+// provider.
+//
+// Takes callsPerSecond (float64) which sets the sustained rate. A nonpositive rate
+// disables the limiter.
+// Takes burst (int) which limits calls in a single burst. A nonpositive burst uses the
+// whole-number part of the rate, with a minimum of one.
+//
+// Returns ProviderOption which applies the rate limit.
+func WithRateLimit(callsPerSecond float64, burst int) ProviderOption {
+	return email_domain.WithRateLimit(callsPerSecond, burst)
+}
+
+// WithUnlimitedRate turns off the rate limit an email provider applies to its API calls.
+//
+// Returns ProviderOption which removes the rate limit.
+func WithUnlimitedRate() ProviderOption {
+	return email_domain.WithUnlimitedRate()
+}
 
 // NewService creates a new email service instance.
 //

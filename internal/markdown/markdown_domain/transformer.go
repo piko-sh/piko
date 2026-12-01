@@ -30,6 +30,7 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/markdown/markdown_ast"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -664,8 +665,7 @@ func (t *transformer) transformPikoShortcode(ctx context.Context, infoString str
 	propsLocation := t.infoStringLocation(fcb, propsStart)
 	parseStart := ast_domain.Location{
 		Line:   propsLocation.Line,
-		Column: propsLocation.Column - utf8.RuneCountInString(dummyPrefix),
-		Offset: 0,
+		Column: propsLocation.Column - safeconv.IntToInt32(utf8.RuneCountInString(dummyPrefix)),
 	}
 	parsed, err := ast_domain.Parse(ctx, dummyTag, t.sourcePath, &parseStart)
 	if err != nil {
@@ -688,8 +688,8 @@ func (t *transformer) transformPikoShortcode(ctx context.Context, infoString str
 	node.NodeType = ast_domain.NodeElement
 	node.TagName = componentName
 	node.Attributes = dummyNode.Attributes
-	node.DynamicAttributes = dummyNode.DynamicAttributes
-	node.Directives = dummyNode.Directives
+	node.SetDynamicAttributes(dummyNode.DynamicAttributes())
+	node.SetDirectives(dummyNode.Directives())
 	node.Location = location
 
 	if fcb.HasChildren() {
@@ -716,7 +716,7 @@ func (t *transformer) infoStringLocation(fcb *markdown_ast.FencedCodeBlock, inde
 	}
 	offset := segment.Start + index
 	line, column := t.locationMapper.Position(offset)
-	return ast_domain.Location{Line: line, Column: column, Offset: offset}
+	return ast_domain.Location{Line: safeconv.IntToInt32(line), Column: safeconv.IntToInt32(column)}
 }
 
 // getNodeLocation extracts the line and column number from a piko markdown AST node.
@@ -725,9 +725,8 @@ func (t *transformer) infoStringLocation(fcb *markdown_ast.FencedCodeBlock, inde
 //
 // Takes node (markdown_ast.Node) which is the AST node to locate.
 //
-// Returns ast_domain.Location which contains the line, column, and byte offset of the
-// node.
-// Returns an empty location if the node is nil or has no position data.
+// Returns ast_domain.Location which gives the line and column, or the zero location for a
+// nil node or one without position data.
 func (t *transformer) getNodeLocation(node markdown_ast.Node) ast_domain.Location {
 	startOffset := -1
 	for range markdown_ast.MaxMarkdownDepth {
@@ -749,9 +748,8 @@ func (t *transformer) getNodeLocation(node markdown_ast.Node) ast_domain.Locatio
 	line, column := t.locationMapper.Position(startOffset)
 
 	return ast_domain.Location{
-		Line:   line,
-		Column: column,
-		Offset: startOffset,
+		Line:   safeconv.IntToInt32(line),
+		Column: safeconv.IntToInt32(column),
 	}
 }
 

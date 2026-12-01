@@ -152,6 +152,18 @@ func ActionInputSource(arguments map[string]any, key string) map[string]any {
 	return binder.ActionInputSource(arguments, key)
 }
 
+// ActionNestedInputSource selects one parameter's arguments in a multi-parameter
+// action.
+//
+// Takes arguments (map[string]any) which holds the decoded arguments.
+// Takes key (string) which names the parameter.
+//
+// Returns map[string]any which is the original nested map, or an empty map when the key
+// is missing or holds another type.
+func ActionNestedInputSource(arguments map[string]any, key string) map[string]any {
+	return binder.ActionNestedInputSource(arguments, key)
+}
+
 // WithMaxSliceSize returns an Option to set a per-call limit for slice growth. It
 // overrides the global limit for this Bind call only.
 //

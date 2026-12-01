@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file focuses on the logic for resolving package aliases and type names from
-// various contexts, including file-scoped imports and local aliases.
-
 import (
 	goast "go/ast"
 	"path/filepath"
@@ -45,69 +42,10 @@ func (ti *TypeQuerier) findNamedType(typeName, typePackageAlias, importerPackage
 	packagePath, pathFound := ti.resolvePackagePath(typePackageAlias, importerPackagePath, importerFilePath)
 
 	if !pathFound {
-		return ti.findTypeThroughAliasFallback(typeName, typePackageAlias, importerPackagePath)
+		return nil, ""
 	}
 
 	return ti.lookupTypeInPackage(typeName, typePackageAlias, packagePath)
-}
-
-// findTypeThroughAliasFallback handles the case where an alias refers to the current
-// package. For example, dto_alias.TransactionDto where dto_alias is an import alias for
-// the dtos package, but we are trying to resolve it from within that same package.
-//
-// Takes typeName (string) which is the name of the type to find.
-// Takes typePackageAlias (string) which is the import alias used for the package.
-// Takes importerPackagePath (string) which is the package path being imported.
-//
-// Returns *inspector_dto.Type which is the resolved type, or nil if not found.
-// Returns string which is the package alias, or empty if not found.
-//
-// Searches packages in sorted order for consistent results.
-func (ti *TypeQuerier) findTypeThroughAliasFallback(typeName, typePackageAlias, importerPackagePath string) (*inspector_dto.Type, string) {
-	pkgPaths := make([]string, 0, len(ti.typeData.Packages))
-	for packagePath := range ti.typeData.Packages {
-		pkgPaths = append(pkgPaths, packagePath)
-	}
-	slices.Sort(pkgPaths)
-
-	for _, packagePath := range pkgPaths {
-		pkg := ti.typeData.Packages[packagePath]
-		if namedType := ti.findTypeViaFileImports(pkg, typeName, typePackageAlias, importerPackagePath); namedType != nil {
-			return namedType, typePackageAlias
-		}
-	}
-	return nil, ""
-}
-
-// findTypeViaFileImports checks if a package's file imports contain an alias pointing to
-// the target path.
-//
-// Iterates over file imports in sorted order for deterministic results.
-//
-// Takes pkg (*inspector_dto.Package) which provides the package to search.
-// Takes typeName (string) which specifies the type name to find.
-// Takes typePackageAlias (string) which is the import alias to match.
-// Takes targetPackagePath (string) which is the expected import path.
-//
-// Returns *inspector_dto.Type which is the found type, or nil if not found.
-func (ti *TypeQuerier) findTypeViaFileImports(pkg *inspector_dto.Package, typeName, typePackageAlias, targetPackagePath string) *inspector_dto.Type {
-	filePaths := make([]string, 0, len(pkg.FileImports))
-	for filePath := range pkg.FileImports {
-		filePaths = append(filePaths, filePath)
-	}
-	slices.Sort(filePaths)
-
-	for _, filePath := range filePaths {
-		fileImports := pkg.FileImports[filePath]
-		if aliasPath, found := fileImports[typePackageAlias]; found && aliasPath == targetPackagePath {
-			if targetPackage, ok := ti.typeData.Packages[targetPackagePath]; ok && targetPackage != nil && targetPackage.NamedTypes != nil {
-				if namedType, typeFound := targetPackage.NamedTypes[typeName]; typeFound {
-					return namedType
-				}
-			}
-		}
-	}
-	return nil
 }
 
 // lookupTypeInPackage looks up a type in the resolved package and handles alias access
@@ -333,7 +271,7 @@ func (ti *TypeQuerier) resolveLocalAlias(expression goast.Expr, currentFilePath 
 	}
 	typeName := identifier.Name
 
-	file, ok := ti.localPackageFiles[currentFilePath]
+	file, ok := ti.localFiles.file(currentFilePath)
 	if !ok {
 		return nil, "", false
 	}

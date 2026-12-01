@@ -21,6 +21,7 @@ package gopls_bridge
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -64,6 +65,10 @@ var (
 	// has been closed. Callers treat it as a signal to fall back to piko's own intelligence
 	// rather than an editor-visible error.
 	ErrGoplsUnavailable = errors.New("gopls bridge unavailable")
+
+	// errManagerCloseTimeout marks the deadline for shutting down the children and
+	// reaper.
+	errManagerCloseTimeout = errors.New("gopls manager close deadline exceeded")
 )
 
 // Subscriber receives gopls events for one editor connection.
@@ -73,7 +78,7 @@ type Subscriber struct {
 
 	// ChildDied, when set, fires when the gopls child for a module root exits, so the
 	// connection can clear the now-stale Go diagnostics it had cached.
-	ChildDied func(moduleRoot string)
+	ChildDied func(ctx context.Context, moduleRoot string)
 }
 
 // ManagerConfig configures a Manager. Zero-value fields fall back to safe, high defaults,
@@ -129,6 +134,10 @@ type Manager struct {
 	// done is closed on Close to stop the idle reaper.
 	done chan struct{}
 
+	// reaperStopped closes when the idle reaper exits and is nil before startup. The
+	// manager guards the channel with mu.
+	reaperStopped chan struct{}
+
 	// reapSnapshotHook is a test-only seam invoked once in reapIdle after the candidate
 	// snapshot lock is released and before the per-candidate re-check, so a test can
 	// deterministically interleave a respawn and exercise the pointer-identity guard. Nil in
@@ -149,9 +158,6 @@ type Manager struct {
 
 	// reaperOnce ensures the idle reaper goroutine starts at most once.
 	reaperOnce sync.Once
-
-	// reaperWG tracks the idle reaper goroutine for shutdown.
-	reaperWG sync.WaitGroup
 
 	// nextSubID vends the next subscription identifier.
 	nextSubID uint64
@@ -210,7 +216,7 @@ func NewManager(config ManagerConfig) *Manager {
 		mu:               sync.Mutex{},
 		discoverOnce:     sync.Once{},
 		reaperOnce:       sync.Once{},
-		reaperWG:         sync.WaitGroup{},
+		reaperStopped:    nil,
 		nextSubID:        0,
 		nextConnID:       0,
 		available:        false,
@@ -225,7 +231,7 @@ func NewManager(config ManagerConfig) *Manager {
 // Returns bool which is true when the bridge is ready to serve requests.
 //
 // Concurrency: safe for concurrent use; guarded by mu.
-func (m *Manager) Enabled() bool {
+func (m *Manager) Enabled(ctx context.Context) bool {
 	m.mu.Lock()
 	allowed := m.allow && !m.closed
 	m.mu.Unlock()
@@ -233,7 +239,7 @@ func (m *Manager) Enabled() bool {
 		return false
 	}
 
-	m.ensureDiscovered()
+	m.ensureDiscovered(ctx)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -292,7 +298,7 @@ func (m *Manager) Subscribe(subscriber Subscriber) func() {
 //
 // Concurrency: acquires mu while inspecting and updating the children map.
 func (m *Manager) Acquire(ctx context.Context, moduleRoot string) (*Child, error) {
-	if !m.Enabled() {
+	if !m.Enabled(ctx) {
 		return nil, ErrGoplsUnavailable
 	}
 
@@ -379,52 +385,35 @@ func (m *Manager) Close(ctx context.Context) error {
 	close(m.done)
 	children := m.children
 	m.children = make(map[string]*Child)
+	reaperStopped := m.reaperStopped
 	m.mu.Unlock()
 
-	var waitGroup sync.WaitGroup
+	childClosed := make(chan struct{}, len(children))
 	for _, child := range children {
-		waitGroup.Go(func() {
+		go func() {
+			defer func() { childClosed <- struct{}{} }()
 			defer goroutine.RecoverPanic(ctx, "gopls_bridge.manager.close")
 			if closeErr := child.Close(ctx); closeErr != nil {
-				l.Warn("gopls child did not shut down cleanly",
+				l.Warn(ctx, "gopls child did not shut down cleanly",
 					logger_domain.String(logKeyModuleRoot, child.moduleRoot),
 					logger_domain.Error(closeErr))
 			}
-		})
+		}()
 	}
 
-	if !waitWithTimeout(&waitGroup, managerCloseTimeout) {
-		l.Warn("gopls children did not all close within the deadline; abandoning the wait",
+	waitCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), managerCloseTimeout,
+		fmt.Errorf("gopls manager close exceeded %s: %w", managerCloseTimeout, errManagerCloseTimeout))
+	defer cancel()
+
+	if !awaitSignals(waitCtx, childClosed, len(children)) {
+		l.Warn(ctx, "gopls children did not all close within the deadline; abandoning the wait",
 			logger_domain.String("timeout", managerCloseTimeout.String()))
 	}
-	if !waitWithTimeout(&m.reaperWG, managerCloseTimeout) {
-		l.Warn("gopls reaper did not stop within the deadline; abandoning the wait",
+	if reaperStopped != nil && !awaitSignals(waitCtx, reaperStopped, 1) {
+		l.Warn(ctx, "gopls reaper did not stop within the deadline; abandoning the wait",
 			logger_domain.String("timeout", managerCloseTimeout.String()))
 	}
 	return nil
-}
-
-// waitWithTimeout waits for waitGroup to reach zero, returning true on success or false
-// when timeout elapses first. On timeout the helper goroutine outlives the call but is
-// bounded: the work it waits on (a child Close, the reaper) is itself deadline-bounded,
-// so it drains shortly after.
-//
-// Takes waitGroup (*sync.WaitGroup) which is the group to await.
-// Takes timeout (time.Duration) which bounds the wait.
-//
-// Returns bool which is true when the group drained before the timeout.
-func waitWithTimeout(waitGroup *sync.WaitGroup, timeout time.Duration) bool {
-	done := make(chan struct{})
-	go func() {
-		waitGroup.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-		return true
-	case <-time.After(timeout):
-		return false
-	}
 }
 
 // resolvedGoplsPath returns the resolved gopls executable path once discovered, otherwise
@@ -447,12 +436,12 @@ func (m *Manager) resolvedGoplsPath() string {
 // the bridge but it will be unavailable.
 //
 // Concurrency: gated by discoverOnce; acquires mu to publish the resolved path.
-func (m *Manager) ensureDiscovered() {
+func (m *Manager) ensureDiscovered(ctx context.Context) {
 	m.discoverOnce.Do(func() {
 		discovered, found := DiscoverGoplsPath(m.goplsPath)
 		if !found {
-			_, l := logger_domain.From(context.Background(), log)
-			l.Warn("gopls bridge requested but gopls was not found; falling back to piko-only intelligence",
+			ctx, l := logger_domain.From(ctx, log)
+			l.Warn(ctx, "gopls bridge requested but gopls was not found; falling back to piko-only intelligence",
 				logger_domain.String("configuredPath", m.goplsPath))
 			return
 		}
@@ -527,19 +516,25 @@ func (m *Manager) onChildDeath(ctx context.Context, moduleRoot string) {
 		}
 		func() {
 			defer goroutine.RecoverPanic(ctx, "gopls_bridge.manager.onChildDeath")
-			subscriber.ChildDied(moduleRoot)
+			subscriber.ChildDied(ctx, moduleRoot)
 		}()
 	}
 }
 
-// spawnChild creates and registers one gopls child for a module root, honouring a
-// concurrent close and the child cap, and starting the idle reaper on first use.
+// spawnChild finds or starts the gopls child for a module root.
 //
-// Takes moduleRoot (string) which is the module root to start a child for.
+// The request can cancel the handshake. After a successful handshake the child outlives
+// the request and owns the process until Close. Registering the first child starts the
+// idle reaper.
 //
-// Returns *Child which is the registered child.
-// Returns error when the manager closed, the cap is reached, or the spawn or handshake
-// fails.
+// Takes moduleRoot (string) which names the module directory.
+//
+// Returns *Child which is the live child for the module.
+// Returns error when the manager closes, the child cap is reached or the process cannot
+// start or complete its handshake.
+//
+// Concurrency: Registration checks the manager and its child limit again after the
+// handshake.
 func (m *Manager) spawnChild(ctx context.Context, moduleRoot string) (*Child, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
@@ -562,26 +557,30 @@ func (m *Manager) spawnChild(ctx context.Context, moduleRoot string) (*Child, er
 	resolvedPath := m.resolvedPath
 	m.mu.Unlock()
 
-	stream, command, spawnErr := spawnGopls(resolvedPath, moduleRoot)
+	processCtx, stopProcess := context.WithCancelCause(context.WithoutCancel(ctx))
+	stream, command, spawnErr := spawnGopls(processCtx, resolvedPath, moduleRoot)
 	if spawnErr != nil {
-		l.Warn("failed to start gopls", logger_domain.String(logKeyModuleRoot, moduleRoot), logger_domain.Error(spawnErr))
+		stopProcess(spawnErr)
+		l.Warn(ctx, "failed to start gopls", logger_domain.String(logKeyModuleRoot, moduleRoot), logger_domain.Error(spawnErr))
 		return nil, spawnErr
 	}
 
 	child, dialErr := dialChild(ctx, stream, command, moduleRoot, m.fanOut, m.onChildDeath)
 	if dialErr != nil {
-		l.Warn("failed to handshake with gopls", logger_domain.String(logKeyModuleRoot, moduleRoot), logger_domain.Error(dialErr))
+		stopProcess(dialErr)
+		l.Warn(ctx, "failed to handshake with gopls", logger_domain.String(logKeyModuleRoot, moduleRoot), logger_domain.Error(dialErr))
 		return nil, dialErr
 	}
 
 	child.maxOverlays = m.maxOverlays
+	child.stopProcess = stopProcess
 
 	registered, registerErr := m.registerOrClose(ctx, child)
 	if registerErr != nil {
 		return nil, registerErr
 	}
 
-	l.Info("started gopls child", logger_domain.String(logKeyModuleRoot, moduleRoot))
+	l.Info(ctx, "started gopls child", logger_domain.String(logKeyModuleRoot, moduleRoot))
 	return registered, nil
 }
 
@@ -612,20 +611,22 @@ func (m *Manager) registerOrClose(ctx context.Context, child *Child) (*Child, er
 	return child, nil
 }
 
-// startReaperLocked launches the idle reaper goroutine exactly once, on the first
-// successful registration, so a process that never uses the bridge never starts it. It
-// must be called with m.mu held so the reaperWG.Add is serialised against Close's
-// reaperWG.Wait.
+// startReaperLocked starts the idle reaper on the first successful registration.
+//
+// Concurrency: The caller must hold m.mu so Close can observe the reaper's
+// completion channel.
 func (m *Manager) startReaperLocked() {
 	m.reaperOnce.Do(func() {
-		m.reaperWG.Add(1)
-		go m.runReaper()
+		m.reaperStopped = make(chan struct{})
+		go m.runReaper(m.reaperStopped)
 	})
 }
 
 // runReaper periodically reclaims idle children until the manager closes.
-func (m *Manager) runReaper() {
-	defer m.reaperWG.Done()
+//
+// Takes stopped (chan<- struct{}) which is closed on exit so Close can await the reaper.
+func (m *Manager) runReaper(stopped chan<- struct{}) {
+	defer close(stopped)
 	defer goroutine.RecoverPanic(context.Background(), "gopls_bridge.manager.reaper")
 
 	ticker := m.clock.NewTicker(reaperInterval)
@@ -675,4 +676,27 @@ func (m *Manager) reapIdle(now int64) {
 			_ = child.Close(context.Background())
 		}
 	}
+}
+
+// awaitSignals waits for count signals, channel closure or cancellation. Senders must be
+// able to finish even if the wait is cancelled.
+//
+// Takes signals (<-chan struct{}) which receives one signal per completion or closes when
+// all work is complete.
+// Takes count (int) which sets the number of signals to await.
+//
+// Returns bool which is false if the wait ends through cancellation. A closed channel or
+// a nonpositive count completes the wait successfully.
+func awaitSignals(ctx context.Context, signals <-chan struct{}, count int) bool {
+	for range count {
+		select {
+		case _, open := <-signals:
+			if !open {
+				return true
+			}
+		case <-ctx.Done():
+			return false
+		}
+	}
+	return true
 }

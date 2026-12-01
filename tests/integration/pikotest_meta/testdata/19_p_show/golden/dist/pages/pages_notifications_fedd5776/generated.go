@@ -113,7 +113,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar7 := arena.GetNode()
 	tempVar7.NodeType = pikoruntime.NodeText
 	tempVar8 := arena.GetDirectWriter()
-	tempVar8.AppendString(strconv.FormatInt(int64(pageData.MessageCount), 10))
+	tempVar8.AppendInt(int64(pageData.MessageCount))
 	tempVar7.TextContentWriter = tempVar8
 	tempVar5.Children = append(tempVar5.Children, tempVar7)
 	tempVar3.Children = append(tempVar3.Children, tempVar5)
@@ -130,106 +130,116 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar11.NodeType = pikoruntime.NodeElement
 	tempVar11.TagName = "div"
 	tempVar11.Attributes = staticAttrs_5
-	_, tempVar12Slice := arena.GetChildSlice(2)
-	tempVar11.Children = tempVar12Slice
-	tempVar13 := pikoruntime.MergeStylesBytesArena(arena)
+	_, tempVar12Slice := arena.GetAttrWriterSlice(1)
+	tempVar11.AttributeWriters = tempVar12Slice
+	_, tempVar13Slice := arena.GetChildSlice(2)
+	tempVar11.Children = tempVar13Slice
+	tempVar14 := pikoruntime.MergeStylesBytesArena(arena)
 	if !pageData.ShowSuccess {
-		tempVar13 = pikoruntime.AppendHiddenToStyleBytes(tempVar13)
+		tempVar14 = pikoruntime.AppendHiddenToStyleBytes(tempVar14)
 	}
-	tempVar14 := tempVar13
-	if tempVar14 != nil {
-		tempVar15 := arena.GetDirectWriter()
-		tempVar15.SetName("style")
-		tempVar15.AppendEscapePooledBytes(tempVar14)
-		tempVar11.AttributeWriters = append(tempVar11.AttributeWriters, tempVar15)
+	tempVar15 := tempVar14
+	if tempVar15 != nil {
+		tempVar16 := arena.GetDirectWriter()
+		tempVar16.SetName("style")
+		tempVar16.AppendEscapePooledBytes(tempVar15)
+		tempVar11.AttributeWriters = append(tempVar11.AttributeWriters, tempVar16)
 	}
 	tempVar11.Children = append(tempVar11.Children, staticNode_3)
 	tempVar11.Children = append(tempVar11.Children, staticNode_4)
 	tempVar9.Children = append(tempVar9.Children, tempVar11)
 	// line pages/notifications.pk:74
-	tempVar16 := arena.GetNode()
-	tempVar16.NodeType = pikoruntime.NodeElement
-	tempVar16.TagName = "div"
-	tempVar16.Attributes = staticAttrs_6
-	_, tempVar17Slice := arena.GetChildSlice(2)
-	tempVar16.Children = tempVar17Slice
-	tempVar18 := pikoruntime.MergeStylesBytesArena(arena)
+	tempVar17 := arena.GetNode()
+	tempVar17.NodeType = pikoruntime.NodeElement
+	tempVar17.TagName = "div"
+	tempVar17.Attributes = staticAttrs_6
+	_, tempVar18Slice := arena.GetAttrWriterSlice(1)
+	tempVar17.AttributeWriters = tempVar18Slice
+	_, tempVar19Slice := arena.GetChildSlice(2)
+	tempVar17.Children = tempVar19Slice
+	tempVar20 := pikoruntime.MergeStylesBytesArena(arena)
 	if !pageData.ShowWarning {
-		tempVar18 = pikoruntime.AppendHiddenToStyleBytes(tempVar18)
+		tempVar20 = pikoruntime.AppendHiddenToStyleBytes(tempVar20)
 	}
-	tempVar19 := tempVar18
-	if tempVar19 != nil {
-		tempVar20 := arena.GetDirectWriter()
-		tempVar20.SetName("style")
-		tempVar20.AppendEscapePooledBytes(tempVar19)
-		tempVar16.AttributeWriters = append(tempVar16.AttributeWriters, tempVar20)
+	tempVar21 := tempVar20
+	if tempVar21 != nil {
+		tempVar22 := arena.GetDirectWriter()
+		tempVar22.SetName("style")
+		tempVar22.AppendEscapePooledBytes(tempVar21)
+		tempVar17.AttributeWriters = append(tempVar17.AttributeWriters, tempVar22)
 	}
-	tempVar16.Children = append(tempVar16.Children, staticNode_5)
-	tempVar16.Children = append(tempVar16.Children, staticNode_6)
-	tempVar9.Children = append(tempVar9.Children, tempVar16)
+	tempVar17.Children = append(tempVar17.Children, staticNode_5)
+	tempVar17.Children = append(tempVar17.Children, staticNode_6)
+	tempVar9.Children = append(tempVar9.Children, tempVar17)
 	// line pages/notifications.pk:78
-	tempVar21 := arena.GetNode()
-	tempVar21.NodeType = pikoruntime.NodeElement
-	tempVar21.TagName = "div"
-	tempVar21.Attributes = staticAttrs_7
-	_, tempVar22Slice := arena.GetChildSlice(2)
-	tempVar21.Children = tempVar22Slice
-	tempVar23 := pikoruntime.MergeStylesBytesArena(arena)
+	tempVar23 := arena.GetNode()
+	tempVar23.NodeType = pikoruntime.NodeElement
+	tempVar23.TagName = "div"
+	tempVar23.Attributes = staticAttrs_7
+	_, tempVar24Slice := arena.GetAttrWriterSlice(1)
+	tempVar23.AttributeWriters = tempVar24Slice
+	_, tempVar25Slice := arena.GetChildSlice(2)
+	tempVar23.Children = tempVar25Slice
+	tempVar26 := pikoruntime.MergeStylesBytesArena(arena)
 	if !pageData.ShowError {
-		tempVar23 = pikoruntime.AppendHiddenToStyleBytes(tempVar23)
+		tempVar26 = pikoruntime.AppendHiddenToStyleBytes(tempVar26)
 	}
-	tempVar24 := tempVar23
-	if tempVar24 != nil {
-		tempVar25 := arena.GetDirectWriter()
-		tempVar25.SetName("style")
-		tempVar25.AppendEscapePooledBytes(tempVar24)
-		tempVar21.AttributeWriters = append(tempVar21.AttributeWriters, tempVar25)
+	tempVar27 := tempVar26
+	if tempVar27 != nil {
+		tempVar28 := arena.GetDirectWriter()
+		tempVar28.SetName("style")
+		tempVar28.AppendEscapePooledBytes(tempVar27)
+		tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar28)
 	}
-	tempVar21.Children = append(tempVar21.Children, staticNode_7)
-	tempVar21.Children = append(tempVar21.Children, staticNode_8)
-	tempVar9.Children = append(tempVar9.Children, tempVar21)
+	tempVar23.Children = append(tempVar23.Children, staticNode_7)
+	tempVar23.Children = append(tempVar23.Children, staticNode_8)
+	tempVar9.Children = append(tempVar9.Children, tempVar23)
 	// line pages/notifications.pk:82
-	tempVar26 := arena.GetNode()
-	tempVar26.NodeType = pikoruntime.NodeElement
-	tempVar26.TagName = "div"
-	tempVar26.Attributes = staticAttrs_8
-	_, tempVar27Slice := arena.GetChildSlice(2)
-	tempVar26.Children = tempVar27Slice
-	tempVar28 := pikoruntime.MergeStylesBytesArena(arena)
+	tempVar29 := arena.GetNode()
+	tempVar29.NodeType = pikoruntime.NodeElement
+	tempVar29.TagName = "div"
+	tempVar29.Attributes = staticAttrs_8
+	_, tempVar30Slice := arena.GetAttrWriterSlice(1)
+	tempVar29.AttributeWriters = tempVar30Slice
+	_, tempVar31Slice := arena.GetChildSlice(2)
+	tempVar29.Children = tempVar31Slice
+	tempVar32 := pikoruntime.MergeStylesBytesArena(arena)
 	if !pageData.ShowInfo {
-		tempVar28 = pikoruntime.AppendHiddenToStyleBytes(tempVar28)
+		tempVar32 = pikoruntime.AppendHiddenToStyleBytes(tempVar32)
 	}
-	tempVar29 := tempVar28
-	if tempVar29 != nil {
-		tempVar30 := arena.GetDirectWriter()
-		tempVar30.SetName("style")
-		tempVar30.AppendEscapePooledBytes(tempVar29)
-		tempVar26.AttributeWriters = append(tempVar26.AttributeWriters, tempVar30)
+	tempVar33 := tempVar32
+	if tempVar33 != nil {
+		tempVar34 := arena.GetDirectWriter()
+		tempVar34.SetName("style")
+		tempVar34.AppendEscapePooledBytes(tempVar33)
+		tempVar29.AttributeWriters = append(tempVar29.AttributeWriters, tempVar34)
 	}
-	tempVar26.Children = append(tempVar26.Children, staticNode_9)
-	tempVar26.Children = append(tempVar26.Children, staticNode_10)
-	tempVar9.Children = append(tempVar9.Children, tempVar26)
+	tempVar29.Children = append(tempVar29.Children, staticNode_9)
+	tempVar29.Children = append(tempVar29.Children, staticNode_10)
+	tempVar9.Children = append(tempVar9.Children, tempVar29)
 	tempVar1.Children = append(tempVar1.Children, tempVar9)
 	// line pages/notifications.pk:87
-	tempVar31 := arena.GetNode()
-	tempVar31.NodeType = pikoruntime.NodeElement
-	tempVar31.TagName = "div"
-	tempVar31.Attributes = staticAttrs_9
-	_, tempVar32Slice := arena.GetChildSlice(1)
-	tempVar31.Children = tempVar32Slice
-	tempVar33 := pikoruntime.MergeStylesBytesArena(arena)
+	tempVar35 := arena.GetNode()
+	tempVar35.NodeType = pikoruntime.NodeElement
+	tempVar35.TagName = "div"
+	tempVar35.Attributes = staticAttrs_9
+	_, tempVar36Slice := arena.GetAttrWriterSlice(1)
+	tempVar35.AttributeWriters = tempVar36Slice
+	_, tempVar37Slice := arena.GetChildSlice(1)
+	tempVar35.Children = tempVar37Slice
+	tempVar38 := pikoruntime.MergeStylesBytesArena(arena)
 	if !(int64(pageData.MessageCount) == 0) {
-		tempVar33 = pikoruntime.AppendHiddenToStyleBytes(tempVar33)
+		tempVar38 = pikoruntime.AppendHiddenToStyleBytes(tempVar38)
 	}
-	tempVar34 := tempVar33
-	if tempVar34 != nil {
-		tempVar35 := arena.GetDirectWriter()
-		tempVar35.SetName("style")
-		tempVar35.AppendEscapePooledBytes(tempVar34)
-		tempVar31.AttributeWriters = append(tempVar31.AttributeWriters, tempVar35)
+	tempVar39 := tempVar38
+	if tempVar39 != nil {
+		tempVar40 := arena.GetDirectWriter()
+		tempVar40.SetName("style")
+		tempVar40.AppendEscapePooledBytes(tempVar39)
+		tempVar35.AttributeWriters = append(tempVar35.AttributeWriters, tempVar40)
 	}
-	tempVar31.Children = append(tempVar31.Children, staticNode_11)
-	tempVar1.Children = append(tempVar1.Children, tempVar31)
+	tempVar35.Children = append(tempVar35.Children, staticNode_11)
+	tempVar1.Children = append(tempVar1.Children, tempVar35)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
 	_ = pageMeta

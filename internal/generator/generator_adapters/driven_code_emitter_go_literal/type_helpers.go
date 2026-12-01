@@ -24,22 +24,8 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts"
 )
-
-// isBoolType reports whether a Go AST type expression represents a bool type.
-//
-// Takes typeExpr (goast.Expr) which is the type expression to check.
-//
-// Returns bool which is true if the expression is a bool type identifier.
-func isBoolType(typeExpr goast.Expr) bool {
-	if typeExpr == nil {
-		return false
-	}
-	if identifier, ok := typeExpr.(*goast.Ident); ok {
-		return identifier.Name == "bool"
-	}
-	return false
-}
 
 // isStringType checks whether a Go AST type expression is a string type.
 //
@@ -48,28 +34,23 @@ func isBoolType(typeExpr goast.Expr) bool {
 // Returns bool which is true if the expression represents a string type.
 func isStringType(expression goast.Expr) bool {
 	if identifier, ok := expression.(*goast.Ident); ok {
-		return identifier.Name == StringTypeName
+		return typefacts.BasicKind(identifier.Name) == typefacts.KindString
 	}
 	return false
 }
 
-// isNillableType checks if a type expression represents a type that can be nil.
+// isNillableType checks if a resolved type can be nil.
 //
-// Takes typeExpr (goast.Expr) which is the type expression to check.
+// A missing type is treated as nillable, so callers keep their nil guards.
+//
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which is the resolved type to check.
 //
 // Returns bool which is true if the type can be nil.
-func isNillableType(typeExpr goast.Expr) bool {
-	if typeExpr == nil {
+func isNillableType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
+	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return true
 	}
-	switch t := typeExpr.(type) {
-	case *goast.StarExpr, *goast.MapType, *goast.FuncType, *goast.ChanType, *goast.InterfaceType:
-		return true
-	case *goast.ArrayType:
-		return t.Len == nil
-	default:
-		return false
-	}
+	return typefacts.IsNillable(typeInfo.TypeRef())
 }
 
 // isBasicGoType checks if a type expression is a built-in Go type that does not need an
@@ -83,37 +64,18 @@ func isBasicGoType(typeExpr goast.Expr) bool {
 		return false
 	}
 	identifier, ok := typeExpr.(*goast.Ident)
-	if !ok {
-		return false
-	}
-	switch identifier.Name {
-	case BoolTypeName, StringTypeName, "error", "any",
-		IntTypeName, "int8", "int16", "int32", Int64TypeName,
-		"uint", "uint8", "uint16", "uint32", "uint64",
-		"float32", "float64", "complex64", "complex128",
-		"byte", "rune", "uintptr":
-		return true
-	}
-	return false
+	return ok && typefacts.IsPredeclared(identifier.Name)
 }
 
-// isNumeric reports whether the given type is a numeric primitive.
+// isNumeric reports whether the given type is a Go integer or floating-point type,
+// directly or through its underlying type.
 //
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which provides the type to check.
 //
-// Returns bool which is true when the type is numeric, such as int, float, or byte.
+// Returns bool which is true when the type is numeric, such as int, float64, byte or a
+// named type whose underlying type is one of those.
 func isNumeric(typeInfo *ast_domain.ResolvedTypeInfo) bool {
-	if typeInfo == nil || typeInfo.TypeExpression == nil {
-		return false
-	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	switch typeString {
-	case "int", "int8", "int16", "int32", "int64",
-		"uint", "uint8", "uint16", "uint32", "uint64",
-		"float32", "float64", "rune", "byte", "uintptr":
-		return true
-	}
-	return false
+	return typefacts.IsNumeric(typeInfo.TypeRef())
 }
 
 // isExpressionStringType checks whether the given resolved type info represents a string
@@ -128,7 +90,7 @@ func isExpressionStringType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 		return false
 	}
 	if identifier, ok := typeInfo.TypeExpression.(*goast.Ident); ok {
-		return identifier.Name == StringTypeName
+		return typefacts.BasicKind(identifier.Name) == typefacts.KindString
 	}
 	return false
 }
@@ -148,15 +110,8 @@ func shouldSkipEscaping(ann *ast_domain.GoGeneratorAnnotation) bool {
 	if inspector_dto.StringabilityMethod(ann.Stringability) != inspector_dto.StringablePrimitive {
 		return false
 	}
-	if typeIdent, ok := ann.ResolvedType.TypeExpression.(*goast.Ident); ok {
-		switch typeIdent.Name {
-		case BoolTypeName, IntTypeName, "int8", "int16", "int32", Int64TypeName,
-			"uint", "uint8", "uint16", "uint32", "uint64", "uintptr", "byte",
-			"float32", "float64", "complex64", "complex128":
-			return true
-		}
-	}
-	return false
+	typeIdent, ok := ann.ResolvedType.TypeExpression.(*goast.Ident)
+	return ok && typefacts.IsMarkupFreePrimitive(typeIdent.Name)
 }
 
 // isSyntheticAnnotation checks whether an annotation contains a synthetic type.

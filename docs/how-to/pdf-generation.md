@@ -4,22 +4,22 @@ description: Render a PK template to PDF and stream it back to the browser.
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 70
+    subsection: "services"
+    order: 115
 ---
 
 # How to generate PDFs
 
-Piko renders PDFs from PK templates using the same template engine that renders HTML. For the full API surface see [PDF API reference](../reference/pdf-api.md). For the rationale see [about PDF](../explanation/about-pdf.md). The integration tests under [`tests/integration/pdf/`](https://github.com/piko-sh/piko/tree/master/tests/integration/pdf) exercise the pipeline, and [Scenario 027: PDF invoice](../../examples/scenarios/027_pdf_invoice/) provides the runnable walkthrough.
+Piko renders PDFs from PK templates with the same template engine that renders HTML, so you write a PDF much as you write a page.
 
-## Write a PDF-shaped template
+## Write a template for PDF output
 
-PDF templates use the same PK syntax as HTML pages, with four conventions that make layout predictable:
+PDF templates use the same PK syntax as HTML pages, and four conventions make their layout predictable:
 
-- A single root element (typically `<main>` or `<article>`) so the PDF has one logical page body.
-- Explicit widths and paddings on containers; the renderer honours CSS dimensions.
-- Page breaks via `break-before`, `break-after`, and `break-inside`, or their `page-break-*` aliases. See [control page breaks](#control-page-breaks).
-- Print-oriented typography: specify point sizes, avoid viewport-relative units (`vw`, `vh`, `vmin`, `vmax`).
+- A single root element, typically `<main>` or `<article>`, so that the PDF has one logical page body.
+- Explicit widths and padding on containers, because the renderer honours CSS dimensions.
+- Page breaks set with `break-before`, `break-after` and `break-inside`, or their `page-break-*` aliases.
+- Print-oriented typography, with sizes in points and no viewport-relative units such as `vw`, `vh`, `vmin` or `vmax`.
 
 ```piko
 <template>
@@ -53,6 +53,8 @@ PDF templates use the same PK syntax as HTML pages, with four conventions that m
 package main
 
 import (
+    "fmt"
+
     "piko.sh/piko"
 )
 
@@ -76,7 +78,9 @@ type Response struct {
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
     invoice, err := loadInvoice(r.PathParam("id"))
     if err != nil {
-        return Response{}, piko.Metadata{Status: 404}, nil
+        // loadInvoice returns piko.NotFound("invoice", id) when no invoice matches,
+        // so Piko shows the 404 page for a missing invoice and the 500 page otherwise.
+        return Response{}, piko.Metadata{}, fmt.Errorf("loading invoice: %w", err)
     }
     return Response{Invoice: invoice}, piko.Metadata{}, nil
 }
@@ -94,13 +98,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 ## Return the PDF from an action
 
-Stream the PDF bytes back through an action so the browser prompts a download:
+To let the browser download the PDF, return it from an action as base64 text, which the client then decodes into a file:
 
 ```go
 package invoices
 
 import (
-    "bytes"
+    "encoding/base64"
 
     "piko.sh/piko"
 )
@@ -131,11 +135,11 @@ func (a *DownloadAction) Call(input DownloadInput) (DownloadResponse, error) {
 }
 ```
 
-Actions return JSON-serialisable values. To pipe bytes back to the browser, base64-encode the PDF in the response and decode it on the client to trigger a download. See [`examples/scenarios/027_pdf_invoice/src/actions/invoice/generate.go`](https://github.com/piko-sh/piko/tree/master/examples/scenarios/027_pdf_invoice/src/actions/invoice/generate.go) for a runnable end-to-end example.
+Actions return values that Piko serialises as JSON, which is why the PDF travels as base64 text that the client decodes to start the download. The [`generate.go` action in Scenario 027](https://github.com/piko-sh/piko/tree/master/examples/scenarios/027_pdf_invoice/src/actions/invoice/generate.go) shows the full round trip.
 
-## Store the PDF via the storage provider
+## Store the PDF with the storage service
 
-Long-lived PDFs (audit logs, invoices stored for years) belong in an object store, not rendered on every request. Use `storage.GetDefaultService()` to persist and later fetch:
+A PDF that you keep for a long time, such as an audit log or an invoice stored for years, belongs in an object store instead of being rendered on every request. Upload it with the storage service, then hand the user a short-lived download link:
 
 ```go
 import (
@@ -179,7 +183,7 @@ a.Response().AddHelper("redirect", url)
 
 ## Render through the fluent builder
 
-For finer control over the render pipeline, use `pdf.NewRenderBuilderFromDefault` directly:
+For finer control over rendering, create a render builder with `pdf.NewRenderBuilderFromDefault` and set each option yourself:
 
 ```go
 import "piko.sh/piko/wdk/pdf"
@@ -190,7 +194,7 @@ if err != nil {
 }
 
 result, err := builder.
-    Template("invoice").
+    Template("pdfs/invoice.pk").
     Props(invoiceProps).
     Metadata(pdf.Metadata{
         Title:   "Invoice " + invoiceID,
@@ -207,11 +211,11 @@ if err != nil {
 // Use result.Content ([]byte) and result.PageCount (int).
 ```
 
-Piko predefines `pdf.PageA4`, `pdf.PageA3`, and `pdf.PageLetter` as `PageConfig` values. The builder takes a template name, props, metadata, page config, watermark, PDF/A settings, page labels, and a post-processing transformer chain.
+`Template` takes the template's path within the project, such as `pdfs/invoice.pk`. Piko predefines `pdf.PageA4`, `pdf.PageA3` and `pdf.PageLetter` as `PageConfig` values. The builder also accepts a watermark, PDF/A settings, page labels and a chain of post-processing transformers, which the following sections cover.
 
 ## Set metadata
 
-PDF info dictionary fields appear in a reader's document properties pane:
+The fields you set with `Metadata` appear in the document properties pane of a PDF reader:
 
 ```go
 builder.Metadata(pdf.Metadata{
@@ -220,21 +224,20 @@ builder.Metadata(pdf.Metadata{
     Subject:  "Statutory filing",
     Keywords: "annual,report,2026,statutory",
     Creator:  "Piko",
-    Producer: "Piko PDF engine",
 })
 ```
 
-Set `ViewerPreferences` to control how readers open the document (full-screen mode, page layout, hide menubar).
+Piko always records itself as the PDF producer. To control how readers open the document, for example in full-screen mode, with a given page layout or with the menu bar hidden, set `ViewerPreferences`.
 
 ## Add a watermark
 
-For a quick text-only watermark, pass the string:
+For a quick text-only watermark, pass the text to `Watermark`:
 
 ```go
 builder.Watermark("DRAFT")
 ```
 
-For finer control, use `WatermarkConfig`:
+For finer control over opacity, angle and size, use `WatermarkConfig`:
 
 ```go
 builder.WatermarkConfig(pdf.WatermarkConfig{
@@ -245,23 +248,23 @@ builder.WatermarkConfig(pdf.WatermarkConfig{
 })
 ```
 
-The watermark stamps every page. Diagonal and semi-transparent rendering is the default.
+The watermark appears on every page, and it is diagonal and semi-transparent by default.
 
 ## Produce a PDF/A archive-ready file
 
-PDF/A-2b is the most common archival target. Embed the output intent and enable tagged PDF:
+PDF/A is the ISO standard for long-term archiving, and PDF/A-2b is its most common level. Pass the level to `PdfA`, which also embeds a default sRGB output intent:
 
 ```go
 builder.PdfA(pdf.PdfA2B)
 ```
 
-`PdfA(level)` accepts a `PdfALevel` directly (`pdf.PdfA2B`, `pdf.PdfA2U`, `pdf.PdfA2A`). A default sRGB intent ships with the level. Configure custom ICC profiles through the `PdfA` transformer (see [PDF API reference](../reference/pdf-api.md)).
+`PdfA(level)` accepts a `PdfALevel` such as `pdf.PdfA2B`, `pdf.PdfA2U` or `pdf.PdfA2A`, or one of the PDF/A-3 levels. To use a custom ICC colour profile, configure the `PdfA` transformer as the [PDF API reference](../reference/pdf-api.md) describes.
 
-For accessibility-conformant PDF/A (tagged headings, reading order, alt text on figures), target `pdf.PdfA2A` instead. `PdfA2A` auto-enables the tagged-PDF pipeline, so the template must provide semantic markup (use `<h1>`, `<ol>`, `alt` attributes).
+For an accessible PDF/A file, with tagged headings, a reading order and alternative text on figures, target `pdf.PdfA2A` or `pdf.PdfA3A` instead. Both levels force tagged PDF output on, even if the builder also calls `Untagged()`, so the template must provide semantic markup such as `<h1>`, `<ol>` and `alt` attributes.
 
 ## Encrypt the output
 
-Register the encryption transformer and supply `EncryptionOptions` through the transformer's name in the `TransformConfig`:
+To password-protect the output, register the encryption transformer and pass `EncryptionOptions` under the transformer's name in the `TransformConfig`:
 
 ```go
 import "piko.sh/piko/wdk/pdf"
@@ -282,11 +285,11 @@ builder.Transformations(registry, pdf.TransformConfig{
 })
 ```
 
-`Permissions` is a 32-bit bitmask following PDF specification table 22. Combine the bits for the operations you want to allow, such as printing, copying, modifying, or annotating. `OwnerPassword` unlocks all permissions regardless of the bitmask. `UserPassword` opens the PDF with the permission flags applied. Leave it empty to produce a document that opens without a prompt but still enforces the permission flags.
+`Permissions` is a 32-bit bitmask that follows table 22 of the PDF specification. Combine the bits for the operations you want to allow, such as printing, copying, modifying or annotating. `OwnerPassword` unlocks all permissions regardless of the bitmask. `UserPassword` opens the PDF with the permission flags applied. Leave it empty to produce a document that opens without a prompt but still enforces the permission flags.
 
 ## Sign the PDF
 
-PAdES (`PDF Advanced Electronic Signatures`) signs the document with a certificate. Register the signing transformer:
+PAdES (PDF Advanced Electronic Signatures) signs the document with a certificate. To sign, register the signing transformer and pass your key and certificate chain:
 
 ```go
 import "piko.sh/piko/wdk/pdf"
@@ -314,13 +317,16 @@ builder.Transformations(registry, pdf.TransformConfig{
 })
 ```
 
-`CertificateChain` is the `DER` encoded certificate chain ordered from end-entity to root. `PrivateKey` must satisfy `crypto.Signer`. The `Level` field selects the PAdES conformance level (`"b-b"`, `"b-t"`, `"b-lt"`, `"b-lta"`). Levels above `b-b` need a working `TimestampURL` to anchor the signature to an independent trusted time, which matters for long-term validity.
+`CertificateChain` is the DER-encoded certificate chain, ordered from the end-entity certificate to the root, and `PrivateKey` must implement `crypto.Signer`. The `Level` field selects the PAdES conformance level, which is one of `"b-b"`, `"b-t"`, `"b-lt"` and `"b-lta"`. Levels above `b-b` need a working `TimestampURL`, which ties the signature to an independent trusted time and so keeps it valid in the long term.
 
 ## Redact regions
 
 For documents with private information to strip before sharing (credit-card numbers, names), the redaction transformer blanks out rectangular regions:
 
 ```go
+registry := pdf.NewTransformerRegistry()
+registry.Register(pdf.NewRedactionTransformer())
+
 builder.Transformations(registry, pdf.TransformConfig{
     EnabledTransformers: []string{"redaction"},
     TransformerOptions: map[string]any{
@@ -338,7 +344,7 @@ Page indices are zero-based. Redaction runs after the render and burns the fill 
 
 ## Limit the work of a render
 
-To cap the size of reports containing user-supplied HTML, set limits on the render builder. This example allows up to 256 KiB of raw HTML, 50 pages, and 25 million pixels per embedded image.
+To cap the size of reports that contain user-supplied HTML, set limits on the render builder. This example allows up to 256 KiB of raw HTML, 50 pages and 25 million pixels per embedded image:
 
 ```go
 import (
@@ -349,7 +355,7 @@ import (
 )
 
 result, err := builder.
-    Template("report").
+    Template("pdfs/report.pk").
     Props(reportProps).
     WithLayoutLimits(pdf.LayoutLimits{
         MaxRawHTMLBytes: 256 << 10,
@@ -365,11 +371,11 @@ if err != nil {
 }
 ```
 
-Leave fields at zero to inherit the service limits. To apply your limits across the application, pass `piko.WithPdfLayoutLimits(piko.PdfLayoutLimits{...})` and `piko.WithPdfMaxImagePixels(pixels)` to `piko.New`. See the [PDF API reference](../reference/pdf-api.md#limits) for defaults and errors.
+Leave a field at zero to keep the service limit. To apply your limits across the application, pass `piko.WithPdfLayoutLimits(piko.PdfLayoutLimits{...})` and `piko.WithPdfMaxImagePixels(pixels)` to `piko.New`. The [PDF API reference](../reference/pdf-api.md#limits) lists the defaults and errors.
 
 ## Render outside the server
 
-To render from a test or CLI tool, generate the project manifest first with `piko generate`. Create the service with `pdf.NewServiceFromManifest`, then call `Load` before rendering.
+To render from a test or a command-line tool, generate the project manifest first with `piko generate`. Then create the service with `pdf.NewServiceFromManifest` and call `Load` before rendering:
 
 ```go
 service, err := pdf.NewServiceFromManifest("dist/manifest.bin")
@@ -386,19 +392,20 @@ result, err := service.NewRender().
     Do(ctx)
 ```
 
-Check the render error before using `result`. Rendering before a successful `Load` returns `pdf.ErrManifestNotLoaded`. Call `Load` again after rebuilding the manifest.
+Check the render error before using `result`. Rendering before a successful `Load` returns `pdf.ErrManifestNotLoaded`, and you need to call `Load` again after rebuilding the manifest.
 
-## Debugging PDF layout
+## Debug PDF layout
+
+When a PDF does not look the way you expect, the following steps usually find the cause:
 
 - Render the same template as HTML first. If the HTML layout is wrong, the PDF layout is too.
-- Inspect the rendered HTML with the browser's print preview (`Ctrl+P`) to see how print CSS applies.
-- Reduce problems to a minimal template; layout bugs often come from complex flex or grid trees that render differently in the PDF engine.
-- For PDF/A validation, open the output in a dedicated verifier (veraPDF, `Adobe Acrobat Preflight`).
+- Inspect the rendered HTML in the browser's print preview (`Ctrl+P`) to see how the print CSS applies.
+- Reduce a problem to a minimal template, because layout bugs often come from complex flex or grid trees that render differently in the PDF engine.
+- To validate PDF/A output, open it in a dedicated verifier such as veraPDF or Adobe Acrobat Preflight.
 
 ## See also
 
-- [PDF API reference](../reference/pdf-api.md) for the complete method, option, and transformer surface.
-- [About PDF](../explanation/about-pdf.md) for when to reach for PDF/A, digital signatures, or redaction.
-- [Scenario 027: PDF invoice](../../examples/scenarios/027_pdf_invoice/) for the runnable walkthrough.
-- [How to email templates](email-templates.md) for the adjacent template-rendering pattern.
-- Integration tests: [`tests/integration/pdf/`](https://github.com/piko-sh/piko/tree/master/tests/integration/pdf).
+- [PDF API reference](../reference/pdf-api.md) for every method, option and transformer.
+- [About PDF](../explanation/about-pdf.md) for when to choose PDF/A, digital signatures or redaction.
+- [Scenario 027: PDF invoice](../../examples/scenarios/027_pdf_invoice/) for a complete example you can run.
+- [How to write email templates](email-templates.md) for the related pattern of rendering templates to email.

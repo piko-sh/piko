@@ -20,7 +20,6 @@ package lsp_domain
 
 import (
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/sfcparser"
 	"piko.sh/safeconv"
 )
 
@@ -110,14 +109,11 @@ const (
 // Returns []protocol.ColorInformation which contains the colours found.
 // Returns error when processing fails.
 func (d *document) GetDocumentColors() ([]protocol.ColorInformation, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.EntryPointStyleBlocks == nil {
+	if d.annotation() == nil || d.annotation().EntryPointStyleBlocks == nil {
 		return []protocol.ColorInformation{}, nil
 	}
 
-	styleBlocks, ok := d.AnnotationResult.EntryPointStyleBlocks.([]sfcparser.Style)
-	if !ok {
-		return []protocol.ColorInformation{}, nil
-	}
+	styleBlocks := d.annotation().EntryPointStyleBlocks
 
 	colours := []protocol.ColorInformation{}
 

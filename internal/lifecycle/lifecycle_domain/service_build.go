@@ -39,19 +39,19 @@ import (
 func (ls *lifecycleService) handleBuildNotifications(ctx context.Context, notifications <-chan coordinator_domain.BuildNotification) {
 	defer goroutine.RecoverPanic(ctx, "lifecycle.handleBuildNotifications")
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Starting to listen for build notifications...")
+	l.Internal(ctx, "Starting to listen for build notifications...")
 
 	for {
 		select {
 		case <-ctx.Done():
-			l.Trace("Stopping build notification listener.")
+			l.Trace(ctx, "Stopping build notification listener.")
 			return
 		case <-ls.stopChan:
-			l.Trace("Stop signal received, exiting notification handler.")
+			l.Trace(ctx, "Stop signal received, exiting notification handler.")
 			return
 		case notification, ok := <-notifications:
 			if !ok {
-				l.Warn("Build notification channel was closed.")
+				l.Warn(ctx, "Build notification channel was closed.")
 				return
 			}
 			ls.processBuildNotification(ctx, notification)
@@ -66,10 +66,10 @@ func (ls *lifecycleService) handleBuildNotifications(ctx context.Context, notifi
 func (ls *lifecycleService) processBuildNotification(ctx context.Context, notification coordinator_domain.BuildNotification) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Trace("Received new build result", logger_domain.String("causationID", notification.CausationID))
+	l.Trace(ctx, "Received new build result", logger_domain.String("causationID", notification.CausationID))
 
 	if notification.Result == nil {
-		l.Warn("Build notification contained no result")
+		l.Warn(ctx, "Build notification contained no result")
 		return
 	}
 
@@ -107,7 +107,7 @@ func (ls *lifecycleService) updateWatchedFilesFromBuild(ctx context.Context, res
 	}
 
 	if err := ls.watcherAdapter.UpdateWatchedFiles(ctx, watched); err != nil {
-		l.Error("Failed to update watched files after build", logger_domain.Error(err))
+		l.Error(ctx, "Failed to update watched files after build", logger_domain.Error(err))
 	}
 }
 
@@ -233,7 +233,7 @@ func (ls *lifecycleService) processAssetManifest(ctx context.Context, result *an
 	ctx, l := logger_domain.From(ctx, log)
 
 	if err := ls.assetPipeline.ProcessBuildResult(ctx, result); err != nil {
-		l.Error("Failed to process asset manifest", logger_domain.Error(err))
+		l.Error(ctx, "Failed to process asset manifest", logger_domain.Error(err))
 	}
 }
 
@@ -255,13 +255,13 @@ func (ls *lifecycleService) publishBuild(ctx context.Context, update GenerationU
 	}
 	outcome, err := ls.publisher.Publish(ctx, update)
 	if err != nil {
-		l.Error("Failed to publish a dev-i build; the previous build keeps serving",
+		l.Error(ctx, "Failed to publish a dev-i build; the previous build keeps serving",
 			logger_domain.Uint64("generation", update.Generation.Seq),
 			logger_domain.Error(err))
 		return
 	}
 	if outcome.NeedsFullRebuild && ls.fullRecoveryPending.CompareAndSwap(false, true) {
-		l.Internal("Dropped a build overtaken by a newer one; rebuilding to recover its changes",
+		l.Internal(ctx, "Dropped a build overtaken by a newer one; rebuilding to recover its changes",
 			logger_domain.Uint64("generation", update.Generation.Seq))
 		ls.RequestRebuild(ctx, "superseded-build")
 	}

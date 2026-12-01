@@ -24,15 +24,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_adapters"
 )
 
 func TestPopulateProgCacheForComponentExpandsVirtualInstances(t *testing.T) {
 	t.Parallel()
 
-	manifest := &generator_dto.Manifest{
-		Pages: map[string]generator_dto.ManifestPageEntry{
+	manifest := &pagecontract_dto.Manifest{
+		Pages: map[string]pagecontract_dto.ManifestPageEntry{
 			"blog/post-a": {
 				PackagePath:        "example.com/blog",
 				OriginalSourcePath: "pages/blog.pk",
@@ -44,8 +44,8 @@ func TestPopulateProgCacheForComponentExpandsVirtualInstances(t *testing.T) {
 				RoutePatterns:      map[string]string{"/blog/post-b": "blog.post_b"},
 			},
 		},
-		Partials: map[string]generator_dto.ManifestPartialEntry{},
-		Emails:   map[string]generator_dto.ManifestEmailEntry{},
+		Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+		Emails:   map[string]pagecontract_dto.ManifestEmailEntry{},
 	}
 	component := &annotator_dto.VirtualComponent{
 		CanonicalGoPackagePath: "example.com/blog",
@@ -84,8 +84,8 @@ func TestPopulateProgCacheForComponentExpandsVirtualInstances(t *testing.T) {
 func TestPopulateProgCacheForComponentFallsBackForNonCollection(t *testing.T) {
 	t.Parallel()
 
-	manifest := &generator_dto.Manifest{
-		Pages: map[string]generator_dto.ManifestPageEntry{
+	manifest := &pagecontract_dto.Manifest{
+		Pages: map[string]pagecontract_dto.ManifestPageEntry{
 			"pages/about.pk": {
 				PackagePath:        "example.com/site",
 				OriginalSourcePath: "pages/about.pk",
@@ -120,8 +120,8 @@ func TestPopulateProgCacheForComponentFallsBackForNonCollection(t *testing.T) {
 func TestPopulateProgCacheForComponentSkipsEmptyManifestKey(t *testing.T) {
 	t.Parallel()
 
-	manifest := &generator_dto.Manifest{
-		Pages: map[string]generator_dto.ManifestPageEntry{},
+	manifest := &pagecontract_dto.Manifest{
+		Pages: map[string]pagecontract_dto.ManifestPageEntry{},
 	}
 	component := &annotator_dto.VirtualComponent{
 		CanonicalGoPackagePath: "example.com/blog",

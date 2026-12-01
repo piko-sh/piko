@@ -272,9 +272,9 @@ func WithMemoryRegistryCache() Option {
 func WithJSONTypeInspectorCache() Option {
 	return func(c *Container) {
 		c.typeDataProvider = func(sandbox safedisk.Sandbox) inspector_domain.TypeDataProvider {
-			_, l := logger_domain.From(c.GetAppContext(), log)
-			l.Internal("Using JSONTypeInspectorCache provider (configured by option)")
-			return inspector_adapters.NewJSONCache(sandbox)
+			ctx, l := logger_domain.From(c.GetAppContext(), log)
+			l.Internal(ctx, "Using JSONTypeInspectorCache provider (configured by option)")
+			return inspector_adapters.NewJSONCache(sandbox, inspector_adapters.WithJSONCacheMaxFileBytes(c.typeCacheMaxFileBytes()))
 		}
 	}
 }
@@ -322,12 +322,11 @@ func WithCSRFSecFetchSiteEnforcement(enabled bool) Option {
 }
 
 // WithTrustedProxies configures the CIDR ranges of reverse proxies trusted to set
-// X-Forwarded-For headers. When a request arrives from one of these ranges, the real
-// client IP is extracted from forwarding headers rather than using the connection IP
-// directly.
+// X-Forwarded-For headers.
 //
-// Common values include RFC 1918 private ranges: "10.0.0.0/8", "172.16.0.0/12",
-// "192.168.0.0/16".
+// When a request arrives from one of these ranges, the real client IP is extracted from
+// forwarding headers rather than using the connection IP directly. With WithForceHTTPS,
+// the forwarded scheme is also honoured only from these ranges.
 //
 // Takes cidrs (...string) which are the CIDR ranges to trust.
 //
@@ -380,7 +379,9 @@ func WithRateLimitEnabled(enabled bool) Option {
 	}
 }
 
-// WithConfigResolvers adds custom configuration resolvers to the container.
+// WithConfigResolvers adds custom configuration resolvers to the container. Bootstrap
+// registers them in the global resolver registry (so Secret[T] can use them) and uses
+// them to expand placeholder strings in the With* option values.
 //
 // Takes resolvers (...config_domain.Resolver) which are the resolvers to add.
 //
@@ -458,13 +459,13 @@ func WithCustomFrontendModule(name string, content []byte, moduleConfig ...map[s
 // Returns Option which configures the container with the metrics exporter.
 func WithMetricsExporter(exporter monitoring_domain.MetricsExporter) Option {
 	return func(c *Container) {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if exporter == nil {
-			l.Error("WithMetricsExporter called with nil exporter")
+			l.Error(ctx, "WithMetricsExporter called with nil exporter")
 			return
 		}
 		c.SetMetricsExporter(exporter)
-		l.Internal("Metrics exporter enabled")
+		l.Internal(ctx, "Metrics exporter enabled")
 	}
 }
 
@@ -484,13 +485,13 @@ func WithMetricsExporter(exporter monitoring_domain.MetricsExporter) Option {
 // Returns Option which configures the container with the span processor.
 func WithSpanProcessor(p monitoring_domain.SpanProcessor) Option {
 	return func(c *Container) {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if p == nil {
-			l.Error("WithSpanProcessor called with nil processor")
+			l.Error(ctx, "WithSpanProcessor called with nil processor")
 			return
 		}
 		c.AddSpanProcessor(p)
-		l.Internal("Additional span processor registered")
+		l.Internal(ctx, "Additional span processor registered")
 	}
 }
 
@@ -503,13 +504,13 @@ func WithSpanProcessor(p monitoring_domain.SpanProcessor) Option {
 // Returns Option which configures the container with the query observer.
 func WithQueryObserver(o monitoring_domain.QueryObserver) Option {
 	return func(c *Container) {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if o == nil {
-			l.Error("WithQueryObserver called with nil observer")
+			l.Error(ctx, "WithQueryObserver called with nil observer")
 			return
 		}
 		c.SetQueryObserver(o)
-		l.Internal("Query observer registered")
+		l.Internal(ctx, "Query observer registered")
 	}
 }
 
@@ -589,8 +590,8 @@ func WithMonitoring(opts ...MonitoringOption) Option {
 			service.SetProfilingController(controller)
 		}
 
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Internal("Monitoring service enabled",
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Internal(ctx, "Monitoring service enabled",
 			logger_domain.String("address", monitoringConfig.BindAddress+monitoringConfig.Address))
 	}
 }
@@ -1444,6 +1445,42 @@ func WithExperimentalPrerendering(enabled bool) Option {
 	}
 }
 
+// WithStaticHoisting controls whether the generator hoists static subtrees into package
+// variables.
+//
+// Takes enabled (bool) which enables hoisting when true (the default).
+//
+// Returns Option which configures the container's static hoisting.
+func WithStaticHoisting(enabled bool) Option {
+	return func(c *Container) {
+		c.staticHoistingDisabled = !enabled
+	}
+}
+
+// WithClassObjectFolding controls whether the generator folds boolean p-class objects at
+// build time.
+//
+// Takes enabled (bool) which enables folding when true (the default).
+//
+// Returns Option which configures the container's class folding.
+func WithClassObjectFolding(enabled bool) Option {
+	return func(c *Container) {
+		c.classObjectFoldingDisabled = !enabled
+	}
+}
+
+// WithStyleObjectFolding controls whether the generator folds string-valued p-style
+// objects into sorted declarations.
+//
+// Takes enabled (bool) which enables folding when true (the default).
+//
+// Returns Option which configures the container's style folding.
+func WithStyleObjectFolding(enabled bool) Option {
+	return func(c *Container) {
+		c.styleObjectFoldingDisabled = !enabled
+	}
+}
+
 // WithExperimentalCommentStripping configures whether HTML comments are stripped from the
 // generated output. This is an experimental feature.
 //
@@ -1737,6 +1774,17 @@ func WithWebsiteConfig(websiteConfig config.WebsiteConfig) Option {
 	}
 }
 
+// WithWebsiteConfigMaxBytes limits the size of config.json during generation and startup.
+//
+// Takes maxBytes (int64) which sets the limit in bytes. Zero or less uses 1 MiB.
+//
+// Returns Option which configures the container with the limit.
+func WithWebsiteConfigMaxBytes(maxBytes int64) Option {
+	return func(c *Container) {
+		c.websiteConfigMaxBytes = maxBytes
+	}
+}
+
 // WithHybridCacheMaxBytes overrides the framework default weight cap on the
 // hybrid-collections cache.
 //
@@ -1804,6 +1852,19 @@ func WithScriptFactsMemoLimit(limit int) Option {
 	}
 }
 
+// WithEntryResultCacheBytes bounds the estimated memory of the annotation results the
+// build coordinator keeps for reuse.
+//
+// Takes limit (int64) which is the bound in bytes. Zero or less keeps the default of 1
+// GiB, or 256 MiB in the language server.
+//
+// Returns Option which configures the container with the limit.
+func WithEntryResultCacheBytes(limit int64) Option {
+	return func(c *Container) {
+		c.entryResultCacheBytesOverride = limit
+	}
+}
+
 // WithSourceDiscoveryMaxEntries bounds how many directory entries source discovery may
 // walk before it fails, guarding against runaway trees.
 //
@@ -1827,6 +1888,19 @@ func WithSourceDiscoveryMaxEntries(limit int) Option {
 func WithTypeUniverseMaxReplaceTargetEntries(limit int) Option {
 	return func(c *Container) {
 		c.typeUniverseMaxReplaceTargetEntriesOverride = limit
+	}
+}
+
+// WithTypeExportCacheDirectory sets the directory the package loader keeps the export
+// data of dependency packages in, which it reuses across builds and processes.
+//
+// Takes directory (string) which is the cache directory. Empty keeps the configured
+// directory, or piko/exportdata under the user cache directory.
+//
+// Returns Option which configures the container with the directory.
+func WithTypeExportCacheDirectory(directory string) Option {
+	return func(c *Container) {
+		c.typeExportCacheDirectory = directory
 	}
 }
 
@@ -1919,8 +1993,8 @@ func WithAuthGuard(authGuardConfig daemon_dto.AuthGuardConfig) Option {
 func WithEmbeddedPikoFolder(fsys fs.FS) Option {
 	return func(c *Container) {
 		if fsys == nil {
-			_, l := logger_domain.From(c.GetAppContext(), log)
-			l.Error("WithEmbeddedPikoFolder called with nil filesystem, embedded mode will not be active")
+			ctx, l := logger_domain.From(c.GetAppContext(), log)
+			l.Error(ctx, "WithEmbeddedPikoFolder called with nil filesystem, embedded mode will not be active")
 			return
 		}
 		c.embeddedPikoFS = fsys
@@ -1966,18 +2040,35 @@ func WithoutEmbeddedRuntime() Option {
 	return func(c *Container) {
 		c.embeddedPikoFS = nil
 		c.embeddedManifest = nil
+		c.embeddedModuleName = ""
 	}
 }
 
-// WithModuleName sets the Go module name explicitly, used as a fallback for "@/" alias
-// resolution (e.g. favicon Src paths) when no go.mod is readable at runtime.
+// WithEmbeddedModuleName records the Go module path of the project an embedded build was
+// generated from.
 //
-// That is the case for single-binary and distroless deployments, where the resolver
-// cannot derive the module name from a go.mod on disk.
+// While the container runs from the embedded runtime, it resolves "@/" aliases, such as
+// favicon Src paths, against this name instead of any go.mod found above the working
+// directory.
+//
+// Takes name (string) which is the Go module path the embedded build registered.
+//
+// Returns Option which sets the embedded module name.
+func WithEmbeddedModuleName(name string) Option {
+	return func(c *Container) {
+		c.embeddedModuleName = name
+	}
+}
+
+// WithModuleName sets the Go module name explicitly for "@/" alias resolution, such as
+// favicon Src paths.
+//
+// It takes precedence over the module name an embedded build recorded and over any go.mod
+// found at runtime.
 //
 // Takes name (string) which is the Go module path (e.g. "github.com/me/app").
 //
-// Returns Option which sets the fallback module name.
+// Returns Option which sets the module name.
 func WithModuleName(name string) Option {
 	return func(c *Container) {
 		c.moduleNameOverride = name

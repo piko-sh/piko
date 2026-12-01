@@ -30,6 +30,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestTypeResolver_ResolveNilExpression(t *testing.T) {
@@ -647,7 +648,7 @@ func TestValidateArgumentCount(t *testing.T) {
 				Args:   tc.arguments,
 			}
 
-			result := validateArgumentCount(h.Context, n, tc.sig, tc.isVariadic, ast_domain.Location{})
+			result := validateArgumentCount(context.Background(), h.Context, n, tc.sig, tc.isVariadic, ast_domain.Location{})
 
 			assert.Equal(t, tc.expectedValid, result)
 			if tc.expectedDiagFunction != nil {
@@ -712,7 +713,7 @@ func TestDiagnoseCallFailure(t *testing.T) {
 			Args:   []ast_domain.Expression{},
 		}
 
-		result := h.Resolver.diagnoseCallFailure(h.Context, n, nil, ast_domain.Location{}, 0)
+		result := h.Resolver.diagnoseCallFailure(context.Background(), h.Context, n, nil, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		require.NotNil(t, result.ResolvedType)
@@ -738,7 +739,7 @@ func TestDiagnoseCallFailure(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.diagnoseCallFailure(h.Context, n, calleeAnn, ast_domain.Location{}, 0)
+		result := h.Resolver.diagnoseCallFailure(context.Background(), h.Context, n, calleeAnn, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.True(t, h.HasDiagnostics())
@@ -760,7 +761,7 @@ func TestDiagnoseCallFailure(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.diagnoseCallFailure(h.Context, n, calleeAnn, ast_domain.Location{}, 0)
+		result := h.Resolver.diagnoseCallFailure(context.Background(), h.Context, n, calleeAnn, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.True(t, h.HasDiagnostics())
@@ -778,7 +779,7 @@ func TestFindCallSuggestion(t *testing.T) {
 		h := newTypeResolverTestHarness()
 		callee := &ast_domain.StringLiteral{Value: "test"}
 
-		result := h.Resolver.findCallSuggestion(h.Context, callee)
+		result := h.Resolver.findCallSuggestion(t.Context(), h.Context, callee)
 
 		assert.Empty(t, result)
 	})
@@ -795,7 +796,7 @@ func TestFindCallSuggestion(t *testing.T) {
 
 		callee := &ast_domain.Identifier{Name: "formattPrice"}
 
-		result := h.Resolver.findCallSuggestion(h.Context, callee)
+		result := h.Resolver.findCallSuggestion(t.Context(), h.Context, callee)
 
 		assert.Equal(t, "formatPrice", result)
 	})
@@ -812,7 +813,7 @@ func TestFindCallSuggestion(t *testing.T) {
 
 		callee := &ast_domain.Identifier{Name: "xyz"}
 
-		result := h.Resolver.findCallSuggestion(h.Context, callee)
+		result := h.Resolver.findCallSuggestion(t.Context(), h.Context, callee)
 
 		assert.Empty(t, result)
 	})
@@ -870,7 +871,7 @@ func TestValidateCallArguments(t *testing.T) {
 			Args:   []ast_domain.Expression{&ast_domain.IntegerLiteral{Value: 1}},
 		}
 
-		h.Resolver.validateCallArguments(h.Context, n, nil, nil, nil, ast_domain.Location{}, 0)
+		h.Resolver.validateCallArguments(context.Background(), h.Context, n, nil, nil, nil, ast_domain.Location{})
 
 		assert.False(t, h.HasDiagnostics())
 	})
@@ -894,7 +895,7 @@ func TestValidateCallArguments(t *testing.T) {
 			},
 		}
 
-		h.Resolver.validateCallArguments(h.Context, n, sig, argAnns, nil, ast_domain.Location{}, 0)
+		h.Resolver.validateCallArguments(context.Background(), h.Context, n, sig, argAnns, nil, ast_domain.Location{})
 
 		assert.False(t, h.HasDiagnostics())
 	})
@@ -911,7 +912,7 @@ func TestValidateCallArguments(t *testing.T) {
 			Params: []string{"int", "string"},
 		}
 
-		h.Resolver.validateCallArguments(h.Context, n, sig, nil, nil, ast_domain.Location{}, 0)
+		h.Resolver.validateCallArguments(context.Background(), h.Context, n, sig, nil, nil, ast_domain.Location{})
 
 		assert.True(t, h.HasDiagnostics())
 		assert.Contains(t, h.GetDiagnosticMessages()[0], "expected 2, but got 0")
@@ -1035,7 +1036,7 @@ func TestDiagnoseNonCallableExpression(t *testing.T) {
 				Callee: &ast_domain.Identifier{Name: "myVar"},
 			}
 
-			result := diagnoseNonCallableExpression(h.Context, n, tc.calleeAnn, ast_domain.Location{})
+			result := diagnoseNonCallableExpression(context.Background(), h.Context, n, tc.calleeAnn, ast_domain.Location{})
 
 			assert.Equal(t, tc.expectError, result)
 			if tc.expectError {
@@ -1054,10 +1055,9 @@ func TestNewPackageFunctionAnnotation(t *testing.T) {
 		packageAlias:  "fmt",
 		canonicalPath: "fmt",
 		memberName:    "Sprintf",
-		loc:           ast_domain.Location{Line: 10, Column: 5, Offset: 100},
+		loc:           ast_domain.Location{Line: 10, Column: 5},
 		defLine:       0,
 		defColumn:     0,
-		defOffset:     0,
 		isConst:       false,
 	}
 
@@ -1291,7 +1291,7 @@ func TestDetermineIterationIndexType(t *testing.T) {
 
 		h := newTypeResolverTestHarness()
 
-		result := h.Resolver.DetermineIterationIndexType(h.Context, nil)
+		result := h.Resolver.DetermineIterationIndexType(t.Context(), h.Context, nil)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1307,7 +1307,7 @@ func TestDetermineIterationIndexType(t *testing.T) {
 			TypeExpression: &goast.ArrayType{Elt: goast.NewIdent("string")},
 		}
 
-		result := h.Resolver.DetermineIterationIndexType(h.Context, typeInfo)
+		result := h.Resolver.DetermineIterationIndexType(t.Context(), h.Context, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1326,7 +1326,7 @@ func TestDetermineIterationIndexType(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.DetermineIterationIndexType(h.Context, typeInfo)
+		result := h.Resolver.DetermineIterationIndexType(t.Context(), h.Context, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1338,7 +1338,7 @@ func TestDetermineIterationIndexType(t *testing.T) {
 		t.Parallel()
 
 		h := newTypeResolverTestHarness()
-		h.Inspector.ResolveToUnderlyingASTFunc = func(expression goast.Expr, _ string) goast.Expr {
+		h.Inspector.ResolveToUnderlyingASTFunc = func(_ context.Context, expression goast.Expr, _ string) goast.Expr {
 			return expression
 		}
 		typeInfo := &ast_domain.ResolvedTypeInfo{
@@ -1350,7 +1350,7 @@ func TestDetermineIterationIndexType(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.DetermineIterationIndexType(h.Context, typeInfo)
+		result := h.Resolver.DetermineIterationIndexType(t.Context(), h.Context, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1494,7 +1494,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(h.Context, "", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.False(t, h.HasDiagnostics())
@@ -1520,7 +1520,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(h.Context, "fmt", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "fmt", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.False(t, h.HasDiagnostics())
@@ -1547,7 +1547,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(h.Context, "os", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "os", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.False(t, h.HasDiagnostics())
@@ -1563,7 +1563,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(h.Context, "mypkg", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "mypkg", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		require.True(t, h.HasDiagnostics())
@@ -1676,10 +1676,9 @@ func TestNewPackageVariableAnnotation(t *testing.T) {
 			packageAlias:  "os",
 			canonicalPath: "os",
 			memberName:    "Args",
-			loc:           ast_domain.Location{Line: 5, Column: 1, Offset: 50},
+			loc:           ast_domain.Location{Line: 5, Column: 1},
 			defLine:       20,
 			defColumn:     5,
-			defOffset:     0,
 			isConst:       false,
 		}
 
@@ -1691,7 +1690,7 @@ func TestNewPackageVariableAnnotation(t *testing.T) {
 		assert.False(t, result.IsStructurallyStatic)
 		require.NotNil(t, result.Symbol)
 		assert.Equal(t, "Args", result.Symbol.Name)
-		assert.Equal(t, 20, result.Symbol.DeclarationLocation.Line)
+		assert.Equal(t, int32(20), result.Symbol.DeclarationLocation.Line)
 	})
 
 	t.Run("const variable", func(t *testing.T) {
@@ -1705,7 +1704,6 @@ func TestNewPackageVariableAnnotation(t *testing.T) {
 			loc:           ast_domain.Location{},
 			defLine:       0,
 			defColumn:     0,
-			defOffset:     0,
 			isConst:       true,
 		}
 
@@ -1792,14 +1790,14 @@ func TestTryResolveSymbol(t *testing.T) {
 		h.DefineSymbol("myVar", goast.NewIdent("int"))
 
 		n := &ast_domain.Identifier{Name: "myVar"}
-		ann, found := h.Resolver.tryResolveSymbol(t.Context(), h.Context, n, ast_domain.Location{Line: 5, Column: 3, Offset: 0})
+		ann, found := h.Resolver.tryResolveSymbol(t.Context(), h.Context, n, ast_domain.Location{Line: 5, Column: 3})
 
 		require.True(t, found)
 		require.NotNil(t, ann)
 		require.NotNil(t, ann.ResolvedType)
 		require.NotNil(t, ann.Symbol)
 		assert.Equal(t, "myVar", ann.Symbol.Name)
-		assert.Equal(t, 5, ann.Symbol.ReferenceLocation.Line)
+		assert.Equal(t, int32(5), ann.Symbol.ReferenceLocation.Line)
 		require.NotNil(t, ann.BaseCodeGenVarName)
 		assert.Equal(t, "myVar", *ann.BaseCodeGenVarName)
 	})
@@ -1862,7 +1860,7 @@ func TestDetermineItemTypeFromCollectionType_PointerToArray(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	h.Inspector.ResolveToUnderlyingASTFunc = func(expression goast.Expr, _ string) goast.Expr {
+	h.Inspector.ResolveToUnderlyingASTFunc = func(_ context.Context, expression goast.Expr, _ string) goast.Expr {
 		return expression
 	}
 
@@ -1872,7 +1870,7 @@ func TestDetermineItemTypeFromCollectionType_PointerToArray(t *testing.T) {
 		},
 	}
 
-	result := h.Resolver.determineItemTypeFromCollectionType(h.Context, typeInfo)
+	result := h.Resolver.determineItemTypeFromCollectionType(t.Context(), h.Context, typeInfo)
 
 	require.NotNil(t, result)
 	identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1896,7 +1894,7 @@ func TestDetermineItemTypeFromCollectionType_ExternalPackage(t *testing.T) {
 		CanonicalPackagePath: "other/pkg",
 	}
 
-	result := h.Resolver.determineItemTypeFromCollectionType(h.Context, typeInfo)
+	result := h.Resolver.determineItemTypeFromCollectionType(t.Context(), h.Context, typeInfo)
 
 	require.NotNil(t, result)
 }
@@ -1909,7 +1907,7 @@ func TestDetermineItemTypeFromCollectionType_UnresolvableType(t *testing.T) {
 		TypeExpression: goast.NewIdent("CustomType"),
 	}
 
-	require.Nil(t, h.Resolver.determineItemTypeFromCollectionType(h.Context, typeInfo))
+	require.Nil(t, h.Resolver.determineItemTypeFromCollectionType(t.Context(), h.Context, typeInfo))
 	result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, nil, typeInfo)
 
 	require.NotNil(t, result)
@@ -1944,7 +1942,7 @@ func TestValidateSingleArgument_MatchingTypes(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(params)
+	validateSingleArgument(context.Background(), params)
 
 	assert.False(t, h.HasDiagnostics(), "matching types should not produce diagnostics")
 }
@@ -1975,7 +1973,7 @@ func TestValidateSingleArgument_MismatchedTypes(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(params)
+	validateSingleArgument(context.Background(), params)
 
 	assert.True(t, h.HasDiagnostics(), "mismatched types should produce a diagnostic")
 	messages := h.GetDiagnosticMessages()
@@ -2011,7 +2009,7 @@ func TestValidateSingleArgument_VariadicFunction(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(params)
+	validateSingleArgument(context.Background(), params)
 
 	assert.False(t, h.HasDiagnostics(), "variadic string argument should match ...string param")
 }
@@ -2047,7 +2045,7 @@ func TestValidateSingleArgument_WithBaseAnnotation(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(params)
+	validateSingleArgument(context.Background(), params)
 
 	assert.False(t, h.HasDiagnostics())
 }
@@ -2064,7 +2062,7 @@ func TestResolveReturnTypeCanonicalPath(t *testing.T) {
 		return ""
 	}
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(h.Context, goast.NewIdent("MyType"), "mypkg", nil)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("MyType"), "mypkg", nil)
 
 	assert.Equal(t, "github.com/example/mypkg", result)
 }
@@ -2074,7 +2072,7 @@ func TestResolveReturnTypeCanonicalPath_EmptyAlias(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(h.Context, goast.NewIdent("int"), "", nil)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("int"), "", nil)
 
 	assert.Empty(t, result)
 }
@@ -2096,7 +2094,7 @@ func TestResolveReturnTypeCanonicalPath_WithMethodInfo(t *testing.T) {
 		DefinitionFilePath:   "/method/file.go",
 	}
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(h.Context, goast.NewIdent("Foo"), "otherpkg", methodInfo)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("Foo"), "otherpkg", methodInfo)
 
 	assert.Equal(t, "github.com/method/pkg", result)
 }
@@ -2106,7 +2104,7 @@ func TestResolveReturnTypeCanonicalPath_UnknownPackage(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(h.Context, goast.NewIdent("Type"), "unknown", nil)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("Type"), "unknown", nil)
 
 	assert.Empty(t, result)
 }
@@ -2178,4 +2176,101 @@ func TestStampUnderlyingType(t *testing.T) {
 
 		assert.Empty(t, ann.ResolvedType.UnderlyingTypeString)
 	})
+}
+
+func TestTypeResolver_PackageVariableAnnotationPlacesTheDeclaration(t *testing.T) {
+	t.Parallel()
+
+	const cardVirtual = "/project/dist/partials/card_abc/generated.go"
+	tr := &TypeResolver{virtualModule: &annotator_dto.VirtualModule{
+		ComponentsByGoPath: map[string]*annotator_dto.VirtualComponent{
+			"my-module/dist/partials/card_abc": {
+				VirtualGoFilePath: cardVirtual,
+				Source: &annotator_dto.ParsedComponent{
+					SourcePath: "/project/partials/card.pk",
+					Script:     &annotator_dto.ParsedScript{ScriptStartLocation: ast_domain.Location{Line: 20, Column: 33}},
+				},
+				DeclarationSourceMap: annotator_dto.DeclarationSourceMap{{Line: 5, Column: 5}: {Line: 8, Column: 5}},
+			},
+		},
+	}}
+	testCases := []struct {
+		name     string
+		variable *inspector_dto.Variable
+		wantPath string
+		want     ast_domain.Location
+	}{
+		{
+			name:     "a variable a component script declares maps to its .pk declaration",
+			variable: &inspector_dto.Variable{Name: "Limit", DefinedInFilePath: cardVirtual, DefinitionLine: 5, DefinitionColumn: 5},
+			wantPath: cardVirtual,
+			want:     ast_domain.Location{Line: 27, Column: 5},
+		},
+		{
+			name:     "a variable an ordinary Go file declares keeps its position",
+			variable: &inspector_dto.Variable{Name: "Zero", DefinedInFilePath: "/project/pkg/maths/zero.go", DefinitionLine: 12, DefinitionColumn: 5},
+			wantPath: "/project/pkg/maths/zero.go",
+			want:     ast_domain.Location{Line: 12, Column: 5},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			annotation := tr.packageVariableAnnotation(context.Background(), &AnalysisContext{}, testCase.variable, "card", "my-module/dist/partials/card_abc", testCase.variable.Name, ast_domain.Location{Line: 3, Column: 1})
+
+			require.NotNil(t, annotation.GeneratedSourcePath)
+			assert.Equal(t, testCase.wantPath, *annotation.GeneratedSourcePath)
+			assert.Equal(t, testCase.want, annotation.Symbol.DeclarationLocation)
+		})
+	}
+}
+
+func TestTypeResolver_ResolveLogsToTheComponentLogSession(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name       string
+		identifier string
+		defined    bool
+		wantLogged []string
+	}{
+		{
+			name:       "a known symbol is traced into the session",
+			identifier: "myVar",
+			defined:    true,
+			wantLogged: []string{"Enter resolveRecursive", "Resolved identifier"},
+		},
+		{
+			name:       "an undefined identifier traces its diagnostic into the session",
+			identifier: "missing",
+			defined:    false,
+			wantLogged: []string{"Enter resolveRecursive", "Undefined variable: missing"},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			sourcePath := "/project/pages/" + testCase.identifier + ".pk"
+			service := &AnnotatorService{}
+			service.resolver = newMockResolver("my-module", "/project")
+			service.logStore = NewCompilationLogStore(false, "", logger_domain.LevelTrace)
+			vc := &annotator_dto.VirtualComponent{}
+			vc.Source = &annotator_dto.ParsedComponent{}
+			vc.Source.SourcePath = sourcePath
+
+			h := newTypeResolverTestHarness()
+			if testCase.defined {
+				h.DefineSymbol(testCase.identifier, goast.NewIdent("string"))
+			}
+			h.Resolver.Resolve(service.withComponentLogSession(t.Context(), vc), h.Context, &ast_domain.Identifier{Name: testCase.identifier}, ast_domain.Location{})
+
+			logs, found := service.logStore.GetLogs(sourcePath)
+			require.True(t, found)
+			for _, want := range testCase.wantLogged {
+				assert.Contains(t, logs, want)
+			}
+		})
+	}
 }

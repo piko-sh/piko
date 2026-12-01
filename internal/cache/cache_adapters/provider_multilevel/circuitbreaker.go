@@ -59,7 +59,7 @@ func newCircuitBreaker(ctx context.Context, name string, maxFailures int, timeou
 		},
 		OnStateChange: func(name string, from gobreaker.State, to gobreaker.State) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("L2 cache circuit breaker state changed",
+			l.Warn(ctx, "L2 cache circuit breaker state changed",
 				logger_domain.String("cache_name", name),
 				logger_domain.String("from_state", from.String()),
 				logger_domain.String("to_state", to.String()),

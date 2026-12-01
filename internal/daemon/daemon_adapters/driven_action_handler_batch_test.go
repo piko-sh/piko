@@ -56,7 +56,7 @@ func batchRequestFor(parallel bool, names ...string) *http.Request {
 		entries = append(entries, fmt.Sprintf(`{"name":%q}`, name))
 	}
 	body := fmt.Sprintf(`{"actions":[%s],"parallel":%t}`, strings.Join(entries, ","), parallel)
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	return request
 }
@@ -378,7 +378,7 @@ func TestHandleBatch_OverCapDoesNoAttribution(t *testing.T) {
 	defer daemon_dto.ReleasePikoRequestCtx(pctx)
 
 	body := batchRequestBody(t, maxBatchActions+1)
-	request := httptest.NewRequest(http.MethodPost, "/_batch", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_batch", strings.NewReader(body))
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), pctx))
 	recorder := httptest.NewRecorder()
 
@@ -396,7 +396,7 @@ func TestHandleBatch_WithinCapIsAttributed(t *testing.T) {
 	pctx := daemon_dto.AcquirePikoRequestCtx()
 	defer daemon_dto.ReleasePikoRequestCtx(pctx)
 
-	request := httptest.NewRequest(http.MethodPost, "/_batch",
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_batch",
 		strings.NewReader(batchRequestBody(t, 2)))
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), pctx))
 
@@ -488,7 +488,7 @@ func TestHandleActionError_AnswersABindingFailureWithFieldErrors(t *testing.T) {
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	handler.handleActionError(recorder, request, &struct{}{}, bindErr)
 
 	require.Equal(t, http.StatusUnprocessableEntity, recorder.Code)

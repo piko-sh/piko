@@ -20,8 +20,8 @@ import { defineConfig, transformWithEsbuild, type Plugin, type PluginOption } fr
 import { promises as fs } from 'node:fs';
 import terser from '@rollup/plugin-terser';
 import { visualizer } from 'rollup-plugin-visualizer';
-import etagPlugin from './vite-plugin-etag';
-import sriPlugin from './vite-plugin-sri';
+import etagPlugin from './vite-plugin-etag.ts';
+import sriPlugin from './vite-plugin-sri.ts';
 import { compression } from 'vite-plugin-compression2';
 import * as path from 'node:path';
 
@@ -87,8 +87,34 @@ const MANGLE_OPTIONS = {
   },
 };
 
+/**
+ * MODULE_URL_VARIABLE names the variable that supplies import.meta.url in both ES and UMD
+ * bundles.
+ */
+const MODULE_URL_VARIABLE = '__pikoModuleURL';
+
+/** ES_MODULE_URL_INTRO reads the ES bundle URL from import.meta.url. */
+const ES_MODULE_URL_INTRO = `var ${MODULE_URL_VARIABLE} = import.meta.url;`;
+
+/** UMD_BUNDLE_FILE names the minified UMD bundle. */
+const UMD_BUNDLE_FILE = 'ppframework.core.min.umd.js';
+
+/**
+ * UMD_MODULE_URL_INTRO locates the UMD bundle from the current script, worker location or
+ * Node filename.
+ */
+const UMD_MODULE_URL_INTRO = [
+  "var __pikoCurrentScript = typeof document !== 'undefined' ? document.currentScript : null;",
+  `var ${MODULE_URL_VARIABLE} = typeof document === 'undefined' && typeof location === 'undefined'`,
+  "  ? require('url').pathToFileURL(__filename).href",
+  "  : typeof document === 'undefined'",
+  '    ? location.href',
+  "    : (__pikoCurrentScript && __pikoCurrentScript.tagName.toUpperCase() === 'SCRIPT' && __pikoCurrentScript.src)",
+  `      || new URL('${UMD_BUNDLE_FILE}', document.baseURI).href;`,
+].join('\n');
+
 /** Source of the runtime recovery script, which is built on its own. */
-const RUNTIME_RECOVERY_SOURCE = path.resolve(__dirname, 'src/runtimeRecovery.ts');
+const RUNTIME_RECOVERY_SOURCE = path.resolve(import.meta.dirname, 'src/runtimeRecovery.ts');
 
 /** File name of the built runtime recovery script in the output directory. */
 const RUNTIME_RECOVERY_FILE = 'runtime-recovery.js';
@@ -138,7 +164,7 @@ export default defineConfig({
 
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src')
+      '@': path.resolve(import.meta.dirname, 'src')
     }
   },
 
@@ -193,8 +219,8 @@ export default defineConfig({
        * Generated page scripts import the runtime from the URL the server serves the
        * bundle at. Here that URL resolves to a shim that re-exports the runtime source.
        */
-      '/_piko/dist/ppframework.core.es.js': path.resolve(__dirname, 'test/pkRuntimeShim.ts'),
-      '@generator-goldens': path.resolve(__dirname, '../../internal/generator/generator_test/generator/testdata'),
+      '/_piko/dist/ppframework.core.es.js': path.resolve(import.meta.dirname, 'test/pkRuntimeShim.ts'),
+      '@generator-goldens': path.resolve(import.meta.dirname, '../../internal/generator/generator_test/generator/testdata'),
     },
     include: [
       'src/**/*.spec.ts',
@@ -224,16 +250,23 @@ export default defineConfig({
       fileName: (format) => `ppframework.core.${format}.js`
     },
 
-    rollupOptions: {
+    rolldownOptions: {
+      transform: {
+        define: { 'import.meta.url': MODULE_URL_VARIABLE },
+      },
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.core.es.js',
+          intro: ES_MODULE_URL_INTRO,
+          comments: { jsdoc: false },
           plugins: [],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.core.min.es.js',
+          intro: ES_MODULE_URL_INTRO,
+          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,
@@ -265,8 +298,11 @@ export default defineConfig({
         },
         {
           format: 'umd',
-          entryFileNames: 'ppframework.core.min.umd.js',
+          entryFileNames: UMD_BUNDLE_FILE,
           name: 'PPFramework',
+          intro: UMD_MODULE_URL_INTRO,
+          minify: false,
+          strict: true,
           plugins: [terser({
             compress: {
               defaults: true,

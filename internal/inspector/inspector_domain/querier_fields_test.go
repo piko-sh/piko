@@ -68,10 +68,10 @@ func setupInspectorWithCode(t *testing.T, sources map[string]string) *inspector_
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
 
-	err = manager.Build(context.Background(), sourceContents, map[string]string{})
+	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
 	require.NoError(t, err, "Inspector manager failed to build")
 
-	inspector, ok := manager.GetQuerier()
+	inspector, ok := prepared.Querier(), prepared.Querier() != nil
 	require.True(t, ok, "Failed to get querier from manager")
 	require.NotNil(t, inspector, "Inspector should not be nil")
 

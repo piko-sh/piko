@@ -39,13 +39,13 @@ func getTranslation(store *Store, locale, key string, pool *StrBufPool) *Transla
 
 func TestIntegration_FullPipeline(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting":     "Hello, ${name}!",
 		"cart.items":   "You have one item|You have ${count} items",
 		"order.total":  "Your total is ${total}",
 		"product.info": "${name}: ${price} (${quantity} in stock)",
 	})
-	store.AddTranslations("fr-FR", map[string]string{
+	store.AddTranslations(t.Context(), "fr-FR", map[string]string{
 		"greeting": "Bonjour, ${name}!",
 	})
 
@@ -106,7 +106,7 @@ func TestIntegration_FullPipeline(t *testing.T) {
 
 func TestIntegration_DecimalType(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"price":       "Price: ${amount}",
 		"calculation": "Result: ${value}",
 	})
@@ -144,7 +144,7 @@ func TestIntegration_DecimalType(t *testing.T) {
 
 func TestIntegration_MoneyType(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"total":    "Total: ${amount}",
 		"discount": "You saved: ${savings}",
 	})
@@ -184,7 +184,7 @@ func TestIntegration_MoneyType(t *testing.T) {
 
 func TestIntegration_BigIntType(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"count":  "Total: ${n}",
 		"result": "Calculation: ${value}",
 	})
@@ -215,7 +215,7 @@ func TestIntegration_BigIntType(t *testing.T) {
 
 func TestIntegration_MixedTypes(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"order.summary": "${customer} ordered ${quantity} x ${product} for ${total}",
 		"complex":       "String: ${s}, Int: ${i}, Float: ${f}, Decimal: ${d}, Money: ${m}, BigInt: ${b}",
 	})
@@ -255,7 +255,7 @@ func TestIntegration_MixedTypes(t *testing.T) {
 
 func TestIntegration_BufferReuse(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
@@ -275,7 +275,7 @@ func TestIntegration_BufferReuse(t *testing.T) {
 
 func TestIntegration_StrBufPool(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
@@ -290,10 +290,10 @@ func TestIntegration_StrBufPool(t *testing.T) {
 
 func TestIntegration_ComplexPluralisation(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"items": "one item|${count} items",
 	})
-	store.AddTranslations("ru-RU", map[string]string{
+	store.AddTranslations(t.Context(), "ru-RU", map[string]string{
 		"items": "${count} яблоко|${count} яблока|${count} яблок",
 	})
 	pool := NewStrBufPool(256)
@@ -340,7 +340,7 @@ func TestIntegration_ComplexPluralisation(t *testing.T) {
 
 func TestIntegration_FluentChaining(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"receipt": "${customer} bought ${quantity} x ${item} for ${total} on ${date}",
 	})
 	pool := NewStrBufPool(256)
@@ -362,7 +362,7 @@ func TestIntegration_FluentChaining(t *testing.T) {
 
 func TestIntegration_ErrorHandling(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"value": "Value: ${v}",
 	})
 	pool := NewStrBufPool(256)
@@ -388,7 +388,7 @@ func TestIntegration_ErrorHandling(t *testing.T) {
 
 func BenchmarkIntegration_SimpleTranslation(b *testing.B) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
@@ -404,7 +404,7 @@ func BenchmarkIntegration_SimpleTranslation(b *testing.B) {
 
 func BenchmarkIntegration_WithDecimal(b *testing.B) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{
 		"price": "Price: ${amount}",
 	})
 	pool := NewStrBufPool(256)
@@ -421,7 +421,7 @@ func BenchmarkIntegration_WithDecimal(b *testing.B) {
 
 func BenchmarkIntegration_WithMoney(b *testing.B) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{
 		"total": "Total: ${amount}",
 	})
 	pool := NewStrBufPool(256)
@@ -438,7 +438,7 @@ func BenchmarkIntegration_WithMoney(b *testing.B) {
 
 func BenchmarkIntegration_ComplexTemplate(b *testing.B) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{
 		"order": "${customer} ordered ${quantity} x ${product} for ${total}",
 	})
 	pool := NewStrBufPool(256)

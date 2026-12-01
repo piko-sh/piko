@@ -25,6 +25,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/ast/ast_schema/ast_schema_gen"
 	"piko.sh/piko/internal/mem"
+	"piko.sh/safeconv"
 )
 
 // buildIdentifier converts an identifier to its FlatBuffer form.
@@ -46,6 +47,35 @@ func (s *encoder) buildIdentifier(identifier *ast_domain.Identifier) (flatbuffer
 	ast_schema_gen.IdentifierFBStart(s.builder)
 	ast_schema_gen.IdentifierFBAddName(s.builder, nameOff)
 	ast_schema_gen.IdentifierFBAddRelativeLocation(s.builder, locOff)
+	return ast_schema_gen.IdentifierFBEnd(s.builder), nil
+}
+
+// buildStandaloneIdentifier encodes a standalone identifier with its source length and
+// annotation.
+//
+// Takes identifier (*ast_domain.Identifier) which is the identifier to serialise.
+//
+// Returns flatbuffers.UOffsetT which is the offset of the serialised identifier.
+// Returns error when the location or annotation cannot be built.
+func (s *encoder) buildStandaloneIdentifier(identifier *ast_domain.Identifier) (flatbuffers.UOffsetT, error) {
+	if identifier == nil {
+		return 0, nil
+	}
+	annotationOff, err := s.buildGoGeneratorAnnotation(identifier.GoAnnotations)
+	if err != nil {
+		return 0, fmt.Errorf("serialise identifier annotation: %w", err)
+	}
+	nameOff := s.builder.CreateString(identifier.Name)
+	locOff, err := s.buildLocation(&identifier.RelativeLocation)
+	if err != nil {
+		return 0, fmt.Errorf("serialise identifier location: %w", err)
+	}
+
+	ast_schema_gen.IdentifierFBStart(s.builder)
+	ast_schema_gen.IdentifierFBAddName(s.builder, nameOff)
+	ast_schema_gen.IdentifierFBAddRelativeLocation(s.builder, locOff)
+	ast_schema_gen.IdentifierFBAddSourceLength(s.builder, safeconv.IntToInt32(identifier.SourceLength))
+	ast_schema_gen.IdentifierFBAddGoAnnotations(s.builder, annotationOff)
 	return ast_schema_gen.IdentifierFBEnd(s.builder), nil
 }
 
@@ -329,6 +359,30 @@ func (d *decoder) unpackIdentifier(fb *ast_schema_gen.IdentifierFB, sourceLength
 		SourceLength:     sourceLength,
 		GoAnnotations:    nil,
 	}, nil
+}
+
+// unpackStandaloneIdentifier restores a standalone identifier with its source length and
+// annotation.
+//
+// Takes fb (*ast_schema_gen.IdentifierFB) which is the FlatBuffer to unpack.
+//
+// Returns *ast_domain.Identifier which is the domain object, or nil if fb is nil.
+// Returns error when the location or annotation cannot be unpacked.
+func (d *decoder) unpackStandaloneIdentifier(fb *ast_schema_gen.IdentifierFB) (*ast_domain.Identifier, error) {
+	if fb == nil {
+		return nil, nil
+	}
+	own := *fb
+	identifier, err := d.unpackIdentifier(&own, int(own.SourceLength()))
+	if err != nil {
+		return nil, err
+	}
+	var annotationFB ast_schema_gen.GoGeneratorAnnotationFB
+	identifier.GoAnnotations, err = d.unpackGoGeneratorAnnotation(own.GoAnnotations(&annotationFB))
+	if err != nil {
+		return nil, fmt.Errorf("unpack identifier annotation: %w", err)
+	}
+	return identifier, nil
 }
 
 // unpackStringLiteral converts a FlatBuffer string literal to a domain object.

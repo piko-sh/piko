@@ -35,6 +35,9 @@ type NotificationBuilder struct {
 
 	// params holds the notification settings being built.
 	params *notification_dto.SendParams
+
+	// immediateSend skips the dispatcher queue when true.
+	immediateSend bool
 }
 
 // Title sets the notification title.
@@ -175,6 +178,15 @@ func (b *NotificationBuilder) ToProviders(providers ...string) *NotificationBuil
 	return b
 }
 
+// Immediate forces the notification to be sent straight away, bypassing the dispatcher
+// queue and its retry, backoff and dead-letter handling.
+//
+// Returns *NotificationBuilder for method chaining.
+func (b *NotificationBuilder) Immediate() *NotificationBuilder {
+	b.immediateSend = true
+	return b
+}
+
 // ProviderOption sets a provider-specific option.
 //
 // Takes key (string) which is the option name.
@@ -204,10 +216,15 @@ func (b *NotificationBuilder) ProviderOptions(options map[string]any) *Notificat
 
 // Do sends the notification using the configured providers.
 //
+// When the service has a dispatcher, the notification is queued so the dispatcher can
+// retry failed providers with backoff and move undeliverable notifications to the
+// dead-letter queue. Call Immediate to send synchronously instead.
+//
 // When the context is already cancelled or has exceeded its deadline, returns the
 // context's error without performing any work.
 //
-// Returns error when validation fails or the notification cannot be sent.
+// Returns error when validation fails, a target provider is not registered, or the
+// notification cannot be queued or sent.
 func (b *NotificationBuilder) Do(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("sending notification: %w", err)
@@ -225,23 +242,7 @@ func (b *NotificationBuilder) Do(ctx context.Context) error {
 		return fmt.Errorf("validating notification: %w", err)
 	}
 
-	var err error
-	if len(b.params.Providers) > 1 {
-		err = b.service.SendToProviders(ctx, b.params, b.params.Providers)
-	} else {
-		providerName := ""
-		if len(b.params.Providers) == 1 {
-			providerName = b.params.Providers[0]
-		}
-
-		provider, getErr := b.service.getProvider(providerName)
-		if getErr != nil {
-			builderSendErrorCount.Add(ctx, 1)
-			return fmt.Errorf("resolving notification provider: %w", getErr)
-		}
-
-		err = goroutine.SafeCall(ctx, "notification.Send", func() error { return provider.Send(ctx, b.params) })
-	}
+	err := b.dispatchOrSend(ctx)
 
 	duration := time.Since(startTime).Milliseconds()
 	builderSendDuration.Record(ctx, float64(duration))
@@ -252,6 +253,33 @@ func (b *NotificationBuilder) Do(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// dispatchOrSend queues the notification through the dispatcher when one is set and
+// Immediate was not called, or sends it straight away through the providers otherwise.
+//
+// Returns error when a target provider is not registered, queueing fails, or a direct
+// send fails.
+func (b *NotificationBuilder) dispatchOrSend(ctx context.Context) error {
+	if dispatcher := b.service.getDispatcher(); dispatcher != nil && !b.immediateSend {
+		return b.service.queueToProviders(ctx, dispatcher, b.params, b.params.Providers)
+	}
+
+	if len(b.params.Providers) > 1 {
+		return b.service.sendToProvidersNow(ctx, b.params, b.params.Providers)
+	}
+
+	providerName := ""
+	if len(b.params.Providers) == 1 {
+		providerName = b.params.Providers[0]
+	}
+
+	provider, err := b.service.getProvider(providerName)
+	if err != nil {
+		return fmt.Errorf("resolving notification provider: %w", err)
+	}
+
+	return goroutine.SafeCall(ctx, "notification.Send", func() error { return provider.Send(ctx, b.params) })
 }
 
 // validate checks that the notification has all required fields.

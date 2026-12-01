@@ -176,8 +176,10 @@ type RenderService interface {
 	// Takes request (*http.Request) which provides request context for rendering.
 	// Takes opts (RenderEmailOptions) which configures the email rendering.
 	//
+	// Returns []*email_dto.EmailAssetRequest which lists the assets this render needs
+	// embedded by Content-ID. The slice is always non-nil.
 	// Returns error when rendering fails.
-	RenderEmail(ctx context.Context, w io.Writer, request *http.Request, opts RenderEmailOptions) error
+	RenderEmail(ctx context.Context, w io.Writer, request *http.Request, opts RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error)
 
 	// RenderASTToPlainText converts a template AST to plain text.
 	//
@@ -186,9 +188,4 @@ type RenderService interface {
 	// Returns string which is the rendered plain text.
 	// Returns error when rendering fails.
 	RenderASTToPlainText(ctx context.Context, templateAST *ast_domain.TemplateAST) (string, error)
-
-	// GetLastEmailAssetRequests returns the most recent email asset requests.
-	//
-	// Returns []*EmailAssetRequest which contains the last batch of asset requests.
-	GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest
 }

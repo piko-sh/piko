@@ -13,7 +13,7 @@ export interface FetchOutput {
 }
 
 export function resourceFetch(input: FetchInput): ActionBuilder<FetchOutput> {
-  return createActionBuilder<FetchOutput>('resource.Fetch', input);
+  return createActionBuilder<FetchOutput>('resource.Fetch', input).setMethod('GET');
 }
 
 export const action = {

@@ -190,7 +190,8 @@ type RouterConfig struct {
 	// Set to 0 to disable.
 	MaxConcurrentRequests int
 
-	// ForceHTTPS enables HTTPS-only CORS origins and HSTS.
+	// ForceHTTPS enables HTTPS-only CORS origins, HSTS and the HTTP to HTTPS redirect for
+	// requests that did not arrive over TLS (directly or via a proxy).
 	ForceHTTPS bool
 
 	// WatchMode indicates whether the server is running in dev watch mode.
@@ -237,6 +238,7 @@ type RouterBuilder interface {
 	// Returns http.Handler which is the configured router ready to serve requests.
 	// Returns error when router construction fails.
 	BuildRouter(
+		ctx context.Context,
 		config *RouterConfig,
 		dependencies RouterDependencies,
 	) (http.Handler, error)

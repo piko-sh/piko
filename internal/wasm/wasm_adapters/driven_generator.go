@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -32,10 +33,12 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/compiler/compiler_domain"
+	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/sourceset/sourceset_domain"
 	"piko.sh/piko/internal/sourceset/sourceset_dto"
@@ -127,8 +130,8 @@ type GeneratorAdapter struct {
 	// limits caps the caller-supplied source map size.
 	limits generatorLimits
 
-	// generateMu serialises Generate calls so concurrent invocations on the same adapter
-	// cannot race on the shared pkJSEmitter's per-run state (artefacts, producedThisRun).
+	// generateMu serialises Generate calls that share an emitter's scripts and generation
+	// stamps.
 	generateMu sync.Mutex
 
 	// hasConfig indicates whether explicit configuration was provided.
@@ -216,10 +219,14 @@ func (a *GeneratorAdapter) Generate(
 		return errResp, nil
 	}
 
-	artefacts, manifest, err := generatorService.GenerateProject(ctx, entryPoints)
+	staged, err := generatorService.GenerateProject(ctx, entryPoints)
 	if err != nil {
 		return a.errorResponse(fmt.Sprintf("generation failed: %v", err)), nil
 	}
+	if err := applyStagedGeneration(ctx, staged, fsWriter, a.pkJSEmitter); err != nil {
+		return a.errorResponse(fmt.Sprintf("applying generation failed: %v", err)), nil
+	}
+	artefacts, manifest := staged.Artefacts, staged.Manifest
 
 	componentDiagnostics, err := a.compileClientComponents(ctx, request.Sources, moduleName)
 	if err != nil {
@@ -233,8 +240,6 @@ func (a *GeneratorAdapter) Generate(
 		Diagnostics: componentDiagnostics,
 		Error:       "",
 	}
-
-	a.pkJSEmitter.Sweep()
 
 	return response, nil
 }
@@ -276,24 +281,22 @@ func (a *GeneratorAdapter) createGeneratorService(
 	fsWriter := NewInMemoryFSWriter()
 	coordinator := NewInMemoryCoordinator(annotator)
 
-	baseDir := request.BaseDir
-	if baseDir == "" && a.hasConfig {
-		baseDir = a.pathsConfig.BaseDir
-	}
+	baseDir := baseDirFor(request, a)
 
 	ports := generator_domain.GeneratorPorts{
-		FSWriter:           fsWriter,
-		ManifestEmitter:    NewInMemoryManifestEmitter(),
+		GeneratedFiles:     fsWriter,
 		Coordinator:        coordinator,
 		Resolver:           newInMemoryResolver(moduleName, baseDir),
-		RegisterEmitter:    NewInMemoryRegisterEmitter(fsWriter),
-		CodeEmitterFactory: driven_code_emitter_go_literal.NewEmitterFactory(nil),
-		CollectionEmitter:  NewNoOpCollectionEmitter(),
-		SearchIndexEmitter: NewNoOpSearchIndexEmitter(),
+		RegisterEmitter:    NewInMemoryRegisterEmitter(),
+		CodeEmitterFactory: driven_code_emitter_go_literal.NewEmitterFactory(),
+		StaticRenderer:     nil,
+		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
+		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
 		PKJSEmitter:        a.pkJSEmitter,
-		I18nEmitter:        NewNoOpI18nEmitter(),
-		ActionGenerator:    NewNoOpActionGenerator(),
-		SEOService:         nil,
+		I18nEmitter:        generator_domain.DisabledI18nEmitter(),
+		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
+		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
+		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
 		BaseSandbox:        nil,
 		SandboxFactory:     nil,
 	}
@@ -311,6 +314,7 @@ func (a *GeneratorAdapter) createGeneratorService(
 	}
 
 	generatorService, err := generator_domain.NewGeneratorService(pathsConfig, i18nLocale, ports,
+		generator_dto.PlaygroundPolicy(),
 		generator_domain.WithInMemoryMode(),
 	)
 	if err != nil {
@@ -460,20 +464,21 @@ func (a *GeneratorAdapter) compileSingleClientComponent(
 // convertArtefacts combines generated Go, in-memory files and client JavaScript as WASM
 // DTOs.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains the generated Go
+// Takes artefacts ([]*generator_domain.EmittedComponent) which contains the generated Go
 // output.
 // Takes fsWriter (*InMemoryFSWriter) which holds files written by register and manifest
 // emitters.
 // Takes pkJSEmitter (*InMemoryPKJSEmitter) which holds client JavaScript, or nil when
 // absent.
-// Takes manifest (*generator_dto.Manifest) which maps package identities to source paths.
+// Takes manifest (*pagecontract_dto.Manifest) which maps package identities to source
+// paths.
 //
 // Returns []wasm_dto.GeneratedArtefact which combines outputs without duplicate paths.
 func (*GeneratorAdapter) convertArtefacts(
-	artefacts []*generator_dto.GeneratedArtefact,
+	artefacts []*generator_domain.EmittedComponent,
 	fsWriter *InMemoryFSWriter,
 	pkJSEmitter *InMemoryPKJSEmitter,
-	manifest *generator_dto.Manifest,
+	manifest *pagecontract_dto.Manifest,
 ) []wasm_dto.GeneratedArtefact {
 	totalCapacity := len(artefacts) + len(fsWriter.GetWrittenFiles())
 	if pkJSEmitter != nil {
@@ -524,32 +529,18 @@ func (*GeneratorAdapter) convertArtefacts(
 
 // convertManifest converts a generator manifest to the WASM DTO format.
 //
-// Takes manifest (*generator_dto.Manifest) which is the source manifest to convert.
+// Takes manifest (*pagecontract_dto.Manifest) which is the source manifest to convert.
 //
 // Returns *wasm_dto.GeneratedManifest which contains the converted manifest data, or nil
 // if the input is nil.
-func (*GeneratorAdapter) convertManifest(manifest *generator_dto.Manifest) *wasm_dto.GeneratedManifest {
+func (*GeneratorAdapter) convertManifest(manifest *pagecontract_dto.Manifest) *wasm_dto.GeneratedManifest {
 	if manifest == nil {
 		return nil
 	}
 
 	result := &wasm_dto.GeneratedManifest{
-		Pages:    make(map[string]wasm_dto.ManifestPageEntry),
+		Pages:    maps.Clone(manifest.Pages),
 		Partials: make(map[string]wasm_dto.ManifestPartialEntry),
-	}
-
-	for id := range manifest.Pages {
-		page := manifest.Pages[id]
-		result.Pages[id] = wasm_dto.ManifestPageEntry{
-			PackagePath:   page.PackagePath,
-			RoutePatterns: page.RoutePatterns,
-			JSArtefactIDs: page.JSArtefactIDs,
-			StyleBlock:    page.StyleBlock,
-			CachePolicy:   nil,
-			SourcePath:    page.OriginalSourcePath,
-			HasGetData:    false,
-			HasRender:     false,
-		}
 	}
 
 	for id, partial := range manifest.Partials {
@@ -808,11 +799,11 @@ func locationFromError(err error, sourcePath string) wasm_dto.Location {
 // convertGeneratedArtefact converts one generated Go artefact, typing it by its component
 // and linking it to the component's source file.
 //
-// Takes artefact (*generator_dto.GeneratedArtefact) which is the generated file.
+// Takes artefact (*generator_domain.EmittedComponent) which is the generated file.
 // Takes sources (map[string]string) which maps Go package paths to source paths.
 //
 // Returns wasm_dto.GeneratedArtefact which is the converted artefact.
-func convertGeneratedArtefact(artefact *generator_dto.GeneratedArtefact, sources map[string]string) wasm_dto.GeneratedArtefact {
+func convertGeneratedArtefact(artefact *generator_domain.EmittedComponent, sources map[string]string) wasm_dto.GeneratedArtefact {
 	artefactType := wasm_dto.ArtefactTypePartial
 	sourcePath := ""
 	if component := artefact.Component; component != nil {
@@ -902,6 +893,8 @@ func determineArtefactType(filePath string) wasm_dto.ArtefactType {
 		return wasm_dto.ArtefactTypeAction
 	case strings.HasSuffix(filePath, ".js"):
 		return wasm_dto.ArtefactTypeJS
+	case strings.HasSuffix(filePath, ".ts"):
+		return wasm_dto.ArtefactTypeTypeScript
 	case strings.Contains(filePath, "register"):
 		return wasm_dto.ArtefactTypeRegister
 	case strings.Contains(filePath, "manifest"):
@@ -957,11 +950,11 @@ func playgroundClassifier(moduleName string) *sourceset_domain.Classifier {
 // Package paths identify artefacts even when the manifest and output lists differ in
 // order.
 //
-// Takes manifest (*generator_dto.Manifest) which lists the pages, partials, emails, PDFs
-// and error pages, or nil.
+// Takes manifest (*pagecontract_dto.Manifest) which lists the pages, partials, emails,
+// PDFs and error pages, or nil.
 //
 // Returns map[string]string which maps package paths to source paths.
-func manifestSourcePaths(manifest *generator_dto.Manifest) map[string]string {
+func manifestSourcePaths(manifest *pagecontract_dto.Manifest) map[string]string {
 	sources := make(map[string]string)
 	if manifest == nil {
 		return sources
@@ -987,4 +980,38 @@ func manifestSourcePaths(manifest *generator_dto.Manifest) map[string]string {
 		sources[errorPage.PackagePath] = errorPage.OriginalSourcePath
 	}
 	return sources
+}
+
+// baseDirFor selects the request's project root, falling back to the adapter's root.
+//
+// Takes request (*wasm_dto.GenerateFromSourcesRequest) which may name a base directory.
+// Takes adapter (*GeneratorAdapter) which may carry a configured base directory.
+//
+// Returns string which is the base directory, or empty when neither names one.
+func baseDirFor(request *wasm_dto.GenerateFromSourcesRequest, adapter *GeneratorAdapter) string {
+	if request.BaseDir == "" && adapter.hasConfig {
+		return adapter.pathsConfig.BaseDir
+	}
+	return request.BaseDir
+}
+
+// applyStagedGeneration stores support files and compiled client scripts in memory.
+//
+// Takes staged (*generator_domain.StagedGeneration) which is the generation to apply.
+// Takes fsWriter (*InMemoryFSWriter) which receives the support files.
+// Takes scripts (*InMemoryPKJSEmitter) which receives the client scripts.
+//
+// Returns error when a file cannot be kept or the scripts cannot be stored.
+func applyStagedGeneration(
+	ctx context.Context,
+	staged *generator_domain.StagedGeneration,
+	fsWriter *InMemoryFSWriter,
+	scripts *InMemoryPKJSEmitter,
+) error {
+	for _, file := range staged.Files {
+		if err := fsWriter.WriteFile(ctx, file.Path, file.Content); err != nil {
+			return fmt.Errorf("keeping %s: %w", file.Path, err)
+		}
+	}
+	return scripts.StoreScripts(ctx, staged.Generation, staged.Scripts)
 }

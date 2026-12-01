@@ -55,7 +55,7 @@ func (s *cryptoService) EncryptStream(ctx context.Context, output io.Writer, key
 	}
 
 	if keyID == "" {
-		keyID = s.activeKeyID
+		keyID = s.currentActiveKeyID()
 	}
 
 	request := &crypto_dto.EncryptRequest{
@@ -77,7 +77,7 @@ func (s *cryptoService) EncryptStream(ctx context.Context, output io.Writer, key
 	}
 
 	duration := time.Since(startTime).Milliseconds()
-	l.Trace("Stream encryption initiated",
+	l.Trace(ctx, "Stream encryption initiated",
 		logger_domain.Int64("init_duration_ms", duration),
 		logger_domain.String("key_id", keyID),
 		logger_domain.String(attributeKeyProvider, string(provider.Type())),
@@ -127,7 +127,7 @@ func (s *cryptoService) DecryptStream(ctx context.Context, input io.Reader) (io.
 	}
 
 	duration := time.Since(startTime).Milliseconds()
-	l.Trace("Stream decryption initiated",
+	l.Trace(ctx, "Stream decryption initiated",
 		logger_domain.Int64("init_duration_ms", duration),
 		logger_domain.String(attributeKeyProvider, string(provider.Type())),
 	)

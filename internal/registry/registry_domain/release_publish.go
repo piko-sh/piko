@@ -365,7 +365,7 @@ func PublishRelease(
 			return outcome, takeoverErr
 		}
 		if !tookOver {
-			l.Internal("Release publish deferred to another node",
+			l.Internal(ctx, "Release publish deferred to another node",
 				logger_domain.String(logFieldRelease, releaseID),
 				logger_domain.String("outcome", outcome.String()))
 			return outcome, nil
@@ -381,7 +381,7 @@ func PublishRelease(
 		return PublishOutcomePublished, fmt.Errorf("marking release '%s' published: %w", releaseID, err)
 	}
 
-	l.Internal("Published release layers into the shared overlay",
+	l.Internal(ctx, "Published release layers into the shared overlay",
 		logger_domain.String(logFieldRelease, releaseID),
 		logger_domain.Int("artefacts", len(artefacts)),
 		logger_domain.Int("newly_inserted", published))
@@ -423,7 +423,7 @@ func takeOverContestedRelease(
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Warn("Taking over a stale publishing lease whose owner stopped heartbeating",
+	l.Warn(ctx, "Taking over a stale publishing lease whose owner stopped heartbeating",
 		logger_domain.String(logFieldRelease, releaseID),
 		logger_domain.Int64("lease_heartbeat_at", lease.HeartbeatAt))
 	if err := publisher.DeleteStalePublishingLease(ctx, releaseID, staleCutoffSeconds); err != nil {
@@ -697,7 +697,7 @@ func RetireRelease(ctx context.Context, overlay MetadataStore, releaseID string)
 	if err != nil {
 		return err
 	}
-	l.Internal("Retired release layers, blob references, and lease from the shared overlay",
+	l.Internal(ctx, "Retired release layers, blob references, and lease from the shared overlay",
 		logger_domain.String(logFieldRelease, releaseID))
 	return nil
 }
@@ -816,7 +816,7 @@ func ReapExpiredReleases(
 		retired++
 	}
 	if retired > 0 {
-		l.Internal("Reaped expired releases", logger_domain.Int("retired", retired))
+		l.Internal(ctx, "Reaped expired releases", logger_domain.Int("retired", retired))
 	}
 	return retired, nil
 }

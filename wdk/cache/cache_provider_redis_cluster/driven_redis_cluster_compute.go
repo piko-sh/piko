@@ -131,7 +131,7 @@ func (a *RedisClusterAdapter[K, V]) handleComputeResult(ctx context.Context, key
 	}
 
 	if errors.Is(err, redis.TxFailedErr) {
-		l.Trace(opName+" transaction failed, retrying",
+		l.Trace(ctx, opName+" transaction failed, retrying",
 			logger.String(logKeyField, keyString),
 			logger.Int("attempt", attempt+1))
 		return zero, false, true, nil
@@ -265,7 +265,7 @@ func (a *RedisClusterAdapter[K, V]) handleComputeIfAbsentResult(ctx context.Cont
 	}
 
 	if errors.Is(err, redis.TxFailedErr) {
-		l.Trace("ComputeIfAbsent transaction failed, retrying",
+		l.Trace(ctx, "ComputeIfAbsent transaction failed, retrying",
 			logger.String(logKeyField, keyString))
 		return zero, false, true, nil
 	}

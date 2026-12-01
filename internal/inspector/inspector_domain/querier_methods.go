@@ -18,13 +18,10 @@
 
 package inspector_domain
 
-// This file focuses on the logic required to find and resolve information about methods
-// on Go types.
-
 import (
+	"context"
 	goast "go/ast"
 
-	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
@@ -39,6 +36,9 @@ type methodSearchParams struct {
 
 	// importerFilePath is the path to the file where the method lookup begins.
 	importerFilePath string
+
+	// canonical is the canonical type string of the base type, or empty.
+	canonical string
 }
 
 // FindMethodSignature is the public entry point for finding a method's signature. It
@@ -52,38 +52,79 @@ type methodSearchParams struct {
 // Returns *inspector_dto.FunctionSignature which contains the method's signature, or nil
 // if the method is not found.
 func (ti *TypeQuerier) FindMethodSignature(
+	ctx context.Context,
 	baseType goast.Expr,
 	methodName,
 	importerPackagePath, importerFilePath string,
 ) *inspector_dto.FunctionSignature {
+	return ti.FindMethodSignatureCanonical(ctx, baseType, "", methodName, importerPackagePath, importerFilePath)
+}
+
+// FindMethodSignatureCanonical uses the receiver's canonical identity when available and
+// falls back to FindMethodSignature otherwise.
+//
+// Takes baseType (goast.Expr) which is the type expression to search for methods on.
+// Takes canonical (string) which is the canonical type string of baseType, or empty.
+// Takes methodName (string) which is the name of the method to find.
+// Takes importerPackagePath (string) which is the package path of the caller.
+// Takes importerFilePath (string) which is the file path of the caller.
+//
+// Returns *inspector_dto.FunctionSignature which contains the method's signature, or nil
+// if the method is not found.
+func (ti *TypeQuerier) FindMethodSignatureCanonical(
+	ctx context.Context,
+	baseType goast.Expr,
+	canonical, methodName string,
+	importerPackagePath, importerFilePath string,
+) *inspector_dto.FunctionSignature {
+	sig, _, _ := ti.findMethod(ctx, baseType, canonical, methodName, importerPackagePath, importerFilePath)
+	return sig
+}
+
+// findMethod resolves the base type, through its canonical string when it has one, and
+// searches it for a method, retrying with a pointer receiver for an external value.
+//
+// Takes baseType (goast.Expr) which is the type expression to search for methods on.
+// Takes canonical (string) which is the canonical type string of baseType, or empty.
+// Takes methodName (string) which is the name of the method to find.
+// Takes importerPackagePath (string) which is the package path of the caller.
+// Takes importerFilePath (string) which is the file path of the caller.
+//
+// Returns *inspector_dto.FunctionSignature which is the method's signature, or nil.
+// Returns *inspector_dto.Type which is the type defining the method, or nil.
+// Returns *inspector_dto.Method which is the method found by the searcher, or nil.
+func (ti *TypeQuerier) findMethod(
+	ctx context.Context,
+	baseType goast.Expr,
+	canonical, methodName string,
+	importerPackagePath, importerFilePath string,
+) (*inspector_dto.FunctionSignature, *inspector_dto.Type, *inspector_dto.Method) {
 	if baseType == nil {
-		return nil
+		return nil, nil, nil
 	}
 
 	searcher := msPool.Get()
 	defer msPool.Put(searcher)
 
-	resolvedBaseType := ti.ResolveToUnderlyingAST(baseType, importerFilePath)
+	resolvedBaseType, vouched := ti.ResolveCanonicalUnderlyingAST(baseType, canonical)
+	if !vouched {
+		resolvedBaseType = ti.ResolveToUnderlyingAST(ctx, baseType, importerFilePath)
+		canonical = ""
+	}
 	_, isPointer := resolvedBaseType.(*goast.StarExpr)
 
 	params := &methodSearchParams{
 		methodName:          methodName,
 		importerPackagePath: importerPackagePath,
 		importerFilePath:    importerFilePath,
+		canonical:           canonical,
 	}
 
-	sig, _ := ti.runMethodSearch(searcher, params, resolvedBaseType, isPointer)
-	if sig != nil {
-		return sig
+	sig, definingType := ti.runMethodSearch(ctx, searcher, params, resolvedBaseType, isPointer)
+	if sig == nil && !isPointer && isExternalValue(baseType) {
+		sig, definingType = ti.runMethodSearch(ctx, searcher, params, &goast.StarExpr{X: resolvedBaseType}, true)
 	}
-
-	if !isPointer && isExternalValue(baseType) {
-		ptrExpr := &goast.StarExpr{X: resolvedBaseType}
-		sig2, _ := ti.runMethodSearch(searcher, params, ptrExpr, true)
-		return sig2
-	}
-
-	return nil
+	return sig, definingType, searcher.resultMethod
 }
 
 // runMethodSearch sets up and runs a single method search using a searcher that has
@@ -99,6 +140,7 @@ func (ti *TypeQuerier) FindMethodSignature(
 // Returns *inspector_dto.Type which is the type where the method is defined, or nil if
 // not found.
 func (ti *TypeQuerier) runMethodSearch(
+	ctx context.Context,
 	searcher *methodSearcher,
 	params *methodSearchParams,
 	baseType goast.Expr,
@@ -110,8 +152,9 @@ func (ti *TypeQuerier) runMethodSearch(
 	searcher.initialPackagePath = params.importerPackagePath
 	searcher.initialFilePath = params.importerFilePath
 	searcher.isPointerQuery = isPointerQuery
+	searcher.canonical = params.canonical
 
-	searcher.search(baseType, params.importerPackagePath, params.importerFilePath)
+	searcher.search(ctx, baseType, params.importerPackagePath, params.importerFilePath)
 
 	return searcher.result, searcher.resultDefiningType
 }
@@ -127,6 +170,7 @@ func (ti *TypeQuerier) runMethodSearch(
 // Returns goast.Expr which is the AST of the method's first return type, or nil if the
 // method is not found or has no return values.
 func (ti *TypeQuerier) FindMethodReturnType(
+	ctx context.Context,
 	baseType goast.Expr,
 	methodName,
 	importerPackagePath, importerFilePath string,
@@ -138,15 +182,16 @@ func (ti *TypeQuerier) FindMethodReturnType(
 	searcher := msPool.Get()
 	defer msPool.Put(searcher)
 
-	resolvedBaseType := ti.ResolveToUnderlyingAST(baseType, importerFilePath)
+	resolvedBaseType := ti.ResolveToUnderlyingAST(ctx, baseType, importerFilePath)
 	_, isPointer := resolvedBaseType.(*goast.StarExpr)
 	params := &methodSearchParams{
 		methodName:          methodName,
 		importerPackagePath: importerPackagePath,
 		importerFilePath:    importerFilePath,
+		canonical:           "",
 	}
 
-	sig, defType := ti.searchMethodWithPointerRetry(searcher, params, resolvedBaseType, baseType, isPointer)
+	sig, defType := ti.searchMethodWithPointerRetry(ctx, searcher, params, resolvedBaseType, baseType, isPointer)
 	if sig == nil || len(sig.Results) == 0 {
 		return nil
 	}
@@ -155,7 +200,7 @@ func (ti *TypeQuerier) FindMethodReturnType(
 		return result
 	}
 
-	return goastutil.TypeStringToAST(sig.Results[0])
+	return FirstResultExpression(sig)
 }
 
 // searchMethodWithPointerRetry searches for a method and retries with a pointer type if
@@ -171,15 +216,16 @@ func (ti *TypeQuerier) FindMethodReturnType(
 // not found.
 // Returns *inspector_dto.Type which is the defining type of the method.
 func (ti *TypeQuerier) searchMethodWithPointerRetry(
+	ctx context.Context,
 	searcher *methodSearcher,
 	params *methodSearchParams,
 	resolvedBaseType, originalBaseType goast.Expr,
 	isPointer bool,
 ) (*inspector_dto.FunctionSignature, *inspector_dto.Type) {
-	sig, defType := ti.runMethodSearch(searcher, params, resolvedBaseType, isPointer)
+	sig, defType := ti.runMethodSearch(ctx, searcher, params, resolvedBaseType, isPointer)
 	if sig == nil && !isPointer && isExternalValue(originalBaseType) {
 		ptrExpr := &goast.StarExpr{X: resolvedBaseType}
-		sig, defType = ti.runMethodSearch(searcher, params, ptrExpr, true)
+		sig, defType = ti.runMethodSearch(ctx, searcher, params, ptrExpr, true)
 	}
 	return sig, defType
 }
@@ -247,7 +293,7 @@ func (*TypeQuerier) findMethodReturnTypeInDTO(methods []*inspector_dto.Method, m
 	exportedName := ToExportedName(methodName)
 	for _, m := range methods {
 		if m.Name == exportedName && len(m.Signature.Results) > 0 {
-			return goastutil.TypeStringToAST(m.Signature.Results[0])
+			return FirstResultExpression(&m.Signature)
 		}
 	}
 	return nil
@@ -265,48 +311,45 @@ func (*TypeQuerier) findMethodReturnTypeInDTO(methods []*inspector_dto.Method, m
 // Returns *inspector_dto.Method which contains the method definition with location
 // details, or nil if not found.
 func (ti *TypeQuerier) FindMethodInfo(
+	ctx context.Context,
 	baseType goast.Expr,
 	methodName,
 	importerPackagePath, importerFilePath string,
 ) *inspector_dto.Method {
-	if baseType == nil {
+	return ti.FindMethodInfoCanonical(ctx, baseType, "", methodName, importerPackagePath, importerFilePath)
+}
+
+// FindMethodInfoCanonical finds a method's definition on a type, reading the type's
+// declaring package from the canonical string recorded with it.
+//
+// Takes baseType (goast.Expr) which is the type expression to search for methods on.
+// Takes canonical (string) which is the canonical type string of baseType, or empty.
+// Takes methodName (string) which is the name of the method to find.
+// Takes importerPackagePath (string) which is the package path of the importing code.
+// Takes importerFilePath (string) which is the file path of the importing code.
+//
+// Returns *inspector_dto.Method which contains the method definition with location
+// details, or nil if not found.
+func (ti *TypeQuerier) FindMethodInfoCanonical(
+	ctx context.Context,
+	baseType goast.Expr,
+	canonical, methodName string,
+	importerPackagePath, importerFilePath string,
+) *inspector_dto.Method {
+	sig, definingType, method := ti.findMethod(ctx, baseType, canonical, methodName, importerPackagePath, importerFilePath)
+	if sig == nil || definingType == nil {
 		return nil
 	}
-
-	searcher := msPool.Get()
-	defer msPool.Put(searcher)
-
-	resolvedBaseType := ti.ResolveToUnderlyingAST(baseType, importerFilePath)
-	_, isPointer := resolvedBaseType.(*goast.StarExpr)
-
-	params := &methodSearchParams{
-		methodName:          methodName,
-		importerPackagePath: importerPackagePath,
-		importerFilePath:    importerFilePath,
-	}
-
-	sig, defType := ti.runMethodSearch(searcher, params, resolvedBaseType, isPointer)
-
-	if sig == nil && !isPointer && isExternalValue(baseType) {
-		ptrExpr := &goast.StarExpr{X: resolvedBaseType}
-		sig, defType = ti.runMethodSearch(searcher, params, ptrExpr, true)
-	}
-
-	if sig == nil || defType == nil {
-		return nil
-	}
-
-	if searcher.resultMethod != nil {
-		return searcher.resultMethod
+	if method != nil {
+		return method
 	}
 
 	exportedName := ToExportedName(methodName)
-	for _, m := range defType.Methods {
-		if m.Name == exportedName {
-			return m
+	for _, candidate := range definingType.Methods {
+		if candidate.Name == exportedName {
+			return candidate
 		}
 	}
-
 	return nil
 }
 

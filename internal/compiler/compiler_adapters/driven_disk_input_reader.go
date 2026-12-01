@@ -53,7 +53,7 @@ func (reader *diskInputReader) ReadSFC(ctx context.Context, sourceIdentifier str
 	l = l.With(logger_domain.String("sourceIdentifier", sourceIdentifier))
 
 	var fileInfo fs.FileInfo
-	err := l.RunInSpan(ctx, "StatFile", func(_ context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "StatFile", func(_ context.Context) error {
 		var err error
 		fileInfo, err = reader.sandbox.Stat(sourceIdentifier)
 		if err != nil {
@@ -63,13 +63,13 @@ func (reader *diskInputReader) ReadSFC(ctx context.Context, sourceIdentifier str
 	})
 
 	if err != nil {
-		l.ReportError(span, err, "Cannot stat file")
+		l.ReportError(ctx, span, err, "Cannot stat file")
 		fileReadErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("cannot stat file at %s: %w", sourceIdentifier, err)
 	}
 
 	if fileInfo.IsDir() {
-		l.Warn("Source path is a directory, not a file")
+		l.Warn(ctx, "Source path is a directory, not a file")
 		fileReadErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("reading SFC at %q: source path is a directory, not a file", sourceIdentifier)
 	}
@@ -77,7 +77,7 @@ func (reader *diskInputReader) ReadSFC(ctx context.Context, sourceIdentifier str
 	var contentBytes []byte
 	startTime := time.Now()
 
-	err = l.RunInSpan(ctx, "ReadFile", func(_ context.Context, _ logger_domain.Logger) error {
+	err = l.RunInSpan(ctx, "ReadFile", func(_ context.Context) error {
 		var err error
 		contentBytes, err = reader.sandbox.ReadFile(sourceIdentifier)
 		if err != nil {
@@ -90,7 +90,7 @@ func (reader *diskInputReader) ReadSFC(ctx context.Context, sourceIdentifier str
 	fileReadDuration.Record(ctx, float64(readDuration.Milliseconds()))
 
 	if err != nil {
-		l.ReportError(span, err, "Failed reading file")
+		l.ReportError(ctx, span, err, "Failed reading file")
 		fileReadErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("failed reading file at %s: %w", sourceIdentifier, err)
 	}
@@ -99,7 +99,7 @@ func (reader *diskInputReader) ReadSFC(ctx context.Context, sourceIdentifier str
 	fileReadSize.Record(ctx, int64(contentSize))
 	fileReadCount.Add(ctx, 1)
 
-	l.Trace("Read SFC from disk", logger_domain.Int("contentSize", contentSize))
+	l.Trace(ctx, "Read SFC from disk", logger_domain.Int("contentSize", contentSize))
 
 	return contentBytes, nil
 }

@@ -214,11 +214,11 @@ func (c *core) GetArtefact(ctx context.Context, artefactID string) (*registry_dt
 
 	layers, err := c.driver.GetArtefactLayers(ctx, artefactID)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get artefact")
+		l.ReportError(ctx, span, err, "Failed to get artefact")
 		return nil, fmt.Errorf("failed to get artefact '%s': %w", artefactID, err)
 	}
 	if len(layers) == 0 {
-		l.Trace("Artefact not found", logger_domain.String("artefactID", artefactID))
+		l.Trace(ctx, "Artefact not found", logger_domain.String("artefactID", artefactID))
 		return nil, registry_domain.ErrArtefactNotFound
 	}
 
@@ -228,7 +228,7 @@ func (c *core) GetArtefact(ctx context.Context, artefactID string) (*registry_dt
 	}
 
 	duration := time.Since(startTime)
-	l.Trace("GetArtefact completed",
+	l.Trace(ctx, "GetArtefact completed",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.Int("variantCount", len(artefact.ActualVariants)),
 		logger_domain.Int("profileCount", len(artefact.DesiredProfiles)))
@@ -289,7 +289,7 @@ func parseArtefactLayers(ctx context.Context, artefactID string, layers []Artefa
 		artefact := registry_schema.ParseArtefactMeta(layer.Data)
 		if artefact == nil {
 			dropped++
-			l.Warn("Dropping artefact layer whose payload failed to parse",
+			l.Warn(ctx, "Dropping artefact layer whose payload failed to parse",
 				logger_domain.String("artefactID", artefactID),
 				logger_domain.String("release", layer.ReleaseID))
 			continue
@@ -387,36 +387,36 @@ func (c *core) SearchArtefacts(ctx context.Context, query registry_domain.Search
 	startTime := time.Now()
 
 	if query.RawRediSearchQuery != "" {
-		l.Trace("RediSearch query not supported")
+		l.Trace(ctx, "RediSearch query not supported")
 		return nil, registry_dal.ErrSearchUnsupported
 	}
 	if len(query.SimpleTagQuery) == 0 {
 		err := errSearchQueryEmpty
-		l.ReportError(span, err, "Empty search query")
+		l.ReportError(ctx, span, err, "Empty search query")
 		return nil, fmt.Errorf("searching artefacts: %w", err)
 	}
 
 	finalIDs, err := c.processTagQueries(ctx, query.SimpleTagQuery)
 	if err != nil {
-		l.ReportError(span, err, "Failed to process tag queries")
+		l.ReportError(ctx, span, err, "Failed to process tag queries")
 		return nil, fmt.Errorf("processing tag queries: %w", err)
 	}
 
 	if len(finalIDs) == 0 {
-		l.Trace("No matching artefacts found")
+		l.Trace(ctx, "No matching artefacts found")
 		return []*registry_dto.ArtefactMeta{}, nil
 	}
 
-	l.Trace("Found matching artefacts", logger_domain.Int("matchCount", len(finalIDs)))
+	l.Trace(ctx, "Found matching artefacts", logger_domain.Int("matchCount", len(finalIDs)))
 	artefacts, err := c.GetMultipleArtefacts(ctx, finalIDs)
 
 	duration := time.Since(startTime)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get multiple artefacts")
+		l.ReportError(ctx, span, err, "Failed to get multiple artefacts")
 		return nil, fmt.Errorf("retrieving matched artefacts: %w", err)
 	}
 
-	l.Trace("SearchArtefacts completed",
+	l.Trace(ctx, "SearchArtefacts completed",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.Int("resultCount", len(artefacts)))
 
@@ -445,16 +445,16 @@ func (c *core) SearchArtefactsByTagValues(ctx context.Context, tagKey string, ta
 
 	artefactIDs, err := c.driver.FindArtefactIDsByTagValues(ctx, tagKey, tagValues)
 	if err != nil {
-		l.ReportError(span, err, "Failed to find artefact IDs by tag values")
+		l.ReportError(ctx, span, err, "Failed to find artefact IDs by tag values")
 		return nil, fmt.Errorf("failed to find artefact IDs for tag %s: %w", tagKey, err)
 	}
 
 	if len(artefactIDs) == 0 {
-		l.Trace("No artefacts found for the given tag values")
+		l.Trace(ctx, "No artefacts found for the given tag values")
 		return []*registry_dto.ArtefactMeta{}, nil
 	}
 
-	l.Trace("Found matching artefact IDs, fetching full data", logger_domain.Int("idCount", len(artefactIDs)))
+	l.Trace(ctx, "Found matching artefact IDs, fetching full data", logger_domain.Int("idCount", len(artefactIDs)))
 
 	return c.GetMultipleArtefacts(ctx, artefactIDs)
 }
@@ -494,15 +494,15 @@ func (c *core) PopGCHints(ctx context.Context, limit int) ([]registry_dto.GCHint
 	startTime := time.Now()
 	if limit <= 0 {
 		limit = defaultGCHintLimit
-		l.Trace("Using default limit", logger_domain.Int("defaultLimit", limit))
+		l.Trace(ctx, "Using default limit", logger_domain.Int("defaultLimit", limit))
 	}
 	if limit > maxGCHintLimit {
 		limit = maxGCHintLimit
-		l.Trace("Clamping limit to maximum", logger_domain.Int("maxLimit", limit))
+		l.Trace(ctx, "Clamping limit to maximum", logger_domain.Int("maxLimit", limit))
 	}
 
 	var hints []registry_dto.GCHint
-	err := l.RunInSpan(ctx, "PopGCHintsTransaction", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "PopGCHintsTransaction", func(ctx context.Context) error {
 		return c.runInTransaction(ctx, func(ctx context.Context, driver Driver) error {
 			dbHints, err := driver.PopGCHints(ctx, limit)
 			if err != nil {
@@ -510,12 +510,12 @@ func (c *core) PopGCHints(ctx context.Context, limit int) ([]registry_dto.GCHint
 			}
 
 			if len(dbHints) == 0 {
-				l.Trace("No GC hints found")
+				l.Trace(ctx, "No GC hints found")
 				hints = []registry_dto.GCHint{}
 				return nil
 			}
 
-			l.Trace("Processing GC hints", logger_domain.Int("hintCount", len(dbHints)))
+			l.Trace(ctx, "Processing GC hints", logger_domain.Int("hintCount", len(dbHints)))
 			var idsToDelete []int64
 			hints, idsToDelete = convertHintsToDTO(dbHints)
 			if err := driver.DeleteGCHints(ctx, idsToDelete); err != nil {
@@ -527,11 +527,11 @@ func (c *core) PopGCHints(ctx context.Context, limit int) ([]registry_dto.GCHint
 
 	duration := time.Since(startTime)
 	if err != nil {
-		l.ReportError(span, err, "Failed to pop GC hints")
+		l.ReportError(ctx, span, err, "Failed to pop GC hints")
 		return nil, fmt.Errorf("popping GC hints: %w", err)
 	}
 
-	l.Trace("PopGCHints completed",
+	l.Trace(ctx, "PopGCHints completed",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.Int("hintCount", len(hints)))
 
@@ -555,15 +555,15 @@ func (c *core) AtomicUpdate(ctx context.Context, actions []registry_dto.AtomicAc
 	startTime := time.Now()
 	now := c.clock.Now().UTC()
 
-	err := l.RunInSpan(ctx, "AtomicUpdateTransaction", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "AtomicUpdateTransaction", func(ctx context.Context) error {
 		return c.runInTransaction(ctx, func(ctx context.Context, driver Driver) error {
 			for i, action := range actions {
-				l.Trace("Processing atomic action",
+				l.Trace(ctx, "Processing atomic action",
 					logger_domain.Int("actionIndex", i),
 					logger_domain.String("actionType", string(action.Type)))
 
 				if err := processAtomicAction(ctx, driver, action, now); err != nil {
-					l.ReportError(span, err, "Atomic action failed")
+					l.ReportError(ctx, span, err, "Atomic action failed")
 					return err
 				}
 			}
@@ -576,7 +576,7 @@ func (c *core) AtomicUpdate(ctx context.Context, actions []registry_dto.AtomicAc
 		return fmt.Errorf("executing atomic update: %w", err)
 	}
 
-	l.Trace("AtomicUpdate completed",
+	l.Trace(ctx, "AtomicUpdate completed",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.Int("actionCount", len(actions)))
 
@@ -608,11 +608,11 @@ func (c *core) IncrementBlobRefCount(ctx context.Context, blob registry_domain.B
 		LastReferencedAt: now.Unix(),
 	})
 	if err != nil {
-		l.ReportError(span, err, "Failed to increment blob ref count")
+		l.ReportError(ctx, span, err, "Failed to increment blob ref count")
 		return 0, fmt.Errorf("failed to increment blob ref count for %s: %w", blob.StorageKey, err)
 	}
 
-	l.Trace("Incremented blob ref count",
+	l.Trace(ctx, "Incremented blob ref count",
 		logger_domain.Int("newRefCount", newRefCount),
 		logger_domain.String(logKeyStorageKey, blob.StorageKey))
 
@@ -638,24 +638,24 @@ func (c *core) DecrementBlobRefCount(ctx context.Context, storageKey string) (in
 	now := c.clock.Now().UTC()
 	newRefCount, found, err := c.driver.DecrementBlobRefCount(ctx, storageKey, now.Unix())
 	if err != nil {
-		l.ReportError(span, err, "Failed to decrement blob ref count")
+		l.ReportError(ctx, span, err, "Failed to decrement blob ref count")
 		return 0, false, fmt.Errorf("failed to decrement blob ref count for %s: %w", storageKey, err)
 	}
 	if !found {
-		l.Warn("Attempted to decrement ref count for non-existent blob",
+		l.Warn(ctx, "Attempted to decrement ref count for non-existent blob",
 			logger_domain.String(logKeyStorageKey, storageKey))
 		return 0, false, registry_domain.ErrBlobReferenceNotFound
 	}
 
 	shouldDelete := newRefCount <= 0
-	l.Trace("Decremented blob ref count",
+	l.Trace(ctx, "Decremented blob ref count",
 		logger_domain.Int("newRefCount", newRefCount),
 		logger_domain.Bool("shouldDelete", shouldDelete),
 		logger_domain.String(logKeyStorageKey, storageKey))
 
 	if shouldDelete {
 		if err := c.driver.DeleteBlobReferenceIfZero(ctx, storageKey); err != nil {
-			l.Warn("Failed to delete blob reference record with zero ref count",
+			l.Warn(ctx, "Failed to delete blob reference record with zero ref count",
 				logger_domain.Error(err),
 				logger_domain.String(logKeyStorageKey, storageKey))
 		}
@@ -680,16 +680,16 @@ func (c *core) GetBlobRefCount(ctx context.Context, storageKey string) (int, err
 
 	refCount, found, err := c.driver.GetBlobRefCount(ctx, storageKey)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get blob ref count")
+		l.ReportError(ctx, span, err, "Failed to get blob ref count")
 		return 0, fmt.Errorf("failed to get blob ref count for %s: %w", storageKey, err)
 	}
 	if !found {
-		l.Trace("Blob reference not found, returning 0",
+		l.Trace(ctx, "Blob reference not found, returning 0",
 			logger_domain.String(logKeyStorageKey, storageKey))
 		return 0, nil
 	}
 
-	l.Trace("Retrieved blob ref count",
+	l.Trace(ctx, "Retrieved blob ref count",
 		logger_domain.Int("refCount", refCount),
 		logger_domain.String(logKeyStorageKey, storageKey))
 
@@ -1033,7 +1033,7 @@ func (c *core) runInTransaction(ctx context.Context, fn func(ctx context.Context
 	defer func() {
 		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("transaction rollback failed", logger_domain.Error(rollbackErr))
+			l.Warn(ctx, "transaction rollback failed", logger_domain.Error(rollbackErr))
 		}
 	}()
 
@@ -1068,7 +1068,7 @@ func (c *core) withTransaction(ctx context.Context, operation func(ctx context.C
 	defer func() {
 		if p := recover(); p != nil {
 			if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
-				l.Warn("Failed to rollback transaction", logger_domain.Error(rollbackErr))
+				l.Warn(ctx, "Failed to rollback transaction", logger_domain.Error(rollbackErr))
 			}
 			panic(p)
 		}
@@ -1084,7 +1084,7 @@ func (c *core) withTransaction(ctx context.Context, operation func(ctx context.C
 
 	if err := operation(ctx, txCore); err != nil {
 		if rollbackErr := tx.Rollback(); rollbackErr != nil {
-			l.Warn("Failed to rollback transaction", logger_domain.Error(rollbackErr))
+			l.Warn(ctx, "Failed to rollback transaction", logger_domain.Error(rollbackErr))
 		}
 		return err
 	}
@@ -1107,7 +1107,7 @@ func (c *core) processTagQueries(
 	var intersection *map[string]struct{}
 
 	for key, value := range tagQuery {
-		l.Trace("Processing tag query",
+		l.Trace(ctx, "Processing tag query",
 			logger_domain.String("tagKey", key),
 			logger_domain.String("tagValue", value))
 
@@ -1116,14 +1116,14 @@ func (c *core) processTagQueries(
 			return nil, fmt.Errorf("tag search failed for %s=%s: %w", key, value, err)
 		}
 
-		l.Trace("Found artefacts with tag",
+		l.Trace(ctx, "Found artefacts with tag",
 			logger_domain.String("tagKey", key),
 			logger_domain.String("tagValue", value),
 			logger_domain.Int("resultCount", len(ids)))
 
 		intersection = intersectIDSets(intersection, ids)
 		if len(*intersection) == 0 {
-			l.Trace("No matching artefacts after intersection")
+			l.Trace(ctx, "No matching artefacts after intersection")
 			return nil, nil
 		}
 	}

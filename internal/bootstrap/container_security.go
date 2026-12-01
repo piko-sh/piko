@@ -40,16 +40,16 @@ func (c *Container) GetRateLimitService() (security_domain.RateLimitService, err
 // createRateLimitService sets up the rate limit service using the centralised rate
 // limiter.
 func (c *Container) createRateLimitService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	limiter, err := c.GetRateLimiter()
 	if err != nil {
-		l.Warn("Failed to create rate limiter for security service",
+		l.Warn(ctx, "Failed to create rate limiter for security service",
 			logger_domain.Error(err))
 		c.rateLimitServiceErr = err
 		return
 	}
 
 	c.rateLimitService = security_domain.NewRateLimitService(limiter)
-	l.Internal("Rate limit service created using centralised rate limiter")
+	l.Internal(ctx, "Rate limit service created using centralised rate limiter")
 }

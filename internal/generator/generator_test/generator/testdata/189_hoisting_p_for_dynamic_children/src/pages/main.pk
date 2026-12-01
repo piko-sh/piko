@@ -1,0 +1,61 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <ul class="wrapper">
+    <li p-for="item in state.Items" class="body">
+      <p class="shown" p-show="state.ShowDetail">Detail</p>
+      <p class="base" p-class="{ active: state.Active }">Classy</p>
+      <span p-if="state.Inner">Inner yes</span>
+      <span p-else>Inner no</span>
+      <a p-bind:href="state.Link">Link</a>
+      <button p-on:click="handleCounter(state.Counter)">Count</button>
+      <piko:img src="@/lib/images/logo.png" alt="Logo"></piko:img>
+    </li>
+    <li p-for="item in state.Items" class="plain">
+      <p>Plain static body</p>
+    </li>
+  </ul>
+</template>
+
+<script type="application/x-go">
+  package main
+
+  import "piko.sh/piko"
+
+  type Response struct {
+    Items      []string
+    ShowDetail bool
+    Active     bool
+    Inner      bool
+    Link       string
+    Counter    int
+  }
+
+  func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+    return Response{Items: []string{"a", "b"}, Link: "/next", Counter: 3}, piko.Metadata{}, nil
+  }
+</script>
+
+<script type="application/javascript">
+function handleCounter(count) {
+    console.log('Counter:', count);
+}
+</script>

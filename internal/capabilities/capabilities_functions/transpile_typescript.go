@@ -50,7 +50,7 @@ func TranspileTypeScript() capabilities_domain.CapabilityFunc {
 		defer span.End()
 
 		if err := ctx.Err(); err != nil {
-			l.Warn("Context cancelled before transpilation", logger_domain.String(logger_domain.KeyError, err.Error()))
+			l.Warn(ctx, "Context cancelled before transpilation", logger_domain.String(logger_domain.KeyError, err.Error()))
 			span.RecordError(err)
 			return nil, fmt.Errorf("transpile typescript context cancelled: %w", err)
 		}
@@ -63,7 +63,7 @@ func TranspileTypeScript() capabilities_domain.CapabilityFunc {
 
 		inputBytes, err := io.ReadAll(inputData)
 		if err != nil {
-			l.ReportError(span, err, "Failed to read TypeScript input")
+			l.ReportError(ctx, span, err, "Failed to read TypeScript input")
 			return nil, fmt.Errorf("reading typescript input: %w", err)
 		}
 		span.SetAttributes(attribute.Int("inputSize", len(inputBytes)))
@@ -74,7 +74,7 @@ func TranspileTypeScript() capabilities_domain.CapabilityFunc {
 			Minify:     false,
 		})
 		if err != nil {
-			l.ReportError(span, err, "TypeScript transpilation failed")
+			l.ReportError(ctx, span, err, "TypeScript transpilation failed")
 			return nil, capabilities_domain.NewFatalError(
 				fmt.Errorf("transpiling typescript file %q: %w", sourcePath, err),
 			)
@@ -82,7 +82,7 @@ func TranspileTypeScript() capabilities_domain.CapabilityFunc {
 
 		span.SetAttributes(attribute.Int("outputSize", len(result.Code)))
 		span.SetStatus(codes.Ok, "TypeScript transpilation successful")
-		l.Trace("TypeScript transpilation successful",
+		l.Trace(ctx, "TypeScript transpilation successful",
 			logger_domain.Int("inputSize", len(inputBytes)),
 			logger_domain.Int("outputSize", len(result.Code)))
 

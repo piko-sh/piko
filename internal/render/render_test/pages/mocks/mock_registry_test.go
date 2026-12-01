@@ -256,7 +256,7 @@ func TestNewMockCSRF(t *testing.T) {
 		csrf := NewMockCSRF()
 
 		var buffer bytes.Buffer
-		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		w := httptest.NewRecorder()
 
 		pair, err := csrf.GenerateCSRFPair(w, r, &buffer)
@@ -270,7 +270,7 @@ func TestNewMockCSRF(t *testing.T) {
 		t.Parallel()
 		csrf := NewMockCSRF()
 
-		r := httptest.NewRequest(http.MethodPost, "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		valid, err := csrf.ValidateCSRFPair(r, "any-token", []byte("any-action"))
 
 		require.NoError(t, err)

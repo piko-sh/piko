@@ -281,16 +281,14 @@ func TestEncodeDecodeAST_HTMLAttributes(t *testing.T) {
 							Location: ast_domain.Location{
 								Line:   5,
 								Column: 10,
-								Offset: 100,
 							},
 							NameLocation: ast_domain.Location{
 								Line:   5,
 								Column: 10,
-								Offset: 100,
 							},
 							AttributeRange: ast_domain.Range{
-								Start: ast_domain.Location{Line: 5, Column: 10, Offset: 100},
-								End:   ast_domain.Location{Line: 5, Column: 27, Offset: 117},
+								Start: ast_domain.Location{Line: 5, Column: 10},
+								End:   ast_domain.Location{Line: 5, Column: 27},
 							},
 						},
 					},
@@ -301,10 +299,8 @@ func TestEncodeDecodeAST_HTMLAttributes(t *testing.T) {
 		decoded := mustRoundTrip(t, original)
 
 		attr := decoded.RootNodes[0].Attributes[0]
-		assert.Equal(t, 5, attr.Location.Line)
-		assert.Equal(t, 10, attr.Location.Column)
-		assert.Equal(t, 100, attr.AttributeRange.Start.Offset)
-		assert.Equal(t, 117, attr.AttributeRange.End.Offset)
+		assert.Equal(t, int32(5), attr.Location.Line)
+		assert.Equal(t, int32(10), attr.Location.Column)
 	})
 }
 
@@ -312,28 +308,27 @@ func TestEncodeDecodeAST_DynamicAttributes(t *testing.T) {
 	t.Run("dynamic attribute with expression", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name:          "class",
-							RawExpression: "isActive ? 'active' : 'inactive'",
-							Expression: &ast_domain.TernaryExpression{
-								Condition:  &ast_domain.Identifier{Name: "isActive"},
-								Consequent: &ast_domain.StringLiteral{Value: "active"},
-								Alternate:  &ast_domain.StringLiteral{Value: "inactive"},
-							},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name:          "class",
+						RawExpression: "isActive ? 'active' : 'inactive'",
+						Expression: &ast_domain.TernaryExpression{
+							Condition:  &ast_domain.Identifier{Name: "isActive"},
+							Consequent: &ast_domain.StringLiteral{Value: "active"},
+							Alternate:  &ast_domain.StringLiteral{Value: "inactive"},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
-		dynAttr := decoded.RootNodes[0].DynamicAttributes[0]
+		require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
+		dynAttr := decoded.RootNodes[0].DynamicAttributes()[0]
 		assert.Equal(t, "class", dynAttr.Name)
 		assert.Equal(t, "isActive ? 'active' : 'inactive'", dynAttr.RawExpression)
 		require.NotNil(t, dynAttr.Expression)
@@ -350,45 +345,43 @@ func TestEncodeDecodeAST_ControlFlowDirectives(t *testing.T) {
 	t.Run("p-if directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirIf: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveIf,
-						RawExpression: "isVisible",
-						Expression:    &ast_domain.Identifier{Name: "isVisible"},
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveIf,
+					RawExpression: "isVisible",
+					Expression:    &ast_domain.Identifier{Name: "isVisible"},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirIf)
-		assert.Equal(t, ast_domain.DirectiveIf, decoded.RootNodes[0].DirIf.Type)
-		assert.Equal(t, "isVisible", decoded.RootNodes[0].DirIf.RawExpression)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveIf))
+		assert.Equal(t, ast_domain.DirectiveIf, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveIf).Type)
+		assert.Equal(t, "isVisible", decoded.RootNodes[0].GetDirective(ast_domain.DirectiveIf).RawExpression)
 	})
 
 	t.Run("p-for directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "li",
-					DirFor: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveFor,
-						RawExpression: "item in items",
-						Arg:           "item",
-						Expression:    &ast_domain.Identifier{Name: "items"},
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveFor,
+					RawExpression: "item in items",
+					Arg:           "item",
+					Expression:    &ast_domain.Identifier{Name: "items"},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirFor)
-		dirFor := decoded.RootNodes[0].DirFor
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveFor))
+		dirFor := decoded.RootNodes[0].GetDirective(ast_domain.DirectiveFor)
 		assert.Equal(t, ast_domain.DirectiveFor, dirFor.Type)
 		assert.Equal(t, "item", dirFor.Arg)
 		assert.Equal(t, "item in items", dirFor.RawExpression)
@@ -398,41 +391,39 @@ func TestEncodeDecodeAST_ControlFlowDirectives(t *testing.T) {
 		chainKey := &ast_domain.StringLiteral{Value: "chain-1"}
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirElseIf: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveElseIf,
-						RawExpression: "count > 5",
-						ChainKey:      chainKey,
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveElseIf,
+					RawExpression: "count > 5",
+					ChainKey:      chainKey,
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirElseIf)
-		require.NotNil(t, decoded.RootNodes[0].DirElseIf.ChainKey)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveElseIf))
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveElseIf).ChainKey)
 	})
 
 	t.Run("p-else directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirElse: &ast_domain.Directive{
-						Type: ast_domain.DirectiveElse,
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+					Type: ast_domain.DirectiveElse,
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirElse)
-		assert.Equal(t, ast_domain.DirectiveElse, decoded.RootNodes[0].DirElse.Type)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveElse))
+		assert.Equal(t, ast_domain.DirectiveElse, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveElse).Type)
 	})
 }
 
@@ -440,83 +431,79 @@ func TestEncodeDecodeAST_ContentDirectives(t *testing.T) {
 	t.Run("p-text directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "span",
-					DirText: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveText,
-						RawExpression: "message",
-						Expression:    &ast_domain.Identifier{Name: "message"},
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveText,
+					RawExpression: "message",
+					Expression:    &ast_domain.Identifier{Name: "message"},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirText)
-		assert.Equal(t, ast_domain.DirectiveText, decoded.RootNodes[0].DirText.Type)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveText))
+		assert.Equal(t, ast_domain.DirectiveText, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveText).Type)
 	})
 
 	t.Run("p-html directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirHTML: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveHTML,
-						RawExpression: "rawContent",
-						Expression:    &ast_domain.Identifier{Name: "rawContent"},
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveHTML,
+					RawExpression: "rawContent",
+					Expression:    &ast_domain.Identifier{Name: "rawContent"},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirHTML)
-		assert.Equal(t, ast_domain.DirectiveHTML, decoded.RootNodes[0].DirHTML.Type)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveHTML))
+		assert.Equal(t, ast_domain.DirectiveHTML, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveHTML).Type)
 	})
 
 	t.Run("p-class directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirClass: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveClass,
-						RawExpression: "{ active: isActive }",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveClass,
+					RawExpression: "{ active: isActive }",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirClass)
-		assert.Equal(t, ast_domain.DirectiveClass, decoded.RootNodes[0].DirClass.Type)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveClass))
+		assert.Equal(t, ast_domain.DirectiveClass, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveClass).Type)
 	})
 
 	t.Run("p-style directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirStyle: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveStyle,
-						RawExpression: "{ color: textColor }",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveStyle,
+					RawExpression: "{ color: textColor }",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].DirStyle)
-		assert.Equal(t, ast_domain.DirectiveStyle, decoded.RootNodes[0].DirStyle.Type)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveStyle))
+		assert.Equal(t, ast_domain.DirectiveStyle, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveStyle).Type)
 	})
 }
 
@@ -524,111 +511,105 @@ func TestEncodeDecodeAST_OtherDirectives(t *testing.T) {
 	t.Run("p-show directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirShow: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveShow,
-						RawExpression: "isVisible",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveShow,
+					RawExpression: "isVisible",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
-		require.NotNil(t, decoded.RootNodes[0].DirShow)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveShow))
 	})
 
 	t.Run("p-model directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "input",
-					DirModel: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveModel,
-						RawExpression: "username",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveModel,
+					RawExpression: "username",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
-		require.NotNil(t, decoded.RootNodes[0].DirModel)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveModel))
 	})
 
 	t.Run("p-ref directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirRef: &ast_domain.Directive{
-						Type: ast_domain.DirectiveRef,
-						Arg:  "myDiv",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+					Type: ast_domain.DirectiveRef,
+					Arg:  "myDiv",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
-		require.NotNil(t, decoded.RootNodes[0].DirRef)
-		assert.Equal(t, "myDiv", decoded.RootNodes[0].DirRef.Arg)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveRef))
+		assert.Equal(t, "myDiv", decoded.RootNodes[0].GetDirective(ast_domain.DirectiveRef).Arg)
 	})
 
 	t.Run("p-slot directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "template",
-					DirSlot: &ast_domain.Directive{
-						Type: ast_domain.DirectiveSlot,
-						Arg:  "header",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveSlot, &ast_domain.Directive{
+					Type: ast_domain.DirectiveSlot,
+					Arg:  "header",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
-		require.NotNil(t, decoded.RootNodes[0].DirSlot)
-		assert.Equal(t, "header", decoded.RootNodes[0].DirSlot.Arg)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveSlot))
+		assert.Equal(t, "header", decoded.RootNodes[0].GetDirective(ast_domain.DirectiveSlot).Arg)
 	})
 
 	t.Run("p-key directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "li",
-					DirKey: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveKey,
-						RawExpression: "item.id",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveKey,
+					RawExpression: "item.id",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
-		require.NotNil(t, decoded.RootNodes[0].DirKey)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveKey))
 	})
 
 	t.Run("p-context directive", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DirContext: &ast_domain.Directive{
-						Type:          ast_domain.DirectiveContext,
-						RawExpression: "'my-context'",
-					},
-				},
+				}).SetDirective(ast_domain.DirectiveContext, &ast_domain.Directive{
+					Type:          ast_domain.DirectiveContext,
+					RawExpression: "'my-context'",
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
-		require.NotNil(t, decoded.RootNodes[0].DirContext)
+		require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveContext))
 	})
 
 }
@@ -682,47 +663,45 @@ func TestEncodeDecodeAST_RichText(t *testing.T) {
 	t.Run("rich text with literal part", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "p",
-					RichText: []ast_domain.TextPart{
-						{
-							IsLiteral: true,
-							Literal:   "Hello, ",
-						},
+				}).SetRichText([]ast_domain.TextPart{
+					{
+						IsLiteral: true,
+						Literal:   "Hello, ",
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.Len(t, decoded.RootNodes[0].RichText, 1)
-		assert.True(t, decoded.RootNodes[0].RichText[0].IsLiteral)
-		assert.Equal(t, "Hello, ", decoded.RootNodes[0].RichText[0].Literal)
+		require.Len(t, decoded.RootNodes[0].RichText(), 1)
+		assert.True(t, decoded.RootNodes[0].RichText()[0].IsLiteral)
+		assert.Equal(t, "Hello, ", decoded.RootNodes[0].RichText()[0].Literal)
 	})
 
 	t.Run("rich text with expression part", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "p",
-					RichText: []ast_domain.TextPart{
-						{
-							IsLiteral:     false,
-							RawExpression: "name",
-							Expression:    &ast_domain.Identifier{Name: "name"},
-						},
+				}).SetRichText([]ast_domain.TextPart{
+					{
+						IsLiteral:     false,
+						RawExpression: "name",
+						Expression:    &ast_domain.Identifier{Name: "name"},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.Len(t, decoded.RootNodes[0].RichText, 1)
-		part := decoded.RootNodes[0].RichText[0]
+		require.Len(t, decoded.RootNodes[0].RichText(), 1)
+		part := decoded.RootNodes[0].RichText()[0]
 		assert.False(t, part.IsLiteral)
 		assert.Equal(t, "name", part.RawExpression)
 		require.NotNil(t, part.Expression)
@@ -731,28 +710,27 @@ func TestEncodeDecodeAST_RichText(t *testing.T) {
 	t.Run("mixed rich text parts", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "p",
-					RichText: []ast_domain.TextPart{
-						{IsLiteral: true, Literal: "Hello, "},
-						{IsLiteral: false, RawExpression: "name", Expression: &ast_domain.Identifier{Name: "name"}},
-						{IsLiteral: true, Literal: "! You have "},
-						{IsLiteral: false, RawExpression: "count", Expression: &ast_domain.Identifier{Name: "count"}},
-						{IsLiteral: true, Literal: " messages."},
-					},
-				},
+				}).SetRichText([]ast_domain.TextPart{
+					{IsLiteral: true, Literal: "Hello, "},
+					{IsLiteral: false, RawExpression: "name", Expression: &ast_domain.Identifier{Name: "name"}},
+					{IsLiteral: true, Literal: "! You have "},
+					{IsLiteral: false, RawExpression: "count", Expression: &ast_domain.Identifier{Name: "count"}},
+					{IsLiteral: true, Literal: " messages."},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.Len(t, decoded.RootNodes[0].RichText, 5)
-		assert.True(t, decoded.RootNodes[0].RichText[0].IsLiteral)
-		assert.False(t, decoded.RootNodes[0].RichText[1].IsLiteral)
-		assert.True(t, decoded.RootNodes[0].RichText[2].IsLiteral)
-		assert.False(t, decoded.RootNodes[0].RichText[3].IsLiteral)
-		assert.True(t, decoded.RootNodes[0].RichText[4].IsLiteral)
+		require.Len(t, decoded.RootNodes[0].RichText(), 5)
+		assert.True(t, decoded.RootNodes[0].RichText()[0].IsLiteral)
+		assert.False(t, decoded.RootNodes[0].RichText()[1].IsLiteral)
+		assert.True(t, decoded.RootNodes[0].RichText()[2].IsLiteral)
+		assert.False(t, decoded.RootNodes[0].RichText()[3].IsLiteral)
+		assert.True(t, decoded.RootNodes[0].RichText()[4].IsLiteral)
 	})
 }
 
@@ -760,70 +738,67 @@ func TestEncodeDecodeAST_EventMaps(t *testing.T) {
 	t.Run("OnEvents map", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]ast_domain.Directive{
-						"click": {
-							{Type: ast_domain.DirectiveOn, Arg: "click", RawExpression: "handleClick"},
-						},
+				}).SetOnEvents(map[string][]ast_domain.Directive{
+					"click": {
+						{Type: ast_domain.DirectiveOn, Arg: "click", RawExpression: "handleClick"},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].OnEvents)
-		require.Contains(t, decoded.RootNodes[0].OnEvents, "click")
-		require.Len(t, decoded.RootNodes[0].OnEvents["click"], 1)
-		assert.Equal(t, "handleClick", decoded.RootNodes[0].OnEvents["click"][0].RawExpression)
+		require.NotNil(t, decoded.RootNodes[0].OnEvents())
+		require.Contains(t, decoded.RootNodes[0].OnEvents(), "click")
+		require.Len(t, decoded.RootNodes[0].OnEvents()["click"], 1)
+		assert.Equal(t, "handleClick", decoded.RootNodes[0].OnEvents()["click"][0].RawExpression)
 	})
 
 	t.Run("CustomEvents map", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "my-component",
-					CustomEvents: map[string][]ast_domain.Directive{
-						"update": {
-							{Type: ast_domain.DirectiveEvent, Arg: "update", RawExpression: "onUpdate"},
-						},
+				}).SetCustomEvents(map[string][]ast_domain.Directive{
+					"update": {
+						{Type: ast_domain.DirectiveEvent, Arg: "update", RawExpression: "onUpdate"},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].CustomEvents)
-		require.Contains(t, decoded.RootNodes[0].CustomEvents, "update")
-		require.Len(t, decoded.RootNodes[0].CustomEvents["update"], 1)
+		require.NotNil(t, decoded.RootNodes[0].CustomEvents())
+		require.Contains(t, decoded.RootNodes[0].CustomEvents(), "update")
+		require.Len(t, decoded.RootNodes[0].CustomEvents()["update"], 1)
 	})
 
 	t.Run("Binds map", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					Binds: map[string]*ast_domain.Directive{
-						"title": {
-							Type:          ast_domain.DirectiveBind,
-							Arg:           "title",
-							RawExpression: "tooltipText",
-						},
+				}).SetBinds(map[string]*ast_domain.Directive{
+					"title": {
+						Type:          ast_domain.DirectiveBind,
+						Arg:           "title",
+						RawExpression: "tooltipText",
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.NotNil(t, decoded.RootNodes[0].Binds)
-		require.Contains(t, decoded.RootNodes[0].Binds, "title")
-		assert.Equal(t, "tooltipText", decoded.RootNodes[0].Binds["title"].RawExpression)
+		require.NotNil(t, decoded.RootNodes[0].Binds())
+		require.Contains(t, decoded.RootNodes[0].Binds(), "title")
+		assert.Equal(t, "tooltipText", decoded.RootNodes[0].Binds()["title"].RawExpression)
 	})
 }
 
@@ -837,7 +812,6 @@ func TestEncodeDecodeAST_LocationData(t *testing.T) {
 					Location: ast_domain.Location{
 						Line:   10,
 						Column: 5,
-						Offset: 150,
 					},
 				},
 			},
@@ -846,9 +820,8 @@ func TestEncodeDecodeAST_LocationData(t *testing.T) {
 		decoded := mustRoundTrip(t, original)
 
 		loc := decoded.RootNodes[0].Location
-		assert.Equal(t, 10, loc.Line)
-		assert.Equal(t, 5, loc.Column)
-		assert.Equal(t, 150, loc.Offset)
+		assert.Equal(t, int32(10), loc.Line)
+		assert.Equal(t, int32(5), loc.Column)
 	})
 
 	t.Run("node range is preserved", func(t *testing.T) {
@@ -858,8 +831,8 @@ func TestEncodeDecodeAST_LocationData(t *testing.T) {
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
 					NodeRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 10, Column: 1, Offset: 100},
-						End:   ast_domain.Location{Line: 15, Column: 6, Offset: 200},
+						Start: ast_domain.Location{Line: 10, Column: 1},
+						End:   ast_domain.Location{Line: 15, Column: 6},
 					},
 				},
 			},
@@ -868,12 +841,10 @@ func TestEncodeDecodeAST_LocationData(t *testing.T) {
 		decoded := mustRoundTrip(t, original)
 
 		nodeRange := decoded.RootNodes[0].NodeRange
-		assert.Equal(t, 10, nodeRange.Start.Line)
-		assert.Equal(t, 1, nodeRange.Start.Column)
-		assert.Equal(t, 100, nodeRange.Start.Offset)
-		assert.Equal(t, 15, nodeRange.End.Line)
-		assert.Equal(t, 6, nodeRange.End.Column)
-		assert.Equal(t, 200, nodeRange.End.Offset)
+		assert.Equal(t, int32(10), nodeRange.Start.Line)
+		assert.Equal(t, int32(1), nodeRange.Start.Column)
+		assert.Equal(t, int32(15), nodeRange.End.Line)
+		assert.Equal(t, int32(6), nodeRange.End.Column)
 	})
 
 	t.Run("opening and closing tag ranges", func(t *testing.T) {
@@ -883,12 +854,12 @@ func TestEncodeDecodeAST_LocationData(t *testing.T) {
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
 					OpeningTagRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-						End:   ast_domain.Location{Line: 1, Column: 5, Offset: 4},
+						Start: ast_domain.Location{Line: 1, Column: 1},
+						End:   ast_domain.Location{Line: 1, Column: 5},
 					},
 					ClosingTagRange: ast_domain.Range{
-						Start: ast_domain.Location{Line: 3, Column: 1, Offset: 50},
-						End:   ast_domain.Location{Line: 3, Column: 6, Offset: 55},
+						Start: ast_domain.Location{Line: 3, Column: 1},
+						End:   ast_domain.Location{Line: 3, Column: 6},
 					},
 				},
 			},
@@ -896,8 +867,8 @@ func TestEncodeDecodeAST_LocationData(t *testing.T) {
 
 		decoded := mustRoundTrip(t, original)
 
-		assert.Equal(t, 1, decoded.RootNodes[0].OpeningTagRange.Start.Line)
-		assert.Equal(t, 3, decoded.RootNodes[0].ClosingTagRange.Start.Line)
+		assert.Equal(t, int32(1), decoded.RootNodes[0].OpeningTagRange.Start.Line)
+		assert.Equal(t, int32(3), decoded.RootNodes[0].ClosingTagRange.Start.Line)
 	})
 }
 
@@ -930,23 +901,22 @@ func TestEncodeDecodeAST_Diagnostics(t *testing.T) {
 	t.Run("node-level diagnostics", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					Diagnostics: []*ast_domain.Diagnostic{
-						{
-							Message:  "Invalid attribute",
-							Severity: ast_domain.Error,
-						},
+				}).SetDiagnostics([]*ast_domain.Diagnostic{
+					{
+						Message:  "Invalid attribute",
+						Severity: ast_domain.Error,
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.Len(t, decoded.RootNodes[0].Diagnostics, 1)
-		assert.Equal(t, "Invalid attribute", decoded.RootNodes[0].Diagnostics[0].Message)
+		require.Len(t, decoded.RootNodes[0].Diagnostics(), 1)
+		assert.Equal(t, "Invalid attribute", decoded.RootNodes[0].Diagnostics()[0].Message)
 	})
 }
 
@@ -984,22 +954,21 @@ func TestEncodeDecodeAST_OtherProperties(t *testing.T) {
 	t.Run("Directives slice is preserved", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					Directives: []ast_domain.Directive{
-						{Type: ast_domain.DirectiveIf, RawExpression: "cond1"},
-						{Type: ast_domain.DirectiveShow, RawExpression: "cond2"},
-					},
-				},
+				}).SetDirectives([]ast_domain.Directive{
+					{Type: ast_domain.DirectiveIf, RawExpression: "cond1"},
+					{Type: ast_domain.DirectiveShow, RawExpression: "cond2"},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		require.Len(t, decoded.RootNodes[0].Directives, 2)
-		assert.Equal(t, ast_domain.DirectiveIf, decoded.RootNodes[0].Directives[0].Type)
-		assert.Equal(t, ast_domain.DirectiveShow, decoded.RootNodes[0].Directives[1].Type)
+		require.Len(t, decoded.RootNodes[0].Directives(), 2)
+		assert.Equal(t, ast_domain.DirectiveIf, decoded.RootNodes[0].Directives()[0].Type)
+		assert.Equal(t, ast_domain.DirectiveShow, decoded.RootNodes[0].Directives()[1].Type)
 	})
 }
 
@@ -1021,46 +990,41 @@ func TestEncodeDecodeAST_ComplexTemplate(t *testing.T) {
 						{Name: "class", Value: "container"},
 					},
 					Children: []*ast_domain.TemplateNode{
-						{
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "h1",
-							DirText: &ast_domain.Directive{
-								Type:          ast_domain.DirectiveText,
-								RawExpression: "title",
-							},
-						},
+						}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+							Type:          ast_domain.DirectiveText,
+							RawExpression: "title",
+						}),
 						{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "ul",
 							Children: []*ast_domain.TemplateNode{
-								{
+								(&ast_domain.TemplateNode{
 									NodeType: ast_domain.NodeElement,
 									TagName:  "li",
-									DirFor: &ast_domain.Directive{
-										Type:          ast_domain.DirectiveFor,
-										Arg:           "item",
-										RawExpression: "item in items",
-									},
-									DirKey: &ast_domain.Directive{
-										Type:          ast_domain.DirectiveKey,
-										RawExpression: "item.id",
-									},
-									RichText: []ast_domain.TextPart{
-										{IsLiteral: false, RawExpression: "item.name"},
-									},
-								},
+								}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+									Type:          ast_domain.DirectiveFor,
+									Arg:           "item",
+									RawExpression: "item in items",
+								}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{
+									Type:          ast_domain.DirectiveKey,
+									RawExpression: "item.id",
+								}).SetRichText([]ast_domain.TextPart{
+									{IsLiteral: false, RawExpression: "item.name"},
+								}),
 							},
 						},
-						{
+						(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeElement,
 							TagName:  "button",
-							OnEvents: map[string][]ast_domain.Directive{
-								"click": {{Type: ast_domain.DirectiveOn, RawExpression: "handleClick"}},
-							},
 							Children: []*ast_domain.TemplateNode{
 								{NodeType: ast_domain.NodeText, TextContent: "Click me"},
 							},
-						},
+						}).SetOnEvents(map[string][]ast_domain.Directive{
+							"click": {{Type: ast_domain.DirectiveOn, RawExpression: "handleClick"}},
+						}),
 					},
 				},
 			},
@@ -1085,20 +1049,20 @@ func TestEncodeDecodeAST_ComplexTemplate(t *testing.T) {
 
 		h1 := container.Children[0]
 		assert.Equal(t, "h1", h1.TagName)
-		require.NotNil(t, h1.DirText)
+		require.NotNil(t, h1.GetDirective(ast_domain.DirectiveText))
 
 		ul := container.Children[1]
 		assert.Equal(t, "ul", ul.TagName)
 		require.Len(t, ul.Children, 1)
 		li := ul.Children[0]
 		assert.Equal(t, "li", li.TagName)
-		require.NotNil(t, li.DirFor)
-		require.NotNil(t, li.DirKey)
+		require.NotNil(t, li.GetDirective(ast_domain.DirectiveFor))
+		require.NotNil(t, li.GetDirective(ast_domain.DirectiveKey))
 
 		button := container.Children[2]
 		assert.Equal(t, "button", button.TagName)
-		require.NotNil(t, button.OnEvents)
-		require.Contains(t, button.OnEvents, "click")
+		require.NotNil(t, button.OnEvents())
+		require.Contains(t, button.OnEvents(), "click")
 	})
 }
 

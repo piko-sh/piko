@@ -47,6 +47,12 @@ func TestMigrationBackendKeepsPikoPersistedNames(t *testing.T) {
 	renamedNames := pikoNames
 	renamedNames.History = "app_schema_history"
 	renamedNames.LockKey = "app_schema_history"
+	mysqlNames := pikoNames
+	mysqlNames.LockKey = mysqlScopedLockKey("piko_migrations")
+	mysqlNames.SeedLockKey = mysqlScopedLockKey("piko_seeds")
+	renamedMySQLNames := mysqlNames
+	renamedMySQLNames.History = "app_schema_history"
+	renamedMySQLNames.LockKey = mysqlScopedLockKey("app_schema_history")
 
 	testCases := []struct {
 		name     string
@@ -59,14 +65,14 @@ func TestMigrationBackendKeepsPikoPersistedNames(t *testing.T) {
 		{name: "timescaledb", builtin: "timescaledb", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyPostgres}, expected: pikoNames},
 		{name: "timescaledb pgbouncer", builtin: "timescaledb", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyPostgres, PgBouncer: true}, expected: pikoNames},
 		{name: "cockroachdb", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyCockroachDB}, expected: pikoNames},
-		{name: "mysql", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL}, expected: pikoNames},
-		{name: "mysql with dsn", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL, DSN: "user:pass@tcp(localhost:3306)/app"}, expected: pikoNames},
-		{name: "mysql with multi-statement dsn", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL, DSN: "user:pass@tcp(localhost:3306)/app?multiStatements=true"}, expected: pikoNames},
-		{name: "mariadb", builtin: "mariadb", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL}, expected: pikoNames},
+		{name: "mysql", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL}, expected: mysqlNames},
+		{name: "mysql with dsn", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL, DSN: "user:pass@tcp(localhost:3306)/app"}, expected: mysqlNames},
+		{name: "mysql with multi-statement dsn", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL, DSN: "user:pass@tcp(localhost:3306)/app?multiStatements=true"}, expected: mysqlNames},
+		{name: "mariadb", builtin: "mariadb", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL}, expected: mysqlNames},
 		{name: "sqlite", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilySQLite}, expected: pikoNames},
 		{name: "clickhouse", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyClickHouse}, expected: pikoNames},
 		{name: "renamed history", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyPostgres, HistoryTable: "app_schema_history"}, expected: renamedNames},
-		{name: "renamed history on mysql", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL, HistoryTable: "app_schema_history"}, expected: renamedNames},
+		{name: "renamed history on mysql", config: sqldb_dto.DialectConfig{Family: sqldb_dto.DialectFamilyMySQL, HistoryTable: "app_schema_history"}, expected: renamedMySQLNames},
 	}
 
 	for _, testCase := range testCases {
@@ -79,6 +85,10 @@ func TestMigrationBackendKeepsPikoPersistedNames(t *testing.T) {
 			require.Equal(t, testCase.expected, backend.Names())
 		})
 	}
+}
+
+func mysqlScopedLockKey(key string) string {
+	return "CONCAT(COALESCE(DATABASE(), ''), '.', '" + key + "')"
 }
 
 func TestMigrationBackendRejectsUnknownFamily(t *testing.T) {

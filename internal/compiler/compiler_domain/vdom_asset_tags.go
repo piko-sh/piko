@@ -347,8 +347,8 @@ func extractPikoImgAttrs(n *ast_domain.TemplateNode) pikoImgAttrs {
 	}
 
 	if result.source == "" {
-		for i := range n.DynamicAttributes {
-			dynamicAttribute := &n.DynamicAttributes[i]
+		for i := range n.DynamicAttributes() {
+			dynamicAttribute := &n.DynamicAttributes()[i]
 			if strings.EqualFold(dynamicAttribute.Name, attributeSrc) {
 				result.dynamicSource = dynamicAttribute.Expression
 				break
@@ -376,8 +376,8 @@ func extractPikoSvgAttrs(n *ast_domain.TemplateNode) pikoSvgAttrs {
 	}
 
 	if result.source == "" {
-		for i := range n.DynamicAttributes {
-			dynamicAttribute := &n.DynamicAttributes[i]
+		for i := range n.DynamicAttributes() {
+			dynamicAttribute := &n.DynamicAttributes()[i]
 			if strings.EqualFold(dynamicAttribute.Name, attributeSrc) {
 				result.dynamicSource = dynamicAttribute.Expression
 				break
@@ -535,8 +535,8 @@ func collectPikoImgStaticAttrs(n *ast_domain.TemplateNode, properties map[string
 // Takes booleanProps ([]string) which lists boolean property names.
 // Takes registry (*RegistryContext) which provides compilation context.
 func collectPikoAssetDynamicAttrs(n *ast_domain.TemplateNode, properties map[string]js_ast.Expr, booleanProps []string, registry *RegistryContext) {
-	for i := range n.DynamicAttributes {
-		dynamicAttribute := &n.DynamicAttributes[i]
+	for i := range n.DynamicAttributes() {
+		dynamicAttribute := &n.DynamicAttributes()[i]
 		if strings.EqualFold(dynamicAttribute.Name, attributeSrc) {
 			continue
 		}

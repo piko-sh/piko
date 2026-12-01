@@ -22,6 +22,7 @@ package lsp_stress_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -49,6 +50,13 @@ const (
 )
 
 var (
+	errScenarioTimedOut = errors.New("the scenario timed out")
+	errRequestTimedOut  = errors.New("the request timed out")
+	errShutdownTimedOut = errors.New("the session shutdown timed out")
+	errSessionClosed    = errors.New("the session was closed")
+)
+
+var (
 	lspBinaryOnce sync.Once
 	lspBinaryDir  string
 	lspBinaryPath string
@@ -73,7 +81,7 @@ func buildLSPBinary(t *testing.T) string {
 		absLspSrcDir := filepath.Join(repoRoot, "cmd", "pikopls")
 		goWorkPath := filepath.Join(repoRoot, "go.work")
 
-		cmd := exec.Command("go", "build", "-o", lspBinaryPath, ".")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", lspBinaryPath, ".")
 		cmd.Dir = absLspSrcDir
 
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOWORK="+goWorkPath)
@@ -144,7 +152,7 @@ func buildFakeGoplsBinary(t *testing.T) string {
 	t.Helper()
 	fakeGoplsOnce.Do(func() {
 		fakeGoplsPath = filepath.Join(os.TempDir(), "piko-fakegopls")
-		cmd := exec.Command("go", "build", "-o", fakeGoplsPath, "./testdata/fakegopls")
+		cmd := exec.CommandContext(t.Context(), "go", "build", "-buildvcs=false", "-o", fakeGoplsPath, "./testdata/fakegopls")
 		cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 		output, err := cmd.CombinedOutput()
 		if err != nil {
@@ -202,7 +210,7 @@ func (h *stressHarness) startSessionWithOptions(opts sessionOptions) (*stressCli
 		h.t.Cleanup(func() { <-goplsSessionSlots })
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 
 	cmd := exec.CommandContext(ctx, lspBinaryPath, opts.Args...)
 	cmd.Dir = h.srcDir
@@ -237,14 +245,14 @@ func (h *stressHarness) startSessionWithOptions(opts sessionOptions) (*stressCli
 	require.NoError(h.t, client.Initialized(ctx), "LSP initialised notification failed")
 
 	cleanup := func() {
-		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		shutdownCtx, shutdownCancel := context.WithTimeoutCause(context.Background(), 5*time.Second, errShutdownTimedOut)
 		defer shutdownCancel()
 
 		_ = client.Shutdown(shutdownCtx)
 		_ = client.Exit(shutdownCtx)
 		_ = client.Close()
 
-		cancel()
+		cancel(errSessionClosed)
 		_ = cmd.Wait()
 	}
 
@@ -256,7 +264,7 @@ func (h *stressHarness) startTCPBridgeServer(goplsPath string) (int, func()) {
 	h.t.Cleanup(func() { <-goplsSessionSlots })
 
 	port := freeTCPPort(h.t)
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancelCause(context.Background())
 
 	cmd := exec.CommandContext(ctx, lspBinaryPath,
 		"--tcp", "--port", strconv.Itoa(port),
@@ -274,18 +282,18 @@ func (h *stressHarness) startTCPBridgeServer(goplsPath string) (int, func()) {
 	waitForTCPListen(h.t, port)
 
 	return port, func() {
-		cancel()
+		cancel(errSessionClosed)
 		_ = cmd.Wait()
 	}
 }
 
 func (h *stressHarness) dialTCPClient(port int) (*stressClient, func()) {
-	conn, err := net.Dial("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	conn, err := new(net.Dialer).DialContext(h.t.Context(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 	require.NoError(h.t, err)
 
 	client := newStressClient(h.t, jsonrpc2.NewStream(conn))
 
-	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
+	ctx, cancel := context.WithTimeoutCause(h.t.Context(), requestTimeout, errRequestTimedOut)
 	defer cancel()
 
 	rootURI := protocol.DocumentURI(uri.File(h.srcDir))
@@ -298,7 +306,7 @@ func (h *stressHarness) dialTCPClient(port int) (*stressClient, func()) {
 
 func freeTCPPort(t *testing.T) int {
 	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	port, ok := listener.Addr().(*net.TCPAddr)
 	require.True(t, ok, "listener address is not TCP")
@@ -310,7 +318,7 @@ func waitForTCPListen(t *testing.T, port int) {
 	t.Helper()
 	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
 	require.Eventually(t, func() bool {
-		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(t.Context(), "tcp", addr)
 		if err != nil {
 			return false
 		}

@@ -243,7 +243,7 @@ func (p *ProvidersInspector) DescribeProvider(ctx context.Context, resourceType,
 	subs := []tui_domain.ProviderSubResource{}
 	if subErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Debug("Failed to list sub-resources for provider",
+		l.Debug(ctx, "Failed to list sub-resources for provider",
 			logger.String("resource_type", resourceType),
 			logger.String("name", name),
 			logger.Error(subErr))

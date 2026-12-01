@@ -20,7 +20,7 @@ package pikotest_dto
 
 import (
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
@@ -32,7 +32,5 @@ type BuildASTFunc func(
 	propsData any,
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*RuntimeDiagnostic)
 
-// RuntimeDiagnostic represents a runtime error or warning from component execution. This
-// is a type alias to generator_dto.RuntimeDiagnostic for compatibility with the generated
-// BuildAST functions.
-type RuntimeDiagnostic = generator_dto.RuntimeDiagnostic
+// RuntimeDiagnostic describes an error or warning produced by BuildAST.
+type RuntimeDiagnostic = pagecontract_dto.RuntimeDiagnostic

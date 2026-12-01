@@ -31,6 +31,7 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
@@ -792,16 +793,13 @@ func TestOrchestrator_DynamicRender_InterpretError(t *testing.T) {
 				},
 				Diagnostics: nil,
 				Manifest: &wasm_dto.GeneratedManifest{
-					Pages: map[string]wasm_dto.ManifestPageEntry{
+					Pages: map[string]pagecontract_dto.ManifestPageEntry{
 						"p": {
-							SourcePath:    "p.pk",
-							PackagePath:   "test/pages/p",
-							RoutePatterns: map[string]string{"en": "/"},
-							CachePolicy:   nil,
-							StyleBlock:    "",
-							JSArtefactIDs: nil,
-							HasGetData:    false,
-							HasRender:     false,
+							OriginalSourcePath: "p.pk",
+							PackagePath:        "test/pages/p",
+							RoutePatterns:      map[string]string{"en": "/"},
+							StyleBlock:         "",
+							JSArtefactIDs:      nil,
 						},
 					},
 					Partials: nil,
@@ -861,11 +859,11 @@ func TestOrchestrator_DynamicRender_InterpretNilResponse(t *testing.T) {
 							},
 						},
 						Manifest: &wasm_dto.GeneratedManifest{
-							Pages: map[string]wasm_dto.ManifestPageEntry{
+							Pages: map[string]pagecontract_dto.ManifestPageEntry{
 								"p": {
-									SourcePath:    "p.pk",
-									PackagePath:   "test/pages/p",
-									RoutePatterns: map[string]string{"en": "/"},
+									OriginalSourcePath: "p.pk",
+									PackagePath:        "test/pages/p",
+									RoutePatterns:      map[string]string{"en": "/"},
 								},
 							},
 						},
@@ -904,16 +902,13 @@ func TestOrchestrator_DynamicRender_InterpretNonSuccess(t *testing.T) {
 				},
 				Diagnostics: nil,
 				Manifest: &wasm_dto.GeneratedManifest{
-					Pages: map[string]wasm_dto.ManifestPageEntry{
+					Pages: map[string]pagecontract_dto.ManifestPageEntry{
 						"p": {
-							SourcePath:    "p.pk",
-							PackagePath:   "test/pages/p",
-							RoutePatterns: map[string]string{"en": "/"},
-							CachePolicy:   nil,
-							StyleBlock:    "",
-							JSArtefactIDs: nil,
-							HasGetData:    false,
-							HasRender:     false,
+							OriginalSourcePath: "p.pk",
+							PackagePath:        "test/pages/p",
+							RoutePatterns:      map[string]string{"en": "/"},
+							StyleBlock:         "",
+							JSArtefactIDs:      nil,
 						},
 					},
 					Partials: nil,
@@ -968,16 +963,13 @@ func TestOrchestrator_DynamicRender_RenderError(t *testing.T) {
 				},
 				Diagnostics: nil,
 				Manifest: &wasm_dto.GeneratedManifest{
-					Pages: map[string]wasm_dto.ManifestPageEntry{
+					Pages: map[string]pagecontract_dto.ManifestPageEntry{
 						"p": {
-							SourcePath:    "p.pk",
-							PackagePath:   "test/pages/p",
-							RoutePatterns: map[string]string{"en": "/"},
-							CachePolicy:   nil,
-							StyleBlock:    "",
-							JSArtefactIDs: nil,
-							HasGetData:    false,
-							HasRender:     false,
+							OriginalSourcePath: "p.pk",
+							PackagePath:        "test/pages/p",
+							RoutePatterns:      map[string]string{"en": "/"},
+							StyleBlock:         "",
+							JSArtefactIDs:      nil,
 						},
 					},
 					Partials: nil,
@@ -1038,16 +1030,13 @@ func TestOrchestrator_DynamicRender_RenderNonSuccess(t *testing.T) {
 				},
 				Diagnostics: nil,
 				Manifest: &wasm_dto.GeneratedManifest{
-					Pages: map[string]wasm_dto.ManifestPageEntry{
+					Pages: map[string]pagecontract_dto.ManifestPageEntry{
 						"p": {
-							SourcePath:    "p.pk",
-							PackagePath:   "test/pages/p",
-							RoutePatterns: map[string]string{"en": "/"},
-							CachePolicy:   nil,
-							StyleBlock:    "",
-							JSArtefactIDs: nil,
-							HasGetData:    false,
-							HasRender:     false,
+							OriginalSourcePath: "p.pk",
+							PackagePath:        "test/pages/p",
+							RoutePatterns:      map[string]string{"en": "/"},
+							StyleBlock:         "",
+							JSArtefactIDs:      nil,
 						},
 					},
 					Partials: nil,
@@ -1108,17 +1097,14 @@ func TestOrchestrator_DynamicRender_Success(t *testing.T) {
 				},
 				Diagnostics: nil,
 				Manifest: &wasm_dto.GeneratedManifest{
-					Pages: map[string]wasm_dto.ManifestPageEntry{
+					Pages: map[string]pagecontract_dto.ManifestPageEntry{
 						"p": {
-							SourcePath:    "p.pk",
-							PackagePath:   "test/pages/p",
-							RoutePatterns: map[string]string{"en": "/"},
-							CachePolicy:   nil,
+							OriginalSourcePath: "p.pk",
+							PackagePath:        "test/pages/p",
+							RoutePatterns:      map[string]string{"en": "/"},
 
 							StyleBlock:    "p { color: blue; }",
 							JSArtefactIDs: nil,
-							HasGetData:    false,
-							HasRender:     false,
 						},
 					},
 					Partials: nil,
@@ -1172,12 +1158,12 @@ func TestOrchestrator_DynamicRender_PopulatesScripts(t *testing.T) {
 					{Path: "pk-js/components/c.js", Content: "class C extends PPElement {}", Type: wasm_dto.ArtefactTypeJS, SourcePath: "c.pkc"},
 				},
 				Manifest: &wasm_dto.GeneratedManifest{
-					Pages: map[string]wasm_dto.ManifestPageEntry{
+					Pages: map[string]pagecontract_dto.ManifestPageEntry{
 						"p": {
-							SourcePath:    "p.pk",
-							PackagePath:   "test/pages/p",
-							RoutePatterns: map[string]string{"en": "/"},
-							StyleBlock:    "p { color: red; }",
+							OriginalSourcePath: "p.pk",
+							PackagePath:        "test/pages/p",
+							RoutePatterns:      map[string]string{"en": "/"},
+							StyleBlock:         "p { color: red; }",
 						},
 					},
 				},
@@ -1224,8 +1210,8 @@ func TestOrchestrator_DynamicRender_OmitsScriptsWhenNoneEmitted(t *testing.T) {
 				Artefacts: []wasm_dto.GeneratedArtefact{
 					{Path: "dist/page.go", Content: "package main", Type: wasm_dto.ArtefactTypePage, SourcePath: "p.pk"},
 				},
-				Manifest: &wasm_dto.GeneratedManifest{Pages: map[string]wasm_dto.ManifestPageEntry{
-					"p": {SourcePath: "p.pk", PackagePath: "test/pages/p", RoutePatterns: map[string]string{"en": "/"}},
+				Manifest: &wasm_dto.GeneratedManifest{Pages: map[string]pagecontract_dto.ManifestPageEntry{
+					"p": {OriginalSourcePath: "p.pk", PackagePath: "test/pages/p", RoutePatterns: map[string]string{"en": "/"}},
 				}},
 			},
 		}),
@@ -1259,7 +1245,7 @@ func TestFindPageStyleBlock_FallsBackToEmpty(t *testing.T) {
 	assert.Empty(t, findPageStyleBlock(&wasm_dto.GenerateFromSourcesResponse{}, "/"))
 	assert.Empty(t, findPageStyleBlock(&wasm_dto.GenerateFromSourcesResponse{
 		Manifest: &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"p": {RoutePatterns: map[string]string{"en": "/other"}, StyleBlock: "x"},
 			},
 		},
@@ -2150,16 +2136,13 @@ func TestFindMatchingPageFromManifest(t *testing.T) {
 			{Type: wasm_dto.ArtefactTypePage, SourcePath: "a.pk", Path: "a.go", Content: "pkg a"},
 		}
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": {
-					SourcePath:    "a.pk",
-					PackagePath:   "m/pages/a",
-					RoutePatterns: map[string]string{"en": "/about"},
-					CachePolicy:   nil,
-					StyleBlock:    "",
-					JSArtefactIDs: nil,
-					HasGetData:    false,
-					HasRender:     false,
+					OriginalSourcePath: "a.pk",
+					PackagePath:        "m/pages/a",
+					RoutePatterns:      map[string]string{"en": "/about"},
+					StyleBlock:         "",
+					JSArtefactIDs:      nil,
 				},
 			},
 			Partials: nil,
@@ -2175,16 +2158,13 @@ func TestFindMatchingPageFromManifest(t *testing.T) {
 			{Type: wasm_dto.ArtefactTypePage, SourcePath: "a.pk", Path: "a.go", Content: "pkg a"},
 		}
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": {
-					SourcePath:    "a.pk",
-					PackagePath:   "m/pages/a",
-					RoutePatterns: map[string]string{"en": "/about"},
-					CachePolicy:   nil,
-					StyleBlock:    "",
-					JSArtefactIDs: nil,
-					HasGetData:    false,
-					HasRender:     false,
+					OriginalSourcePath: "a.pk",
+					PackagePath:        "m/pages/a",
+					RoutePatterns:      map[string]string{"en": "/about"},
+					StyleBlock:         "",
+					JSArtefactIDs:      nil,
 				},
 			},
 			Partials: nil,
@@ -2200,16 +2180,13 @@ func TestFindMatchingPageFromManifest(t *testing.T) {
 			{Type: wasm_dto.ArtefactTypePage, SourcePath: "other.pk", Path: "other.go", Content: "pkg other"},
 		}
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": {
-					SourcePath:    "a.pk",
-					PackagePath:   "m/pages/a",
-					RoutePatterns: map[string]string{"en": "/about"},
-					CachePolicy:   nil,
-					StyleBlock:    "",
-					JSArtefactIDs: nil,
-					HasGetData:    false,
-					HasRender:     false,
+					OriginalSourcePath: "a.pk",
+					PackagePath:        "m/pages/a",
+					RoutePatterns:      map[string]string{"en": "/about"},
+					StyleBlock:         "",
+					JSArtefactIDs:      nil,
 				},
 			},
 			Partials: nil,

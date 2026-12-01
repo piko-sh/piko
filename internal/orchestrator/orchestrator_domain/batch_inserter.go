@@ -38,7 +38,7 @@ func (s *orchestratorService) batchInsertLoop() {
 	}
 
 	ctx, bl := logger_domain.From(s.runCtx, log)
-	bl.Internal("Batch inserter started",
+	bl.Internal(ctx, "Batch inserter started",
 		logger_domain.Int("batchSize", s.batchSize),
 		logger_domain.Duration("batchTimeout", s.batchTimeout))
 
@@ -72,7 +72,7 @@ func (s *orchestratorService) batchInsertLoop() {
 // closing taskInsertChan; senders observe taskInsertClosed via the read lock.
 func (s *orchestratorService) handleBatchShutdown(ctx context.Context, batch []*Task) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Shutting down batch inserter, flushing remaining tasks...")
+	l.Internal(ctx, "Shutting down batch inserter, flushing remaining tasks...")
 
 	s.taskInsertMutex.Lock()
 	s.taskInsertClosed = true
@@ -156,7 +156,7 @@ func (s *orchestratorService) flushTaskBatch(batch []*Task) []*Task {
 	clear(batch[len(accepted):])
 	batch = accepted
 
-	fl.Trace("Successfully inserted task batch", logger_domain.Int("batchSize", len(batch)))
+	fl.Trace(ctx, "Successfully inserted task batch", logger_domain.Int("batchSize", len(batch)))
 	s.dispatchPersistedTasks(ctx, batch)
 	clear(batch)
 	return batch[:0]
@@ -219,7 +219,7 @@ func (s *orchestratorService) dispatchSingleTask(ctx context.Context, task *Task
 	ctx, l := logger_domain.From(ctx, log)
 	if task.Status == StatusScheduled {
 		if err := s.taskDispatcher.DispatchDelayed(ctx, task, task.ExecuteAt); err != nil {
-			l.Warn("Failed to dispatch scheduled task",
+			l.Warn(ctx, "Failed to dispatch scheduled task",
 				logger_domain.Error(err),
 				logger_domain.String(attributeKeyTaskID, task.ID))
 		}
@@ -227,7 +227,7 @@ func (s *orchestratorService) dispatchSingleTask(ctx context.Context, task *Task
 	}
 
 	if err := s.taskDispatcher.Dispatch(ctx, task); err != nil {
-		l.Warn("Failed to dispatch task",
+		l.Warn(ctx, "Failed to dispatch task",
 			logger_domain.Error(err),
 			logger_domain.String(attributeKeyTaskID, task.ID))
 	}

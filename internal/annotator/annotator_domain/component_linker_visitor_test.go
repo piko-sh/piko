@@ -30,7 +30,6 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestLinkingVisitor_Enter(t *testing.T) {
@@ -52,7 +51,7 @@ func TestLinkingVisitor_Enter(t *testing.T) {
 		node := &ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location: ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		childVisitor, err := visitor.Enter(context.Background(), node)
@@ -77,7 +76,7 @@ func TestLinkingVisitor_Enter(t *testing.T) {
 					PassedProps:        make(map[string]ast_domain.PropValue),
 				},
 			},
-			Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location: ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		childVisitor, err := visitor.Enter(context.Background(), node)
@@ -117,7 +116,6 @@ func TestLinkingVisitor_NewVisitorForChild(t *testing.T) {
 			CurrentGoPackageName:     parentVisitor.ctx.CurrentGoPackageName,
 			CurrentGoSourcePath:      parentVisitor.ctx.CurrentGoSourcePath,
 			SFCSourcePath:            parentVisitor.ctx.SFCSourcePath,
-			Logger:                   parentVisitor.ctx.Logger,
 		}
 
 		childVisitor := parentVisitor.newVisitorForChild(childCtx, "")
@@ -355,7 +353,6 @@ func TestLinkingVisitor_HandleForDirective(t *testing.T) {
 		node := &ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor:   nil,
 		}
 
 		result := visitor.handleForDirective(context.Background(), node, visitor.ctx, childCtx, "")
@@ -370,14 +367,13 @@ func TestLinkingVisitor_HandleForDirective(t *testing.T) {
 
 		visitor := createTestLinkingVisitor()
 		childCtx := visitor.ctx.ForChildScope()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveFor,
-				Expression: &ast_domain.Identifier{Name: "invalid"},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveFor,
+			Expression: &ast_domain.Identifier{Name: "invalid"},
+		})
 
 		result := visitor.handleForDirective(context.Background(), node, visitor.ctx, childCtx, "")
 
@@ -587,12 +583,10 @@ func TestLinkingVisitor_PrepareLinkerContext(t *testing.T) {
 		t.Parallel()
 
 		visitor := createTestLinkingVisitor()
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveFor,
-				Expression: &ast_domain.Identifier{Name: "notForIn"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveFor,
+			Expression: &ast_domain.Identifier{Name: "notForIn"},
+		})
 		partialInfo := &ast_domain.PartialInvocationInfo{}
 
 		result := visitor.prepareLinkerContext(context.Background(), node, visitor.ctx, partialInfo)
@@ -771,7 +765,7 @@ func TestLinkingVisitor_Enter_SimpleElementWithAnnotations(t *testing.T) {
 			NodeType:      ast_domain.NodeElement,
 			TagName:       "div",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		childVisitor, err := visitor.Enter(context.Background(), node)
@@ -789,14 +783,13 @@ func TestLinkingVisitor_HandleForDirective_WithValidForExpr(t *testing.T) {
 
 		visitor := createTestLinkingVisitor()
 		childCtx := visitor.ctx.ForChildScope()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
-			DirFor: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveFor,
-				Expression: &ast_domain.StringLiteral{Value: "invalid"},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveFor,
+			Expression: &ast_domain.StringLiteral{Value: "invalid"},
+		})
 
 		result := visitor.handleForDirective(context.Background(), node, visitor.ctx, childCtx, "")
 
@@ -813,7 +806,6 @@ func createTestLinkingVisitorWithGoPath() *linkingVisitor {
 		CurrentGoPackageName:     "pkg",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	testComp := &annotator_dto.VirtualComponent{
@@ -897,7 +889,6 @@ func TestLinkingVisitor_SwitchToInvokerContext_FullSwitch(t *testing.T) {
 			CurrentGoPackageName:     "current_pkg",
 			CurrentGoSourcePath:      "/virtual/current.go",
 			SFCSourcePath:            "/test/current.piko",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
 
 		vm := &annotator_dto.VirtualModule{
@@ -984,7 +975,6 @@ func TestLinkingVisitor_SwitchToInvokerContext_FullSwitch(t *testing.T) {
 			CurrentGoPackageName:     "current_pkg",
 			CurrentGoSourcePath:      "/virtual/current.go",
 			SFCSourcePath:            "/test/current.piko",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
 
 		vm := &annotator_dto.VirtualModule{
@@ -1076,7 +1066,6 @@ func TestLinkingVisitor_SwitchToOriginContext_FullSwitch(t *testing.T) {
 			CurrentGoPackageName:     "current_pkg",
 			CurrentGoSourcePath:      "/virtual/current.go",
 			SFCSourcePath:            "/test/current.piko",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
 
 		vm := &annotator_dto.VirtualModule{
@@ -1158,7 +1147,6 @@ func TestLinkingVisitor_SwitchToOriginContext_FullSwitch(t *testing.T) {
 			CurrentGoPackageName:     "current_pkg",
 			CurrentGoSourcePath:      "/virtual/current.go",
 			SFCSourcePath:            "/test/current.piko",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
 
 		vm := &annotator_dto.VirtualModule{
@@ -1219,19 +1207,18 @@ func TestLinkingVisitor_HandleForDirective_WithForInExpr(t *testing.T) {
 			TypeInfo:       newSimpleTypeInfo(&goast.ArrayType{Elt: goast.NewIdent("string")}),
 		})
 		childCtx := visitor.ctx.ForChildScope()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  &ast_domain.Identifier{Name: "item"},
-					IndexVariable: &ast_domain.Identifier{Name: "index"},
-					Collection:    &ast_domain.Identifier{Name: "items"},
-				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  &ast_domain.Identifier{Name: "item"},
+				IndexVariable: &ast_domain.Identifier{Name: "index"},
+				Collection:    &ast_domain.Identifier{Name: "items"},
 			},
-		}
+			Location: ast_domain.Location{Line: 1, Column: 1},
+		})
 
 		result := visitor.handleForDirective(context.Background(), node, visitor.ctx, childCtx, "")
 
@@ -1252,19 +1239,18 @@ func TestLinkingVisitor_HandleForDirective_WithForInExpr(t *testing.T) {
 			TypeInfo:       newSimpleTypeInfo(&goast.ArrayType{Elt: goast.NewIdent("string")}),
 		})
 		childCtx := visitor.ctx.ForChildScope()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  &ast_domain.Identifier{Name: "val"},
-					IndexVariable: nil,
-					Collection:    &ast_domain.Identifier{Name: "data"},
-				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  &ast_domain.Identifier{Name: "val"},
+				IndexVariable: nil,
+				Collection:    &ast_domain.Identifier{Name: "data"},
 			},
-		}
+			Location: ast_domain.Location{Line: 1, Column: 1},
+		})
 
 		result := visitor.handleForDirective(context.Background(), node, visitor.ctx, childCtx, "")
 
@@ -1283,19 +1269,18 @@ func TestLinkingVisitor_HandleForDirective_WithForInExpr(t *testing.T) {
 			TypeInfo:       newSimpleTypeInfo(&goast.ArrayType{Elt: goast.NewIdent("string")}),
 		})
 		childCtx := visitor.ctx.ForChildScope()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  nil,
-					IndexVariable: &ast_domain.Identifier{Name: "i"},
-					Collection:    &ast_domain.Identifier{Name: "data"},
-				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  nil,
+				IndexVariable: &ast_domain.Identifier{Name: "i"},
+				Collection:    &ast_domain.Identifier{Name: "data"},
 			},
-		}
+			Location: ast_domain.Location{Line: 1, Column: 1},
+		})
 
 		result := visitor.handleForDirective(context.Background(), node, visitor.ctx, childCtx, "")
 
@@ -1343,7 +1328,6 @@ func TestLinkingVisitor_CreateContextForNode_WithValidHash(t *testing.T) {
 			CurrentGoPackageName:     "current_pkg",
 			CurrentGoSourcePath:      "/virtual/current.go",
 			SFCSourcePath:            "/test/current.piko",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
 
 		vm := &annotator_dto.VirtualModule{
@@ -1407,17 +1391,15 @@ func TestLinkingVisitor_PrepareLinkerContext_WithForInExpr(t *testing.T) {
 			CodeGenVarName: "items",
 			TypeInfo:       newSimpleTypeInfo(&goast.ArrayType{Elt: goast.NewIdent("string")}),
 		})
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  &ast_domain.Identifier{Name: "item"},
-					IndexVariable: &ast_domain.Identifier{Name: "index"},
-					Collection:    &ast_domain.Identifier{Name: "items"},
-				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  &ast_domain.Identifier{Name: "item"},
+				IndexVariable: &ast_domain.Identifier{Name: "index"},
+				Collection:    &ast_domain.Identifier{Name: "items"},
 			},
-		}
+			Location: ast_domain.Location{Line: 1, Column: 1},
+		})
 		pInfo := &ast_domain.PartialInvocationInfo{}
 
 		result := visitor.prepareLinkerContext(context.Background(), node, visitor.ctx, pInfo)
@@ -1438,17 +1420,15 @@ func TestLinkingVisitor_PrepareLinkerContext_WithForInExpr(t *testing.T) {
 			CodeGenVarName: "entries",
 			TypeInfo:       newSimpleTypeInfo(&goast.ArrayType{Elt: goast.NewIdent("string")}),
 		})
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Type: ast_domain.DirectiveFor,
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable:  &ast_domain.Identifier{Name: "entry"},
-					IndexVariable: nil,
-					Collection:    &ast_domain.Identifier{Name: "entries"},
-				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type: ast_domain.DirectiveFor,
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable:  &ast_domain.Identifier{Name: "entry"},
+				IndexVariable: nil,
+				Collection:    &ast_domain.Identifier{Name: "entries"},
 			},
-		}
+			Location: ast_domain.Location{Line: 1, Column: 1},
+		})
 		pInfo := &ast_domain.PartialInvocationInfo{}
 
 		result := visitor.prepareLinkerContext(context.Background(), node, visitor.ctx, pInfo)
@@ -1468,7 +1448,6 @@ func createTestLinkingVisitor() *linkingVisitor {
 		CurrentGoPackageName:     "pkg",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	vm := &annotator_dto.VirtualModule{
@@ -1734,7 +1713,6 @@ func createTestLinkingVisitorForPartialLinking() *linkingVisitor {
 		CurrentGoPackageName:     "page",
 		CurrentGoSourcePath:      "/test/page.go",
 		SFCSourcePath:            "/test/page.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	partialComp := &annotator_dto.VirtualComponent{
@@ -1802,7 +1780,6 @@ func createTestLinkingVisitorForHandlePartial() *linkingVisitor {
 		CurrentGoPackageName:     "page",
 		CurrentGoSourcePath:      "/test/page.go",
 		SFCSourcePath:            "/test/page.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	partialComp := &annotator_dto.VirtualComponent{

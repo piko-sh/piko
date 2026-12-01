@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Provides suggestion helpers for generating helpful error messages with spelling
-// corrections and similar term recommendations. Uses fuzzy matching and canonical term
-// mapping to suggest corrections when users reference undefined variables or properties.
-
 import (
 	"strings"
 	"unicode"

@@ -21,6 +21,7 @@ package annotator_domain
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -34,6 +35,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/cssinliner"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
@@ -51,6 +53,14 @@ func (m *mockFSReader) ReadFile(_ context.Context, path string) ([]byte, error) 
 		return nil, os.ErrNotExist
 	}
 	return content, nil
+}
+
+func (m *mockFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := m.files[filePath]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, content), nil
 }
 
 func newGraphBuilderMockResolver(moduleName, baseDir string) *resolver_domain.MockResolver {
@@ -94,6 +104,9 @@ func (m *mockComponentCache) GetOrSet(ctx context.Context, key string, loader fu
 
 func (m *mockComponentCache) Clear(_ context.Context) {
 
+}
+
+func (*mockComponentCache) Sweep(_ context.Context, _ func(string, *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent) {
 }
 
 var (
@@ -931,6 +944,18 @@ func (m *memoComponentCache) GetOrSet(ctx context.Context, key string, loader fu
 }
 
 func (m *memoComponentCache) Clear(_ context.Context) {}
+
+func (m *memoComponentCache) Sweep(_ context.Context, sweep func(string, *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for key, component := range m.entries {
+		if kept := sweep(key, component); kept != nil {
+			m.entries[key] = kept
+			continue
+		}
+		delete(m.entries, key)
+	}
+}
 
 func TestReadAndParse_SharedParseCache(t *testing.T) {
 	t.Parallel()

@@ -559,7 +559,7 @@ func httpGetBounded(ctx context.Context, request boundedGet) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", request.url, withContextCause(ctx, err))
 	}
-	defer drainAndClose(response.Body)
+	defer drainAndClose(response)
 
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%w: GET %s: %s", errUnexpectedStatus, request.url, response.Status)
@@ -866,7 +866,7 @@ func isWritable(ctx context.Context, directory string) bool {
 	}
 	defer func() {
 		if closeErr := sandbox.Close(); closeErr != nil {
-			l.Warn("Closing install directory sandbox failed",
+			l.Warn(ctx, "Closing install directory sandbox failed",
 				logger_domain.String("directory", directory),
 				logger_domain.Error(closeErr))
 		}
@@ -876,7 +876,7 @@ func isWritable(ctx context.Context, directory string) bool {
 		return false
 	}
 	if err := sandbox.Remove(writeProbeFileName); err != nil {
-		l.Warn("Removing install directory write probe failed",
+		l.Warn(ctx, "Removing install directory write probe failed",
 			logger_domain.String("directory", directory),
 			logger_domain.Error(err))
 	}

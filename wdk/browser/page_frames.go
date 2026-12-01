@@ -178,14 +178,14 @@ func (p *Page) SetDownloadPath(path string) *Page {
 	return p
 }
 
-// WaitForDownload waits for a download after triggering an action.
+// WaitForDownload triggers a download and waits for it to finish. A download failure or
+// timeout stops the test.
 //
-// Takes downloadDir (string) which specifies where the download is saved.
-// Takes trigger (func(...)) which initiates the download (e.g. clicking a download link).
+// Takes downloadDir (string) which specifies where to save the file.
+// Takes trigger (func()) which starts the download.
 //
-// Returns *browser_provider_chromedp.DownloadInfo which contains details about the
-// downloaded file.
-func (p *Page) WaitForDownload(downloadDir string, trigger func()) *browser_provider_chromedp.DownloadInfo {
+// Returns *DownloadInfo which describes the downloaded file.
+func (p *Page) WaitForDownload(downloadDir string, trigger func()) *DownloadInfo {
 	p.beforeAction("WaitForDownload", downloadDir)
 	start := time.Now()
 	info, err := browser_provider_chromedp.WaitForDownload(p.actionCtx(), downloadDir, downloadWaitTimeout, func() error {

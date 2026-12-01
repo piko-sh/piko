@@ -36,6 +36,8 @@ type OtelSetupConfig struct {
 	// Enabled controls whether OTLP exporting is active.
 	Enabled bool
 
-	// TLSInsecure disables TLS certificate verification when true.
+	// TLSInsecure disables TLS certificate verification when true. The connection still uses
+	// TLS; only an "http://" endpoint (or the "http" protocol with a bare endpoint) is
+	// plaintext.
 	TLSInsecure bool
 }

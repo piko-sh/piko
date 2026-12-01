@@ -4,13 +4,13 @@ description: Build a task manager backed by SQLite, using the type-safe querier 
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "side-quest"
     order: 50
 ---
 
 # Data-backed pages with the querier
 
-In this tutorial we will build a task manager backed by SQLite. Users add, toggle, and delete tasks that persist across restarts. A `public` partial reloads after each mutation so the list stays fresh without a full page navigation.
+In this tutorial we build a task manager backed by SQLite, where users add, toggle and delete tasks that persist across restarts. The task list is a `public` partial that reloads after each change, so the list stays up to date without a full page navigation.
 
 <p align="center">
   <img src="../diagrams/tutorial-05-preview.svg"
@@ -18,11 +18,11 @@ In this tutorial we will build a task manager backed by SQLite. Users add, toggl
        width="500"/>
 </p>
 
-You should have completed [Shipping a real site](04-shipping-a-real-site.md) first.
+Start from a fresh project created with `piko new` (see [Install and run](../get-started/install.md)). You need the skills from [Shipping a real site](04-shipping-a-real-site.md), but not its code.
 
 ## Step 1: Add SQLite and the querier
 
-From the project root:
+The project needs a SQLite driver and Piko's database packages, so add them from the project root:
 
 ```bash
 go get modernc.org/sqlite
@@ -34,7 +34,7 @@ go get piko.sh/piko/wdk/db/db_engine_sqlite
 
 ## Step 2: Write the schema migration
 
-Create `db/migrations/001_tasks.up.sql`:
+Create `db/migrations/001_tasks.up.sql` to define the tasks table. The startup code in step 5 applies pending migrations in order.
 
 ```sql
 CREATE TABLE IF NOT EXISTS tasks (
@@ -45,7 +45,7 @@ CREATE TABLE IF NOT EXISTS tasks (
 );
 ```
 
-Embed the migration folder in `db/schema.go`:
+The server reads the migrations from inside the binary, so embed the folder in `db/schema.go`:
 
 ```go
 package db
@@ -56,9 +56,9 @@ import "embed"
 var Migrations embed.FS
 ```
 
-## Step 3: Write SQL queries with piko annotations
+## Step 3: Write SQL queries with Piko annotations
 
-Create `db/queries/tasks.sql`:
+Each query is plain SQL with a comment above it that tells the generator what to call the Go method and what it returns. Create `db/queries/tasks.sql`:
 
 ```sql
 -- piko.query(ListTasks, many)
@@ -79,19 +79,11 @@ WHERE id = ?;
 DELETE FROM tasks WHERE id = ?;
 ```
 
-The header is `piko.query(<name>, <command>[, optional kwargs...])`. The
-first two arguments are positional, but you can also name them as
-`piko.query(name: ListTasks, command: many)`. Supported commands are
-`one`, `many`, `exec`, `execresult`, `execrows`, `batch`, `stream`,
-`copyfrom`, and `asyncexec`. For the full grammar - parameter bindings
-(`piko.param`, including its `optional:` and `kind: slice` qualities),
-validated sort allow-lists (`piko.sortable`), nested-struct embeds
-(`piko.embed`), per-column overrides (`piko.column`), and diagnostic
-codes - see the [querier reference](../reference/querier.md).
+In `piko.query(Name, command)`, `many` returns a slice of rows, `one` returns one row and `exec` returns only an error. See the [querier reference](../reference/querier.md) for other commands and options.
 
 ## Step 4: Run the generator
 
-Update `cmd/generator/main.go` so it knows about the SQLite database:
+The generator turns the annotated SQL into Go, but first it needs to know which database engine the queries are written for. Update `cmd/generator/main.go` so that it passes the SQLite database as an extra option to the scaffold's `internal.NewGenerator`:
 
 ```go
 package main
@@ -100,6 +92,7 @@ import (
     "context"
     "os"
 
+    "myapp/internal"
     "piko.sh/piko"
     "piko.sh/piko/wdk/db"
     "piko.sh/piko/wdk/db/db_engine_sqlite"
@@ -107,35 +100,36 @@ import (
 )
 
 func main() {
-    command := piko.GenerateModeManifest
-    if len(os.Args) > 1 {
-        command = os.Args[1]
-    }
-
     logger.AddPrettyOutput()
 
-    ssr := piko.New(
+    mode := internal.GenerateModeManifest
+    if len(os.Args) > 1 {
+        mode = os.Args[1]
+    }
+
+    ssr := internal.NewGenerator(
         piko.WithDatabase("tasks", &db.DatabaseRegistration{
             EngineConfig: db_engine_sqlite.SQLite(),
+            QueryFS:      os.DirFS("db"),
         }),
     )
-    if err := ssr.Generate(context.Background(), command); err != nil {
+    if err := ssr.Generate(context.Background(), mode); err != nil {
         panic(err)
     }
 }
 ```
 
-Run it:
+Replace `myapp` with your module name from `go.mod`, then run the generator:
 
 ```bash
 go run ./cmd/generator/main.go all
 ```
 
-The generator writes typed Go to `db/generated/`. Each SQL file becomes a `<name>.sql.go` file with typed functions and result structs. Re-run after every SQL change.
+The `QueryFS` line tells the generator to read your SQL from the `db` folder. The generator writes typed Go to `db/generated/`. Each SQL file becomes a `<name>.sql.go` file with typed methods and result structs, so `ListTasks` returns `[]ListTasksRow`. Run the generator again after every SQL change.
 
 ## Step 5: Wire the database at bootstrap
 
-Replace `cmd/main/main.go`. Keep the dev-time options earlier tutorials introduced and add the database setup:
+Replace `cmd/main/main.go` with the following startup code. It opens SQLite, applies pending migrations and supplies the connection to `internal.NewServer`.
 
 ```go
 package main
@@ -143,75 +137,88 @@ package main
 import (
     "context"
     "database/sql"
+    "fmt"
     "os"
 
     _ "modernc.org/sqlite"
 
+    taskdb "myapp/db"
+    _ "myapp/dist"
+    "myapp/internal"
     "piko.sh/piko"
     "piko.sh/piko/wdk/db"
     "piko.sh/piko/wdk/db/db_engine_sqlite"
     "piko.sh/piko/wdk/logger"
-
-    taskdb "myapp/db"
-    _ "myapp/dist"
 )
+
+// Version is the release identity stamped into the binary at build time.
+var Version string
 
 func main() {
     logger.AddPrettyOutput()
 
-    if err := os.MkdirAll("./data", 0o755); err != nil {
-        panic(err)
+    command := internal.RunModeDev
+    if len(os.Args) > 1 {
+        command = os.Args[1]
     }
 
-    database, err := sql.Open("sqlite", "file:./data/tasks.db")
+    database, err := openDatabase()
     if err != nil {
-        panic(err)
-    }
-    database.SetMaxOpenConns(1)
-
-    _, err = database.Exec(
-        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000",
-    )
-    if err != nil {
-        panic(err)
+        fmt.Fprintf(os.Stderr, "piko: %v\n", err)
+        os.Exit(1)
     }
 
-    migrator, err := db.NewMigrator(db_engine_sqlite.SQLite(), database, taskdb.Migrations, "migrations")
-    if err != nil {
-        panic(err)
-    }
-
-    if _, err := migrator.Up(context.Background()); err != nil {
-        panic(err)
-    }
-
-    ssr := piko.New(
+    extras := []internal.Option{
         piko.WithDatabase("tasks", &db.DatabaseRegistration{
             DB:           database,
             EngineConfig: db_engine_sqlite.SQLite(),
         }),
-        piko.WithCSSReset(piko.WithCSSResetComplete()),
-        piko.WithDevWidget(),
-        piko.WithDevHotreload(),
-        piko.WithMonitoring(),
-        piko.WithFrontendModule(piko.ModuleToasts),
-    )
+    }
+    if Version != "" {
+        extras = append(extras, piko.WithReleaseID(Version))
+    }
 
-    command := piko.RunModeDev
-    if len(os.Args) > 1 {
-        command = os.Args[1]
-    }
+    ssr := internal.NewServer(command, extras...)
     if err := ssr.Run(command); err != nil {
-        panic(err)
+        fmt.Fprintf(os.Stderr, "piko: %v\n", err)
+        os.Exit(1)
     }
+}
+
+// openDatabase opens ./data/tasks.db and applies the migrations.
+func openDatabase() (*sql.DB, error) {
+    if err := os.MkdirAll("./data", 0o755); err != nil {
+        return nil, err
+    }
+
+    database, err := sql.Open("sqlite", "file:./data/tasks.db")
+    if err != nil {
+        return nil, err
+    }
+    database.SetMaxOpenConns(1)
+
+    if _, err := database.Exec(
+        "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000",
+    ); err != nil {
+        return nil, err
+    }
+
+    migrator, err := db.NewMigrator(db_engine_sqlite.SQLite(), database, taskdb.Migrations, "migrations")
+    if err != nil {
+        return nil, err
+    }
+    if _, err := migrator.Up(context.Background()); err != nil {
+        return nil, err
+    }
+    return database, nil
 }
 ```
 
-For the full bootstrap surface, including the `WithDatabase` registration model and `*sql.DB` retrieval, see [bootstrap options reference](../reference/bootstrap-options.md#database).
+For every bootstrap option, including the `WithDatabase` registration model and `*sql.DB` retrieval, see the [bootstrap options reference](../reference/bootstrap-options.md#database).
 
 ## Step 6: Build the task list partial
 
-Create `partials/task-list.pk`:
+The task list fetches its own rows from the database, and marking its template `public` lets the browser reload it on its own after each change. Create `partials/task-list.pk`:
 
 ```piko
 <template public>
@@ -294,11 +301,11 @@ async function handleDelete(id: number): Promise<void> {
 </script>
 ```
 
-For the `public` keyword and `piko.partials.reload` see [pk-file format reference](../reference/pk-file-format.md).
+For the `public` keyword and `piko.partials.reload`, see the [PK file format reference](../reference/pk-file-format.md).
 
-## Step 7: Build the index page
+## Step 7: Build the tasks page
 
-Create `pages/index.pk`:
+The page holds the form for adding a task and pulls in the task list partial. Create `pages/tasks.pk`, which serves `/tasks` and leaves the scaffolded home page and its test untouched:
 
 ```piko
 <template>
@@ -347,11 +354,11 @@ async function handleAdd(event: SubmitEvent, form: FormDataHandle): Promise<void
 </script>
 ```
 
-The page itself has no database state. The partial handles its own data fetch.
+The page itself has no database state, because the partial fetches its own data.
 
 ## Step 8: Write the Create action
 
-Create `actions/tasks/create.go`:
+The form on the page calls a `Create` action, which inserts a row through the generated querier. Create `actions/tasks/create.go`:
 
 ```go
 package tasks
@@ -378,7 +385,7 @@ type CreateResponse struct {
     Title string `json:"title"`
 }
 
-func (a CreateAction) Call(input CreateInput) (CreateResponse, error) {
+func (a *CreateAction) Call(input CreateInput) (CreateResponse, error) {
     conn, err := db.GetDatabaseConnection("tasks")
     if err != nil {
         return CreateResponse{}, err
@@ -397,11 +404,11 @@ func (a CreateAction) Call(input CreateInput) (CreateResponse, error) {
 }
 ```
 
-`Title` and `CreatedAt` are the two `?` placeholders in the SQL, each named after the column it is inserted into and typed from it: `id` is an `INTEGER PRIMARY KEY`, SQLite's 64-bit row id, so the generated row's `ID` is an `int64`, while `created_at` is a plain `INTEGER`, an `int32`. For the naming rules, named parameters and `piko.param` directives see [querier reference](../reference/querier.md).
+`Title` and `CreatedAt` are the two `?` placeholders in the SQL. The generator names each parameter after the column it fills and takes its type from that column. `id` is SQLite's 64-bit row id, so the generated `ID` is an `int64`, and `created_at` is a plain `INTEGER`, so it becomes an `int32`. For the naming rules, named parameters and `piko.param` directives, see the [querier reference](../reference/querier.md).
 
 ## Step 9: Add toggle and delete
 
-Create `actions/tasks/toggle.go`:
+The partial's buttons call two more actions, which follow the same pattern as `Create`. Create `actions/tasks/toggle.go`:
 
 ```go
 package tasks
@@ -423,7 +430,7 @@ type ToggleInput struct {
 
 type ToggleResponse struct{}
 
-func (a ToggleAction) Call(input ToggleInput) (ToggleResponse, error) {
+func (a *ToggleAction) Call(input ToggleInput) (ToggleResponse, error) {
     conn, err := db.GetDatabaseConnection("tasks")
     if err != nil {
         return ToggleResponse{}, err
@@ -438,7 +445,7 @@ func (a ToggleAction) Call(input ToggleInput) (ToggleResponse, error) {
 }
 ```
 
-And `actions/tasks/delete.go`:
+Then create `actions/tasks/delete.go`:
 
 ```go
 package tasks
@@ -460,7 +467,7 @@ type DeleteInput struct {
 
 type DeleteResponse struct{}
 
-func (a DeleteAction) Call(input DeleteInput) (DeleteResponse, error) {
+func (a *DeleteAction) Call(input DeleteInput) (DeleteResponse, error) {
     conn, err := db.GetDatabaseConnection("tasks")
     if err != nil {
         return DeleteResponse{}, err
@@ -475,7 +482,7 @@ func (a DeleteAction) Call(input DeleteInput) (DeleteResponse, error) {
 }
 ```
 
-Regenerate and rebuild:
+Run the generator again so it picks up the new actions, and then build the server:
 
 ```bash
 go run ./cmd/generator/main.go all
@@ -484,16 +491,20 @@ go build ./cmd/main
 
 ## Step 10: Run the app
 
+Start the binary you just built:
+
 ```bash
 ./main
 ```
 
-Visit the URL printed on startup. Type "buy milk" and press Enter. The partial reloads and the task appears. Click the toggle button and the task gains a strikethrough. Click the delete button and it disappears. The task list persists across restarts because SQLite stores the rows in `./data/tasks.db`.
+Visit `/tasks` on the URL printed at startup, type "buy milk" and press Enter. The partial reloads and the task appears. When you click the toggle button the task gains a strikethrough, and when you click the delete button it disappears. The task list survives restarts, because SQLite stores the rows in `./data/tasks.db`.
 
-## Next steps
+## Where to next
+
+When you are ready, continue with one of these:
 
 - Next tutorial: [Testing what you built](06-testing-what-you-built.md) adds pikotest coverage to the task manager.
-- Reference: [Querier reference](../reference/querier.md) for the annotation grammar and generator options, [bootstrap options reference](../reference/bootstrap-options.md#database) for `WithDatabase`.
+- Reference: [Querier reference](../reference/querier.md) for the annotation grammar and generator options, and the [bootstrap options reference](../reference/bootstrap-options.md#database) for `WithDatabase`.
 - Explanation: [About collections](../explanation/about-collections.md) and [About project structure](../explanation/about-project-structure.md) cover where data layers fit.
-- How-to: [Swapping database engines](../how-to/database/swapping-engines.md) for PostgreSQL, MySQL, and DuckDB variants; [migrations](../how-to/database/migrations.md); [queries](../how-to/database/queries.md).
+- How-to: [Swapping database engines](../how-to/database/swapping-engines.md) for PostgreSQL, MySQL and DuckDB, plus [migrations](../how-to/database/migrations.md) and [queries](../how-to/database/queries.md).
 - Runnable source: [`examples/scenarios/022_database_sqlite/`](../../examples/scenarios/022_database_sqlite/) and [`examples/scenarios/023_database_mysql/`](../../examples/scenarios/023_database_mysql/).

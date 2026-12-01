@@ -21,7 +21,6 @@ package wasm_adapters
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -157,64 +156,6 @@ func TestInMemoryFSWriter(t *testing.T) {
 		assert.Empty(t, files)
 	})
 
-	t.Run("RemoveAll removes children", func(t *testing.T) {
-		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(t.Context(), "dir/file1.txt", []byte("content1"))
-		_ = writer.WriteFile(t.Context(), "other.txt", []byte("other"))
-
-		err := writer.RemoveAll("dir")
-		require.NoError(t, err)
-
-		_, ok1 := writer.GetWrittenFile("dir/file1.txt")
-		_, okOther := writer.GetWrittenFile("other.txt")
-		assert.False(t, ok1)
-		assert.True(t, okOther)
-	})
-}
-
-func TestInMemoryDirEntry(t *testing.T) {
-	t.Run("Name returns entry name", func(t *testing.T) {
-		entry := &inMemoryDirEntry{name: "test.txt", isDir: false}
-		assert.Equal(t, "test.txt", entry.Name())
-	})
-
-	t.Run("IsDir returns correct value", func(t *testing.T) {
-		dirEntry := &inMemoryDirEntry{name: "subdir", isDir: true}
-		fileEntry := &inMemoryDirEntry{name: "file.txt", isDir: false}
-
-		assert.True(t, dirEntry.IsDir())
-		assert.False(t, fileEntry.IsDir())
-	})
-
-	t.Run("Type returns correct mode", func(t *testing.T) {
-		dirEntry := &inMemoryDirEntry{name: "subdir", isDir: true}
-		fileEntry := &inMemoryDirEntry{name: "file.txt", isDir: false}
-
-		assert.Equal(t, fs.ModeDir, dirEntry.Type())
-		assert.Equal(t, fs.FileMode(0), fileEntry.Type())
-	})
-}
-
-func TestInMemoryFileInfo(t *testing.T) {
-	t.Run("Name returns file name", func(t *testing.T) {
-		info := &inMemoryFileInfo{name: "test.txt", isDir: false, size: 100}
-		assert.Equal(t, "test.txt", info.Name())
-	})
-
-	t.Run("Size returns file size", func(t *testing.T) {
-		info := &inMemoryFileInfo{name: "test.txt", isDir: false, size: 12345}
-		assert.Equal(t, int64(12345), info.Size())
-	})
-
-	t.Run("ModTime returns zero time", func(t *testing.T) {
-		info := &inMemoryFileInfo{name: "test.txt"}
-		assert.True(t, info.ModTime().IsZero())
-	})
-
-	t.Run("Sys returns nil", func(t *testing.T) {
-		info := &inMemoryFileInfo{name: "test.txt"}
-		assert.Nil(t, info.Sys())
-	})
 }
 
 func TestInMemoryFSReader_ReadFile_PathNormalisation(t *testing.T) {
@@ -314,66 +255,45 @@ func TestInMemoryFSReader_GetFiles_ReturnsCopy(t *testing.T) {
 	assert.Len(t, filesAgain, 1)
 }
 
-func TestInMemoryFSWriter_ReadDir(t *testing.T) {
+func TestInMemoryFSWriter_ListFiles(t *testing.T) {
 	t.Parallel()
 
-	t.Run("lists files in directory", func(t *testing.T) {
-		t.Parallel()
+	written := []string{"src/pages/index.pk", "src/pages/about/page.pk", "src/other.txt", "src/pagesextra/x.pk"}
+	tests := []struct {
+		name      string
+		directory string
+		want      []string
+	}{
+		{
+			name:      "lists every file under the directory in sorted order",
+			directory: "src/pages",
+			want:      []string{"src/pages/about/page.pk", "src/pages/index.pk"},
+		},
+		{
+			name:      "a trailing slash names the same directory",
+			directory: "src/pages/",
+			want:      []string{"src/pages/about/page.pk", "src/pages/index.pk"},
+		},
+		{
+			name:      "a directory with no files lists nothing",
+			directory: "nonexistent",
+			want:      nil,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			writer := NewInMemoryFSWriter()
+			for _, path := range written {
+				require.NoError(t, writer.WriteFile(t.Context(), path, []byte(path)))
+			}
 
-		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(t.Context(), "src/pages/index.pk", []byte("page"))
-		_ = writer.WriteFile(t.Context(), "src/pages/about.pk", []byte("about"))
-		_ = writer.WriteFile(t.Context(), "src/other.txt", []byte("other"))
+			files, err := writer.ListFiles(tc.directory)
 
-		entries, err := writer.ReadDir("src/pages")
-		require.NoError(t, err)
-		assert.Len(t, entries, 2)
-	})
-
-	t.Run("identifies subdirectories", func(t *testing.T) {
-		t.Parallel()
-
-		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(t.Context(), "src/sub/deep/file.txt", []byte("deep"))
-		_ = writer.WriteFile(t.Context(), "src/top.txt", []byte("top"))
-
-		entries, err := writer.ReadDir("src")
-		require.NoError(t, err)
-		require.Len(t, entries, 2)
-
-		nameMap := make(map[string]bool)
-		for _, entry := range entries {
-			nameMap[entry.Name()] = entry.IsDir()
-		}
-
-		assert.True(t, nameMap["sub"])
-		assert.False(t, nameMap["top.txt"])
-	})
-
-	t.Run("entries sorted by name", func(t *testing.T) {
-		t.Parallel()
-
-		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(t.Context(), "dir/zebra.txt", []byte("z"))
-		_ = writer.WriteFile(t.Context(), "dir/alpha.txt", []byte("a"))
-		_ = writer.WriteFile(t.Context(), "dir/middle.txt", []byte("m"))
-
-		entries, err := writer.ReadDir("dir")
-		require.NoError(t, err)
-		require.Len(t, entries, 3)
-		assert.Equal(t, "alpha.txt", entries[0].Name())
-		assert.Equal(t, "middle.txt", entries[1].Name())
-		assert.Equal(t, "zebra.txt", entries[2].Name())
-	})
-
-	t.Run("returns empty for non-existent directory", func(t *testing.T) {
-		t.Parallel()
-
-		writer := NewInMemoryFSWriter()
-		entries, err := writer.ReadDir("nonexistent")
-		require.NoError(t, err)
-		assert.Empty(t, entries)
-	})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, files)
+		})
+	}
 }
 
 func TestInMemoryFSWriter_GetWrittenFiles_ReturnsCopy(t *testing.T) {
@@ -398,114 +318,13 @@ func TestInMemoryFSWriter_GetWrittenFile_NotFound(t *testing.T) {
 	assert.False(t, found)
 }
 
-func TestInMemoryFSWriter_RemoveAll_ExactFile(t *testing.T) {
-	t.Parallel()
-
-	writer := NewInMemoryFSWriter()
-	_ = writer.WriteFile(t.Context(), "standalone.txt", []byte("alone"))
-
-	err := writer.RemoveAll("standalone.txt")
-	require.NoError(t, err)
-
-	_, found := writer.GetWrittenFile("standalone.txt")
-	assert.False(t, found)
-}
-
-func TestInMemoryDirEntry_Info(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns file info for file entry", func(t *testing.T) {
-		t.Parallel()
-
-		entry := &inMemoryDirEntry{name: "test.txt", isDir: false}
-		info, err := entry.Info()
-		require.NoError(t, err)
-		assert.Equal(t, "test.txt", info.Name())
-		assert.False(t, info.IsDir())
-	})
-
-	t.Run("returns file info for directory entry", func(t *testing.T) {
-		t.Parallel()
-
-		entry := &inMemoryDirEntry{name: "subdir", isDir: true}
-		info, err := entry.Info()
-		require.NoError(t, err)
-		assert.Equal(t, "subdir", info.Name())
-		assert.True(t, info.IsDir())
-	})
-}
-
-func TestInMemoryFileInfo_Mode(t *testing.T) {
-	t.Parallel()
-
-	t.Run("directory mode", func(t *testing.T) {
-		t.Parallel()
-
-		info := &inMemoryFileInfo{name: "dir", isDir: true}
-		assert.Equal(t, fs.ModeDir|dirPermission, info.Mode())
-	})
-
-	t.Run("file mode", func(t *testing.T) {
-		t.Parallel()
-
-		info := &inMemoryFileInfo{name: "file.txt", isDir: false}
-		assert.Equal(t, filePermission, info.Mode())
-	})
-}
-
-func TestNoOpEmitters(t *testing.T) {
-	t.Parallel()
-
-	t.Run("NoOpCollectionEmitter returns empty path", func(t *testing.T) {
-		t.Parallel()
-
-		emitter := NewNoOpCollectionEmitter()
-		path, err := emitter.EmitCollection(t.Context(), "", nil, "")
-		require.NoError(t, err)
-		assert.Empty(t, path)
-	})
-
-	t.Run("NoOpSearchIndexEmitter returns nil error", func(t *testing.T) {
-		t.Parallel()
-
-		emitter := NewNoOpSearchIndexEmitter()
-		err := emitter.EmitSearchIndex(t.Context(), "", nil, "", nil)
-		require.NoError(t, err)
-	})
-
-	t.Run("NoOpI18nEmitter returns nil error", func(t *testing.T) {
-		t.Parallel()
-
-		emitter := NewNoOpI18nEmitter()
-		err := emitter.EmitI18n(t.Context(), "")
-		require.NoError(t, err)
-	})
-
-	t.Run("NoOpActionGenerator returns nil error", func(t *testing.T) {
-		t.Parallel()
-
-		generator := NewNoOpActionGenerator()
-		err := generator.GenerateActions(t.Context(), nil, "", "")
-		require.NoError(t, err)
-	})
-
-	t.Run("NoOpSEOService returns nil error", func(t *testing.T) {
-		t.Parallel()
-
-		service := NewNoOpSEOService()
-		err := service.GenerateArtefacts(t.Context(), nil)
-		require.NoError(t, err)
-	})
-}
-
 func TestInMemoryRegisterEmitter(t *testing.T) {
 	t.Parallel()
 
 	t.Run("Generate with empty package paths", func(t *testing.T) {
 		t.Parallel()
 
-		fsWriter := NewInMemoryFSWriter()
-		emitter := NewInMemoryRegisterEmitter(fsWriter)
+		emitter := NewInMemoryRegisterEmitter()
 
 		content, err := emitter.Generate(t.Context(), nil)
 		require.NoError(t, err)
@@ -516,8 +335,7 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 	t.Run("Generate with package paths", func(t *testing.T) {
 		t.Parallel()
 
-		fsWriter := NewInMemoryFSWriter()
-		emitter := NewInMemoryRegisterEmitter(fsWriter)
+		emitter := NewInMemoryRegisterEmitter()
 
 		content, err := emitter.Generate(t.Context(), []string{
 			"example.com/project/dist/pages/index",
@@ -532,46 +350,6 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 		assert.Contains(t, generated, `_ "example.com/project/dist/pages/about"`)
 	})
 
-	t.Run("Emit writes to fs writer", func(t *testing.T) {
-		t.Parallel()
-
-		fsWriter := NewInMemoryFSWriter()
-		emitter := NewInMemoryRegisterEmitter(fsWriter)
-
-		err := emitter.Emit(t.Context(), "dist/register.go", []string{
-			"example.com/project/dist/pages/index",
-		})
-		require.NoError(t, err)
-
-		written, found := fsWriter.GetWrittenFile("dist/register.go")
-		assert.True(t, found)
-		assert.Contains(t, string(written), "package dist")
-	})
-
-	t.Run("GetContent returns last generated content", func(t *testing.T) {
-		t.Parallel()
-
-		fsWriter := NewInMemoryFSWriter()
-		emitter := NewInMemoryRegisterEmitter(fsWriter)
-
-		assert.Nil(t, emitter.GetContent())
-
-		_ = emitter.Emit(t.Context(), "dist/register.go", []string{"pkg/a"})
-		content := emitter.GetContent()
-		assert.NotNil(t, content)
-		assert.Contains(t, string(content), `_ "pkg/a"`)
-	})
-}
-
-func TestInMemoryManifestEmitter(t *testing.T) {
-	t.Parallel()
-
-	t.Run("GetManifest returns nil before emission", func(t *testing.T) {
-		t.Parallel()
-
-		emitter := NewInMemoryManifestEmitter()
-		assert.Nil(t, emitter.GetManifest())
-	})
 }
 
 func TestStdlibLoader(t *testing.T) {
@@ -806,40 +584,28 @@ func TestNoOpComponentCache_Clear(t *testing.T) {
 func TestDetermineArtefactType(t *testing.T) {
 	t.Parallel()
 
-	t.Run("identifies page artefact", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypePage, determineArtefactType("dist/pages/index.go"))
-	})
+	testCases := []struct {
+		name     string
+		filePath string
+		expected wasm_dto.ArtefactType
+	}{
+		{name: "page", filePath: "dist/pages/index.go", expected: wasm_dto.ArtefactTypePage},
+		{name: "partial", filePath: "dist/partials/header.go", expected: wasm_dto.ArtefactTypePartial},
+		{name: "action", filePath: "dist/actions/submit.go", expected: wasm_dto.ArtefactTypeAction},
+		{name: "JavaScript", filePath: "assets/script.js", expected: wasm_dto.ArtefactTypeJS},
+		{name: "TypeScript actions stub", filePath: "dist/ts/actions.gen.ts", expected: wasm_dto.ArtefactTypeTypeScript},
+		{name: "TypeScript declarations", filePath: "dist/ts/piko.d.ts", expected: wasm_dto.ArtefactTypeTypeScript},
+		{name: "register", filePath: "dist/register.go", expected: wasm_dto.ArtefactTypeRegister},
+		{name: "manifest", filePath: "dist/manifest.json", expected: wasm_dto.ArtefactTypeManifest},
+		{name: "unknown path defaults to page", filePath: "something/unknown.go", expected: wasm_dto.ArtefactTypePage},
+	}
 
-	t.Run("identifies partial artefact", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypePartial, determineArtefactType("dist/partials/header.go"))
-	})
-
-	t.Run("identifies action artefact", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypeAction, determineArtefactType("dist/actions/submit.go"))
-	})
-
-	t.Run("identifies JS artefact", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypeJS, determineArtefactType("assets/script.js"))
-	})
-
-	t.Run("identifies register artefact", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypeRegister, determineArtefactType("dist/register.go"))
-	})
-
-	t.Run("identifies manifest artefact", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypeManifest, determineArtefactType("dist/manifest.json"))
-	})
-
-	t.Run("defaults to page for unknown paths", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, wasm_dto.ArtefactTypePage, determineArtefactType("something/unknown.go"))
-	})
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.expected, determineArtefactType(testCase.filePath))
+		})
+	}
 }
 
 func TestInMemoryResolver(t *testing.T) {

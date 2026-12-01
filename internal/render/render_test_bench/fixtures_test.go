@@ -314,29 +314,27 @@ func BuildEventHeavyAST(nodeCount int) *ast_domain.TemplateAST {
 	children := make([]*ast_domain.TemplateNode, 0, nodeCount)
 
 	for i := range nodeCount {
-		children = append(children, &ast_domain.TemplateNode{
+		children = append(children, (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "button",
 			Attributes: []ast_domain.HTMLAttribute{
 				{Name: "class", Value: "interactive-btn"},
 			},
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{Type: ast_domain.DirectiveOn, Modifier: "", RawExpression: fmt.Sprintf("handleClick(%d)", i)},
-				},
-				"mouseover": {
-					{Type: ast_domain.DirectiveOn, Modifier: "", RawExpression: fmt.Sprintf("handleHover(%d)", i)},
-				},
-			},
-			CustomEvents: map[string][]ast_domain.Directive{
-				"custom-event": {
-					{Type: ast_domain.DirectiveEvent, Modifier: "", RawExpression: fmt.Sprintf("handleCustom(%d)", i)},
-				},
-			},
 			Children: []*ast_domain.TemplateNode{
 				{NodeType: ast_domain.NodeText, TextContent: fmt.Sprintf("Button %d", i)},
 			},
-		})
+		}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{Type: ast_domain.DirectiveOn, Modifier: "", RawExpression: fmt.Sprintf("handleClick(%d)", i)},
+			},
+			"mouseover": {
+				{Type: ast_domain.DirectiveOn, Modifier: "", RawExpression: fmt.Sprintf("handleHover(%d)", i)},
+			},
+		}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"custom-event": {
+				{Type: ast_domain.DirectiveEvent, Modifier: "", RawExpression: fmt.Sprintf("handleCustom(%d)", i)},
+			},
+		}))
 	}
 
 	return &ast_domain.TemplateAST{
@@ -579,21 +577,20 @@ func buildContentSection(index int) *ast_domain.TemplateNode {
 							{Name: "placeholder", Value: "Enter email"},
 						},
 					},
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "button",
 						Attributes: []ast_domain.HTMLAttribute{
 							{Name: "type", Value: "submit"},
 						},
-						OnEvents: map[string][]ast_domain.Directive{
-							"click": {
-								{Type: ast_domain.DirectiveOn, Modifier: "action", RawExpression: "submitForm"},
-							},
-						},
 						Children: []*ast_domain.TemplateNode{
 							{NodeType: ast_domain.NodeText, TextContent: "Subscribe"},
 						},
-					},
+					}).SetOnEvents(map[string][]ast_domain.Directive{
+						"click": {
+							{Type: ast_domain.DirectiveOn, Modifier: "action", RawExpression: "submitForm"},
+						},
+					}),
 				},
 			},
 		},

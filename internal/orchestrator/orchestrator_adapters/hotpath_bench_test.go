@@ -91,7 +91,7 @@ func BenchmarkEnvelope(b *testing.B) {
 			if err := json.Unmarshal(encoded, &event); err != nil {
 				b.Fatalf("decoding: %v", err)
 			}
-			if _, err := dispatcher.taskFromPayload(event.Payload); err != nil {
+			if _, err := dispatcher.taskFromPayload(b.Context(), event.Payload); err != nil {
 				b.Fatalf("decoding task: %v", err)
 			}
 		}

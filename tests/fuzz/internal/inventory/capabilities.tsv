@@ -291,6 +291,9 @@ native-target	raw-expression	coverage-guided property
 native-target	raw-sfc	coverage-guided property
 native-target	search	coverage-guided property
 native-target	subsystems	coverage-guided property
+native-target	generator-emission	coverage-guided property
+native-target	action-payload	coverage-guided property
+native-target	static-prerender	coverage-guided property
 package-target	actions	package or fixture execution
 package-target	annotator	package or fixture execution
 package-target	assets	package or fixture execution

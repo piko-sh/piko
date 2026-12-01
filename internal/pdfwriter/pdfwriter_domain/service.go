@@ -194,12 +194,12 @@ func (s *pdfWriterService) Render(
 
 	templateAST, styling, err := s.templateRunner.RunPdfWithProps(ctx, templatePath, request, props)
 	if err != nil {
-		l.ReportError(span, err, "Failed to run PDF template via manifest runner")
+		l.ReportError(ctx, span, err, "Failed to run PDF template via manifest runner")
 		return nil, fmt.Errorf("failed to run PDF template '%s': %w", templatePath, err)
 	}
 	if templateAST == nil {
 		nilASTErr := fmt.Errorf("manifest runner returned a nil AST for PDF template '%s'", templatePath)
-		l.ReportError(span, nilASTErr, "Cannot render nil AST")
+		l.ReportError(ctx, span, nilASTErr, "Cannot render nil AST")
 		return nil, nilASTErr
 	}
 
@@ -216,17 +216,17 @@ func (s *pdfWriterService) Render(
 
 	layoutResult, err := s.layouter.Layout(ctx, templateAST, styling, layoutConfig)
 	if err != nil {
-		l.ReportError(span, err, "Layout failed for PDF template")
+		l.ReportError(ctx, span, err, "Layout failed for PDF template")
 		return nil, fmt.Errorf("layout failed for PDF template '%s': %w", templatePath, err)
 	}
 
 	pdfBytes, err := s.paintLayout(ctx, layoutConfig.Page, layoutResult)
 	if err != nil {
-		l.ReportError(span, err, "PDF painting failed")
+		l.ReportError(ctx, span, err, "PDF painting failed")
 		return nil, fmt.Errorf("PDF painting failed for template '%s': %w", templatePath, err)
 	}
 
-	l.Trace("Successfully rendered PDF template",
+	l.Trace(ctx, "Successfully rendered PDF template",
 		logger_domain.String("templatePath", templatePath),
 		logger_domain.Int("pdfSizeBytes", len(pdfBytes)),
 		logger_domain.Int("pageCount", len(layoutResult.Pages)),

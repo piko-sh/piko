@@ -4,7 +4,7 @@ package generated
 
 import "context"
 
-const createpost = `INSERT INTO posts (author_id, title, body, published, created_at)
+const createPost = `INSERT INTO posts (author_id, title, body, published, created_at)
 VALUES (?, ?, ?, TRUE, ?);`
 
 type CreatePostParams struct {
@@ -15,21 +15,21 @@ type CreatePostParams struct {
 }
 
 func (queries *Queries) CreatePost(ctx context.Context, params CreatePostParams) error {
-	_, err := queries.writer.ExecContext(ctx, createpost, params.AuthorID, params.Title, params.Body, params.CreatedAt)
+	_, err := queries.writer.ExecContext(ctx, createPost, int64(params.AuthorID), params.Title, params.Body, params.CreatedAt)
 	return err
 }
 
-const deletepost = `DELETE FROM posts WHERE id = ?;`
+const deletePost = `DELETE FROM posts WHERE id = ?;`
 
 func (queries *Queries) DeletePost(ctx context.Context, id int32) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, deletepost, id)
+	results, err := queries.writer.ExecContext(ctx, deletePost, int64(id))
 	if err != nil {
 		return 0, err
 	}
 	return results.RowsAffected()
 }
 
-const getpost = `SELECT p.id, p.title, p.body, p.published, p.created_at, a.name as author_name, a.email as author_email
+const getPost = `SELECT p.id, p.title, p.body, p.published, p.created_at, a.name as author_name, a.email as author_email
 FROM posts p
 JOIN authors a ON p.author_id = a.id
 WHERE p.id = ?;`
@@ -46,14 +46,14 @@ type GetPostRow struct {
 
 func (queries *Queries) GetPost(ctx context.Context, id int32) (GetPostRow, error) {
 	var row GetPostRow
-	err := queries.reader.QueryRowContext(ctx, getpost, id).Scan(&row.ID, &row.Title, &row.Body, &row.Published, &row.CreatedAt, &row.AuthorName, &row.AuthorEmail)
+	err := queries.reader.QueryRowContext(ctx, getPost, int64(id)).Scan(pikoScanNumber(&row.ID), &row.Title, &row.Body, &row.Published, &row.CreatedAt, &row.AuthorName, &row.AuthorEmail)
 	if err != nil {
 		return GetPostRow{}, err
 	}
 	return row, nil
 }
 
-const getpostcount = `SELECT COUNT(*) as total FROM posts WHERE published = TRUE;`
+const getPostCount = `SELECT COUNT(*) as total FROM posts WHERE published = TRUE;`
 
 type GetPostCountRow struct {
 	Total int64 `json:"total"`
@@ -61,14 +61,14 @@ type GetPostCountRow struct {
 
 func (queries *Queries) GetPostCount(ctx context.Context) (GetPostCountRow, error) {
 	var row GetPostCountRow
-	err := queries.reader.QueryRowContext(ctx, getpostcount).Scan(&row.Total)
+	err := queries.reader.QueryRowContext(ctx, getPostCount).Scan(&row.Total)
 	if err != nil {
 		return GetPostCountRow{}, err
 	}
 	return row, nil
 }
 
-const listpublishedposts = `SELECT p.id, p.title, p.body, p.created_at, a.name as author_name
+const listPublishedPosts = `SELECT p.id, p.title, p.body, p.created_at, a.name as author_name
 FROM posts p
 JOIN authors a ON p.author_id = a.id
 WHERE p.published = TRUE
@@ -84,18 +84,25 @@ type ListPublishedPostsRow struct {
 }
 
 func (queries *Queries) ListPublishedPosts(ctx context.Context, limit int) ([]ListPublishedPostsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listpublishedposts, limit)
+	rows, err := queries.reader.QueryContext(ctx, listPublishedPosts, int64(limit))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListPublishedPostsRow
-	for rows.Next() {
-		var row ListPublishedPostsRow
-		if err := rows.Scan(&row.ID, &row.Title, &row.Body, &row.CreatedAt, &row.AuthorName); err != nil {
-			return nil, err
+	if rows.Next() {
+		if limit > 0 {
+			results = make([]ListPublishedPostsRow, 0, min(limit, 256))
 		}
-		results = append(results, row)
+		var row ListPublishedPostsRow
+		scanArgs := []any{pikoScanNumber(&row.ID), &row.Title, &row.Body, &row.CreatedAt, &row.AuthorName}
+		for more := true; more; more = rows.Next() {
+			row = ListPublishedPostsRow{}
+			if err := rows.Scan(scanArgs...); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -103,9 +110,9 @@ func (queries *Queries) ListPublishedPosts(ctx context.Context, limit int) ([]Li
 	return results, nil
 }
 
-const publishpost = `UPDATE posts SET published = TRUE WHERE id = ?;`
+const publishPost = `UPDATE posts SET published = TRUE WHERE id = ?;`
 
 func (queries *Queries) PublishPost(ctx context.Context, id int32) error {
-	_, err := queries.writer.ExecContext(ctx, publishpost, id)
+	_, err := queries.writer.ExecContext(ctx, publishPost, int64(id))
 	return err
 }

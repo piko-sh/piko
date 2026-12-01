@@ -16,25 +16,12 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package wasm_adapters implements the driven port interfaces defined in wasm_domain for
-// running the Piko compiler pipeline inside a WASM environment.
+// Package wasm_adapters runs the Piko compiler and renderer with in-memory files.
 //
-// It supplies in-memory replacements for file system, coordinator, annotator, generator,
-// renderer, and interpreter services, plus build-tag-aware JavaScript console output.
-// Together these adapters allow the full annotation, generation, and rendering pipeline
-// to operate without disk access.
+// The playground keeps generated support files and client scripts in memory. JavaScript
+// console output and the interpreter use browser APIs on js/wasm. On other targets the
+// console writes to standard output and the interpreter returns an error.
 //
-// # Build tags
-//
-// The jsConsole and InterpreterAdapter types have two implementations. Under the WASM
-// build (js && wasm), they provide full functionality using syscall/js and the
-// interpreter. Under non-WASM builds, they are stubs that return errors or use stdout.
-// The package compiles and runs in both environments.
-//
-// # Thread safety
-//
-// InMemoryFSReader, InMemoryFSWriter, and the in-memory emitters use sync.RWMutex and are
-// safe for concurrent use. Console implementations are also safe for concurrent use.
-// StdlibLoader caches data after the first Load call but is not synchronised; callers
-// should ensure Load is called before concurrent GetPackageList calls.
+// The in-memory file readers, writers and emitters support concurrent access. Load the
+// standard library before sharing its package list between goroutines.
 package wasm_adapters

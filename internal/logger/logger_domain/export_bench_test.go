@@ -21,14 +21,13 @@
 package logger_domain
 
 import (
-	"context"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
 )
 
-func NewLoggerWithStackTraceProvider(logger *slog.Logger, tracer trace.Tracer, provider stackTraceProvider, ctx ...context.Context) Logger {
-	return newLoggerWithStackTraceProvider(logger, tracer, provider, ctx...)
+func NewLoggerWithStackTraceProvider(logger *slog.Logger, tracer trace.Tracer, provider stackTraceProvider) *Logger {
+	return newLoggerWithStackTraceProvider(logger, tracer, provider)
 }
 
 var (

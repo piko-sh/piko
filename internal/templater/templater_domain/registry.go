@@ -26,14 +26,14 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
 // ASTFunc is the signature for a compiled component's BuildAST function. It takes request
 // data and optional props, and returns the final abstract syntax tree along with metadata
 // and any runtime diagnostics.
-type ASTFunc func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic)
+type ASTFunc func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic)
 
 // CachePolicyFunc is a function type that sets the cache policy for a component. It
 // receives request data to allow dynamic policies based on the request.

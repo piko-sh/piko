@@ -19,11 +19,11 @@
 package piko
 
 import (
-	"log/slog"
 	"testing"
 
 	"piko.sh/piko/internal/pikotest/pikotest_domain"
 	"piko.sh/piko/internal/pikotest/pikotest_dto"
+	"piko.sh/piko/internal/render/render_domain"
 )
 
 // ActionTester provides a test harness for server actions. Create one using
@@ -71,19 +71,12 @@ func NewActionTester(tb testing.TB, entry ActionHandlerEntry) *ActionTester {
 	return pikotest_domain.NewActionTester(tb, entry)
 }
 
-// NewTestRequest creates a new RequestBuilder for the specified HTTP method and path.
-// This is the primary entry point for building test requests with proper context
-// injection.
+// NewTestRequest builds a test request from an HTTP method and a path.
 //
-// Takes method (string) which specifies the HTTP method (GET, POST, etc.).
-// Takes path (string) which specifies the request path.
+// Takes method (string) which specifies the HTTP method.
+// Takes path (string) which supplies the request path and any query parameters.
 //
-// Returns *RequestBuilder which provides a fluent interface for building test requests.
-//
-// Example: request := piko.NewTestRequest("GET", "/customers").
-//
-//	WithQueryParam("sort", "desc").
-//	Build(ctx)
+// Returns *RequestBuilder which can customise and build the request.
 func NewTestRequest(method, path string) *RequestBuilder {
 	return pikotest_domain.NewRequest(method, path)
 }
@@ -107,24 +100,19 @@ func NewComponentTester(tb testing.TB, buildAST BuildASTFunc, opts ...ComponentO
 	return pikotest_domain.NewComponentTester(tb, buildAST, opts...)
 }
 
-// WithRenderer attaches a RenderService to enable full HTML rendering in tests. Most
-// tests should use AST queries instead, which do not require a renderer.
+// WithRenderer sets the renderer for HTML, HTMLString and MatchSnapshot.
 //
-// Returns ComponentOption which logs an error at apply-time without configuring the
-// renderer. The piko package cannot reference the internal RenderService type without
-// inducing an import cycle, so this stub exists for surface compatibility only.
+// A nil renderer leaves the current renderer in place. Component testers use a standalone
+// renderer by default.
 //
-// Deprecated: Use pikotest_domain.WithRenderer directly. Calling this function emits an
-// error via slog and does not attach a renderer; HTML() assertions on the resulting
-// TestView will fail with a missing-renderer diagnostic.
-func WithRenderer(_ any) ComponentOption {
-	return func(_ *pikotest_dto.ComponentConfig) {
-		slog.Error(
-			"piko.WithRenderer cannot be used in this package; use pikotest_domain.WithRenderer to avoid the import cycle",
-			slog.String("component", "piko.pikotest"),
-			slog.String("guidance", "import piko.sh/piko/internal/pikotest/pikotest_domain and call pikotest_domain.WithRenderer(renderer)"),
-		)
+// Takes renderer (render_domain.RenderService) which renders the component.
+//
+// Returns ComponentOption which selects the renderer.
+func WithRenderer(renderer render_domain.RenderService) ComponentOption {
+	if renderer == nil {
+		return func(*pikotest_dto.ComponentConfig) {}
 	}
+	return pikotest_domain.WithRenderer(renderer)
 }
 
 // WithPageID sets the page identifier for this component test.

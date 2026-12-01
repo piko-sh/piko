@@ -73,7 +73,7 @@ func (s *coordinatorService) GetOrBuildGeneration(
 
 	request := preparedRequest.BuildRequest()
 	if len(request.EntryPoints) == 0 {
-		l.Trace("Skipping build with no entry points")
+		l.Trace(ctx, "Skipping build with no entry points")
 		return coordinator_dto.BuildOutcome{}, nil
 	}
 
@@ -92,6 +92,9 @@ func (s *coordinatorService) GetOrBuildGeneration(
 // calculateHashForBuild calculates the input hash, handling context cancellation
 // gracefully.
 //
+// A failure while ctx is done is reported as ctx.Err(), whatever cause the hashing
+// wrapped, so a superseded caller sees a cancellation rather than a failed build.
+//
 // Takes span (trace.Span) which records tracing attributes for the build.
 // Takes request (*coordinator_dto.BuildRequest) which describes the build.
 //
@@ -105,20 +108,20 @@ func (s *coordinatorService) calculateHashForBuild(
 	ctx, l := logger_domain.From(ctx, log)
 	prepared, err := s.prepareSources(ctx, request)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
+		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			cause := context.Cause(ctx)
 			if cause == nil {
 				cause = err
 			}
-			l.Trace("Input hash calculation cancelled (expected during rapid edits).",
+			l.Trace(ctx, "Input hash calculation cancelled (expected during rapid edits).",
 				logger_domain.String("cause", cause.Error()))
 			return nil, ctx.Err()
 		}
-		l.ReportError(span, err, "Failed to calculate input hash")
+		l.ReportError(ctx, span, err, "Failed to calculate input hash")
 		return nil, fmt.Errorf("failed to calculate build input hash: %w", err)
 	}
 	span.SetAttributes(attribute.String("build.input_hash", prepared.inputHash))
-	l.Trace("Calculated build input hash")
+	l.Trace(ctx, "Calculated build input hash")
 	return prepared, nil
 }
 
@@ -144,8 +147,12 @@ func (s *coordinatorService) checkCacheHit(
 	if err != nil {
 		return coordinator_dto.BuildOutcome{}, false
 	}
-	l.Trace("Cache HIT (fast path).")
+	l.Trace(ctx, "Cache HIT (fast path).")
 	span.SetAttributes(attribute.String("cache.status", "HIT"))
+	if prepared.snapshot != nil {
+		prepared.snapshot.stats.tier2Hits.Add(1)
+		reportBuildStats(prepared.snapshot, request)
+	}
 	s.markReadyFor(withBuildGeneration(ctx, prepared.generation), cachedResult, request)
 	return coordinator_dto.BuildOutcome{Result: cachedResult, Generation: prepared.generation}, true
 }
@@ -175,18 +182,15 @@ func (s *coordinatorService) waitForBuildResult(
 		done:       make(chan struct{}),
 		signature:  signatureOf(request, prepared),
 		generation: coordinator_dto.BuildGeneration{},
+		callers:    0,
 	}
-	waiterChan, loaded := s.waiters.LoadOrStore(inputHash, waiter)
-	actualWaiter, waiterOK := waiterChan.(*buildWaiter)
-	if !waiterOK {
-		return coordinator_dto.BuildOutcome{}, errors.New("unexpected type in waiters map, expected *buildWaiter")
-	}
+	actualWaiter, loaded := s.joinWaiter(inputHash, waiter)
 
 	if !loaded {
-		l.Trace("This is the first request for this build hash. Triggering build unless it is already running.")
+		l.Trace(ctx, "This is the first request for this build hash. Triggering build unless it is already running.")
 		s.requestRebuildForWaiter(ctx, request, prepared)
 	} else {
-		l.Trace("Another request for this build hash is already in progress. Waiting.")
+		l.Trace(ctx, "Another request for this build hash is already in progress. Waiting.")
 	}
 
 	timeout := s.clock.NewTimer(s.maxBuildWaitDuration)
@@ -194,32 +198,71 @@ func (s *coordinatorService) waitForBuildResult(
 
 	select {
 	case <-actualWaiter.done:
-		l.Trace("Received build result from waiting channel.")
+		l.Trace(ctx, "Received build result from waiting channel.")
 		return coordinator_dto.BuildOutcome{Result: actualWaiter.result, Generation: actualWaiter.generation}, actualWaiter.err
 	case <-ctx.Done():
-		l.Trace("Caller context cancelled while waiting for build result (expected during rapid edits).")
-		if !loaded {
-			s.waiters.CompareAndDelete(inputHash, waiter)
-		}
+		l.Trace(ctx, "Caller context cancelled while waiting for build result (expected during rapid edits).")
+		s.leaveWaiter(ctx, inputHash, actualWaiter)
 		return coordinator_dto.BuildOutcome{}, ctx.Err()
 	case <-s.shutdown:
-		l.Trace("Coordinator shut down while waiting for build result.")
-		if !loaded {
-			s.waiters.CompareAndDelete(inputHash, waiter)
-		}
+		l.Trace(ctx, "Coordinator shut down while waiting for build result.")
+		s.leaveWaiter(ctx, inputHash, actualWaiter)
 		return coordinator_dto.BuildOutcome{}, ErrBuildInvalidated
 	case <-timeout.C():
-		l.Warn("Build wait timed out. Request likely superseded by newer build due to debouncing.")
-		if !loaded {
-			s.waiters.CompareAndDelete(inputHash, waiter)
-		}
+		l.Warn(ctx, "Build wait timed out. Request likely superseded by newer build due to debouncing.")
+		s.leaveWaiter(ctx, inputHash, actualWaiter)
 		return coordinator_dto.BuildOutcome{}, context.DeadlineExceeded
+	}
+}
+
+// joinWaiter registers a caller on the waiter for inputHash, storing candidate when no
+// waiter is registered yet.
+//
+// Takes inputHash (string) which keys the waiter.
+// Takes candidate (*buildWaiter) which is stored when the hash has no waiter.
+//
+// Returns *buildWaiter which is the waiter the caller now waits on.
+// Returns bool which is true when the caller joined an existing waiter.
+//
+// Concurrency: Holds waitersMu while joining.
+func (s *coordinatorService) joinWaiter(inputHash string, candidate *buildWaiter) (*buildWaiter, bool) {
+	s.waitersMu.Lock()
+	defer s.waitersMu.Unlock()
+	waiter, loaded := s.waiters.get(inputHash)
+	if !loaded {
+		waiter = candidate
+		s.waiters.add(inputHash, waiter)
+	}
+	waiter.callers++
+	return waiter, loaded
+}
+
+// leaveWaiter withdraws one caller from a shared build.
+//
+// When the last caller leaves, the waiter is removed and a running editor build with that
+// signature is cancelled.
+//
+// Takes inputHash (string) which keys the waiter.
+// Takes waiter (*buildWaiter) which the caller no longer needs.
+//
+// Concurrency: Holds waitersMu while leaving.
+func (s *coordinatorService) leaveWaiter(ctx context.Context, inputHash string, waiter *buildWaiter) {
+	s.waitersMu.Lock()
+	defer s.waitersMu.Unlock()
+	waiter.callers--
+	if waiter.callers > 0 {
+		return
+	}
+	if s.waiters.removeIfCurrent(inputHash, waiter) && !s.waiters.hasSignature(waiter.signature) {
+		s.abandonUnwaitedBuild(ctx, waiter.signature)
 	}
 }
 
 // updateStatus records a build's status unless invalidation has overtaken the build.
 //
-// A ready result also notifies subscribers.
+// Only builds of the coordinator's own module, on its primary lane, record the status and
+// the last results. A build on another module's lane must never be served as this
+// module's last result. A ready result notifies subscribers whatever its lane.
 //
 // Takes st (state) which is the new build state.
 // Takes result (*annotator_dto.ProjectAnnotationResult) which holds the build output.
@@ -231,19 +274,21 @@ func (s *coordinatorService) waitForBuildResult(
 func (s *coordinatorService) updateStatus(ctx context.Context, st state, result *annotator_dto.ProjectAnnotationResult, buildErr error, causationID string) {
 	if s.isStaleBuild(ctx) {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Dropping a status update from a build overtaken by Invalidate.")
+		l.Trace(ctx, "Dropping a status update from a build overtaken by Invalidate.")
 		return
 	}
 
-	s.mu.Lock()
-	s.results.record(st, result)
-	s.status = buildStatus{
-		State:          st,
-		Result:         s.results.current,
-		LastBuildError: buildErr,
-		LastBuildTime:  time.Now(),
+	if s.recordsStatus(ctx) {
+		s.mu.Lock()
+		s.results.record(st, result)
+		s.status = buildStatus{
+			State:          st,
+			Result:         s.results.current,
+			LastBuildError: buildErr,
+			LastBuildTime:  time.Now(),
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	if st == stateReady && result != nil {
 		s.publish(ctx, BuildNotification{
@@ -258,13 +303,29 @@ func (s *coordinatorService) updateStatus(ctx context.Context, st state, result 
 // buildEpochKey is the context key carrying the invalidation epoch a build started in.
 type buildEpochKey struct{}
 
+// buildLaneKey is the context key carrying whether a build runs on the primary lane.
+//
+// Storing only the flag keeps longer-lived caches and loggers from retaining the build
+// lane and its coordinator.
+type buildLaneKey struct{}
+
+// recordsStatus reports whether the build runs in the primary lane or outside a lane and
+// therefore updates global status.
+//
+// Returns bool which is false for a build on another module's lane.
+func (*coordinatorService) recordsStatus(ctx context.Context) bool {
+	primary, onLane := ctx.Value(buildLaneKey{}).(bool)
+	return !onLane || primary
+}
+
 // isStaleBuild reports whether ctx belongs to a build that started before the latest
-// Invalidate. Contexts that carry no build epoch are never stale.
+// Invalidate, or one abandoned because every caller waiting for it left. Contexts that
+// carry no build epoch are stale only when abandoned.
 //
 // Returns bool which is true when the build's result must not be recorded or published.
 func (s *coordinatorService) isStaleBuild(ctx context.Context) bool {
 	epoch, ok := ctx.Value(buildEpochKey{}).(uint64)
-	return ok && epoch != s.invalidationEpoch.Load()
+	return (ok && epoch != s.invalidationEpoch.Load()) || isAbandonedBuild(ctx)
 }
 
 // markReady records a successful build and notifies subscribers.
@@ -286,14 +347,16 @@ func (s *coordinatorService) markReady(ctx context.Context, result *annotator_dt
 		return
 	}
 
-	s.mu.Lock()
-	s.status = buildStatus{
-		State:          stateReady,
-		Result:         s.status.Result,
-		LastBuildError: nil,
-		LastBuildTime:  time.Now(),
+	if s.recordsStatus(ctx) {
+		s.mu.Lock()
+		s.status = buildStatus{
+			State:          stateReady,
+			Result:         s.status.Result,
+			LastBuildError: nil,
+			LastBuildTime:  time.Now(),
+		}
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
 
 	if result != nil {
 		s.publish(ctx, BuildNotification{
@@ -303,6 +366,48 @@ func (s *coordinatorService) markReady(ctx context.Context, result *annotator_dt
 			Targeted:    true,
 		})
 	}
+}
+
+// markReadyWithoutResult marks the build ready and notifies subscribers while retaining
+// the last full-build results.
+//
+// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the build output.
+// Takes causationID (string) which identifies the original request.
+//
+// Concurrency: The coordinator updates the status under mu.
+func (s *coordinatorService) markReadyWithoutResult(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, causationID string) {
+	if s.isStaleBuild(ctx) {
+		return
+	}
+	if s.recordsStatus(ctx) {
+		s.mu.Lock()
+		s.status = buildStatus{
+			State:          stateReady,
+			Result:         s.status.Result,
+			LastBuildError: nil,
+			LastBuildTime:  time.Now(),
+		}
+		s.mu.Unlock()
+	}
+	if result != nil {
+		s.publish(ctx, BuildNotification{
+			Result:      result,
+			CausationID: causationID,
+			Generation:  generationOf(ctx),
+			Targeted:    false,
+		})
+	}
+}
+
+// keepsResult reports whether the coordinator retains the result and caches it.
+//
+// Full editor analyses and single-use builds leave ownership with the caller.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is the build request.
+//
+// Returns bool which is false for a full editor analysis and a used-once build.
+func keepsResult(request *coordinator_dto.BuildRequest) bool {
+	return request.RequestKind() != coordinator_dto.RequestEditor && !request.Lifetime.UsedOnce()
 }
 
 // withBuildEpoch returns a context recording the invalidation epoch a build started in,

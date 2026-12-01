@@ -13,6 +13,8 @@
           "defined_in_file_path": "43_map_of_slice_of_pointers/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Groups map[string][]*models.User; GroupsInline map[string][]*models.User}",
+          "canonical_type_string": "testcase_43_map_of_slice_of_pointers.Response",
+          "canonical_underlying_type_string": "struct{Groups map[string][]*testcase_43_map_of_slice_of_pointers/models.User; GroupsInline map[string][]*testcase_43_map_of_slice_of_pointers/models.User}",
           "fields": [
             {
               "definition_file_path": "43_map_of_slice_of_pointers/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Response",
               "name": "Groups",
               "type_string": "main.UserGroups",
+              "canonical_type_string": "testcase_43_map_of_slice_of_pointers.UserGroups",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -38,6 +42,7 @@
                 {
                   "type": "value",
                   "type_string": "[]*models.User",
+                  "canonical_type_string": "[]*testcase_43_map_of_slice_of_pointers/models.User",
                   "role": "value",
                   "underlying_type_string": "[]*models.User",
                   "pkg_path": "testcase_43_map_of_slice_of_pointers/models",
@@ -45,6 +50,7 @@
                     {
                       "type": "element",
                       "type_string": "*models.User",
+                      "canonical_type_string": "*testcase_43_map_of_slice_of_pointers/models.User",
                       "role": "element",
                       "underlying_type_string": "*models.User",
                       "pkg_path": "testcase_43_map_of_slice_of_pointers/models",
@@ -52,6 +58,7 @@
                         {
                           "type": "element",
                           "type_string": "models.User",
+                          "canonical_type_string": "testcase_43_map_of_slice_of_pointers/models.User",
                           "role": "element",
                           "underlying_type_string": "struct{Name string}",
                           "pkg_path": "testcase_43_map_of_slice_of_pointers/models",
@@ -88,11 +95,13 @@
               "declaring_type_name": "Response",
               "name": "GroupsInline",
               "type_string": "map[string][]*models.User",
+              "canonical_type_string": "map[string][]*testcase_43_map_of_slice_of_pointers/models.User",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -104,6 +113,7 @@
                 {
                   "type": "value",
                   "type_string": "[]*models.User",
+                  "canonical_type_string": "[]*testcase_43_map_of_slice_of_pointers/models.User",
                   "role": "value",
                   "underlying_type_string": "[]*models.User",
                   "pkg_path": "testcase_43_map_of_slice_of_pointers/models",
@@ -111,6 +121,7 @@
                     {
                       "type": "element",
                       "type_string": "*models.User",
+                      "canonical_type_string": "*testcase_43_map_of_slice_of_pointers/models.User",
                       "role": "element",
                       "underlying_type_string": "*models.User",
                       "pkg_path": "testcase_43_map_of_slice_of_pointers/models",
@@ -118,6 +129,7 @@
                         {
                           "type": "element",
                           "type_string": "models.User",
+                          "canonical_type_string": "testcase_43_map_of_slice_of_pointers/models.User",
                           "role": "element",
                           "underlying_type_string": "struct{Name string}",
                           "pkg_path": "testcase_43_map_of_slice_of_pointers/models",
@@ -159,6 +171,8 @@
           "defined_in_file_path": "43_map_of_slice_of_pointers/src/main.go",
           "type_string": "map[string][]*models.User",
           "underlying_type_string": "map[string][]*models.User",
+          "canonical_type_string": "map[string][]*testcase_43_map_of_slice_of_pointers/models.User",
+          "canonical_underlying_type_string": "map[string][]*testcase_43_map_of_slice_of_pointers/models.User",
           "fields": [],
           "methods": [],
           "type_params": null,
@@ -183,6 +197,8 @@
           "defined_in_file_path": "43_map_of_slice_of_pointers/src/models/user.go",
           "type_string": "models.User",
           "underlying_type_string": "struct{Name string}",
+          "canonical_type_string": "testcase_43_map_of_slice_of_pointers/models.User",
+          "canonical_underlying_type_string": "struct{Name string}",
           "fields": [
             {
               "definition_file_path": "43_map_of_slice_of_pointers/src/models/user.go",
@@ -192,6 +208,7 @@
               "declaring_type_name": "User",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 21,
               "definition_column": 19,

@@ -24,7 +24,7 @@ import (
 	"strings"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safeconv"
@@ -35,33 +35,31 @@ const (
 	printerTabWidth = 4
 )
 
-// GetInlayHints returns inlay hints for the given range. Inlay hints show type
-// annotations and parameter names inline in the editor.
+// GetInlayHints finds type hints for p-for loop variables in the requested range.
 //
 // Takes textRange (protocol.Range) which specifies the visible range to get hints for.
 //
 // Returns []InlayHint which contains the hints to display.
-// Returns error when hint generation fails.
+// Returns error which is always nil.
 func (d *document) GetInlayHints(ctx context.Context, textRange protocol.Range) ([]InlayHint, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil || d.AnalysisMap == nil {
-		l.Debug("GetInlayHints: No analysis data available")
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil || !d.hasScopes() {
+		l.Debug(ctx, "GetInlayHints: No analysis data available")
 		return []InlayHint{}, nil
 	}
 
 	var hints []InlayHint
 
-	for node, analysisCtx := range d.AnalysisMap {
-		if analysisCtx == nil || analysisCtx.Symbols == nil {
+	for _, scope := range d.fallbackScopes() {
+		if scope.analysis.Symbols == nil {
 			continue
 		}
 
-		nodeHints := d.collectForLoopTypeHints(node, analysisCtx, textRange)
-		hints = append(hints, nodeHints...)
+		hints = append(hints, d.collectForLoopTypeHints(scope.node, scope.analysis, textRange)...)
 	}
 
-	l.Debug("GetInlayHints: Generated hints",
+	l.Debug(ctx, "GetInlayHints: Generated hints",
 		logger_domain.Int("count", len(hints)))
 
 	return hints, nil
@@ -70,21 +68,21 @@ func (d *document) GetInlayHints(ctx context.Context, textRange protocol.Range) 
 // collectForLoopTypeHints collects type hints for p-for loop variables.
 //
 // Takes node (*ast_domain.TemplateNode) which contains the for loop to analyse.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides symbol information
-// for type resolution.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides symbol information for
+// type resolution.
 // Takes textRange (protocol.Range) which limits hints to the visible range.
 //
 // Returns []InlayHint which contains type hints for each loop variable.
 func (d *document) collectForLoopTypeHints(
 	node *ast_domain.TemplateNode,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 	textRange protocol.Range,
 ) []InlayHint {
-	if node == nil || node.DirFor == nil {
+	if node == nil || node.GetDirective(ast_domain.DirectiveFor) == nil {
 		return nil
 	}
 
-	directive := node.DirFor
+	directive := node.GetDirective(ast_domain.DirectiveFor)
 
 	loopVars := extractLoopVariables(directive)
 	hints := make([]InlayHint, 0, len(loopVars))
@@ -179,8 +177,8 @@ func getDirectiveHintPosition(directive *ast_domain.Directive, varName string, _
 	}
 
 	return protocol.Position{
-		Line:      safeconv.IntToUint32(location.Line - 1),
-		Character: safeconv.IntToUint32(location.Column - 1 + index + len(varName)),
+		Line:      safeconv.Int32ToUint32(location.Line - 1),
+		Character: safeconv.IntToUint32(int(location.Column-1) + index + len(varName)),
 	}
 }
 

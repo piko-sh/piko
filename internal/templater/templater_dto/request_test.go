@@ -578,7 +578,8 @@ func TestRequestData_SetGlobalStore(t *testing.T) {
 	translations := map[string]map[string]string{
 		"en": {"greeting": "Hello"},
 	}
-	store := i18n_domain.NewStoreFromTranslations(translations, "en")
+	store := i18n_domain.NewStore("en")
+	require.Empty(t, store.AddAllTranslations(t.Context(), translations))
 
 	rd := templater_dto.NewRequestDataBuilder().
 		WithLocale("en").
@@ -598,7 +599,8 @@ func TestRequestData_SetLocalStore(t *testing.T) {
 	translations := map[string]map[string]string{
 		"en": {"label": "Save"},
 	}
-	store := i18n_domain.NewStoreFromTranslations(translations, "en")
+	store := i18n_domain.NewStore("en")
+	require.Empty(t, store.AddAllTranslations(t.Context(), translations))
 
 	rd := templater_dto.NewRequestDataBuilder().
 		WithLocale("en").
@@ -673,8 +675,10 @@ func TestRequestData_SetI18n(t *testing.T) {
 	localTranslations := map[string]map[string]string{
 		"en": {"local_key": "Local"},
 	}
-	globalStore := i18n_domain.NewStoreFromTranslations(globalTranslations, "en")
-	localStore := i18n_domain.NewStoreFromTranslations(localTranslations, "en")
+	globalStore := i18n_domain.NewStore("en")
+	require.Empty(t, globalStore.AddAllTranslations(t.Context(), globalTranslations))
+	localStore := i18n_domain.NewStore("en")
+	require.Empty(t, localStore.AddAllTranslations(t.Context(), localTranslations))
 	pool := i18n_domain.NewStrBufPool(64)
 
 	rd := templater_dto.NewRequestDataBuilder().
@@ -761,7 +765,8 @@ func TestRequestData_T_GlobalStoreHit(t *testing.T) {
 		"en-GB": {"greeting": "Good day"},
 		"en":    {"farewell": "Cheerio"},
 	}
-	store := i18n_domain.NewStoreFromTranslations(translations, "en")
+	store := i18n_domain.NewStore("en")
+	require.Empty(t, store.AddAllTranslations(t.Context(), translations))
 
 	rd := templater_dto.NewRequestDataBuilder().
 		WithLocale("en-GB").
@@ -781,7 +786,8 @@ func TestRequestData_LT_LocalStoreHit(t *testing.T) {
 	translations := map[string]map[string]string{
 		"en": {"button.save": "Save"},
 	}
-	store := i18n_domain.NewStoreFromTranslations(translations, "en")
+	store := i18n_domain.NewStore("en")
+	require.Empty(t, store.AddAllTranslations(t.Context(), translations))
 
 	rd := templater_dto.NewRequestDataBuilder().
 		WithLocale("en").
@@ -792,6 +798,55 @@ func TestRequestData_LT_LocalStoreHit(t *testing.T) {
 	rd.SetLocalStore(store)
 
 	assert.Equal(t, "Save", rd.LT("button.save").String())
+}
+
+func TestRequestData_T_UsesRequestLocaleForPlurals(t *testing.T) {
+	t.Parallel()
+
+	translations := map[string]map[string]string{
+		"ru": {"apples": "${count} яблоко|${count} яблока|${count} яблок"},
+		"en": {"items": "one item|${count} items"},
+	}
+	store := i18n_domain.NewStore("en")
+	store.AddAllTranslations(t.Context(), translations)
+
+	testCases := []struct {
+		name   string
+		locale string
+		key    string
+		local  bool
+		want   string
+		count  int
+	}{
+		{name: "T russian one", locale: "ru-RU", key: "apples", count: 21, want: "21 яблоко"},
+		{name: "T russian few", locale: "ru-RU", key: "apples", count: 3, want: "3 яблока"},
+		{name: "T russian many", locale: "ru-RU", key: "apples", count: 5, want: "5 яблок"},
+		{name: "LT russian few", locale: "ru", key: "apples", local: true, count: 22, want: "22 яблока"},
+		{name: "fallback to english uses english rules", locale: "ru", key: "items", count: 21, want: "21 items"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			rd := templater_dto.NewRequestDataBuilder().
+				WithLocale(tc.locale).
+				WithDefaultLocale("en").
+				Build()
+			defer rd.Release()
+
+			var translation *i18n_domain.Translation
+			if tc.local {
+				rd.SetLocalStore(store)
+				translation = rd.LT(tc.key)
+			} else {
+				rd.SetGlobalStore(store)
+				translation = rd.T(tc.key)
+			}
+
+			assert.Equal(t, tc.want, translation.Count(tc.count).String())
+		})
+	}
 }
 
 func TestRequestData_Cookie(t *testing.T) {

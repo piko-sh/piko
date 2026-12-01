@@ -19,8 +19,10 @@
 package annotator_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"go/token"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,9 +39,8 @@ func TestNewSymbolTable(t *testing.T) {
 		st := NewSymbolTable(nil)
 
 		require.NotNil(t, st)
-		assert.Nil(t, st.parent)
-		assert.NotNil(t, st.symbols)
-		assert.Empty(t, st.symbols)
+		assert.Nil(t, st.Parent())
+		assert.Empty(t, slices.Collect(st.CurrentScopeSymbols()))
 	})
 
 	t.Run("creates child symbol table with parent", func(t *testing.T) {
@@ -48,8 +49,7 @@ func TestNewSymbolTable(t *testing.T) {
 		child := NewSymbolTable(parent)
 
 		require.NotNil(t, child)
-		assert.Same(t, parent, child.parent)
-		assert.NotNil(t, child.symbols)
+		assert.Same(t, parent, child.Parent())
 	})
 
 	t.Run("child symbols map is independent from parent", func(t *testing.T) {
@@ -59,9 +59,9 @@ func TestNewSymbolTable(t *testing.T) {
 
 		child := NewSymbolTable(parent)
 
-		assert.Empty(t, child.symbols)
+		assert.Empty(t, slices.Collect(child.CurrentScopeSymbols()))
 
-		assert.Len(t, parent.symbols, 1)
+		assert.Len(t, slices.Collect(parent.CurrentScopeSymbols()), 1)
 	})
 }
 
@@ -79,7 +79,7 @@ func TestSymbolTable_Define(t *testing.T) {
 
 		st.Define(symbol)
 
-		result, found := st.symbols["myVar"]
+		result, found := currentScopeSymbol(st, "myVar")
 		require.True(t, found)
 		assert.Equal(t, "myVar", result.Name)
 	})
@@ -90,7 +90,7 @@ func TestSymbolTable_Define(t *testing.T) {
 		st.Define(Symbol{Name: "x", CodeGenVarName: "x1"})
 		st.Define(Symbol{Name: "x", CodeGenVarName: "x2"})
 
-		result, found := st.symbols["x"]
+		result, found := currentScopeSymbol(st, "x")
 		require.True(t, found)
 		assert.Equal(t, "x2", result.CodeGenVarName)
 	})
@@ -102,8 +102,8 @@ func TestSymbolTable_Define(t *testing.T) {
 
 		child.Define(Symbol{Name: "childOnly"})
 
-		_, foundInParent := parent.symbols["childOnly"]
-		_, foundInChild := child.symbols["childOnly"]
+		foundInParent := parent.DefinesInCurrentScope("childOnly")
+		foundInChild := child.DefinesInCurrentScope("childOnly")
 		assert.False(t, foundInParent)
 		assert.True(t, foundInChild)
 	})
@@ -365,7 +365,7 @@ func TestNewRootAnalysisContext(t *testing.T) {
 
 		ctx := NewRootAnalysisContext(diagnostics, "", "", "", "")
 
-		assert.Nil(t, ctx.Symbols.parent)
+		assert.Nil(t, ctx.Symbols.Parent())
 	})
 }
 
@@ -384,7 +384,7 @@ func TestAnalysisContext_ForChildScope(t *testing.T) {
 		require.NotNil(t, child)
 		require.NotNil(t, child.Symbols)
 		assert.NotSame(t, parent.Symbols, child.Symbols)
-		assert.Same(t, parent.Symbols, child.Symbols.parent)
+		assert.Same(t, parent.Symbols, child.Symbols.Parent())
 	})
 
 	t.Run("inherits diagnostics pointer", func(t *testing.T) {
@@ -1113,7 +1113,7 @@ func TestProcessValueSpec(t *testing.T) {
 
 		processValueSpec(ctx, spec, token.VAR, nil)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 	})
 }
 
@@ -1181,7 +1181,7 @@ func TestProcessConstVarDecl(t *testing.T) {
 
 		processConstVarDecl(ctx, declaration)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 	})
 
 	t.Run("ignores type declaration", func(t *testing.T) {
@@ -1202,7 +1202,7 @@ func TestProcessConstVarDecl(t *testing.T) {
 
 		processConstVarDecl(ctx, declaration)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 	})
 
 	t.Run("ignores FuncDecl", func(t *testing.T) {
@@ -1218,7 +1218,7 @@ func TestProcessConstVarDecl(t *testing.T) {
 
 		processConstVarDecl(ctx, declaration)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 	})
 
 	t.Run("processes multiple specs in single declaration", func(t *testing.T) {
@@ -1308,7 +1308,7 @@ func TestDefineAndValidateLocalFunctions(t *testing.T) {
 
 		defineAndValidateLocalFunctions(ctx, vc)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 		assert.Empty(t, *diagnostics)
 	})
 
@@ -1327,7 +1327,7 @@ func TestDefineAndValidateLocalFunctions(t *testing.T) {
 
 		defineAndValidateLocalFunctions(ctx, vc)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 		assert.Empty(t, *diagnostics)
 	})
 
@@ -1459,7 +1459,7 @@ func TestDefineExportedConstantsAndVariables(t *testing.T) {
 
 		defineExportedConstantsAndVariables(ctx, vc)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 	})
 
 	t.Run("does nothing when AST is nil", func(t *testing.T) {
@@ -1477,7 +1477,7 @@ func TestDefineExportedConstantsAndVariables(t *testing.T) {
 
 		defineExportedConstantsAndVariables(ctx, vc)
 
-		assert.Empty(t, ctx.Symbols.symbols)
+		assert.Empty(t, slices.Collect(ctx.Symbols.CurrentScopeSymbols()))
 	})
 
 	t.Run("defines exported constants from AST", func(t *testing.T) {
@@ -1670,7 +1670,7 @@ func TestPopulateRootContext(t *testing.T) {
 			},
 		}
 
-		PopulateRootContext(h.Context, h.Resolver, vc)
+		PopulateRootContext(context.Background(), h.Context, h.Resolver, vc)
 
 		_, foundReq := h.Context.Symbols.Find("request")
 		assert.True(t, foundReq, "should have 'request' symbol")
@@ -1701,7 +1701,7 @@ func TestPopulateRootContext(t *testing.T) {
 			},
 		}
 
-		PopulateRootContext(h.Context, h.Resolver, vc)
+		PopulateRootContext(context.Background(), h.Context, h.Resolver, vc)
 
 		dataSym, foundData := h.Context.Symbols.Find("data")
 		require.True(t, foundData, "should have 'data' symbol for collection page")
@@ -1728,7 +1728,7 @@ func TestPopulateRootContext(t *testing.T) {
 			},
 		}
 
-		PopulateRootContext(h.Context, h.Resolver, vc)
+		PopulateRootContext(context.Background(), h.Context, h.Resolver, vc)
 
 		stateSym, foundState := h.Context.Symbols.Find("state")
 		require.True(t, foundState, "should have 'state' symbol")
@@ -1989,4 +1989,13 @@ func TestProcessConstVarDecl_VarGroupDoesNotCarryType(t *testing.T) {
 	secondIdent, ok := second.TypeInfo.TypeExpression.(*goast.Ident)
 	require.True(t, ok)
 	assert.Equal(t, "any", secondIdent.Name)
+}
+
+func currentScopeSymbol(table *SymbolTable, name string) (Symbol, bool) {
+	for symbol := range table.CurrentScopeSymbols() {
+		if symbol.Name == name {
+			return symbol, true
+		}
+	}
+	return Symbol{}, false
 }

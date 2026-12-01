@@ -13,6 +13,8 @@
           "defined_in_file_path": "23_implementing_external_interface/src/main.go",
           "type_string": "main.Container",
           "underlying_type_string": "struct{Data any}",
+          "canonical_type_string": "testcase_23_implementing_external_interface.Container",
+          "canonical_underlying_type_string": "struct{Data any}",
           "fields": [
             {
               "definition_file_path": "23_implementing_external_interface/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "Container",
               "name": "Data",
               "type_string": "any",
+              "canonical_type_string": "any",
               "raw_tag": "",
               "definition_line": 40,
               "definition_column": 2,
@@ -45,6 +48,8 @@
           "defined_in_file_path": "23_implementing_external_interface/src/main.go",
           "type_string": "main.MyRuneReader",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_23_implementing_external_interface.MyRuneReader",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -57,6 +62,11 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "rune",
+                  "int",
+                  "error"
+                ],
+                "canonical_results": [
                   "rune",
                   "int",
                   "error"
@@ -79,6 +89,8 @@
           "defined_in_file_path": "23_implementing_external_interface/src/main.go",
           "type_string": "main.MyWriter",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_23_implementing_external_interface.MyWriter",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -96,6 +108,13 @@
                   "p"
                 ],
                 "results": [
+                  "int",
+                  "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
                   "int",
                   "error"
                 ]

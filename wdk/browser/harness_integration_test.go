@@ -41,7 +41,7 @@ func TestHarnessServerProcess(t *testing.T) {
 	if os.Getenv(harnessServerEnv) != "1" {
 		t.Skip("serves the fixture only when started by a harness")
 	}
-	listener, err := net.Listen("tcp", "localhost:"+os.Getenv("PIKO_PORT"))
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "localhost:"+os.Getenv("PIKO_PORT"))
 	require.NoError(t, err)
 	server := &http.Server{Handler: fixtureHandler(), ReadHeaderTimeout: 5 * time.Second}
 	_ = server.Serve(listener)

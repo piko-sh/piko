@@ -73,11 +73,17 @@ type fsNotifyWatcher struct {
 	// scanGroup prevents concurrent scans of the same directory root.
 	scanGroup singleflight.Group
 
+	// onOverflow runs after a queue overflow if a handler was supplied.
+	onOverflow func()
+
 	// watcher is the underlying fsnotify watcher that monitors file system events.
 	watcher *fsnotify.Watcher
 
 	// staticDirs tracks directories added for static watching.
 	staticDirs map[string]bool
+
+	// flatDirs tracks directories watched without their subdirectories.
+	flatDirs map[string]bool
 
 	// dynamicFiles tracks files that are being watched for changes.
 	dynamicFiles map[string]bool
@@ -108,17 +114,19 @@ var (
 // Watch installs the initial directory watches and starts the event loop.
 //
 // Takes staticRecursiveDirs ([]string) which lists directories to watch recursively.
+// Takes nonRecursiveDirs ([]string) which lists directories whose direct entries are
+// watched. Missing directories are skipped.
 //
 // Returns <-chan lifecycle_dto.FileEvent which delivers file system events.
 // Returns error when the watcher is closed, the context is cancelled, or an initial watch
 // cannot be installed.
 //
-// Safe for concurrent use with Close. Tracks initial scans during shutdown and spawns the
-// event loop after installing the initial watches.
+// Concurrency: Safe for concurrent use. Close can run during setup and waits for active
+// scans.
 func (f *fsNotifyWatcher) Watch(
 	ctx context.Context,
 	staticRecursiveDirs []string,
-	_ []string,
+	nonRecursiveDirs []string,
 ) (<-chan lifecycle_dto.FileEvent, error) {
 	f.mu.Lock()
 	if f.isClosed {
@@ -133,8 +141,13 @@ func (f *fsNotifyWatcher) Watch(
 	out := make(chan lifecycle_dto.FileEvent, eventBufferSize)
 
 	for _, directory := range staticRecursiveDirs {
-		l.Trace("Scanning static source directory for initial watch setup", logger_domain.String(fieldDir, directory))
+		l.Trace(ctx, "Scanning static source directory for initial watch setup", logger_domain.String(fieldDir, directory))
 		if err := f.scanAndWatchDirectory(ctx, directory); err != nil {
+			return nil, fmt.Errorf("installing initial watches: %w", err)
+		}
+	}
+	for _, directory := range nonRecursiveDirs {
+		if err := f.addFlatWatch(ctx, directory); err != nil {
 			return nil, fmt.Errorf("installing initial watches: %w", err)
 		}
 	}
@@ -164,6 +177,7 @@ func (f *fsNotifyWatcher) Close() error {
 			closeErr = f.watcher.Close()
 		}
 		f.staticDirs = make(map[string]bool)
+		f.flatDirs = make(map[string]bool)
 		f.dynamicFiles = make(map[string]bool)
 	})
 	if closeErr != nil {
@@ -200,6 +214,41 @@ func (f *fsNotifyWatcher) UpdateWatchedFiles(ctx context.Context, files []string
 	return nil
 }
 
+// WatchDirectoriesFlat adds watches for direct directory entries after Watch starts.
+//
+// Multiple callers can add directories concurrently. Missing or already watched
+// directories are skipped.
+//
+// Takes directories ([]string) which are the directories to watch.
+//
+// Returns error when the watcher is closed or a watch cannot be installed.
+func (f *fsNotifyWatcher) WatchDirectoriesFlat(ctx context.Context, directories []string) error {
+	var watchErrors []error
+	for _, directory := range directories {
+		if err := f.addFlatWatch(ctx, directory); err != nil {
+			if errors.Is(err, errWatcherClosed) {
+				return err
+			}
+			watchErrors = append(watchErrors, err)
+		}
+	}
+	return errors.Join(watchErrors...)
+}
+
+// WatchesDirectory reports whether the direct entries of a directory are under a watch,
+// flat or recursive.
+//
+// Takes directory (string) which is the directory to check.
+//
+// Returns bool which is true while a watch on the directory is installed.
+//
+// Concurrency: Safe for concurrent use.
+func (f *fsNotifyWatcher) WatchesDirectory(directory string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.isClosed && (f.flatDirs[directory] || f.staticDirs[directory])
+}
+
 // addNewDynamicWatches adds watches for files that are new dependencies.
 //
 // Takes newFiles (map[string]bool) which contains paths to check and watch.
@@ -215,9 +264,9 @@ func (f *fsNotifyWatcher) addNewDynamicWatches(ctx context.Context, newFiles map
 			continue
 		}
 		if err := f.watcher.Add(file); err != nil {
-			l.Warn("Failed to add dynamic watch on asset file", logger_domain.String(fieldFile, file), logger_domain.Error(err))
+			l.Warn(ctx, "Failed to add dynamic watch on asset file", logger_domain.String(fieldFile, file), logger_domain.Error(err))
 		} else {
-			l.Trace("Now dynamically watching asset file", logger_domain.String(fieldFile, file))
+			l.Trace(ctx, "Now dynamically watching asset file", logger_domain.String(fieldFile, file))
 		}
 	}
 }
@@ -237,9 +286,9 @@ func (f *fsNotifyWatcher) removeOldDynamicWatches(ctx context.Context, newFiles 
 			continue
 		}
 		if err := f.watcher.Remove(file); err != nil {
-			l.Trace("Could not remove dynamic watch (may have been deleted)", logger_domain.String(fieldFile, file), logger_domain.Error(err))
+			l.Trace(ctx, "Could not remove dynamic watch (may have been deleted)", logger_domain.String(fieldFile, file), logger_domain.Error(err))
 		} else {
-			l.Trace("Stopped dynamically watching asset file", logger_domain.String(fieldFile, file))
+			l.Trace(ctx, "Stopped dynamically watching asset file", logger_domain.String(fieldFile, file))
 		}
 	}
 }
@@ -296,7 +345,7 @@ func (f *fsNotifyWatcher) scanAndWatchDirectory(ctx context.Context, root string
 func (f *fsNotifyWatcher) walkDirCallback(ctx context.Context, path string, d fs.DirEntry, walkErr error) error {
 	if walkErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Internal("Skipping path due to walk error", logger_domain.String(fieldPathName, path), logger_domain.Error(walkErr))
+		l.Internal(ctx, "Skipping path due to walk error", logger_domain.String(fieldPathName, path), logger_domain.Error(walkErr))
 		return nil
 	}
 	if !d.IsDir() {
@@ -328,7 +377,7 @@ func (*fsNotifyWatcher) shouldSkipDirectory(ctx context.Context, path string, d 
 	baseName := filepath.Base(path)
 	if baseName == "node_modules" || baseName == ".git" {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Skipping large or irrelevant directory", logger_domain.String(fieldDir, path))
+		l.Trace(ctx, "Skipping large or irrelevant directory", logger_domain.String(fieldDir, path))
 		return true
 	}
 	return false
@@ -356,7 +405,43 @@ func (f *fsNotifyWatcher) tryAddStaticWatch(ctx context.Context, path string) er
 		return fmt.Errorf("adding static watch for %q: %w", path, addErr)
 	}
 	f.staticDirs[path] = true
-	l.Trace("Now watching static directory", logger_domain.String(fieldDir, path))
+	l.Trace(ctx, "Now watching static directory", logger_domain.String(fieldDir, path))
+	return nil
+}
+
+// addFlatWatch watches one directory's own entries without descending into
+// subdirectories, skipping a directory that does not exist.
+//
+// Takes directory (string) which is the directory to watch.
+//
+// Returns error when the watcher is closed or the watch cannot be installed.
+//
+// Concurrency: Safe for concurrent use. Close can run during watch installation.
+func (f *fsNotifyWatcher) addFlatWatch(ctx context.Context, directory string) error {
+	f.mu.Lock()
+	closed, watched := f.isClosed, f.flatDirs[directory] || f.staticDirs[directory]
+	f.mu.Unlock()
+	if closed {
+		return errWatcherClosed
+	}
+	if watched {
+		return nil
+	}
+	addErr := f.watcher.Add(directory)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.isClosed {
+		return errWatcherClosed
+	}
+	if addErr != nil {
+		if errors.Is(addErr, fs.ErrNotExist) {
+			return nil
+		}
+		return fmt.Errorf("adding flat watch for %q: %w", directory, addErr)
+	}
+	f.flatDirs[directory] = true
+	_, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Now watching directory without subdirectories", logger_domain.String(fieldDir, directory))
 	return nil
 }
 
@@ -373,9 +458,9 @@ func (f *fsNotifyWatcher) removeStaticWatch(ctx context.Context, directory strin
 	}
 	_, l := logger_domain.From(ctx, log)
 	if err := f.watcher.Remove(directory); err != nil {
-		l.Trace("Failed removing static watch (directory likely already gone)", logger_domain.String(fieldPathName, directory), logger_domain.Error(err))
+		l.Trace(ctx, "Failed removing static watch (directory likely already gone)", logger_domain.String(fieldPathName, directory), logger_domain.Error(err))
 	} else {
-		l.Trace("Stopped watching static directory", logger_domain.String(fieldPathName, directory))
+		l.Trace(ctx, "Stopped watching static directory", logger_domain.String(fieldPathName, directory))
 	}
 	delete(f.staticDirs, directory)
 }
@@ -388,7 +473,7 @@ func (f *fsNotifyWatcher) runEventLoop(ctx context.Context, out chan<- lifecycle
 	defer close(out)
 	defer goroutine.RecoverPanic(ctx, "lifecycle.fsnotifyEventLoop")
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("FSNotify event loop started.")
+	l.Internal(ctx, "FSNotify event loop started.")
 
 	writes := newWriteDebouncer(writeQuietPeriod, writeMaxWait)
 	flushTimer := time.NewTimer(writeMaxWait)
@@ -406,11 +491,11 @@ func (f *fsNotifyWatcher) runEventLoop(ctx context.Context, out chan<- lifecycle
 
 		select {
 		case <-ctx.Done():
-			l.Internal("FSNotify event loop context closed.")
+			l.Internal(ctx, "FSNotify event loop context closed.")
 			return
 		case ev, ok := <-f.watcher.Events:
 			if !ok {
-				l.Internal("FSNotify events channel closed.")
+				l.Internal(ctx, "FSNotify events channel closed.")
 				return
 			}
 			f.handleFsnotifyEvent(ctx, ev, writes, out)
@@ -420,10 +505,10 @@ func (f *fsNotifyWatcher) runEventLoop(ctx context.Context, out chan<- lifecycle
 			}
 		case wErr, ok := <-f.watcher.Errors:
 			if !ok {
-				l.Internal("FSNotify errors channel closed.")
+				l.Internal(ctx, "FSNotify errors channel closed.")
 				return
 			}
-			l.Error("FSNotify error", logger_domain.String("error", wErr.Error()))
+			f.handleWatcherError(ctx, wErr)
 		}
 	}
 }
@@ -444,14 +529,14 @@ func (f *fsNotifyWatcher) handleFsnotifyEvent(
 	out chan<- lifecycle_dto.FileEvent,
 ) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Raw fsnotify event", logger_domain.String("event", ev.String()))
+	l.Trace(ctx, "Raw fsnotify event", logger_domain.String("event", ev.String()))
 
 	if f.shouldIgnoreEvent(ctx, ev) {
 		return
 	}
 	if isCoalescedEvent(ev) {
 		writes.record(ev, time.Now())
-		l.Trace("Holding write event until the file is quiet", logger_domain.String(fieldPathName, ev.Name))
+		l.Trace(ctx, "Holding write event until the file is quiet", logger_domain.String(fieldPathName, ev.Name))
 		return
 	}
 	writes.discard(ev.Name)
@@ -459,6 +544,43 @@ func (f *fsNotifyWatcher) handleFsnotifyEvent(
 	f.handleDirectoryCreation(ctx, ev)
 	f.handleDirectoryRemoval(ctx, ev)
 	f.forwardEvent(ctx, ev, out)
+}
+
+// handleWatcherError logs watcher errors and calls the overflow handler after a queue
+// overflow.
+//
+// Takes wErr (error) which is the watcher's error.
+func (f *fsNotifyWatcher) handleWatcherError(ctx context.Context, wErr error) {
+	_, l := logger_domain.From(ctx, log)
+	l.Error(ctx, "FSNotify error", logger_domain.String("error", wErr.Error()))
+	if !errors.Is(wErr, fsnotify.ErrEventOverflow) {
+		return
+	}
+	f.forgetLostFlatWatches()
+	if f.onOverflow != nil {
+		f.onOverflow()
+	}
+}
+
+// forgetLostFlatWatches drops flat watches the kernel has removed so they can be
+// reinstalled.
+//
+// Concurrency: Safe for concurrent use.
+func (f *fsNotifyWatcher) forgetLostFlatWatches() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.isClosed || len(f.flatDirs) == 0 {
+		return
+	}
+	live := make(map[string]struct{}, len(f.flatDirs))
+	for _, path := range f.watcher.WatchList() {
+		live[path] = struct{}{}
+	}
+	for directory := range f.flatDirs {
+		if _, watched := live[directory]; !watched {
+			delete(f.flatDirs, directory)
+		}
+	}
 }
 
 // shouldIgnoreEvent checks if the event should be ignored.
@@ -470,7 +592,7 @@ func (f *fsNotifyWatcher) handleFsnotifyEvent(
 func (*fsNotifyWatcher) shouldIgnoreEvent(ctx context.Context, ev fsnotify.Event) bool {
 	if sourceset_domain.IsTemporaryFile(ev.Name) {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Ignoring editor temporary file", logger_domain.String(fieldFile, ev.Name))
+		l.Trace(ctx, "Ignoring editor temporary file", logger_domain.String(fieldFile, ev.Name))
 		return true
 	}
 	return false
@@ -514,7 +636,7 @@ func (f *fsNotifyWatcher) handleDirectoryCreation(ctx context.Context, ev fsnoti
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Detected new directory in static tree; scanning recursively", logger_domain.String(fieldDir, ev.Name))
+	l.Trace(ctx, "Detected new directory in static tree; scanning recursively", logger_domain.String(fieldDir, ev.Name))
 	dirToScan := ev.Name
 	f.scanWg.Go(func() {
 		select {
@@ -524,7 +646,7 @@ func (f *fsNotifyWatcher) handleDirectoryCreation(ctx context.Context, ev fsnoti
 		}
 
 		if serr := f.scanAndWatchDirectory(ctx, dirToScan); serr != nil {
-			l.Warn("Failed to scan newly created directory", logger_domain.String(fieldDir, dirToScan), logger_domain.Error(serr))
+			l.Warn(ctx, "Failed to scan newly created directory", logger_domain.String(fieldDir, dirToScan), logger_domain.Error(serr))
 		}
 	})
 }
@@ -535,7 +657,25 @@ func (f *fsNotifyWatcher) handleDirectoryCreation(ctx context.Context, ev fsnoti
 func (f *fsNotifyWatcher) handleDirectoryRemoval(ctx context.Context, ev fsnotify.Event) {
 	if ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename) {
 		f.removeStaticWatch(ctx, ev.Name)
+		f.removeFlatWatch(ev.Name)
 	}
+}
+
+// removeFlatWatch forgets a flat watch on a directory that was deleted or renamed, so a
+// directory created again at the path can be watched again.
+//
+// Takes directory (string) which is the directory that went away.
+//
+// Concurrency: Safe for concurrent use.
+func (f *fsNotifyWatcher) removeFlatWatch(directory string) {
+	f.mu.Lock()
+	watched := !f.isClosed && f.flatDirs[directory]
+	delete(f.flatDirs, directory)
+	f.mu.Unlock()
+	if !watched {
+		return
+	}
+	_ = f.watcher.Remove(directory)
 }
 
 // forwardEvent sends a file system event to the output channel.
@@ -625,21 +765,38 @@ func (f *fsNotifyWatcher) isPathCoveredByStaticWatch(filePath string) bool {
 	return false
 }
 
+// FSNotifyWatcherOption configures an fsnotify-based watcher.
+type FSNotifyWatcherOption func(*fsNotifyWatcher)
+
+// WithOverflowHandler registers a callback for lost events after a kernel queue overflow.
+//
+// Takes handler (func()) which is called on the event loop goroutine.
+//
+// Returns FSNotifyWatcherOption which sets the handler.
+func WithOverflowHandler(handler func()) FSNotifyWatcherOption {
+	return func(watcher *fsNotifyWatcher) {
+		watcher.onOverflow = handler
+	}
+}
+
 // NewFSNotifyWatcher creates a new, uninitialised fsnotify-based watcher.
 //
 // Takes sandboxFactory (safedisk.Factory) which creates sandboxes for filesystem access.
+// Takes options (...FSNotifyWatcherOption) which configure the watcher.
 //
 // Returns lifecycle_domain.FileSystemWatcher which is ready to be configured and started.
 // Returns error when the underlying fsnotify watcher cannot be created.
-func NewFSNotifyWatcher(sandboxFactory safedisk.Factory) (lifecycle_domain.FileSystemWatcher, error) {
+func NewFSNotifyWatcher(sandboxFactory safedisk.Factory, options ...FSNotifyWatcherOption) (lifecycle_domain.FileSystemWatcher, error) {
 	w, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("unable to create fsnotify watcher: %w", err)
 	}
-	return &fsNotifyWatcher{
+	watcher := &fsNotifyWatcher{
+		onOverflow:     nil,
 		scanGroup:      singleflight.Group{},
 		watcher:        w,
 		staticDirs:     make(map[string]bool),
+		flatDirs:       make(map[string]bool),
 		dynamicFiles:   make(map[string]bool),
 		shutdownCh:     make(chan struct{}),
 		sandboxFactory: sandboxFactory,
@@ -647,7 +804,11 @@ func NewFSNotifyWatcher(sandboxFactory safedisk.Factory) (lifecycle_domain.FileS
 		closeOnce:      sync.Once{},
 		mu:             sync.Mutex{},
 		isClosed:       false,
-	}, nil
+	}
+	for _, option := range options {
+		option(watcher)
+	}
+	return watcher, nil
 }
 
 // mapToFileEventType converts an fsnotify operation bitmask to the domain's event type.

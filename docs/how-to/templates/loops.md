@@ -10,7 +10,7 @@ nav:
 
 # How to loop over data in a template
 
-`p-for` iterates over slices, arrays, maps, and numeric ranges. Pair it with `p-key` for stable identity when the list can change. See the [directives reference](../../reference/directives.md) for the full syntax.
+`p-for` repeats an element for each item in a slice, array or map, and with a little help from `Render` it can count through a numeric range too. Pair it with `p-key` to give each item a stable identity when the list can change.
 
 ## Iterate over a slice
 
@@ -26,7 +26,7 @@ Use the value-only form when the index is not needed:
 </template>
 ```
 
-Access the index with the tuple form:
+When you need the index as well, use the tuple form:
 
 ```piko
 <li p-for="(idx, item) in state.Items" p-key="item.ID">
@@ -34,7 +34,7 @@ Access the index with the tuple form:
 </li>
 ```
 
-If the index is irrelevant, use `_`:
+If you do not need the index, write `_` in its place:
 
 ```piko
 <li p-for="(_, item) in state.Items" p-key="item.ID">
@@ -43,6 +43,8 @@ If the index is irrelevant, use `_`:
 ```
 
 ## Iterate over a map
+
+Use the `(key, value)` form to iterate over a map:
 
 ```piko
 <dl>
@@ -53,13 +55,13 @@ If the index is irrelevant, use `_`:
 </dl>
 ```
 
-Map iteration is **deterministic** in Piko. The generator emits a sorted-by-key range so the same map renders in the same order every request. This is intentional (predictable HTML, stable diffs in cache layers). For a different ordering, by value or by insertion for example, sort the entries inside `Render` and pass a slice of key-value structs to the template.
+Map iteration is **deterministic** in Piko, because the loop visits the keys in sorted order, so the same map renders in the same order on every request. This keeps the HTML predictable and the output stable for caches. For a different order, such as by value or by insertion, sort the entries inside `Render` and pass a slice of key-value structs to the template.
 
-> **Note:** This is a Piko-specific behaviour. Plain Go ranges over maps in randomised order; the template generator wraps the iteration with a key-sort so output is deterministic. See [`for_emitter.go:446`](https://github.com/piko-sh/piko/blob/master/internal/generator/generator_adapters/driven_code_emitter_go_literal/for_emitter.go) (`emitDeterministicMapLoopWithContext`).
+> **Note:** Plain Go visits map entries in random order, but Piko sorts the keys first, so the same map always renders in the same order.
 
 ## Iterate over a numeric range
 
-There is no `range(start, end)` builtin in PK expressions. Build the slice in `Render` and iterate that:
+PK expressions have no `range(start, end)` function, so build the slice in `Render` and iterate over that:
 
 ```go
 type Response struct {
@@ -83,9 +85,9 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 ## Use `p-key` for mutable lists
 
-`p-key` gives Piko a stable identity for each rendered element. Without it, updates that reorder or remove items may reuse the wrong DOM nodes, which breaks focus, animation, and form state.
+`p-key` gives Piko a stable identity for each rendered element. Without it, updates that reorder or remove items may reuse the wrong DOM nodes, which breaks focus, animation and form state.
 
-Good keys include database IDs, slugs, and UUIDs. Avoid array indices, because they change when items move.
+Good keys include database IDs, slugs and UUIDs. Avoid array indices, because they change when items move:
 
 ```piko
 <li p-for="item in state.Items" p-key="item.ID">
@@ -95,7 +97,7 @@ For static lists that never change after render, you can omit `p-key`.
 
 ## Nested loops
 
-Nest `p-for` freely, and pair each inner loop with its own `p-key`:
+You can nest `p-for` freely, as long as each inner loop has its own `p-key`:
 
 ```piko
 <section p-for="group in state.Groups" p-key="group.ID">
@@ -121,10 +123,12 @@ Use `p-if` alongside the loop to show a placeholder when the list is empty:
 
 ## Filter and sort before the template
 
-Templates are for presentation, not transformation. Do filtering and sorting in `Render`:
+Keep templates for presentation, and do filtering and sorting in `Render`. This example also needs `"sort"` in the script's imports:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+    all := loadItems() // the full list from your data source
+
     visible := make([]Item, 0, len(all))
     for _, item := range all {
         if !item.Hidden {
@@ -142,7 +146,9 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 ## See also
 
-- [Directives reference](../../reference/directives.md) for `p-for`, `p-key`, and `p-if`.
+These pages cover related material:
+
+- [Directives reference](../../reference/directives.md) for `p-for`, `p-key` and `p-if`.
 - [How to conditionally render elements](conditionals.md).
 - [How to memoise keyed rows with `p-memo`](memoise-keyed-rows.md) when a long list costs too much to re-patch.
 - [Template syntax reference](../../reference/template-syntax.md).

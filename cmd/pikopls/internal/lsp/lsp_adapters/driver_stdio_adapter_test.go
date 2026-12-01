@@ -30,8 +30,6 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
-	"piko.sh/piko/internal/inspector/inspector_domain"
-	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
 )
@@ -48,16 +46,25 @@ type stdioStubFSReader struct {
 	annotator_domain.FSReaderPort
 }
 
+type stdioStubComponentFacts struct {
+	lsp_domain.ComponentFactsPort
+}
+
+func validSessionDependencies(t *testing.T) SessionDependencies {
+	t.Helper()
+	return SessionDependencies{
+		CoordinatorService: &stdioStubCoordinatorService{},
+		ComponentFacts:     &stdioStubComponentFacts{},
+		Resolver:           &stdioStubResolverPort{},
+		DocCache:           lsp_domain.NewDocumentCache(),
+		LSPReader:          &stdioStubFSReader{},
+		PathsConfig:        &config.PathsConfig{},
+	}
+}
+
 func validStdioDependencies(t *testing.T) StdioAdapterDependencies {
 	t.Helper()
-	return StdioAdapterDependencies{
-		CoordinatorService:   &stdioStubCoordinatorService{},
-		Resolver:             &stdioStubResolverPort{},
-		TypeInspectorManager: inspector_domain.NewTypeBuilder(inspector_dto.Config{}),
-		DocCache:             lsp_domain.NewDocumentCache(),
-		LSPReader:            &stdioStubFSReader{},
-		PathsConfig:          &config.PathsConfig{},
-	}
+	return StdioAdapterDependencies{Session: validSessionDependencies(t)}
 }
 
 func TestNewStdioAdapter(t *testing.T) {
@@ -76,7 +83,7 @@ func TestNewStdioAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validStdioDependencies(t)
-		dependencies.CoordinatorService = nil
+		dependencies.Session.CoordinatorService = nil
 		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
@@ -84,11 +91,23 @@ func TestNewStdioAdapter(t *testing.T) {
 		assert.Contains(t, err.Error(), "coordinatorService cannot be nil")
 	})
 
+	t.Run("returns error when componentFacts is nil", func(t *testing.T) {
+		t.Parallel()
+
+		dependencies := validStdioDependencies(t)
+		dependencies.Session.ComponentFacts = nil
+		adapter, err := NewStdioAdapter(dependencies)
+
+		require.Error(t, err)
+		assert.Nil(t, adapter)
+		assert.Contains(t, err.Error(), "componentFacts cannot be nil")
+	})
+
 	t.Run("returns error when resolver is nil", func(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validStdioDependencies(t)
-		dependencies.Resolver = nil
+		dependencies.Session.Resolver = nil
 		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
@@ -96,23 +115,11 @@ func TestNewStdioAdapter(t *testing.T) {
 		assert.Contains(t, err.Error(), "resolver cannot be nil")
 	})
 
-	t.Run("returns error when typeInspectorManager is nil", func(t *testing.T) {
-		t.Parallel()
-
-		dependencies := validStdioDependencies(t)
-		dependencies.TypeInspectorManager = nil
-		adapter, err := NewStdioAdapter(dependencies)
-
-		require.Error(t, err)
-		assert.Nil(t, adapter)
-		assert.Contains(t, err.Error(), "typeInspectorManager cannot be nil")
-	})
-
 	t.Run("returns error when docCache is nil", func(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validStdioDependencies(t)
-		dependencies.DocCache = nil
+		dependencies.Session.DocCache = nil
 		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
@@ -124,7 +131,7 @@ func TestNewStdioAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validStdioDependencies(t)
-		dependencies.LSPReader = nil
+		dependencies.Session.LSPReader = nil
 		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
@@ -136,7 +143,7 @@ func TestNewStdioAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validStdioDependencies(t)
-		dependencies.PathsConfig = nil
+		dependencies.Session.PathsConfig = nil
 		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)

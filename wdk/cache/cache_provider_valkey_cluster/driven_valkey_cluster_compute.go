@@ -132,7 +132,7 @@ func (a *ValkeyClusterAdapter[K, V]) handleComputeRetryResult(ctx context.Contex
 	}
 
 	if isTransactionConflict(err) {
-		l.Trace("Compute transaction failed, retrying",
+		l.Trace(ctx, "Compute transaction failed, retrying",
 			logger.String(logKeyField, keyString),
 			logger.Int("attempt", attempt+1))
 		return true, zero, false, nil
@@ -388,7 +388,7 @@ func (a *ValkeyClusterAdapter[K, V]) handleComputeIfAbsentResult(ctx context.Con
 	}
 
 	if isTransactionConflict(err) {
-		l.Trace("ComputeIfAbsent transaction failed, retrying",
+		l.Trace(ctx, "ComputeIfAbsent transaction failed, retrying",
 			logger.String(logKeyField, keyString))
 		return zero, false, true, nil
 	}
@@ -541,7 +541,7 @@ func (a *ValkeyClusterAdapter[K, V]) handleComputeIfPresentResult(ctx context.Co
 	}
 
 	if isTransactionConflict(err) {
-		l.Trace("ComputeIfPresent transaction failed, retrying",
+		l.Trace(ctx, "ComputeIfPresent transaction failed, retrying",
 			logger.String(logKeyField, keyString),
 			logger.Int("attempt", attempt+1))
 		return zero, false, true, nil
@@ -656,7 +656,7 @@ func releaseWatch(ctx context.Context, c valkey.DedicatedClient) {
 	defer cancel()
 	if err := c.Do(unwatchCtx, c.B().Unwatch().Build()).Error(); err != nil {
 		_, l := logger.From(ctx, log)
-		l.Warn("Closing a dedicated Valkey connection whose WATCH could not be cleared", logger.Error(err))
+		l.Warn(ctx, "Closing a dedicated Valkey connection whose WATCH could not be cleared", logger.Error(err))
 		c.Close()
 	}
 }

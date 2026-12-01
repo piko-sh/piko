@@ -18,11 +18,6 @@
 
 package ast_domain
 
-// Defines diagnostic types and formatting utilities for presenting compilation errors,
-// warnings, and informational messages. Provides severity levels, source location
-// tracking, and coloured output formatting with source context for developer-friendly
-// error reporting.
-
 import (
 	"cmp"
 	"fmt"
@@ -109,13 +104,10 @@ func (s Severity) CodeString() string {
 // Location represents a position within a source file.
 type Location struct {
 	// Line is the 1-based line number in the source file; 0 means no position.
-	Line int
+	Line int32
 
 	// Column is the column number within the line, starting from 1.
-	Column int
-
-	// Offset is the byte position from the start of the source, starting at 0.
-	Offset int
+	Column int32
 }
 
 // Range represents a span in source code between two positions.
@@ -147,19 +139,14 @@ func (l Location) Add(other Location) Location {
 		return other
 	}
 
-	finalLine := l.Line + other.Line - 1
-	var finalCol int
-
+	finalCol := other.Column
 	if other.Line == 1 {
 		finalCol = l.Column + other.Column - 1
-	} else {
-		finalCol = other.Column
 	}
 
 	return Location{
-		Line:   finalLine,
+		Line:   l.Line + other.Line - 1,
 		Column: finalCol,
-		Offset: 0,
 	}
 }
 
@@ -429,8 +416,8 @@ func DeduplicateDiagnostics(diagnostics []*Diagnostic) []*Diagnostic {
 	for _, d := range diagnostics {
 		key := diagKey{
 			SourcePath: d.SourcePath,
-			Line:       d.Location.Line,
-			Column:     d.Location.Column,
+			Line:       int(d.Location.Line),
+			Column:     int(d.Location.Column),
 			Severity:   d.Severity,
 			Message:    d.Message,
 		}
@@ -484,8 +471,8 @@ func FormatDiagnostics(sourcePath string, sourceCode string, diagnostics []*Diag
 func calculateMaxGutterWidth(diagnostics []*Diagnostic) int {
 	maxLineNum := 0
 	for _, d := range diagnostics {
-		if d.Location.Line > maxLineNum {
-			maxLineNum = d.Location.Line
+		if int(d.Location.Line) > maxLineNum {
+			maxLineNum = int(d.Location.Line)
 		}
 	}
 	return len(fmt.Sprintf("%d", maxLineNum))
@@ -500,14 +487,14 @@ func calculateMaxGutterWidth(diagnostics []*Diagnostic) int {
 // Takes maxGutterWidth (int) which sets the width of the line number column.
 func formatSingleDiagnostic(builder *strings.Builder, d *Diagnostic, lines []string, sourcePath string, maxGutterWidth int) {
 	lineIndex := d.Location.Line - 1
-	if lineIndex < 0 || lineIndex >= len(lines) {
+	if lineIndex < 0 || int(lineIndex) >= len(lines) {
 		_, _ = fmt.Fprintf(builder, " ● %s: %s (at invalid location L%d:%d)\n\n",
 			d.Severity, d.Message, d.Location.Line, d.Location.Column)
 		return
 	}
 
 	originalLine := lines[lineIndex]
-	displayLine, adjustedColumn := calculateDisplayPosition(originalLine, d.Location.Column)
+	displayLine, adjustedColumn := calculateDisplayPosition(originalLine, int(d.Location.Column))
 	highlightLen := calculateHighlightLength(d.Expression)
 	primaryColour := colourForSeverity(d.Severity)
 

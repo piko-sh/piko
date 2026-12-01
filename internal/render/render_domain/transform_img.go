@@ -33,9 +33,6 @@ import (
 )
 
 const (
-	// tagPikoImg is the tag name for the piko:img custom element.
-	tagPikoImg = "piko:img"
-
 	// sortBubbleThreshold is the largest slice size to sort with direct swaps.
 	sortBubbleThreshold = 3
 
@@ -714,8 +711,8 @@ func hashDesiredProfiles(profiles []registry_dto.NamedProfile) uint64 {
 func getSortedProfileKeys(profiles []registry_dto.NamedProfile) *[]string {
 	keys, ok := sortedProfileKeysPool.Get().(*[]string)
 	if !ok {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Error("sortedProfileKeysPool returned unexpected type, allocating new instance")
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Error(ctx, "sortedProfileKeysPool returned unexpected type, allocating new instance")
 		keys = new(make([]string, 0, profileKeysInitialCapacity))
 	}
 

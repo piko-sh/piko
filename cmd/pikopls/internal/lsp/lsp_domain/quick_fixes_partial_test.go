@@ -91,7 +91,7 @@ func TestGenerateUndefinedPartialAliasFixes(t *testing.T) {
 			document := &document{
 				URI: "file:///test.pk",
 			}
-			ws := &workspace{}
+			ws := newTestWorkspace(nil)
 
 			diagnostic := protocol.Diagnostic{
 				Range: protocol.Range{
@@ -114,7 +114,7 @@ func TestGenerateUndefinedPartialAliasFixes_ActionDetails(t *testing.T) {
 	document := &document{
 		URI: "file:///test.pk",
 	}
-	ws := &workspace{}
+	ws := newTestWorkspace(nil)
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{

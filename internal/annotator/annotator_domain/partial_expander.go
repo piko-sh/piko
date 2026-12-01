@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Expands partial component invocations by inlining their templates into the parent
-// component's AST. Processes styles, handles slots, manages CSS scoping, and produces a
-// flattened AST ready for type checking and linking.
-
 import (
 	"context"
 	"fmt"
@@ -32,6 +28,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/sfcparser"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -99,6 +96,10 @@ type PartialExpander struct {
 	// is the same value stored in fsReader, retained with its concrete type so the expander
 	// can read back the recorded set after expansion.
 	styleRecorder *recordingFSReader
+
+	// analysis shares scoped style blocks between the components of one run, or nil to scope
+	// each block for this expander alone.
+	analysis *buildAnalysisContext
 }
 
 // styleProcessingContext groups parameters for style block processing to reduce argument
@@ -140,6 +141,7 @@ func NewPartialExpander(resolver resolver_domain.ResolverPort, cssProcessor *CSS
 		cssProcessor:  cssProcessor,
 		fsReader:      recorder,
 		styleRecorder: recorder,
+		analysis:      nil,
 	}
 }
 
@@ -177,15 +179,15 @@ func (exp *PartialExpander) Expand(
 	ctx, span, l := l.Span(ctx, "PartialExpander.Expand", logger_domain.String("entryPoint", entryPointHashedName))
 	defer span.End()
 
-	l.Internal("--- [EXPANDER START] --- Starting Partial Expansion Stage ---")
+	l.Internal(ctx, "--- [EXPANDER START] --- Starting Partial Expansion Stage ---")
 
 	expCtx, mainComponent, astToExpand, err := newExpansionContext(exp, graph, entryPointHashedName)
 	if err != nil {
-		l.Error("Failed to set up expansion context", logger_domain.Error(err))
+		l.Error(ctx, "Failed to set up expansion context", logger_domain.Error(err))
 		return nil, nil, fmt.Errorf("setting up expansion context for %q: %w", entryPointHashedName, err)
 	}
 	if astToExpand == nil {
-		return createEmptyExpansionResult(), nil, nil
+		return createEmptyExpansionResult(mainComponent), nil, nil
 	}
 
 	if err := exp.processEntryPointStyles(ctx, expCtx, mainComponent, entryPointHashedName, isPage, isEmail); err != nil {
@@ -227,7 +229,7 @@ func (exp *PartialExpander) processEntryPointStyles(
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Processing styles for the entry-point component", logger_domain.String("path", mainComponent.SourcePath))
+	l.Internal(ctx, "Processing styles for the entry-point component", logger_domain.String("path", mainComponent.SourcePath))
 
 	var scopedCSSBuilder strings.Builder
 	var hasScopedStyles bool
@@ -242,13 +244,13 @@ func (exp *PartialExpander) processEntryPointStyles(
 		hasScopedStyles:      &hasScopedStyles,
 	}
 
-	for _, styleBlock := range mainComponent.StyleBlocks {
+	for blockIndex, styleBlock := range mainComponent.StyleBlocks {
 		styleContent := styleBlock.Content
 		if strings.TrimSpace(styleContent) == "" {
 			continue
 		}
 
-		err := exp.processStyleBlock(ctx, styleCtx, styleBlock, &styleContent)
+		err := exp.processStyleBlock(ctx, styleCtx, styleBlock, blockIndex, &styleContent)
 		if err != nil {
 			return fmt.Errorf("processing style block for %q: %w", mainComponent.SourcePath, err)
 		}
@@ -265,6 +267,7 @@ func (exp *PartialExpander) processEntryPointStyles(
 //
 // Takes styleCtx (*styleProcessingContext) which holds the current processing state.
 // Takes styleBlock (sfcparser.Style) which is the style block to process.
+// Takes blockIndex (int) which is the block's index among the component's style blocks.
 // Takes styleContent (*string) which holds the style text content.
 //
 // Returns error when style processing fails.
@@ -272,16 +275,17 @@ func (exp *PartialExpander) processStyleBlock(
 	ctx context.Context,
 	styleCtx *styleProcessingContext,
 	styleBlock sfcparser.Style,
+	blockIndex int,
 	styleContent *string,
 ) error {
 	_, isGlobal := styleBlock.Attributes["global"]
-	styleStartLocation := ast_domain.Location{Line: styleBlock.ContentLocation.Line, Column: styleBlock.ContentLocation.Column, Offset: 0}
+	styleStartLocation := ast_domain.Location{Line: safeconv.IntToInt32(styleBlock.ContentLocation.Line), Column: safeconv.IntToInt32(styleBlock.ContentLocation.Column)}
 
 	if isGlobal {
 		return exp.processGlobalStyleBlock(ctx, styleCtx.expCtx, styleCtx.mainComponent, *styleContent, styleStartLocation)
 	}
 
-	return exp.processScopedStyleBlock(ctx, styleCtx, styleContent, styleCtx.entryPointHashedName, styleStartLocation)
+	return exp.processScopedStyleBlock(ctx, styleCtx, *styleContent, blockIndex, styleStartLocation)
 }
 
 // processGlobalStyleBlock processes a global style block.
@@ -312,37 +316,64 @@ func (exp *PartialExpander) processGlobalStyleBlock(
 	return nil
 }
 
-// processScopedStyleBlock processes a scoped style block.
+// processScopedStyleBlock processes a scoped style block of the entry point.
 //
 // Takes styleCtx (*styleProcessingContext) which holds the processing state.
-// Takes styleContent (*string) which contains the CSS to process and scope.
-// Takes scopeID (string) which identifies the scope for CSS isolation.
+// Takes styleContent (string) which contains the CSS to process and scope.
+// Takes blockIndex (int) which is the block's index among the component's style blocks.
 // Takes styleStartLocation (ast_domain.Location) which marks the source position.
 //
 // Returns error when CSS processing fails.
 func (exp *PartialExpander) processScopedStyleBlock(
 	ctx context.Context,
 	styleCtx *styleProcessingContext,
-	styleContent *string,
-	scopeID string,
+	styleContent string,
+	blockIndex int,
 	styleStartLocation ast_domain.Location,
 ) error {
-	diagnostics, err := exp.cssProcessor.ProcessAndScope(ctx, &processAndScopeParams{
-		template:      styleCtx.mainComponent.Template,
-		cssBlock:      styleContent,
-		scopeID:       scopeID,
-		sourcePath:    styleCtx.mainComponent.SourcePath,
-		startLocation: styleStartLocation,
-		fsReader:      exp.fsReader,
-	})
-	if err != nil {
-		return fmt.Errorf("fatal error processing entry point scoped CSS: %w", err)
+	scoped := exp.scopeStyleBlock(ctx, styleCtx.mainComponent, styleCtx.entryPointHashedName, blockIndex, styleContent, styleStartLocation)
+	if scoped.err != nil {
+		return fmt.Errorf("fatal error processing entry point scoped CSS: %w", scoped.err)
 	}
-	styleCtx.expCtx.diagnostics = append(styleCtx.expCtx.diagnostics, diagnostics...)
-	styleCtx.scopedCSSBuilder.WriteString(*styleContent)
+	styleCtx.expCtx.diagnostics = append(styleCtx.expCtx.diagnostics, scoped.diagnostics...)
+	styleCtx.scopedCSSBuilder.WriteString(scoped.css)
 	styleCtx.scopedCSSBuilder.WriteString("\n")
 	*styleCtx.hasScopedStyles = true
 	return nil
+}
+
+// scopeStyleBlock scopes one style block of a component through the run's analysis
+// context, records the stylesheets it imported, and returns diagnostics this expander
+// owns.
+//
+// Takes component (*annotator_dto.ParsedComponent) which owns the block.
+// Takes hashedName (string) which is the component's hashed name and scope ID.
+// Takes blockIndex (int) which is the block's index among the component's style blocks.
+// Takes content (string) which is the block's CSS.
+// Takes startLocation (ast_domain.Location) which is where the block's content starts.
+//
+// Returns scopedStyleResult which holds the scoped CSS and this expander's copies of the
+// diagnostics.
+func (exp *PartialExpander) scopeStyleBlock(
+	ctx context.Context,
+	component *annotator_dto.ParsedComponent,
+	hashedName string,
+	blockIndex int,
+	content string,
+	startLocation ast_domain.Location,
+) scopedStyleResult {
+	scoped := exp.analysis.scopedStyle(ctx, scopedStyleRequest{
+		processor:     exp.cssProcessor,
+		reader:        exp.styleRecorder.inner,
+		component:     component,
+		hashedName:    hashedName,
+		content:       content,
+		startLocation: startLocation,
+		blockIndex:    blockIndex,
+	})
+	exp.styleRecorder.recordPaths(scoped.importedPaths)
+	scoped.diagnostics = cloneDiagnostics(scoped.diagnostics)
+	return scoped
 }
 
 // finaliseExpansion builds the final expansion result.
@@ -380,7 +411,7 @@ func (*PartialExpander) finaliseExpansion(
 		PotentialInvocations: expCtx.getSortedPartialInvocations(),
 	}
 
-	l.Internal("--- [EXPANDER END] Partial Expansion Stage Completed ---",
+	l.Internal(ctx, "--- [EXPANDER END] Partial Expansion Stage Completed ---",
 		logger_domain.Int("diagnostics_found", len(allDiagnostics)),
 		logger_domain.Int("unique_invocations_found", len(result.PotentialInvocations)),
 	)
@@ -390,11 +421,22 @@ func (*PartialExpander) finaliseExpansion(
 // createEmptyExpansionResult creates an expansion result for components that have no
 // template.
 //
-// Returns *annotator_dto.ExpansionResult which contains empty or nil values for all
-// fields.
-func createEmptyExpansionResult() *annotator_dto.ExpansionResult {
+// Takes mainComponent (*annotator_dto.ParsedComponent) which is the template-less entry
+// point component.
+//
+// Returns *annotator_dto.ExpansionResult which holds an empty AST that records the entry
+// point's source path, with every other field empty.
+func createEmptyExpansionResult(mainComponent *annotator_dto.ParsedComponent) *annotator_dto.ExpansionResult {
 	return &annotator_dto.ExpansionResult{
-		FlattenedAST:         &ast_domain.TemplateAST{},
+		FlattenedAST: &ast_domain.TemplateAST{
+			SourcePath:        &mainComponent.SourcePath,
+			ExpiresAtUnixNano: nil,
+			Metadata:          nil,
+			RootNodes:         nil,
+			Diagnostics:       nil,
+			SourceSize:        0,
+			Tidied:            false,
+		},
 		CombinedCSS:          "",
 		PotentialInvocations: nil,
 	}
@@ -412,7 +454,7 @@ func checkForCriticalErrors(ctx context.Context, expCtx *expansionContext) error
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Error("Halting expansion due to critical errors found during recursive walk.", logger_domain.Int("error_count", countErrors(expCtx.diagnostics)))
+	l.Error(ctx, "Halting expansion due to critical errors found during recursive walk.", logger_domain.Int("error_count", countErrors(expCtx.diagnostics)))
 
 	for _, diagnostic := range expCtx.diagnostics {
 		if strings.Contains(diagnostic.Message, "Circular dependency detected") {
@@ -522,41 +564,44 @@ func countNodesWithoutAnnotationAt(nodes []*ast_domain.TemplateNode, depth int) 
 	return count
 }
 
-// stampNodesWithPackageRecursive is the inner recursive implementation that stamps nodes
-// using a pre-allocated arena.
+// stampNodesWithPackageRecursive fills in missing package aliases and source paths in a
+// subtree.
 //
 // Takes nodes ([]*ast_domain.TemplateNode) which are the nodes to stamp.
 // Takes packageAlias (string) which is the package alias to set.
 // Takes sourcePath (string) which is the source file path to set.
-// Takes arena ([]ast_domain.GoGeneratorAnnotation) which is the pre-allocated annotation
-// batch.
-// Takes idx (*int) which tracks the next free slot in the arena.
+// Takes arena ([]ast_domain.GoGeneratorAnnotation) which must have space for each node
+// that needs annotations.
+// Takes index (*int) which tracks the next free slot in the arena.
 func stampNodesWithPackageRecursive(
 	nodes []*ast_domain.TemplateNode,
 	packageAlias string,
 	sourcePath string,
 	arena []ast_domain.GoGeneratorAnnotation,
-	idx *int,
+	index *int,
 ) {
-	stampNodesWithPackageRecursiveAt(nodes, packageAlias, sourcePath, arena, idx, 0)
+	stampNodesWithPackageRecursiveAt(nodes, &packageAlias, &sourcePath, arena, index, 0)
 }
 
-// stampNodesWithPackageRecursiveAt is the depth-tracked recursion behind
-// stampNodesWithPackageRecursive.
+// stampNodesWithPackageRecursiveAt fills in missing package aliases and source paths
+// below the depth limit.
+//
+// Stamped nodes share the supplied alias and path. Nodes that need annotations take
+// successive slots from arena.
 //
 // Takes nodes ([]*ast_domain.TemplateNode) which are the nodes to stamp.
-// Takes packageAlias (string) which is the package alias to set.
-// Takes sourcePath (string) which is the source file path to set.
-// Takes arena ([]ast_domain.GoGeneratorAnnotation) which is the pre-allocated annotation
-// batch.
-// Takes idx (*int) which tracks the next free slot in the arena.
+// Takes packageAlias (*string) which is the package alias to set.
+// Takes sourcePath (*string) which is the source file path to set.
+// Takes arena ([]ast_domain.GoGeneratorAnnotation) which must have space for each node
+// that needs annotations.
+// Takes index (*int) which tracks the next free slot in the arena.
 // Takes depth (int) which is the current recursion depth, capped at maxAnnotatorDepth.
 func stampNodesWithPackageRecursiveAt(
 	nodes []*ast_domain.TemplateNode,
-	packageAlias string,
-	sourcePath string,
+	packageAlias *string,
+	sourcePath *string,
 	arena []ast_domain.GoGeneratorAnnotation,
-	idx *int,
+	index *int,
 	depth int,
 ) {
 	if depth >= maxAnnotatorDepth {
@@ -564,20 +609,20 @@ func stampNodesWithPackageRecursiveAt(
 	}
 	for _, node := range nodes {
 		if node.GoAnnotations == nil {
-			node.GoAnnotations = &arena[*idx]
-			*idx++
+			node.GoAnnotations = &arena[*index]
+			*index++
 		}
 		if node.GoAnnotations.OriginalPackageAlias == nil {
-			node.GoAnnotations.OriginalPackageAlias = &packageAlias
+			node.GoAnnotations.OriginalPackageAlias = packageAlias
 		}
 		if node.GoAnnotations.OriginalSourcePath == nil {
-			node.GoAnnotations.OriginalSourcePath = &sourcePath
+			node.GoAnnotations.OriginalSourcePath = sourcePath
 		}
 		stampDynamicAttributesWithSourcePath(node, sourcePath)
 		stampDirectivesWithSourcePath(node, sourcePath)
 		stampRichTextWithSourcePath(node, sourcePath)
 		if len(node.Children) > 0 {
-			stampNodesWithPackageRecursiveAt(node.Children, packageAlias, sourcePath, arena, idx, depth+1)
+			stampNodesWithPackageRecursiveAt(node.Children, packageAlias, sourcePath, arena, index, depth+1)
 		}
 	}
 }
@@ -588,15 +633,16 @@ func stampNodesWithPackageRecursiveAt(
 //
 // Takes node (*ast_domain.TemplateNode) which is the node whose attributes will be
 // updated.
-// Takes sourcePath (string) which is the path to set on the attributes.
-func stampDynamicAttributesWithSourcePath(node *ast_domain.TemplateNode, sourcePath string) {
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+// Takes sourcePath (*string) which is the path to set on the attributes, shared by every
+// attribute it is set on.
+func stampDynamicAttributesWithSourcePath(node *ast_domain.TemplateNode, sourcePath *string) {
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		if attr.GoAnnotations == nil {
 			attr.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
 		}
 		if attr.GoAnnotations.OriginalSourcePath == nil {
-			attr.GoAnnotations.OriginalSourcePath = &sourcePath
+			attr.GoAnnotations.OriginalSourcePath = sourcePath
 		}
 	}
 }
@@ -606,8 +652,9 @@ func stampDynamicAttributesWithSourcePath(node *ast_domain.TemplateNode, sourceP
 // from the partial's source file.
 //
 // Takes node (*ast_domain.TemplateNode) which is the node whose directives to stamp.
-// Takes sourcePath (string) which is the source path to set.
-func stampDirectivesWithSourcePath(node *ast_domain.TemplateNode, sourcePath string) {
+// Takes sourcePath (*string) which is the source path to set, shared by every directive
+// it is set on.
+func stampDirectivesWithSourcePath(node *ast_domain.TemplateNode, sourcePath *string) {
 	stampDirective := func(d *ast_domain.Directive) {
 		if d == nil {
 			return
@@ -616,35 +663,35 @@ func stampDirectivesWithSourcePath(node *ast_domain.TemplateNode, sourcePath str
 			d.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
 		}
 		if d.GoAnnotations.OriginalSourcePath == nil {
-			d.GoAnnotations.OriginalSourcePath = &sourcePath
+			d.GoAnnotations.OriginalSourcePath = sourcePath
 		}
 	}
 
-	stampDirective(node.DirIf)
-	stampDirective(node.DirElseIf)
-	stampDirective(node.DirElse)
-	stampDirective(node.DirFor)
-	stampDirective(node.DirShow)
-	stampDirective(node.DirModel)
-	stampDirective(node.DirRef)
-	stampDirective(node.DirClass)
-	stampDirective(node.DirStyle)
-	stampDirective(node.DirText)
-	stampDirective(node.DirHTML)
-	stampDirective(node.DirKey)
-	stampDirective(node.DirContext)
-	stampDirective(node.DirScaffold)
-	for _, bindDirective := range node.Binds {
+	stampDirective(node.GetDirective(ast_domain.DirectiveIf))
+	stampDirective(node.GetDirective(ast_domain.DirectiveElseIf))
+	stampDirective(node.GetDirective(ast_domain.DirectiveElse))
+	stampDirective(node.GetDirective(ast_domain.DirectiveFor))
+	stampDirective(node.GetDirective(ast_domain.DirectiveShow))
+	stampDirective(node.GetDirective(ast_domain.DirectiveModel))
+	stampDirective(node.GetDirective(ast_domain.DirectiveRef))
+	stampDirective(node.GetDirective(ast_domain.DirectiveClass))
+	stampDirective(node.GetDirective(ast_domain.DirectiveStyle))
+	stampDirective(node.GetDirective(ast_domain.DirectiveText))
+	stampDirective(node.GetDirective(ast_domain.DirectiveHTML))
+	stampDirective(node.GetDirective(ast_domain.DirectiveKey))
+	stampDirective(node.GetDirective(ast_domain.DirectiveContext))
+	stampDirective(node.GetDirective(ast_domain.DirectiveScaffold))
+	for _, bindDirective := range node.Binds() {
 		stampDirective(bindDirective)
 	}
 
-	for _, eventDirectives := range node.OnEvents {
+	for _, eventDirectives := range node.OnEvents() {
 		for i := range eventDirectives {
 			stampDirective(&eventDirectives[i])
 		}
 	}
 
-	for _, eventDirectives := range node.CustomEvents {
+	for _, eventDirectives := range node.CustomEvents() {
 		for i := range eventDirectives {
 			stampDirective(&eventDirectives[i])
 		}
@@ -656,15 +703,16 @@ func stampDirectivesWithSourcePath(node *ast_domain.TemplateNode, sourcePath str
 // file.
 //
 // Takes node (*ast_domain.TemplateNode) which is the node whose RichText parts to stamp.
-// Takes sourcePath (string) which is the source path to set.
-func stampRichTextWithSourcePath(node *ast_domain.TemplateNode, sourcePath string) {
-	for i := range node.RichText {
-		part := &node.RichText[i]
+// Takes sourcePath (*string) which is the source path to set, shared by every part it is
+// set on.
+func stampRichTextWithSourcePath(node *ast_domain.TemplateNode, sourcePath *string) {
+	for i := range node.RichText() {
+		part := &node.RichText()[i]
 		if part.GoAnnotations == nil {
 			part.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
 		}
 		if part.GoAnnotations.OriginalSourcePath == nil {
-			part.GoAnnotations.OriginalSourcePath = &sourcePath
+			part.GoAnnotations.OriginalSourcePath = sourcePath
 		}
 	}
 }

@@ -39,13 +39,13 @@ import (
 func (d *document) GetImplementations(ctx context.Context, position protocol.Position) ([]protocol.Location, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
-		l.Debug("GetImplementations: No annotated AST available")
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
+		l.Debug(ctx, "GetImplementations: No annotated AST available")
 		return []protocol.Location{}, nil
 	}
 
 	if d.TypeInspector == nil {
-		l.Debug("GetImplementations: No TypeInspector available")
+		l.Debug(ctx, "GetImplementations: No TypeInspector available")
 		return []protocol.Location{}, nil
 	}
 
@@ -54,23 +54,23 @@ func (d *document) GetImplementations(ctx context.Context, position protocol.Pos
 		return []protocol.Location{}, nil
 	}
 
-	l.Debug("GetImplementations: Looking for implementations",
+	l.Debug(ctx, "GetImplementations: Looking for implementations",
 		logger_domain.String("typeName", typeName),
 		logger_domain.String("packagePath", packagePath))
 
 	index := d.TypeInspector.GetImplementationIndex()
 	if index == nil {
-		l.Debug("GetImplementations: Implementation index not available")
+		l.Debug(ctx, "GetImplementations: Implementation index not available")
 		return []protocol.Location{}, nil
 	}
 
 	implementors := index.FindImplementations(packagePath, typeName)
 	if len(implementors) == 0 {
-		l.Debug("GetImplementations: No implementations found")
+		l.Debug(ctx, "GetImplementations: No implementations found")
 		return []protocol.Location{}, nil
 	}
 
-	l.Debug("GetImplementations: Found implementations",
+	l.Debug(ctx, "GetImplementations: Found implementations",
 		logger_domain.Int("count", len(implementors)))
 
 	return buildImplementorLocations(implementors), nil
@@ -85,7 +85,7 @@ func (d *document) GetImplementations(ctx context.Context, position protocol.Pos
 // Returns packagePath (string) which is the canonical package path of the type.
 // Returns ok (bool) which indicates whether the extraction was successful.
 func (d *document) extractImplementationTypeInfo(ctx context.Context, position protocol.Position) (typeName, packagePath string, ok bool) {
-	return extractTypeInfoAtPosition(ctx, d.AnnotationResult.AnnotatedAST, position, d.URI.Filename(), "GetImplementations")
+	return extractTypeInfoAtPosition(ctx, d.annotation().AnnotatedAST, position, d.URI.Filename(), "GetImplementations")
 }
 
 // extractTypeInfoAtPosition finds the type name and package path of the expression at the
@@ -105,19 +105,19 @@ func extractTypeInfoAtPosition(ctx context.Context, ast *ast_domain.TemplateAST,
 
 	targetExpr, _ := findExpressionAtPosition(ctx, ast, position, filename)
 	if targetExpr == nil {
-		l.Debug(debugLabel + ": No expression found at position")
+		l.Debug(ctx, debugLabel+": No expression found at position")
 		return "", "", false
 	}
 
 	ann := targetExpr.GetGoAnnotation()
 	if ann == nil || ann.ResolvedType == nil {
-		l.Debug(debugLabel + ": Expression has no resolved type")
+		l.Debug(ctx, debugLabel+": Expression has no resolved type")
 		return "", "", false
 	}
 
 	typeName, _, ok = inspector_domain.DeconstructTypeExpr(ann.ResolvedType.TypeExpression)
 	if !ok || typeName == "" {
-		l.Debug(debugLabel + ": Could not extract type name from expression")
+		l.Debug(ctx, debugLabel+": Could not extract type name from expression")
 		return "", "", false
 	}
 

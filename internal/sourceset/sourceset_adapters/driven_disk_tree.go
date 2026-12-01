@@ -59,6 +59,18 @@ func NewDiskTree(baseDir string, openSandbox func() (safedisk.Sandbox, error)) *
 	return &DiskTree{openSandbox: openSandbox, baseDir: baseDir}
 }
 
+// NewReadOnlyDiskTree creates a disk tree rooted at baseDir that reads through its own
+// read-only sandbox, for callers that hold no sandbox factory.
+//
+// Takes baseDir (string) which is the project root.
+//
+// Returns sourceset_domain.SourceTreePort which reads the project from disk.
+func NewReadOnlyDiskTree(baseDir string) sourceset_domain.SourceTreePort {
+	return NewDiskTree(baseDir, func() (safedisk.Sandbox, error) {
+		return safedisk.NewSandbox(baseDir, safedisk.ModeReadOnly)
+	})
+}
+
 // Stat returns information about a path relative to the project root.
 //
 // Takes relPath (string) which is the relative path.

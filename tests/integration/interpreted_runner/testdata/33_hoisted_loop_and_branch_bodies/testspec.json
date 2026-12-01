@@ -1,0 +1,7 @@
+{
+  "description": "Renders loop and conditional bodies that are static, so the generator hoists them to shared package variables: a keyed loop whose every iteration appends the same node, a p-if chain where only some branch bodies are static, and a loop with a condition on the same node. Each iteration and branch must render as if built afresh.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

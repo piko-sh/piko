@@ -86,11 +86,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1.AttributeWriters = tempVar2Slice
 	_, tempVar3Slice := arena.GetChildSlice(1)
 	tempVar1.Children = tempVar3Slice
-	tempVar4 := pikoruntime.ClassesFromStringBytesArena(arena, "avatar avatar-"+pageData.Options.Shape)
+	tempVar4 := pikoruntime.BuildClassBytes2Arena(arena, "avatar avatar-", pageData.Options.Shape)
 	if tempVar4 != nil {
 		tempVar5 := arena.GetDirectWriter()
 		tempVar5.SetName("class")
-		tempVar5.AppendPooledBytes(tempVar4)
+		tempVar5.AppendEscapePooledBytes(tempVar4)
 		tempVar1.AttributeWriters = append(tempVar1.AttributeWriters, tempVar5)
 	}
 	// line partials/factory-default.pk:23

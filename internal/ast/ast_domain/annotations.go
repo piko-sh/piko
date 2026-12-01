@@ -18,14 +18,11 @@
 
 package ast_domain
 
-// Defines annotation structures that attach metadata to AST nodes for guiding code
-// generation and runtime behaviour. Contains type information, collection data,
-// responsive image variants, and compilation flags used throughout the template
-// processing pipeline.
-
 import (
 	goast "go/ast"
 	"maps"
+
+	"piko.sh/piko/internal/typefacts"
 )
 
 // RuntimeAnnotation holds metadata that controls how requests are handled at runtime.
@@ -190,6 +187,12 @@ type ResolvedTypeInfo struct {
 	// "my-project/dist/pages/main_1b2e523d".
 	CanonicalPackagePath string
 
+	// CanonicalTypeString identifies the resolved type by full import paths.
+	//
+	// An empty string means the type did not come from type facts. Use the name only while
+	// its shape matches TypeExpression.
+	CanonicalTypeString string
+
 	// InitialPackagePath is the package path where a generic type was instantiated,
 	// providing context to resolve substituted type arguments (empty for non-generic types).
 	InitialPackagePath string
@@ -269,6 +272,21 @@ func (rt *ResolvedTypeInfo) Clone() *ResolvedTypeInfo {
 		return nil
 	}
 	return new(*rt)
+}
+
+// TypeRef describes the resolved type in the form the typefacts predicates read.
+//
+// Returns typefacts.TypeRef which is empty when the receiver is nil.
+func (rt *ResolvedTypeInfo) TypeRef() typefacts.TypeRef {
+	if rt == nil {
+		return typefacts.TypeRef{}
+	}
+	return typefacts.TypeRef{
+		Expression:           rt.TypeExpression,
+		PackageAlias:         rt.PackageAlias,
+		CanonicalPackagePath: rt.CanonicalPackagePath,
+		Underlying:           rt.UnderlyingTypeString,
+	}
 }
 
 // Clone creates a shallow copy of the ResolvedSymbol.

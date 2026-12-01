@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	dashboard "testcase_11_nested_queries/pages/pages_dashboard_0fcaf832"
+	dashboard "testcase_11_nested_queries/dist/pages/pages_dashboard_f17c0b60"
 )
 
 func TestNestedQueries_DescendantSelector(t *testing.T) {

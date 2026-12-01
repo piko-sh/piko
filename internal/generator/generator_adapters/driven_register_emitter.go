@@ -40,10 +40,7 @@ const (
 // RegisterEmitter is a driven adapter responsible for generating the single Go file that
 // imports all compiled component packages for their side effects, ensuring they are
 // linked into the final server binary.
-type RegisterEmitter struct {
-	// fsWriter writes the generated output to the file system.
-	fsWriter generator_domain.FSWriterPort
-}
+type RegisterEmitter struct{}
 
 var (
 	_ generator_domain.RegisterEmitterPort = (*RegisterEmitter)(nil)
@@ -51,12 +48,9 @@ var (
 
 // NewRegisterEmitter creates a new registry emitter.
 //
-// Takes fsWriter (generator_domain.FSWriterPort) which handles file system write
-// operations.
-//
-// Returns *RegisterEmitter which is ready to emit registry entries.
-func NewRegisterEmitter(fsWriter generator_domain.FSWriterPort) *RegisterEmitter {
-	return &RegisterEmitter{fsWriter: fsWriter}
+// Returns *RegisterEmitter which generates the register file content.
+func NewRegisterEmitter() *RegisterEmitter {
+	return &RegisterEmitter{}
 }
 
 // Generate generates the register file content for the given package paths.
@@ -70,24 +64,6 @@ func (*RegisterEmitter) Generate(_ context.Context, allPackagePaths []string) ([
 	fileAST := createRegisterFileAST(allPackagePaths)
 
 	return formatRegisterFile(fileAST)
-}
-
-// Emit creates and writes the register file (e.g., piko_register.go).
-//
-// Takes outputPath (string) which specifies the destination file path.
-// Takes allPackagePaths ([]string) which lists the Go package paths for the components to
-// include in the build.
-//
-// Returns error when generation fails or the file cannot be written.
-func (e *RegisterEmitter) Emit(ctx context.Context, outputPath string, allPackagePaths []string) error {
-	content, err := e.Generate(ctx, allPackagePaths)
-	if err != nil {
-		return fmt.Errorf("generating register file content: %w", err)
-	}
-	if err := e.fsWriter.WriteFile(ctx, outputPath, content); err != nil {
-		return fmt.Errorf("writing register file to %q: %w", outputPath, err)
-	}
-	return nil
 }
 
 // createRegisterFileAST builds a Go syntax tree for the register file.

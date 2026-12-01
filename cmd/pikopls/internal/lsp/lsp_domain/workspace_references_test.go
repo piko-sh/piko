@@ -115,7 +115,7 @@ func TestFindAllReferences(t *testing.T) {
 			ws := createTestWorkspace()
 			maps.Copy(ws.documents, testCase.documents)
 
-			locations, err := ws.FindAllReferences(context.Background(), testCase.uri, testCase.position)
+			locations, err := ws.FindAllReferences(t.Context(), testCase.uri, testCase.position)
 
 			require.NoError(t, err)
 			require.NotNil(t, locations)
@@ -128,13 +128,14 @@ func TestFindAllReferencesReportsAnalysisFailure(t *testing.T) {
 	t.Parallel()
 
 	ws := createTestWorkspace()
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(errors.New("client closed the request"))
+	clientClosed := errors.New("client closed the request")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(clientClosed)
 
 	locations, err := ws.FindAllReferences(ctx, "file:///project/unopened.pk", referenceTestPosition)
 
 	require.Error(t, err)
-	assert.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, err, clientClosed, "the error carries why the request was cancelled")
 	assert.Contains(t, err.Error(), "analysing document for reference search")
 	assert.Nil(t, locations)
 }
@@ -192,7 +193,7 @@ func TestSearchAllDocuments(t *testing.T) {
 
 			ws := createTestWorkspace()
 			maps.Copy(ws.documents, testCase.documents)
-			ctx, cancel := context.WithCancelCause(context.Background())
+			ctx, cancel := context.WithCancelCause(t.Context())
 			defer cancel(nil)
 			if testCase.cancelCause != nil {
 				cancel(testCase.cancelCause)
@@ -232,14 +233,14 @@ func newReferenceTestDocument(uri protocol.DocumentURI, expression ast_domain.Ex
 	node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
 		OriginalSourcePath: new(uri.Filename()),
 	}
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: expression,
 		Location:   ast_domain.Location{Line: 2, Column: 1},
 		AttributeRange: ast_domain.Range{
 			Start: ast_domain.Location{Line: 2, Column: 1},
 			End:   ast_domain.Location{Line: 2, Column: 20},
 		},
-	}
+	})
 
 	return newTestDocumentBuilder().
 		WithURI(uri).

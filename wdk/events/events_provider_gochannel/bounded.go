@@ -125,10 +125,11 @@ type publication struct {
 	bytes int64
 }
 
-// publicationCompletion pairs a delivery result with the caller cancellation context.
+// publicationCompletion pairs a delivery result with the message that can cancel its
+// acknowledgement wait.
 type publicationCompletion struct {
-	// ctx carries the caller cancellation while waiting for acknowledgement.
-	ctx context.Context
+	// message supplies the cancellation context for the acknowledgement wait.
+	message *message.Message
 
 	// done receives the delivery result when acknowledgement waiting is enabled.
 	done chan error
@@ -399,7 +400,7 @@ func (p *boundedPublisher) enqueue(topic string, t *publicationTopic, messages [
 		entry := publication{msg: copied, bytes: messageWeight(topic, msg), done: nil}
 		if p.config.BlockPublishUntilSubscriberAck {
 			entry.done = make(chan error, 1)
-			completions = append(completions, publicationCompletion{ctx: msg.Context(), done: entry.done})
+			completions = append(completions, publicationCompletion{message: msg, done: entry.done})
 		}
 		t.queue = append(t.queue, entry)
 	}
@@ -507,7 +508,7 @@ func messageWeight(topic string, msg *message.Message) int64 {
 // awaitPublications waits for delivery results until all complete or one fails.
 //
 // Takes completions ([]publicationCompletion) which pairs each result channel with its
-// cancellation context.
+// message.
 //
 // Returns error when a delivery fails or a waiting caller cancels, or nil when all waits
 // succeed.
@@ -518,8 +519,8 @@ func awaitPublications(completions []publicationCompletion) error {
 			if err != nil {
 				return err
 			}
-		case <-completion.ctx.Done():
-			return completion.ctx.Err()
+		case <-completion.message.Context().Done():
+			return completion.message.Context().Err()
 		}
 	}
 	return nil

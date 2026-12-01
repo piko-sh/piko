@@ -4,18 +4,18 @@ package db
 
 import "context"
 
-const cleanupoldresolvedreceipts = `DELETE FROM workflow_receipts
+const cleanupOldResolvedReceipts = `DELETE FROM workflow_receipts
 WHERE id IN (SELECT id FROM workflow_receipts WHERE status IN ('RESOLVED', 'TIMED_OUT') AND COALESCE(resolved_at, updated_at) < ?1 ORDER BY COALESCE(resolved_at, updated_at), id LIMIT 100);`
 
 func (queries *Queries) CleanupOldResolvedReceipts(ctx context.Context, p1 int64) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, cleanupoldresolvedreceipts, p1)
+	results, err := queries.writer.ExecContext(ctx, cleanupOldResolvedReceipts, p1)
 	if err != nil {
 		return 0, err
 	}
 	return results.RowsAffected()
 }
 
-const listfailedtasks = `SELECT
+const listFailedTasks = `SELECT
     id, workflow_id, executor, priority,
     payload, config,
     result, status, execute_at, attempt, last_error, created_at, updated_at, deduplication_key,
@@ -52,7 +52,7 @@ type ListFailedTasksRow struct {
 }
 
 func (queries *Queries) ListFailedTasks(ctx context.Context) ([]ListFailedTasksRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listfailedtasks)
+	rows, err := queries.reader.QueryContext(ctx, listFailedTasks)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +75,7 @@ func (queries *Queries) ListFailedTasks(ctx context.Context) ([]ListFailedTasksR
 	return results, nil
 }
 
-const timeoutstalereceipts = `UPDATE workflow_receipts
+const timeoutStaleReceipts = `UPDATE workflow_receipts
 SET status = 'TIMED_OUT', updated_at = ?1
 WHERE id IN (SELECT id FROM workflow_receipts WHERE status = 'PENDING' AND created_at < ?2 ORDER BY created_at, id LIMIT 500);`
 
@@ -85,7 +85,7 @@ type TimeoutStaleReceiptsParams struct {
 }
 
 func (queries *Queries) TimeoutStaleReceipts(ctx context.Context, params TimeoutStaleReceiptsParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, timeoutstalereceipts, params.UpdatedAt, params.CreatedAt)
+	results, err := queries.writer.ExecContext(ctx, timeoutStaleReceipts, params.UpdatedAt, params.CreatedAt)
 	if err != nil {
 		return 0, err
 	}

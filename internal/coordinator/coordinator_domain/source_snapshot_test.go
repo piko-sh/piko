@@ -22,16 +22,17 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"sync"
-
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
@@ -39,7 +40,7 @@ import (
 type countingFSReader struct {
 	inner *mockFSReader
 	reads map[string]int
-	mu sync.Mutex
+	mu    sync.Mutex
 }
 
 func (c *countingFSReader) ReadFile(ctx context.Context, path string) ([]byte, error) {
@@ -47,6 +48,10 @@ func (c *countingFSReader) ReadFile(ctx context.Context, path string) ([]byte, e
 	c.reads[path]++
 	c.mu.Unlock()
 	return c.inner.ReadFile(ctx, path)
+}
+
+func (c *countingFSReader) StatFile(ctx context.Context, filePath string) (fs.FileInfo, error) {
+	return c.inner.StatFile(ctx, filePath)
 }
 
 func (c *countingFSReader) readsOf(path string) int {
@@ -76,7 +81,7 @@ type snapshotFixture struct {
 
 const (
 	snapshotFixturePath = "/project/pages/index.pk"
-	keyTestScript = "\n<script type=\"application/x-go\">\npackage main\n\nimport (\n\t\"strings\"\n\t\"piko.sh/piko\"\n)\n\nfunc Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Metadata, error) {\n\treturn piko.NoResponse{}, piko.Metadata{}, nil\n}\n</script>\n"
+	keyTestScript       = "\n<script type=\"application/x-go\">\npackage main\n\nimport (\n\t\"strings\"\n\t\"piko.sh/piko\"\n)\n\nfunc Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Metadata, error) {\n\treturn piko.NoResponse{}, piko.Metadata{}, nil\n}\n</script>\n"
 )
 
 func newSnapshotFixture(t *testing.T, now, modTime time.Time, verify bool) snapshotFixture {
@@ -164,10 +169,23 @@ func TestSourceSnapshot_ReadsEachFileOnce(t *testing.T) {
 	assert.Equal(t, 1, reader.readsOf("/a.pk"))
 }
 
-type fakeTypeUniverse struct{ fingerprint string }
+type fakeTypeUniverse struct {
+	fingerprint string
+	mu          sync.Mutex
+	calls       []string
+}
 
-func (f *fakeTypeUniverse) TypeUniverseFingerprint(context.Context) (string, error) {
-	return f.fingerprint, nil
+func (f *fakeTypeUniverse) UniverseKey(_ context.Context, baseDir string, moduleName string) (inspector_dto.UniverseKey, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, baseDir+"|"+moduleName)
+	return inspector_dto.UniverseKey{ModuleRoot: baseDir, Fingerprint: f.fingerprint}, nil
+}
+
+func (f *fakeTypeUniverse) callsMade() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
 }
 
 func introspectionKey(t *testing.T, universe *fakeTypeUniverse, page, goFile string) string {
@@ -186,7 +204,7 @@ func introspectionKey(t *testing.T, universe *fakeTypeUniverse, page, goFile str
 		applyCoordinatorOptions(WithBaseDirSandbox(sandbox), WithTypeUniverseFingerprint(universe)))
 
 	snapshot := newSourceSnapshot(service.fsReader, time.Now())
-	key, _, err := service.snapshotIntrospectionHash(context.Background(), snapshot,
+	key, err := service.snapshotIntrospectionHash(t.Context(), snapshot, service.resolver,
 		[]string{"/project/pages/index.pk", "/project/pkg/util.go"})
 	require.NoError(t, err)
 	return key
@@ -280,19 +298,19 @@ func TestBuildNextPending_RequeuesWhenASourceChangedDuringTheBuild(t *testing.T)
 	request := coordinator_dto.NewFullBuild(preparedTestEntries(), "c").BuildRequest()
 	snapshot := newSourceSnapshot(&mockFSReader{Files: map[string][]byte{snapshotFixturePath: []byte("new")}}, time.Now())
 	snapshot.recordHash(snapshotFixturePath, hashBytes([]byte("old")))
-	service.enqueuePreparedBuild(t.Context(), request, &preparedSources{snapshot: snapshot, inputHash: "stale-hash", inputPaths: []string{snapshotFixturePath}})
+	service.lanes.primary.enqueuePreparedBuild(t.Context(), request, &preparedSources{snapshot: snapshot, inputHash: "stale-hash", inputPaths: []string{snapshotFixturePath}})
 
 	waiter := &buildWaiter{done: make(chan struct{}), signature: buildRequestSignature(request)}
-	service.waiters.Store("stale-hash", waiter)
+	storeWaiter(service, "stale-hash", waiter)
 
-	require.True(t, service.buildNextPending(t.Context()))
+	require.True(t, service.lanes.primary.buildNextPending(t.Context()))
 
 	select {
 	case <-waiter.done:
 		t.Fatal("a waiter must not receive a result built from sources that changed under it")
 	default:
 	}
-	assert.Len(t, service.pendingOrder, 1, "the build is queued again over fresh sources")
+	assert.Len(t, service.lanes.primary.pendingOrder, 1, "the build is queued again over fresh sources")
 	_, cacheErr := service.cache.Get(t.Context(), "stale-hash")
 	assert.ErrorIs(t, cacheErr, ErrCacheMiss, "nothing is cached under the stale key")
 }

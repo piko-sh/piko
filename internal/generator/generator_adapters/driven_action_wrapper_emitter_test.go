@@ -298,7 +298,7 @@ func TestEmitWrappers(t *testing.T) {
 			},
 		},
 		{
-			name: "action with optional param uses address-of",
+			name: "optional struct param is nil unless the request carries fields",
 			specs: []annotator_dto.ActionSpec{
 				baseSpec("test.action", annotator_dto.ParamSpec{
 					Name:     "input",
@@ -312,7 +312,224 @@ func TestEmitWrappers(t *testing.T) {
 				}),
 			},
 			wantContains: []string{
-				"&input",
+				"var input *test_85f6456c.CreateInput",
+				`if len(pikobinder.ActionInputSource(argsMap, "input")) > 0 {`,
+				"var inputValue test_85f6456c.CreateInput",
+				"input = &inputValue",
+				"return a.Call(input)",
+			},
+			wantNotContain: []string{
+				"a.Call(&input)",
+			},
+		},
+		{
+			name: "optional struct param beside a sibling is present only when its own key is",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action",
+					annotator_dto.ParamSpec{
+						Name:     "name",
+						GoType:   "string",
+						JSONName: "name",
+					},
+					annotator_dto.ParamSpec{
+						Name:     "input",
+						GoType:   "CreateInput",
+						JSONName: "input",
+						Optional: true,
+						Struct: &annotator_dto.TypeSpec{
+							Name:        "CreateInput",
+							PackagePath: testActionPackagePath,
+						},
+					},
+				),
+			},
+			wantContains: []string{
+				"var input *test_85f6456c.CreateInput",
+				`if argsMap["input"] != nil {`,
+				`pikobinder.ActionNestedInputSource(argsMap, "input")`,
+				"input = &inputValue",
+				"return a.Call(name, input)",
+			},
+			wantNotContain: []string{
+				`pikobinder.ActionInputSource(argsMap, "input")`,
+			},
+		},
+		{
+			name: "required struct param beside a sibling binds only from its own key",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action",
+					annotator_dto.ParamSpec{
+						Name:     "name",
+						GoType:   "string",
+						JSONName: "name",
+					},
+					annotator_dto.ParamSpec{
+						Name:     "input",
+						GoType:   "CreateInput",
+						JSONName: "input",
+						Struct: &annotator_dto.TypeSpec{
+							Name:        "CreateInput",
+							PackagePath: testActionPackagePath,
+						},
+					},
+				),
+			},
+			wantContains: []string{
+				"var input test_85f6456c.CreateInput",
+				`pikobinder.ActionNestedInputSource(argsMap, "input")`,
+				"pikobinder.WithValidation(true)",
+				"return a.Call(name, input)",
+			},
+			wantNotContain: []string{
+				`pikobinder.ActionInputSource(argsMap, "input")`,
+			},
+		},
+		{
+			name: "sole required struct param binds from its key or the flat arguments",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action",
+					annotator_dto.ParamSpec{
+						Name:     "_",
+						GoType:   "string",
+						JSONName: "_",
+					},
+					annotator_dto.ParamSpec{
+						Name:     "input",
+						GoType:   "CreateInput",
+						JSONName: "input",
+						Struct: &annotator_dto.TypeSpec{
+							Name:        "CreateInput",
+							PackagePath: testActionPackagePath,
+						},
+					},
+				),
+			},
+			wantContains: []string{
+				`pikobinder.ActionInputSource(argsMap, "input")`,
+			},
+			wantNotContain: []string{
+				"ActionNestedInputSource",
+			},
+		},
+		{
+			name: "optional struct param with a file upload field is present when the request has fields",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action", annotator_dto.ParamSpec{
+					Name:     "input",
+					GoType:   "UploadInput",
+					JSONName: "input",
+					Optional: true,
+					Struct: &annotator_dto.TypeSpec{
+						Name:        "UploadInput",
+						PackagePath: testActionPackagePath,
+						Fields: []annotator_dto.FieldSpec{
+							{Name: "Avatar", JSONName: "avatar", GoType: "piko.FileUpload", IsFileUpload: true},
+						},
+					},
+				}),
+			},
+			wantContains: []string{
+				"var input *test_85f6456c.UploadInput",
+				"if len(argsMap) > 0 {",
+				"input = &inputValue",
+			},
+		},
+		{
+			name: "optional struct param with a file upload field beside a sibling is present only when its own key is",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action",
+					annotator_dto.ParamSpec{
+						Name:     "name",
+						GoType:   "string",
+						JSONName: "name",
+					},
+					annotator_dto.ParamSpec{
+						Name:     "input",
+						GoType:   "UploadInput",
+						JSONName: "input",
+						Optional: true,
+						Struct: &annotator_dto.TypeSpec{
+							Name:        "UploadInput",
+							PackagePath: testActionPackagePath,
+							Fields: []annotator_dto.FieldSpec{
+								{Name: "Avatar", JSONName: "avatar", GoType: "piko.FileUpload", IsFileUpload: true},
+							},
+						},
+					},
+				),
+			},
+			wantContains: []string{
+				"var input *test_85f6456c.UploadInput",
+				`if argsMap["input"] != nil {`,
+				"input = &inputValue",
+			},
+			wantNotContain: []string{
+				"if len(argsMap) > 0 {",
+			},
+		},
+		{
+			name: "optional struct param beside a blank param keeps flat binding",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action",
+					annotator_dto.ParamSpec{
+						Name:     "_",
+						GoType:   "string",
+						JSONName: "_",
+					},
+					annotator_dto.ParamSpec{
+						Name:     "input",
+						GoType:   "CreateInput",
+						JSONName: "input",
+						Optional: true,
+						Struct: &annotator_dto.TypeSpec{
+							Name:        "CreateInput",
+							PackagePath: testActionPackagePath,
+						},
+					},
+				),
+			},
+			wantContains: []string{
+				`if len(pikobinder.ActionInputSource(argsMap, "input")) > 0 {`,
+			},
+		},
+		{
+			name: "optional scalar param is nil when its key is absent",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action", annotator_dto.ParamSpec{
+					Name:     "id",
+					GoType:   "int64",
+					JSONName: "id",
+					Optional: true,
+				}),
+			},
+			wantContains: []string{
+				"var id *int64",
+				`if argsMap["id"] != nil {`,
+				`idValueRaw, _ := argsMap["id"].(float64)`,
+				"idValue := int64(idValueRaw)",
+				"id = &idValue",
+				"return a.Call(id)",
+			},
+			wantNotContain: []string{
+				"a.Call(&id)",
+			},
+		},
+		{
+			name: "optional file upload param is nil when no file is sent",
+			specs: []annotator_dto.ActionSpec{
+				baseSpec("test.action", annotator_dto.ParamSpec{
+					Name:         "avatar",
+					GoType:       "FileUpload",
+					JSONName:     "avatar",
+					Optional:     true,
+					IsFileUpload: true,
+				}),
+			},
+			wantContains: []string{
+				"var avatar *piko.FileUpload",
+				`if argsMap["avatar"] != nil {`,
+				"avatar = &avatarValue",
+				"return a.Call(avatar)",
 			},
 		},
 		{

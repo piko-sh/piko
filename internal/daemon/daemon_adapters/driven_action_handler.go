@@ -61,6 +61,14 @@ const (
 	// larger than the action accepts.
 	errorCodePayloadTooLarge = "PAYLOAD_TOO_LARGE"
 
+	// errorCodeTooManyQueryArguments is the machine-readable code for a query string with
+	// more parameters than the action accepts.
+	errorCodeTooManyQueryArguments = "TOO_MANY_QUERY_ARGUMENTS"
+
+	// errorCodeInvalidQuery is the machine-readable code for a query string that cannot be
+	// parsed.
+	errorCodeInvalidQuery = "INVALID_QUERY"
+
 	// payloadTooLargeMessage is the message a client is shown for an oversized body.
 	payloadTooLargeMessage = "Request body too large"
 
@@ -141,9 +149,10 @@ const (
 	// the structural decoder allocates reflective storage.
 	defaultMaxJSONBodyDepth = 32
 
-	// maxQueryArgumentKeys bounds how many distinct query parameters are lifted into an
-	// action's arguments.
-	maxQueryArgumentKeys = 64
+	// defaultMaxQueryArguments bounds how many name=value pairs a GET or HEAD action's query
+	// string may carry when the route settings set no limit. It matches the binder's default
+	// field count, so a query the binder would accept is never refused here.
+	defaultMaxQueryArguments = 1000
 
 	// mediaTypeEventStream is the media type a client asks for to receive a stream.
 	mediaTypeEventStream = "text/event-stream"
@@ -159,6 +168,17 @@ var (
 	// errJSONDepthExceeded is returned when a request body's structural nesting exceeds the
 	// configured depth limit. It is wrapped with context before being surfaced to callers.
 	errJSONDepthExceeded = errors.New("JSON nesting depth exceeded")
+
+	// errTooManyQueryArguments is returned when a GET or HEAD action's query string carries
+	// more name=value pairs than the handler accepts.
+	errTooManyQueryArguments = errors.New("query string has too many parameters")
+
+	// errInvalidQuery is returned when a GET or HEAD action's query string cannot be parsed.
+	errInvalidQuery = errors.New("query string is malformed")
+
+	// errInvalidCaptchaMarker is returned when the captcha field-name marker of a
+	// captcha-protected action is not a single string.
+	errInvalidCaptchaMarker = errors.New("captcha field marker must be a single string")
 
 	// actionErrorType lets isRequestFault tell an action error apart from an error that only
 	// wraps one.
@@ -216,6 +236,10 @@ type ActionHandler struct {
 	// maxParallelBatchWorkers bounds how many entries of one parallel batch run at once; 0
 	// uses defaultParallelBatchWorkers.
 	maxParallelBatchWorkers int
+
+	// maxQueryArguments limits query pairs for GET and HEAD actions. Zero selects
+	// defaultMaxQueryArguments.
+	maxQueryArguments int
 
 	// compressResponses negotiates gzip or brotli for action responses.
 	compressResponses bool
@@ -303,6 +327,7 @@ func NewActionHandler(
 		requestTimeout:          0,
 		maxMultipartFormBytes:   0,
 		maxParallelBatchWorkers: 0,
+		maxQueryArguments:       0,
 		compressResponses:       false,
 	}
 }
@@ -391,7 +416,7 @@ func (h *ActionHandler) handleRequest(w http.ResponseWriter, request *http.Reque
 		),
 	)
 
-	l.Trace("Handling action request",
+	l.Trace(ctx, "Handling action request",
 		logger_domain.String(attributeKeyAction, entry.Name),
 	)
 
@@ -430,13 +455,11 @@ func (h *ActionHandler) handleHTTP(
 	entry ActionHandlerEntry,
 	span trace.Span,
 ) {
-	prepared, release, ok := h.prepareAction(ctx, w, request, entry)
+	ctx, prepared, release, ok := h.prepareAction(ctx, w, request, entry)
 	if !ok {
 		return
 	}
 	defer release()
-
-	ctx, _ = logger_domain.From(prepared.Ctx, log)
 
 	if h.handleCachedAction(ctx, w, prepared.Request, cachedActionParams{
 		Action:          prepared.Action,
@@ -510,7 +533,7 @@ func (h *ActionHandler) runSecurityValidation(
 
 	if !isSSEGetAliasRequest(request, entry) {
 		if csrfErr := h.validateCSRF(request, arguments); csrfErr != nil {
-			l.Warn("CSRF validation failed",
+			l.Warn(ctx, "CSRF validation failed",
 				logger_domain.String(attributeKeyAction, entry.Name),
 				logger_domain.Error(csrfErr),
 			)
@@ -525,7 +548,7 @@ func (h *ActionHandler) runSecurityValidation(
 	}
 
 	if captchaErr := h.validateCaptcha(ctx, request, action, arguments, entry.Name); captchaErr != nil {
-		l.Warn("Captcha validation failed",
+		l.Warn(ctx, "Captcha validation failed",
 			logger_domain.String(attributeKeyAction, entry.Name),
 			logger_domain.Error(captchaErr),
 		)
@@ -538,7 +561,7 @@ func (h *ActionHandler) runSecurityValidation(
 	}
 
 	if spamErr := h.validateSpamDetect(ctx, request, action, arguments, entry.Name); spamErr != nil {
-		l.Warn("Spam detection rejected submission",
+		l.Warn(ctx, "Spam detection rejected submission",
 			logger_domain.String(attributeKeyAction, entry.Name),
 			logger_domain.Error(spamErr),
 		)
@@ -603,7 +626,7 @@ func (h *ActionHandler) encodeActionResponse(
 
 	encoded, err := json.ConfigDefault.Marshal(response)
 	if err != nil {
-		l.Error("Failed to encode the action response",
+		l.Error(ctx, "Failed to encode the action response",
 			logger_domain.String(attributeKeyAction, actionName),
 			logger_domain.Error(err),
 		)
@@ -614,7 +637,7 @@ func (h *ActionHandler) encodeActionResponse(
 	}
 
 	if maxResponseSize > 0 && int64(len(encoded)) > maxResponseSize {
-		l.Error("Action response exceeds its declared size limit",
+		l.Error(ctx, "Action response exceeds its declared size limit",
 			logger_domain.String(attributeKeyAction, actionName),
 			logger_domain.Int("response_bytes", len(encoded)),
 			logger_domain.Int64("max_response_bytes", maxResponseSize),
@@ -675,10 +698,6 @@ type preparedAction struct {
 	// StartTime marks when the request began, for slow-action reporting.
 	StartTime time.Time
 
-	// Ctx is the request context after any limit has been applied. It replaces the caller's
-	// context for the rest of the request.
-	Ctx context.Context
-
 	// Action is the instance the transport dispatches to.
 	Action any
 
@@ -692,28 +711,30 @@ type preparedAction struct {
 	Limits actionLimits
 }
 
-// prepareAction runs every step both transports share, in the order both need.
+// prepareAction admits and validates an action request before dispatch.
 //
 // Takes w (http.ResponseWriter) which receives any rejection response.
 // Takes request (*http.Request) which is the incoming request.
 // Takes entry (ActionHandlerEntry) which creates the action and names it.
 //
+// Returns context.Context which carries the request logger and any applied limit for the
+// rest of the request.
 // Returns preparedAction which holds the admitted request, valid only when ok is true.
-// Returns func() which releases the action's concurrency slot.
+// Returns func() which cancels the deadline and releases the slot after a successful
+// admission, or is nil after rejection.
 // Returns bool which is false when a response has already been written.
 func (h *ActionHandler) prepareAction(
 	ctx context.Context,
 	w http.ResponseWriter,
 	request *http.Request,
 	entry ActionHandlerEntry,
-) (preparedAction, func(), bool) {
+) (context.Context, preparedAction, func(), bool) {
 	ctx, _ = logger_domain.From(ctx, log)
 
 	action := entry.Create()
 	prepared := preparedAction{
 		Action:    action,
 		StartTime: time.Now(),
-		Ctx:       nil,
 		Request:   nil,
 		Arguments: nil,
 		Limits:    actionLimits{},
@@ -724,7 +745,7 @@ func (h *ActionHandler) prepareAction(
 	if !admitted {
 		h.writeConcurrencyLimitError(w)
 
-		return preparedAction{}, nil, false
+		return ctx, preparedAction{}, nil, false
 	}
 
 	ctx, request, cancelDeadline := h.applyTransportDeadline(ctx, request, entry, prepared.Limits)
@@ -736,29 +757,24 @@ func (h *ActionHandler) prepareAction(
 	h.injectMetadata(request, action)
 	request.Body = http.MaxBytesReader(baseResponseWriter(w), request.Body, prepared.Limits.BodyLimit)
 
-	arguments, err := h.parseRequestBody(request)
+	arguments, err := h.requestArguments(request)
 	if err != nil {
 		release()
-		h.writeBodyError(ctx, w, err, "Invalid request body")
+		h.writeArgumentsError(ctx, w, err)
 
-		return preparedAction{}, nil, false
-	}
-
-	if isSSEGetAliasRequest(request, entry) {
-		arguments = queryArguments(request)
+		return ctx, preparedAction{}, nil, false
 	}
 
 	if !h.runSecurityValidation(ctx, w, request, action, arguments, entry) {
 		release()
 
-		return preparedAction{}, nil, false
+		return ctx, preparedAction{}, nil, false
 	}
 
-	prepared.Ctx = ctx
 	prepared.Request = request
 	prepared.Arguments = arguments
 
-	return prepared, release, true
+	return ctx, prepared, release, true
 }
 
 // writeBodyError answers a request whose body could not be read or decoded.
@@ -774,7 +790,7 @@ func (h *ActionHandler) writeBodyError(ctx context.Context, w http.ResponseWrite
 	ctx, l := logger_domain.From(ctx, log)
 
 	if maxBytesErr, ok := errors.AsType[*http.MaxBytesError](err); ok {
-		l.Info("Request body is larger than the limit",
+		l.Info(ctx, "Request body is larger than the limit",
 			logger_domain.Int64(logFieldLimitBytes, maxBytesErr.Limit),
 		)
 		h.writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{
@@ -785,8 +801,65 @@ func (h *ActionHandler) writeBodyError(ctx context.Context, w http.ResponseWrite
 		return
 	}
 
-	l.Info("Request body could not be parsed", logger_domain.Error(err))
+	l.Info(ctx, "Request body could not be parsed", logger_domain.Error(err))
 	h.writeError(w, http.StatusBadRequest, message, err, isDevelopmentModeFromContext(ctx))
+}
+
+// requestArguments reads an action's arguments from the query string for GET and HEAD
+// requests, which carry no body, and from the body for every other method.
+//
+// Takes request (*http.Request) which is the admitted request.
+//
+// Returns map[string]any which holds the arguments.
+// Returns error when the query or body is malformed, too large, or has too many
+// parameters.
+func (h *ActionHandler) requestArguments(request *http.Request) (map[string]any, error) {
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+		return queryArguments(request, h.queryArgumentLimit())
+	}
+	return h.parseRequestBody(request)
+}
+
+// queryArgumentLimit reports how many name=value pairs a query string may carry.
+//
+// Returns int which is the configured limit, or defaultMaxQueryArguments when none is
+// set.
+func (h *ActionHandler) queryArgumentLimit() int {
+	if h.maxQueryArguments > 0 {
+		return h.maxQueryArguments
+	}
+	return defaultMaxQueryArguments
+}
+
+// writeArgumentsError answers a request whose arguments could not be read.
+//
+// A query string with too many parameters answers 400 TOO_MANY_QUERY_ARGUMENTS and an
+// unparsable one answers 400 INVALID_QUERY. Body failures are answered by writeBodyError.
+// All of these are the client's fault, so they are logged at info and never reported.
+//
+// Takes w (http.ResponseWriter) which receives the error response.
+// Takes err (error) which is the read or decode failure.
+func (h *ActionHandler) writeArgumentsError(ctx context.Context, w http.ResponseWriter, err error) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	switch {
+	case errors.Is(err, errTooManyQueryArguments):
+		l.Info(ctx, "Query string has more parameters than the limit", logger_domain.Error(err))
+		h.writeJSON(w, http.StatusBadRequest, map[string]any{
+			responseKeyStatus:  http.StatusBadRequest,
+			responseKeyCode:    errorCodeTooManyQueryArguments,
+			responseKeyMessage: fmt.Sprintf("The query string has more than %d parameters", h.queryArgumentLimit()),
+		})
+	case errors.Is(err, errInvalidQuery):
+		l.Info(ctx, "Query string could not be parsed", logger_domain.Error(err))
+		h.writeJSON(w, http.StatusBadRequest, map[string]any{
+			responseKeyStatus:  http.StatusBadRequest,
+			responseKeyCode:    errorCodeInvalidQuery,
+			responseKeyMessage: "The query string could not be parsed",
+		})
+	default:
+		h.writeBodyError(ctx, w, err, "Invalid request body")
+	}
 }
 
 // actionLimits holds the resource limits that apply to one action call.
@@ -1004,7 +1077,7 @@ func (h *ActionHandler) storeAndWriteCachedResponse(
 	}
 
 	if err := h.responseCache.SetWithTTL(ctx, cacheKey, encoded, ttl); err != nil {
-		l.Warn("Failed to cache the action response",
+		l.Warn(ctx, "Failed to cache the action response",
 			logger_domain.String(attributeKeyAction, p.Entry.Name),
 			logger_domain.Error(err),
 		)
@@ -1031,13 +1104,11 @@ func (h *ActionHandler) handleSSE(
 	entry ActionHandlerEntry,
 	span trace.Span,
 ) {
-	prepared, release, ok := h.prepareAction(ctx, w, request, entry)
+	ctx, prepared, release, ok := h.prepareAction(ctx, w, request, entry)
 	if !ok {
 		return
 	}
 	defer release()
-
-	ctx = prepared.Ctx
 
 	if !h.bindSSEInput(ctx, w, prepared.Request, prepared.Action, prepared.Arguments, entry, span) {
 		h.recordSlowAction(ctx, entry.Name, prepared.StartTime, prepared.Limits.SlowThreshold)
@@ -1162,7 +1233,7 @@ func (*ActionHandler) executeSSEStream(
 
 	sseCapable, ok := action.(daemon_domain.SSECapable)
 	if !ok {
-		l.Error("Action does not implement SSECapable", logger_domain.String(attributeKeyAction, entry.Name))
+		l.Error(ctx, "Action does not implement SSECapable", logger_domain.String(attributeKeyAction, entry.Name))
 		return
 	}
 
@@ -1171,7 +1242,7 @@ func (*ActionHandler) executeSSEStream(
 	lastEventID := request.Header.Get("Last-Event-ID")
 	stream := daemon_domain.NewSSEStream(deadlineWriter, done, lastEventID)
 	if stream == nil {
-		l.Error("Response writer does not support flushing for SSE", logger_domain.String(attributeKeyAction, entry.Name))
+		l.Error(ctx, "Response writer does not support flushing for SSE", logger_domain.String(attributeKeyAction, entry.Name))
 		return
 	}
 	stream.SetDevelopmentModeFromContext(ctx)
@@ -1180,7 +1251,7 @@ func (*ActionHandler) executeSSEStream(
 		reportActionFailure(ctx, span, entry.Name, err, "SSE streaming failed")
 
 		if sendErr := stream.SendError(err); sendErr != nil {
-			l.Warn("Failed to report the streaming failure to the client",
+			l.Warn(ctx, "Failed to report the streaming failure to the client",
 				logger_domain.String(attributeKeyAction, entry.Name),
 				logger_domain.Error(sendErr),
 			)
@@ -1483,7 +1554,7 @@ func reportActionFailure(ctx context.Context, span trace.Span, actionName string
 	ctx, l := logger_domain.From(ctx, log)
 
 	if isClientAbort(ctx, err) {
-		l.Debug("Action stopped because the client went away", logger_domain.String(attributeKeyAction, actionName))
+		l.Debug(ctx, "Action stopped because the client went away", logger_domain.String(attributeKeyAction, actionName))
 		return
 	}
 
@@ -1493,7 +1564,7 @@ func reportActionFailure(ctx context.Context, span trace.Span, actionName string
 	}
 
 	if !isRequestFault(ctx, err) {
-		l.ReportError(span, err, message, serverFaultAttrs(actionName, err)...)
+		l.ReportError(ctx, span, err, message, serverFaultAttrs(actionName, err)...)
 		return
 	}
 
@@ -1504,10 +1575,10 @@ func reportActionFailure(ctx context.Context, span trace.Span, actionName string
 		logger_domain.String(logFieldCode, code),
 	}
 	if isSecurityRefusal(status) {
-		l.Warn("Action refused the request", attrs...)
+		l.Warn(ctx, "Action refused the request", attrs...)
 		return
 	}
-	l.Info("Action refused the request", attrs...)
+	l.Info(ctx, "Action refused the request", attrs...)
 }
 
 // serverFaultAttrs builds the attributes a reported server fault is logged with.

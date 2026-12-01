@@ -10,11 +10,11 @@ nav:
 
 # How to set page titles and Open Graph tags
 
-A page's `Render` function returns a `piko.Metadata` value that controls its title, description, canonical URL, and social-sharing tags. This guide covers the common fields. See the [metadata reference](../../reference/metadata-fields.md) for the full field list.
+A page's `Render` function returns a `piko.Metadata` value that controls its title, description, canonical URL and social-sharing tags. This guide covers the common fields, and the [metadata reference](../../reference/metadata-fields.md) lists them all.
 
 ## Set the title and description
 
-Return the values from `Render`:
+Return the title and description in the `piko.Metadata` value from `Render`:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -25,7 +25,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-Guidance:
+Search engines truncate long values and favour distinctive ones, so follow these guidelines:
 
 - Keep titles under 60 characters.
 - Keep descriptions between 150 and 160 characters.
@@ -34,7 +34,7 @@ Guidance:
 
 ## Set a canonical URL
 
-A canonical URL tells search engines which URL is the authoritative one for a piece of content (useful when the same page is reachable from multiple paths):
+A canonical URL tells search engines which URL is the authoritative one for a piece of content, which helps when the same page is reachable from several paths:
 
 ```go
 return Response{}, piko.Metadata{
@@ -45,7 +45,7 @@ return Response{}, piko.Metadata{
 
 ## Open Graph tags
 
-Open Graph (OG) tags control how links render on social media. Append to `OGTags`:
+Open Graph (OG) tags control how links to the page appear on social media. Add one entry to `OGTags` for each tag:
 
 ```go
 return Response{}, piko.Metadata{
@@ -64,7 +64,7 @@ Piko emits `<meta property="og:..." content="...">` tags in the document head.
 
 ## Twitter cards
 
-Use the dedicated `TwitterCards` field - Piko emits each entry as a `<meta name="twitter:..." content="...">` tag in the document head. (Falling back to `MetaTags` works too, but `TwitterCards` is the typed surface for these tags.)
+Use the dedicated `TwitterCards` field, which Piko emits as `<meta name="twitter:..." content="...">` tags in the document head. `MetaTags` also works, but `TwitterCards` is the typed field for these tags:
 
 ```go
 TwitterCards: []piko.MetaTag{
@@ -76,7 +76,7 @@ TwitterCards: []piko.MetaTag{
 
 ## Robots directives
 
-Control indexing with `RobotsRule`:
+Control whether search engines index a page with `RobotsRule`:
 
 ```go
 piko.Metadata{
@@ -84,7 +84,7 @@ piko.Metadata{
 }
 ```
 
-Common values: `"index,follow"`, `"noindex"`, `"noindex,nofollow"`, `"noarchive"`.
+The common values are `"index,follow"`, `"noindex"`, `"noindex,nofollow"` and `"noarchive"`.
 
 Piko renders the value as `<meta name="robots">` on the page and on the fragment a soft navigation swaps in. It also mirrors the value into the `X-Robots-Tag` response header, so a `HEAD` request and any non-HTML representation carry it too. A value containing `noindex` also drops the page from the sitemap.
 
@@ -94,7 +94,7 @@ To withhold a whole site instead of one page, see [keeping a site out of the ind
 
 ## Language
 
-Set the document language:
+Set the document language with `Language`:
 
 ```go
 piko.Metadata{
@@ -106,7 +106,7 @@ Piko applies this as `<html lang="en-GB">`. For multi-locale sites, see the [i18
 
 ## Last modified date
 
-`Metadata.LastModified` is a `*time.Time` field. The sitemap builder reads it to populate the `<lastmod>` element for the page in `sitemap.xml`. When the field is `nil`, the builder falls back to the source file's modification time, so most pages need not set it explicitly. Set it when the page's freshness differs from the file's mtime - for example, a content-driven page whose canonical timestamp lives in a database or front matter:
+`Metadata.LastModified` is a `*time.Time` field. The sitemap builder reads it to populate the `<lastmod>` element for the page in `sitemap.xml`. When the field is `nil`, the builder falls back to the source file's modification time, so most pages need not set it. Set it when the page's freshness differs from the file's modification time, for example on a content-driven page whose real timestamp lives in a database or in front matter:
 
 ```go
 publishedAt := article.UpdatedAt
@@ -116,11 +116,11 @@ return Response{}, piko.Metadata{
 }, nil
 ```
 
-The render path does not emit a `Last-Modified` HTTP header or a Schema.org `dateModified` element from the value. Apply those manually if you need them.
+Piko does not emit a `Last-Modified` HTTP header or a Schema.org `dateModified` element from the value, so add those yourself if you need them.
 
 ## Redirect
 
-Return a redirect status with `ClientRedirect`:
+To send the browser to another URL, return `ClientRedirect` with a redirect status:
 
 ```go
 return Response{}, piko.Metadata{
@@ -134,5 +134,5 @@ return Response{}, piko.Metadata{
 ## See also
 
 - [Metadata fields reference](../../reference/metadata-fields.md) for every available field.
-- [How to structured data](structured-data.md).
-- [How to i18n routing](../i18n/routing-strategy.md) for `AlternateLinks`.
+- [How to add structured data (Schema.org)](structured-data.md).
+- [How to set the i18n routing strategy](../i18n/routing-strategy.md) for `AlternateLinks`.

@@ -74,19 +74,19 @@ func (c *introspectionCache) Get(ctx context.Context, key string) (*coordinator_
 	}
 
 	if found {
-		l.Trace("Introspection cache HIT.", logger_domain.String(logKeyKey, key))
+		l.Trace(ctx, "Introspection cache HIT.", logger_domain.String(logKeyKey, key))
 		span.SetAttributes(attribute.String("cache.status", "HIT"))
 		span.SetStatus(codes.Ok, "Introspection cache hit")
 
 		if !cacheEntry.IsValid() {
-			l.Warn("Introspection cache entry is invalid (version mismatch or corrupted), treating as cache miss.",
+			l.Warn(ctx, "Introspection cache entry is invalid (version mismatch or corrupted), treating as cache miss.",
 				logger_domain.String(logKeyKey, key),
 				logger_domain.Int("cached_version", cacheEntry.Version),
 				logger_domain.Int("current_version", coordinator_domain.CurrentIntrospectionCacheVersion))
 			span.SetAttributes(attribute.String("cache.status", "INVALID"))
 
 			if invalidateErr := c.cache.Invalidate(ctx, key); invalidateErr != nil {
-				l.Warn("Failed to invalidate stale introspection cache entry",
+				l.Warn(ctx, "Failed to invalidate stale introspection cache entry",
 					logger_domain.String(logKeyKey, key),
 					logger_domain.Error(invalidateErr))
 			}
@@ -96,7 +96,7 @@ func (c *introspectionCache) Get(ctx context.Context, key string) (*coordinator_
 		return cacheEntry, nil
 	}
 
-	l.Trace("Introspection cache MISS.", logger_domain.String(logKeyKey, key))
+	l.Trace(ctx, "Introspection cache MISS.", logger_domain.String(logKeyKey, key))
 	span.SetAttributes(attribute.String("cache.status", "MISS"))
 	span.SetStatus(codes.Ok, "Introspection cache miss")
 	return nil, coordinator_domain.ErrCacheMiss
@@ -119,19 +119,19 @@ func (c *introspectionCache) Set(ctx context.Context, key string, entry *coordin
 	defer span.End()
 
 	if !entry.IsValid() {
-		l.Error("Attempted to cache invalid introspection entry, rejecting.",
+		l.Error(ctx, "Attempted to cache invalid introspection entry, rejecting.",
 			logger_domain.String(logKeyKey, key))
 		span.SetStatus(codes.Error, "Invalid entry rejected")
 		return coordinator_domain.ErrInvalidCacheEntry
 	}
 
 	if setErr := c.cache.Set(ctx, key, entry); setErr != nil {
-		l.Warn("Failed to store introspection cache entry",
+		l.Warn(ctx, "Failed to store introspection cache entry",
 			logger_domain.String(logKeyKey, key),
 			logger_domain.Error(setErr))
 	}
 
-	l.Trace("Introspection cache entry stored.",
+	l.Trace(ctx, "Introspection cache entry stored.",
 		logger_domain.String(logKeyKey, key),
 		logger_domain.Int("current_size", c.cache.EstimatedSize()))
 	span.SetStatus(codes.Ok, "Introspection cache set successfully")
@@ -147,21 +147,20 @@ func (c *introspectionCache) Clear(ctx context.Context) error {
 	defer span.End()
 
 	if invalidateErr := c.cache.InvalidateAll(ctx); invalidateErr != nil {
-		l.Warn("Failed to invalidate all introspection cache entries",
+		l.Warn(ctx, "Failed to invalidate all introspection cache entries",
 			logger_domain.Error(invalidateErr))
 	}
 
-	l.Internal("Introspection cache cleared successfully.")
+	l.Internal(ctx, "Introspection cache cleared successfully.")
 	span.SetStatus(codes.Ok, "Introspection cache cleared")
 	return nil
 }
 
 // Close releases resources held by the cache.
-func (c *introspectionCache) Close() {
-	ctx := context.Background()
+func (c *introspectionCache) Close(ctx context.Context) {
 	if closeErr := c.cache.Close(ctx); closeErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to close introspection cache",
+		l.Warn(ctx, "Failed to close introspection cache",
 			logger_domain.Error(closeErr))
 	}
 }

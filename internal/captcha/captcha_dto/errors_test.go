@@ -52,6 +52,13 @@ func TestProviderType_IsValid(t *testing.T) {
 	assert.False(t, ProviderType("unknown").IsValid())
 }
 
+func TestSanitiseRecaptchaAction(t *testing.T) {
+	assert.Equal(t, "contact_Submit", SanitiseRecaptchaAction("contact.Submit"))
+	assert.Equal(t, "a/b_c9", SanitiseRecaptchaAction("a/b_c9"))
+	assert.Equal(t, "sign_up__", SanitiseRecaptchaAction("sign-up é"))
+	assert.Equal(t, "", SanitiseRecaptchaAction(""))
+}
+
 func TestDefaultServiceConfig(t *testing.T) {
 	config := DefaultServiceConfig()
 	assert.Equal(t, 0.5, config.DefaultScoreThreshold)

@@ -22,7 +22,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,39 +30,6 @@ import (
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/safedisk"
 )
-
-func TestNewStoreFromTranslations_Empty(t *testing.T) {
-	t.Parallel()
-
-	translations := i18n_domain.Translations{}
-	store := i18n_domain.NewStoreFromTranslations(translations, "en")
-	assert.NotNil(t, store)
-	assert.Empty(t, store.Locales())
-}
-
-func TestNewStoreFromTranslations_WithEntries(t *testing.T) {
-	t.Parallel()
-
-	translations := i18n_domain.Translations{
-		"en": {"greeting": "Hello", "farewell": "Goodbye"},
-		"fr": {"greeting": "Bonjour"},
-	}
-
-	store := i18n_domain.NewStoreFromTranslations(translations, "en")
-	require.NotNil(t, store)
-
-	locales := store.Locales()
-	sort.Strings(locales)
-	assert.Equal(t, []string{"en", "fr"}, locales)
-
-	entry, found := store.Get("en", "greeting")
-	require.True(t, found)
-	assert.Equal(t, "Hello", entry.Template)
-
-	entry, found = store.Get("fr", "greeting")
-	require.True(t, found)
-	assert.Equal(t, "Bonjour", entry.Template)
-}
 
 func TestNewEmptyService(t *testing.T) {
 	t.Parallel()
@@ -247,7 +213,7 @@ func TestFlatBufferProvider_RawData_AfterLoad(t *testing.T) {
 	defer func() { _ = sandbox.Close() }()
 
 	store := i18n_domain.NewStore("en")
-	store.AddTranslations("en", map[string]string{"test": "value"})
+	store.AddTranslations(t.Context(), "en", map[string]string{"test": "value"})
 	emitter := NewFlatBufferEmitter(sandbox)
 	require.NoError(t, emitter.Emit(context.Background(), store, "en", "i18n.bin"))
 
@@ -382,22 +348,20 @@ func TestSchemaToPartKind_RoundTrip(t *testing.T) {
 	assert.Equal(t, i18n_domain.PartLinkedMessage, domainLinked)
 }
 
-func TestEmitFromTranslations(t *testing.T) {
+func TestEncodeTranslations(t *testing.T) {
 	t.Parallel()
 
 	tempDir := t.TempDir()
 	sandbox, _ := safedisk.NewNoOpSandbox(tempDir, safedisk.ModeReadWrite)
 	defer func() { _ = sandbox.Close() }()
 
-	emitter := NewFlatBufferEmitter(sandbox)
-
 	translations := i18n_domain.Translations{
 		"en": {"hello": "Hello, World!", "bye": "Goodbye!"},
 		"fr": {"hello": "Bonjour le monde!"},
 	}
 
-	err := emitter.EmitFromTranslations(context.Background(), translations, "en", "test_output.bin")
-	require.NoError(t, err)
+	encoded := EncodeTranslations(t.Context(), translations, "en", "test_output.bin")
+	require.NoError(t, sandbox.WriteFile("test_output.bin", encoded, 0o600))
 
 	provider := newFlatBufferProvider(sandbox, "test_output.bin")
 	store, err := provider.load(context.Background())
@@ -441,11 +405,11 @@ func TestJSONEmitter_Emit(t *testing.T) {
 	defer func() { _ = sandbox.Close() }()
 
 	store := i18n_domain.NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 		"farewell": "Goodbye",
 	})
-	store.AddTranslations("fr", map[string]string{
+	store.AddTranslations(t.Context(), "fr", map[string]string{
 		"greeting": "Bonjour",
 	})
 
@@ -470,10 +434,10 @@ func TestJSONEmitter_EmitSingle(t *testing.T) {
 	defer func() { _ = sandbox.Close() }()
 
 	store := i18n_domain.NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
-	store.AddTranslations("fr", map[string]string{
+	store.AddTranslations(t.Context(), "fr", map[string]string{
 		"greeting": "Bonjour",
 	})
 
@@ -525,7 +489,7 @@ func TestFlatBufferEmitter_EmptyStore(t *testing.T) {
 
 func TestFlatBufferRoundTrip_LinkedMessages(t *testing.T) {
 	store := i18n_domain.NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 		"welcome":  "@:greeting, welcome!",
 	})

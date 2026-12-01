@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -81,6 +82,14 @@ func NewFSReader(sandbox safedisk.Sandbox) *FSReader {
 	}
 }
 
+// DirtyFiles reports that every file is read from disk.
+//
+// Returns map[string]struct{} which is nil.
+// Returns bool which is true.
+func (*FSReader) DirtyFiles() (map[string]struct{}, bool) {
+	return nil, true
+}
+
 // ReadFile reads the content of a file at the given path. It includes logging and
 // OpenTelemetry metrics for observability.
 //
@@ -104,14 +113,14 @@ func (r *FSReader) ReadFile(ctx context.Context, filePath string) ([]byte, error
 	data, err := r.readFile(filePath)
 	if err != nil {
 		fileReadErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to read file from disk")
+		l.ReportError(ctx, span, err, "Failed to read file from disk")
 		return nil, fmt.Errorf("failed to read file '%s': %w", filePath, err)
 	}
 
 	duration := time.Since(startTime)
 	fileReadDuration.Record(ctx, float64(duration.Milliseconds()))
 
-	l.Trace("Read file successfully.", logger_domain.Int("size_bytes", len(data)))
+	l.Trace(ctx, "Read file successfully.", logger_domain.Int("size_bytes", len(data)))
 	return data, nil
 }
 
@@ -134,40 +143,74 @@ func (r *FSReader) Close() error {
 	return errors.Join(errs...)
 }
 
+// StatFile reads file metadata under the owning module's sandbox.
+//
+// Takes filePath (string) which is the path to describe, relative or absolute.
+//
+// Returns fs.FileInfo which describes the file.
+// Returns error which wraps fs.ErrNotExist when the file does not exist, or another error
+// when the owning module cannot be located or the file cannot be described.
+func (r *FSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	sandbox, relativePath, err := r.sandboxFor(filePath)
+	if err != nil {
+		return nil, err
+	}
+	info, err := sandbox.Stat(relativePath)
+	if err != nil {
+		return nil, fmt.Errorf("describing file '%s': %w", filePath, err)
+	}
+	return info, nil
+}
+
 // readFile reads filePath through the appropriate sandbox for its location.
 //
-// A path within the project root is read through the project sandbox. An absolute path
-// outside the root (a resolved external-module file) is read through a read-only sandbox
-// rooted at the owning module's directory, which gives a confinement boundary a read
-// cannot escape. The read is bounded by the sandbox's DefaultReadFileMaxBytes cap, which
-// surfaces safedisk.ErrFileExceedsLimit rather than silently truncating an oversized
-// file.
+// The read is bounded by the sandbox's DefaultReadFileMaxBytes cap, which surfaces
+// safedisk.ErrFileExceedsLimit rather than silently truncating an oversized file.
 //
 // Takes filePath (string) which is the path to read, relative or absolute.
 //
 // Returns []byte which is the file content.
 // Returns error when the owning module cannot be located or the file cannot be read.
 func (r *FSReader) readFile(filePath string) ([]byte, error) {
+	sandbox, relativePath, err := r.sandboxFor(filePath)
+	if err != nil {
+		return nil, err
+	}
+	return sandbox.ReadFile(relativePath)
+}
+
+// sandboxFor returns the sandbox a path is read through and the path within it.
+//
+// A path within the project root goes through the project sandbox. An absolute path
+// outside the root (a resolved external-module file) goes through a read-only sandbox
+// rooted at the owning module's directory, which gives a confinement boundary a read
+// cannot escape.
+//
+// Takes filePath (string) which is the path, relative or absolute.
+//
+// Returns safedisk.Sandbox which confines the access.
+// Returns string which is the path relative to the sandbox.
+// Returns error when the owning module cannot be located.
+func (r *FSReader) sandboxFor(filePath string) (safedisk.Sandbox, string, error) {
 	if !filepath.IsAbs(filePath) || pathutil.Contains(r.sandbox.Root(), filePath) {
-		return r.sandbox.ReadFile(r.sandbox.RelPath(filePath))
+		return r.sandbox, r.sandbox.RelPath(filePath), nil
 	}
 
 	moduleRoot, err := findModuleRoot(filePath)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	sandbox, err := r.externalSandbox(moduleRoot)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
 	relativePath, err := filepath.Rel(moduleRoot, filePath)
 	if err != nil {
-		return nil, fmt.Errorf("locating %q within module %q: %w", filePath, moduleRoot, err)
+		return nil, "", fmt.Errorf("locating %q within module %q: %w", filePath, moduleRoot, err)
 	}
-
-	return sandbox.ReadFile(relativePath)
+	return sandbox, relativePath, nil
 }
 
 // externalSandbox returns a cached read-only sandbox rooted at moduleRoot, creating one

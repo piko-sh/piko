@@ -191,27 +191,27 @@ func (bs *buildService) RunBuild(ctx context.Context) (*lifecycle_domain.BuildRe
 	defer endBuild()
 	startStats := dispatcher.Stats()
 
-	l.Internal("Starting full build process...")
+	l.Internal(ctx, "Starting full build process...")
 
 	sink := &buildSeedSink{bs: bs, external: atomic.Pointer[externalSandboxes]{}, files: atomic.Int64{}}
-	if err := bs.assetSeeder().SeedForBuild(ctx, bs.seedPlan(), sink); err != nil {
+	if err := bs.assetSeeder().SeedForBuild(ctx, bs.seedPlan(ctx), sink); err != nil {
 		return nil, fmt.Errorf("seeding build artefacts: %w", err)
 	}
 
-	l.Internal("All assets have been seeded into the registry.",
+	l.Internal(ctx, "All assets have been seeded into the registry.",
 		logger_domain.Int64("fileCount", sink.files.Load()))
 
 	if err := bs.awaitSeedBarrier(ctx); err != nil {
-		return nil, buildWaitError(ctx, l, err)
+		return nil, buildWaitError(ctx, err)
 	}
 
-	l.Internal("Waiting for all asset processing tasks to complete...")
+	l.Internal(ctx, "Waiting for all asset processing tasks to complete...")
 	timedOut, err := bs.waitForBuild(ctx, dispatcher, buildTag, startTime)
 	if err == nil && !timedOut {
 		timedOut, err = bs.reconcileArtefacts(ctx, dispatcher, buildTag, startTime)
 	}
 	if err != nil {
-		return nil, buildWaitError(ctx, l, err)
+		return nil, buildWaitError(ctx, err)
 	}
 
 	bs.drainGCHints(ctx)
@@ -270,7 +270,7 @@ func (bs *buildService) waitForBuild(
 			return false, fmt.Errorf("checking build completion: %w", err)
 		}
 		if complete {
-			l.Internal("All build tasks have settled",
+			l.Internal(ctx, "All build tasks have settled",
 				logger_domain.Duration("waitDuration", time.Since(startTime)),
 				logger_domain.Int64("tasksDispatched", progress.Dispatched),
 				logger_domain.Int64("tasksCompleted", progress.Completed),
@@ -280,13 +280,13 @@ func (bs *buildService) waitForBuild(
 		}
 
 		if time.Since(startTime) > defaultTimeout {
-			l.ReportError(span, errBuildTimedOut, "Build timed out with tasks outstanding",
+			l.ReportError(ctx, span, errBuildTimedOut, "Build timed out with tasks outstanding",
 				buildProgressAttrs(progress)...)
 			return true, nil
 		}
 
 		if time.Since(lastLogTime) >= time.Second {
-			l.Notice("Waiting for build tasks to settle", buildProgressAttrs(progress)...)
+			l.Notice(ctx, "Waiting for build tasks to settle", buildProgressAttrs(progress)...)
 			lastLogTime = time.Now()
 		}
 		waitForSettle(ctx, settleSignal)
@@ -325,12 +325,12 @@ func (bs *buildService) reconcileArtefacts(
 	for round := range maxReconcileRounds {
 		dispatched, err := reconciler.ReconcileArtefacts(ctx, artefactIDs)
 		if err != nil {
-			l.Warn("Some artefacts could not be re-checked after the build", logger_domain.Error(err))
+			l.Warn(ctx, "Some artefacts could not be re-checked after the build", logger_domain.Error(err))
 		}
 		if dispatched == 0 {
 			return false, nil
 		}
-		l.Warn("Dispatched profiles that were missing after the build's tasks settled",
+		l.Warn(ctx, "Dispatched profiles that were missing after the build's tasks settled",
 			logger_domain.Int("tasks", dispatched),
 			logger_domain.Int("round", round+1))
 		timedOut, err := bs.waitForBuild(ctx, dispatcher, buildTag, startTime)
@@ -353,7 +353,7 @@ func (bs *buildService) reportUnbuiltProfiles(ctx context.Context, result *lifec
 	ctx, l := logger_domain.From(ctx, log)
 	unbuilt, err := reconciler.UnbuiltProfiles(ctx, bs.upserted.snapshot())
 	if err != nil {
-		l.Warn("Some artefacts could not be checked for unbuilt profiles", logger_domain.Error(err))
+		l.Warn(ctx, "Some artefacts could not be checked for unbuilt profiles", logger_domain.Error(err))
 	}
 	artefactIDs := slices.Sorted(maps.Keys(unbuilt))
 	for _, artefactID := range artefactIDs {
@@ -414,7 +414,7 @@ func (bs *buildService) buildResult(
 
 	failures, err := dispatcher.FailedTasks(ctx)
 	if err != nil {
-		l.Warn("Failed to retrieve task failure details", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to retrieve task failure details", logger_domain.Error(err))
 	} else {
 		result.TotalFailed = max(result.TotalFailed, int64(len(failures)))
 		result.Failures = make([]lifecycle_domain.BuildFailure, len(failures))
@@ -502,7 +502,7 @@ func (bs *buildService) openFileForProcessing(
 	filePath string,
 	parentSpan trace.Span,
 ) (io.ReadCloser, error) {
-	_, readSpan, readLog := log.Span(ctx, "readFile",
+	spanCtx, readSpan, readLog := log.Span(ctx, "readFile",
 		logger_domain.String("path", filePath),
 	)
 	defer readSpan.End()
@@ -517,7 +517,7 @@ func (bs *buildService) openFileForProcessing(
 		sandbox, err = safedisk.NewNoOpSandbox(parentDir, safedisk.ModeReadOnly)
 	}
 	if err != nil {
-		readLog.Error("Failed to create sandbox for file", logger_domain.String(fieldError, err.Error()))
+		readLog.Error(spanCtx, "Failed to create sandbox for file", logger_domain.String(fieldError, err.Error()))
 		readSpan.RecordError(err)
 		readSpan.SetStatus(codes.Error, "Failed to create sandbox")
 		parentSpan.RecordError(err)
@@ -528,7 +528,7 @@ func (bs *buildService) openFileForProcessing(
 	fileData, err := sandbox.Open(fileName)
 	if err != nil {
 		_ = sandbox.Close()
-		readLog.Error("Failed to read updated file", logger_domain.String(fieldError, err.Error()))
+		readLog.Error(spanCtx, "Failed to read updated file", logger_domain.String(fieldError, err.Error()))
 		readSpan.RecordError(err)
 		readSpan.SetStatus(codes.Error, "Failed to read file")
 		parentSpan.RecordError(err)
@@ -548,29 +548,30 @@ func (bs *buildService) openFileForProcessing(
 //
 // Returns []string which contains the full paths for assets and components directories
 // based on the current settings.
-func (bs *buildService) getDirectories() []string {
-	_, span, l := log.Span(context.Background(), "getDirectories")
+func (bs *buildService) getDirectories(ctx context.Context) []string {
+	ctx, l := logger_domain.From(ctx, log)
+	spanCtx, span, l := l.Span(ctx, "getDirectories")
 	defer span.End()
 
 	var dirs []string
 
-	l.Internal("Determining directories from configuration")
+	l.Internal(spanCtx, "Determining directories from configuration")
 
 	if bs.pathsConfig.AssetsSourceDir != "" {
 		path := filepath.Join(bs.pathsConfig.BaseDir, bs.pathsConfig.AssetsSourceDir)
 		dirs = append(dirs, path)
-		l.Trace("Added assets directory to list", logger_domain.String(fieldDir, path))
+		l.Trace(spanCtx, "Added assets directory to list", logger_domain.String(fieldDir, path))
 		span.SetAttributes(attribute.String("assetsDir", path))
 	}
 
 	if bs.pathsConfig.ComponentsSourceDir != "" {
 		path := filepath.Join(bs.pathsConfig.BaseDir, bs.pathsConfig.ComponentsSourceDir)
 		dirs = append(dirs, path)
-		l.Trace("Added components directory to list", logger_domain.String(fieldDir, path))
+		l.Trace(spanCtx, "Added components directory to list", logger_domain.String(fieldDir, path))
 		span.SetAttributes(attribute.String("componentsDir", path))
 	}
 
-	l.Internal("Directories determined", logger_domain.Int("dirCount", len(dirs)))
+	l.Internal(spanCtx, "Directories determined", logger_domain.Int("dirCount", len(dirs)))
 	span.SetAttributes(attribute.Int("dirCount", len(dirs)))
 	return dirs
 }
@@ -606,11 +607,11 @@ func (bs *buildService) newAssetSeeder() *lifecycle_domain.AssetSeeder {
 // scripts when configured.
 //
 // Returns lifecycle_domain.SeedPlan which is the build's plan.
-func (bs *buildService) seedPlan() lifecycle_domain.SeedPlan {
+func (bs *buildService) seedPlan(ctx context.Context) lifecycle_domain.SeedPlan {
 	return lifecycle_domain.SeedPlan{
 		SourceFilter:    nil,
 		BaseDir:         bs.pathsConfig.BaseDir,
-		SourceRoots:     bs.getDirectories(),
+		SourceRoots:     bs.getDirectories(ctx),
 		Workers:         buildSeedWorkers,
 		Theme:           true,
 		Captcha:         bs.captchaService != nil,
@@ -643,7 +644,7 @@ func (bs *buildService) drainGCHints(ctx context.Context) {
 	for {
 		hints, err := bs.registryService.PopGCHints(ctx, gcHintDrainBatchSize)
 		if err != nil {
-			l.Warn("Failed to pop GC hints during build cleanup", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to pop GC hints during build cleanup", logger_domain.Error(err))
 			break
 		}
 		if len(hints) == 0 {
@@ -653,6 +654,8 @@ func (bs *buildService) drainGCHints(ctx context.Context) {
 		for _, hint := range hints {
 			store, storeErr := bs.registryService.GetBlobStore(hint.BackendID)
 			if storeErr != nil {
+				l.Warn(ctx, "Blob store not found for GC hint during build cleanup, skipping",
+					logger_domain.String("backend_id", hint.BackendID), logger_domain.Error(storeErr))
 				continue
 			}
 			if deleteErr := store.Delete(ctx, hint.StorageKey); deleteErr != nil {
@@ -663,7 +666,7 @@ func (bs *buildService) drainGCHints(ctx context.Context) {
 	}
 
 	if totalDeleted > 0 {
-		l.Internal("Cleaned up obsolete blobs after build",
+		l.Internal(ctx, "Cleaned up obsolete blobs after build",
 			logger_domain.Int("deleted_count", totalDeleted))
 	}
 }
@@ -671,17 +674,17 @@ func (bs *buildService) drainGCHints(ctx context.Context) {
 // buildWaitError wraps a failure from waiting for, or reconciling, a build's tasks. A
 // cancelled or timed-out build context is logged with its cause.
 //
-// Takes l (logger_domain.Logger) which logs the cancellation within the build's span.
 // Takes err (error) which is the failure returned while waiting.
 //
 // Returns error which wraps err with the stage that failed.
-func buildWaitError(ctx context.Context, l logger_domain.Logger, err error) error {
+func buildWaitError(ctx context.Context, err error) error {
+	ctx, l := logger_domain.From(ctx, log)
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		cause := context.Cause(ctx)
 		if cause == nil {
 			cause = err
 		}
-		l.Warn("Build context cancelled while waiting for tasks to complete.",
+		l.Warn(ctx, "Build context cancelled while waiting for tasks to complete.",
 			logger_domain.Error(err),
 			logger_domain.String("cause", cause.Error()))
 		return fmt.Errorf("waiting for build tasks to complete: %w", err)

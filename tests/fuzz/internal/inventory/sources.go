@@ -400,12 +400,12 @@ func directiveFacts(node *ast_domain.TemplateNode, tag string, facts map[string]
 			}
 		}
 	}
-	for argument := range node.TimelineDirectives {
+	for argument := range node.TimelineDirectives() {
 		facts["binding/"+tag+"/p-timeline"] = true
 		facts["argument/"+tag+"/p-timeline/"+argument] = true
 	}
-	for index := range node.DynamicAttributes {
-		attribute := &node.DynamicAttributes[index]
+	for index := range node.DynamicAttributes() {
+		attribute := &node.DynamicAttributes()[index]
 		facts["binding/"+tag+"/p-bind"] = true
 		facts["argument/"+tag+"/p-bind/"+attribute.Name] = true
 	}

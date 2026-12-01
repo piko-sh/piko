@@ -30,7 +30,7 @@ Piko maintainers aim to acknowledge the issue within 72 hours.
 Piko signs all release artefacts using Sigstore keyless signing and includes
 a Software Bill of Materials (SBOM) in CycloneDX and SPDX formats.
 
-See [docs/VERIFYING.md](docs/VERIFYING.md) for verification instructions.
+Follow the [release verification guide](docs/how-to/verify-a-release.md) to check a download.
 
 ## Disclosure policy
 

@@ -10,9 +10,9 @@ nav:
 
 # How to rate-limit an action
 
-Implement `RateLimitable` on an action to tighten the default rate limiter on sensitive endpoints. Common cases include login, password reset, and sign-up, or adding a per-user dimension on top of the always-on per-IP bucket. For the action surface see [server-actions](../../reference/server-actions.md).
+Implement `RateLimitable` on an action to tighten the default rate limiter on sensitive endpoints, such as login, password reset and sign-up, or to limit signed-in users by account rather than by address.
 
-The full bucket key is always `"ratelimit:" + keySuffix + ":" + clientIP`. `KeyFunc` controls the suffix. The client IP is always appended, so swapping `KeyFunc` adds a dimension instead of replacing IP.
+Piko keys each bucket as `ratelimit:<action name>:<identity>`. The identity is the value `KeyFunc` returns, and when `KeyFunc` is nil or returns an empty string, Piko uses the client IP instead. A custom `KeyFunc` therefore replaces the IP rather than adding to it.
 
 ## Throttle a login endpoint per IP
 
@@ -27,11 +27,11 @@ func (a LoginAction) RateLimit() *piko.RateLimit {
 }
 ```
 
-Five attempts per minute fits a typical login form without locking out legitimate users who fat-finger a password.
+Five attempts per minute suits a typical login form, because it slows down password guessing without locking out real users who mistype a password.
 
-## Add a per-user dimension after authentication
+## Limit each signed-in user
 
-To rate-limit by both user ID and IP, swap to `piko.RateLimitByUser`:
+To give each signed-in user one limit, whichever address they connect from, use `piko.RateLimitByUser`:
 
 ```go
 func (a ExportAction) RateLimit() *piko.RateLimit {
@@ -42,9 +42,9 @@ func (a ExportAction) RateLimit() *piko.RateLimit {
 }
 ```
 
-Piko composes the bucket key from the registered action name (`<package>.<StructName minus "Action">`) plus the value `KeyFunc` returns plus the client IP. For an `ExportAction` in package `accounts`, that gives `ratelimit:accounts.Export:<userID>:<clientIP>`. The same user from two IPs gets two buckets, and two users behind one NAT'd IP get separate buckets. Anonymous callers degrade gracefully because the key function returns the remote address when no session is present.
+For an `ExportAction` in package `accounts`, the key is `ratelimit:accounts.Export:user:<userID>`, so the same user shares one bucket across devices and addresses, and two users behind one shared NAT address get separate buckets. A caller who is not signed in falls back to their client IP, so anonymous traffic is still limited.
 
-`piko.RateLimitBySession` works the same way against the session ID. To define your own suffix, supply a `RateLimitKeyFunc` that returns the suffix string for a given request.
+`piko.RateLimitBySession` keys on a session ID that your application sets on the request. Piko does not create sessions, so without one it falls back to the signed-in user and then to the client IP. To define your own identity, supply a `RateLimitKeyFunc` that returns it for a given request.
 
 ## Share limits across instances
 
@@ -57,15 +57,13 @@ ssr := piko.New(
 )
 ```
 
-A remote counter can remain active for up to two seconds past its nominal
-window end to tolerate clock skew between instances. Rate limit headers
-still report the nominal reset time.
+A remote counter can stay active for up to two seconds past the end of its window, which allows for clock differences between instances, but the rate limit headers still report the nominal reset time.
 
 The server refuses to start if the named provider cannot be used for rate limiting.
 
 ## See also
 
-- [Server actions reference](../../reference/server-actions.md) for the action surface.
+- [Server actions reference](../../reference/server-actions.md) for the full action API.
 - [About the action protocol](../../explanation/about-the-action-protocol.md) for where rate limits sit in the dispatch pipeline.
-- [How to security](../security.md) for CSRF, captcha, and the wider abuse-prevention picture.
+- [How to harden a Piko site for production](../security.md) for CSRF, captcha and the wider abuse-prevention picture.
 - [How to protect an action with a captcha](../captcha.md) for layering challenge-response on top of rate limits.

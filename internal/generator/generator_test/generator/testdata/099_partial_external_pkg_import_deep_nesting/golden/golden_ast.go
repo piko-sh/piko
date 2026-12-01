@@ -304,8 +304,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 38,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   37,
-																	Column: 2,
+																	Line:   35,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -321,8 +321,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 38,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   37,
-																		Column: 2,
+																		Line:   35,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName: new("props_level1_content_hello_deep_world_c6871fc3"),
@@ -352,8 +352,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 38,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   37,
-																Column: 2,
+																Line:   35,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -369,8 +369,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 38,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   37,
-																	Column: 2,
+																	Line:   35,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName: new("props_level1_content_hello_deep_world_c6871fc3"),
@@ -399,8 +399,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 38,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   37,
-															Column: 2,
+															Line:   35,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -416,8 +416,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 38,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   37,
-																Column: 2,
+																Line:   35,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName: new("props_level1_content_hello_deep_world_c6871fc3"),
@@ -516,8 +516,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 38,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   37,
-															Column: 2,
+															Line:   35,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("props_level1_content_hello_deep_world_c6871fc3"),
@@ -545,8 +545,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 38,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   37,
-														Column: 2,
+														Line:   35,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("props_level1_content_hello_deep_world_c6871fc3"),
@@ -576,8 +576,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 38,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   37,
-													Column: 2,
+													Line:   35,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("props_level1_content_hello_deep_world_c6871fc3"),
@@ -657,8 +657,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 41,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   38,
-																			Column: 2,
+																			Line:   36,
+																			Column: 5,
 																		},
 																	},
 																	PropDataSource: &ast_domain.PropDataSource{
@@ -674,8 +674,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																				Column: 41,
 																			},
 																			DeclarationLocation: ast_domain.Location{
-																				Line:   38,
-																				Column: 2,
+																				Line:   36,
+																				Column: 5,
 																			},
 																		},
 																		BaseCodeGenVarName: new("props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf"),
@@ -705,8 +705,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 41,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   38,
-																		Column: 2,
+																		Line:   36,
+																		Column: 5,
 																	},
 																},
 																PropDataSource: &ast_domain.PropDataSource{
@@ -722,8 +722,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 41,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   38,
-																			Column: 2,
+																			Line:   36,
+																			Column: 5,
 																		},
 																	},
 																	BaseCodeGenVarName: new("props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf"),
@@ -752,8 +752,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 41,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   36,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -769,8 +769,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 41,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   38,
-																		Column: 2,
+																		Line:   36,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName: new("props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf"),
@@ -869,8 +869,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 41,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   36,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf"),
@@ -898,8 +898,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 41,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   36,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf"),
@@ -929,8 +929,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 41,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   36,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf"),
@@ -1123,7 +1123,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																						},
 																						DeclarationLocation: ast_domain.Location{
 																							Line:   35,
-																							Column: 2,
+																							Column: 5,
 																						},
 																					},
 																					PropDataSource: &ast_domain.PropDataSource{
@@ -1159,7 +1159,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																					},
 																					DeclarationLocation: ast_domain.Location{
 																						Line:   35,
-																						Column: 2,
+																						Column: 5,
 																					},
 																				},
 																				PropDataSource: &ast_domain.PropDataSource{

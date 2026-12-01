@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Defines custom error types for compilation failures including parsing errors, semantic
-// validation issues, and circular dependencies. Provides diagnostic formatting utilities
-// to present compilation errors with source context for developers.
-
 import (
 	"errors"
 	"fmt"

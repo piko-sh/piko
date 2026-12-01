@@ -99,7 +99,7 @@ func smokeScaffoldBuild(t *testing.T, features scaffoldFeatures) {
 
 	run := func(name string, args ...string) {
 		t.Helper()
-		cmd := exec.Command(name, args...)
+		cmd := exec.CommandContext(t.Context(), name, args...)
 		cmd.Dir = projectDir
 		cmd.Env = env
 		out, err := cmd.CombinedOutput()
@@ -109,7 +109,7 @@ func smokeScaffoldBuild(t *testing.T, features scaffoldFeatures) {
 	appendLocalFrameworkReplaces(t, projectDir, frameworkRoot)
 	runModuleMode := func(name string, args ...string) {
 		t.Helper()
-		cmd := exec.Command(name, args...)
+		cmd := exec.CommandContext(t.Context(), name, args...)
 		cmd.Dir = projectDir
 		cmd.Env = append(os.Environ(), "GOWORK=off")
 		out, err := cmd.CombinedOutput()
@@ -196,7 +196,7 @@ func assertSelfContainedBinaryBoots(t *testing.T, binaryPath string) {
 	logFile, err := os.Create(filepath.Join(t.TempDir(), "startup.log"))
 	require.NoError(t, err)
 	defer func() { _ = logFile.Close() }()
-	cmd := exec.Command(isolated, "prod")
+	cmd := exec.CommandContext(t.Context(), isolated, "prod")
 	cmd.Dir = emptyDir
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	require.NoErrorf(t, cmd.Start(), "starting the self-contained binary")
@@ -240,7 +240,9 @@ func assertSelfContainedBinaryBoots(t *testing.T, binaryPath string) {
 
 	client := &http.Client{Timeout: 3 * time.Second}
 	defer client.CloseIdleConnections()
-	response, err := client.Get(serverURL + "/?name=Alice")
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, serverURL+"/?name=Alice", nil)
+	require.NoError(t, err)
+	response, err := client.Do(request)
 	require.NoError(t, err)
 	defer func() { _ = response.Body.Close() }()
 	body, err := io.ReadAll(response.Body)

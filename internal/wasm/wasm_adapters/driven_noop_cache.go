@@ -59,3 +59,7 @@ func (*NoOpComponentCache) GetOrSet(
 // Clear is a no-op since there is no cache to clear.
 func (*NoOpComponentCache) Clear(_ context.Context) {
 }
+
+// Sweep is a no-op since there is no cache to sweep.
+func (*NoOpComponentCache) Sweep(_ context.Context, _ func(string, *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent) {
+}

@@ -291,11 +291,12 @@ func (d *document) findActionDefinition(actionName string) ([]protocol.Location,
 //
 // Returns *annotator_dto.ActionDefinition or nil if not found.
 func (d *document) lookupAction(name string) *annotator_dto.ActionDefinition {
-	if d.ProjectResult == nil || d.ProjectResult.VirtualModule == nil {
+	virtualModule := d.virtualModule()
+	if virtualModule == nil {
 		return nil
 	}
 
-	manifest := d.ProjectResult.VirtualModule.ActionManifest
+	manifest := virtualModule.ActionManifest
 	if manifest == nil {
 		return nil
 	}
@@ -333,11 +334,12 @@ func (d *document) resolveActionFilePath(relativePath string) string {
 //
 // Returns []annotator_dto.ActionDefinition containing the matching actions.
 func (d *document) findActionsInNamespace(namespace string) []annotator_dto.ActionDefinition {
-	if d.ProjectResult == nil || d.ProjectResult.VirtualModule == nil {
+	virtualModule := d.virtualModule()
+	if virtualModule == nil {
 		return nil
 	}
 
-	manifest := d.ProjectResult.VirtualModule.ActionManifest
+	manifest := virtualModule.ActionManifest
 	if manifest == nil {
 		return nil
 	}

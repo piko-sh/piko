@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Provides AST transformation utilities including tidying, validation, and parallel
-// processing for template trees. Implements ParseAndTransform for parsing HTML with
-// automatic validation and cleanup, supporting both sequential and parallel execution.
-
 import (
 	"context"
 	"fmt"
@@ -33,6 +29,7 @@ import (
 	"sync/atomic"
 
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/workbudget"
 )
 
 const (
@@ -84,8 +81,8 @@ func (ka *keyAssigner) assignKeysAndProcessDirectives(sourcePath string, tree *T
 	currentContextParts := ka.defaultParts
 
 	for _, root := range ka.tree.RootNodes {
-		if root.DirContext != nil && root.DirContext.Expression != nil {
-			currentContextParts = ka.getKeyParts(root.DirContext.Expression)
+		if root.GetDirective(DirectiveContext) != nil && root.GetDirective(DirectiveContext).Expression != nil {
+			currentContextParts = ka.getKeyParts(root.GetDirective(DirectiveContext).Expression)
 		}
 
 		key := ka.getContextKey(currentContextParts)
@@ -97,10 +94,11 @@ func (ka *keyAssigner) assignKeysAndProcessDirectives(sourcePath string, tree *T
 			Literal:          fmt.Sprintf(".%d", index),
 			IsLiteral:        true,
 			RelativeLocation: Location{},
+			LoopItemDepth:    0,
 		})
 		userKeyExpr := ka.getUserKeyExpression(root)
 
-		if userKeyExpr != nil && root.DirFor == nil {
+		if userKeyExpr != nil && root.GetDirective(DirectiveFor) == nil {
 			root.Key = userKeyExpr
 		} else if userKeyExpr != nil {
 			pathWithKey := append(slices.Clone(basePath), TemplateLiteralPart{
@@ -108,8 +106,9 @@ func (ka *keyAssigner) assignKeysAndProcessDirectives(sourcePath string, tree *T
 				Literal:          ".",
 				IsLiteral:        true,
 				RelativeLocation: Location{},
+				LoopItemDepth:    0,
 			})
-			pathWithKey = append(pathWithKey, ka.getKeyParts(userKeyExpr)...)
+			pathWithKey = append(pathWithKey, loopItemKeyParts(root, userKeyExpr, basePath, ka.getKeyParts(userKeyExpr))...)
 			root.Key = buildExpressionFromParts(pathWithKey, root.Location)
 		} else {
 			root.Key = buildExpressionFromParts(basePath, root.Location)
@@ -131,14 +130,15 @@ func (ka *keyAssigner) assignChildKeysAndProcessDirectives(parent *TemplateNode,
 		var childBasePath []TemplateLiteralPart
 		userKeyExpr := ka.getUserKeyExpression(child)
 
-		if child.DirContext != nil && child.DirContext.Expression != nil {
-			childBasePath = ka.getKeyParts(child.DirContext.Expression)
+		if child.GetDirective(DirectiveContext) != nil && child.GetDirective(DirectiveContext).Expression != nil {
+			childBasePath = ka.getKeyParts(child.GetDirective(DirectiveContext).Expression)
 		} else {
 			childBasePath = append(slices.Clone(parentPathParts), TemplateLiteralPart{
 				Expression:       nil,
 				Literal:          fmt.Sprintf(":%d", i),
 				IsLiteral:        true,
 				RelativeLocation: Location{},
+				LoopItemDepth:    0,
 			})
 		}
 
@@ -148,8 +148,9 @@ func (ka *keyAssigner) assignChildKeysAndProcessDirectives(parent *TemplateNode,
 				Literal:          ".",
 				IsLiteral:        true,
 				RelativeLocation: Location{},
+				LoopItemDepth:    0,
 			})
-			pathWithKey = append(pathWithKey, ka.getKeyParts(userKeyExpr)...)
+			pathWithKey = append(pathWithKey, loopItemKeyParts(child, userKeyExpr, childBasePath, ka.getKeyParts(userKeyExpr))...)
 			child.Key = buildExpressionFromParts(pathWithKey, child.Location)
 		} else {
 			child.Key = buildExpressionFromParts(childBasePath, child.Location)
@@ -176,6 +177,7 @@ func (*keyAssigner) getPathPartsFromKey(keyExpr Expression) []TemplateLiteralPar
 			Literal:          v.Value,
 			IsLiteral:        true,
 			RelativeLocation: Location{},
+			LoopItemDepth:    0,
 		}}
 	case *TemplateLiteral:
 		return v.Parts
@@ -185,6 +187,7 @@ func (*keyAssigner) getPathPartsFromKey(keyExpr Expression) []TemplateLiteralPar
 			Literal:          "",
 			IsLiteral:        false,
 			RelativeLocation: Location{},
+			LoopItemDepth:    0,
 		}}
 	}
 }
@@ -195,11 +198,11 @@ func (*keyAssigner) getPathPartsFromKey(keyExpr Expression) []TemplateLiteralPar
 //
 // Returns Expression which is the key expression, or nil if none is found.
 func (*keyAssigner) getUserKeyExpression(node *TemplateNode) Expression {
-	if node.DirKey != nil && node.DirKey.Expression != nil {
-		return node.DirKey.Expression
+	if node.GetDirective(DirectiveKey) != nil && node.GetDirective(DirectiveKey).Expression != nil {
+		return node.GetDirective(DirectiveKey).Expression
 	}
-	if node.DirFor != nil {
-		if forInExpr, ok := node.DirFor.Expression.(*ForInExpression); ok {
+	if node.GetDirective(DirectiveFor) != nil {
+		if forInExpr, ok := node.GetDirective(DirectiveFor).Expression.(*ForInExpression); ok {
 			if forInExpr.IndexVariable != nil {
 				return forInExpr.IndexVariable
 			}
@@ -271,7 +274,7 @@ func TidyAST(ctx context.Context, tree *TemplateAST) {
 		return
 	}
 	if tree.Tidied {
-		l.Warn("TidyAST should only be called once on a given tree.")
+		l.Warn(ctx, "TidyAST should only be called once on a given tree.")
 		return
 	}
 
@@ -301,31 +304,38 @@ func setSequentialProcessing(enabled bool) {
 	forceSequentialProcessing.Store(enabled)
 }
 
-// applyTemplateTransformations runs the first stage of changes on a parsed template. It
-// turns raw expression strings into structured Expression objects and moves directives
-// from the raw Directives slice into their typed fields (such as DirIf and OnEvents).
+// applyTemplateTransformations parses expressions and distributes template directives.
 //
 // Takes tree (*TemplateAST) which is the parsed template to transform.
-func applyTemplateTransformations(ctx context.Context, tree *TemplateAST) {
+//
+// Returns error when the context ends before every expression is parsed. The tree is then
+// incomplete and must not be used.
+func applyTemplateTransformations(ctx context.Context, tree *TemplateAST) error {
 	if tree == nil {
-		return
+		return nil
 	}
 
-	parseAllExpressions(ctx, tree)
+	if err := parseAllExpressions(ctx, tree); err != nil {
+		return err
+	}
 
 	tree.Walk(func(node *TemplateNode) bool {
 		node.distributeDirectives()
 		return true
 	})
+	return nil
 }
 
-// parseAllExpressions walks the AST to parse all raw expression strings.
+// parseAllExpressions parses the expression strings in a template tree.
 //
-// Takes tree (*TemplateAST) which is the AST to process.
+// Takes tree (*TemplateAST) which receives the parsed expressions and diagnostics.
 //
-// Concurrent processing uses multiple goroutines when the tree size exceeds the parallel
-// walk threshold. A mutex protects diagnostic collection.
-func parseAllExpressions(ctx context.Context, tree *TemplateAST) {
+// Returns error when cancellation interrupts a parallel parse. Other parallel parse
+// failures, including recovered panics, are recorded as diagnostics.
+//
+// Concurrency: Large templates can be parsed in parallel unless sequential parsing is
+// forced.
+func parseAllExpressions(ctx context.Context, tree *TemplateAST) error {
 	sourcePath := ""
 	if tree.SourcePath != nil {
 		sourcePath = *tree.SourcePath
@@ -343,7 +353,11 @@ func parseAllExpressions(ctx context.Context, tree *TemplateAST) {
 		if len(allDiags) > 0 {
 			tree.Diagnostics = append(tree.Diagnostics, allDiags...)
 		}
-		return
+		return nil
+	}
+
+	if budget := workbudget.HeldBudget(ctx); budget != nil {
+		return parseExpressionsUnderBudget(ctx, budget, tree, sourcePath)
 	}
 
 	var mu sync.Mutex
@@ -356,33 +370,84 @@ func parseAllExpressions(ctx context.Context, tree *TemplateAST) {
 		}
 		return nil
 	}
-	_ = tree.ParallelWalk(ctx, runtime.NumCPU(), parseFunction)
+	return reportExpressionParseFailure(ctx, tree, tree.ParallelWalk(ctx, runtime.NumCPU(), parseFunction), sourcePath)
+}
+
+// parseExpressionsUnderBudget parses expressions with the task's work budget and records
+// diagnostics in node order.
+//
+// Takes budget (*workbudget.Budget) which bounds the fan-out.
+// Takes tree (*TemplateAST) which is the tree to parse.
+// Takes sourcePath (string) which identifies the template in diagnostics.
+//
+// Returns error when the context ends before every chunk was parsed.
+func parseExpressionsUnderBudget(ctx context.Context, budget *workbudget.Budget, tree *TemplateAST, sourcePath string) error {
+	var nodes []*TemplateNode
+	tree.Walk(func(node *TemplateNode) bool {
+		nodes = append(nodes, node)
+		return true
+	})
+	chunkSize := max(1, (len(nodes)+budget.Capacity()-1)/budget.Capacity())
+	chunks := slices.Collect(slices.Chunk(nodes, chunkSize))
+	diagnosticsByChunk := make([][]*Diagnostic, len(chunks))
+	group, groupCtx := budget.NewGroup(ctx)
+	for index, chunk := range chunks {
+		group.Go(groupCtx, func(taskCtx context.Context) error {
+			for _, node := range chunk {
+				diagnosticsByChunk[index] = append(diagnosticsByChunk[index], parseExpressionsForNode(taskCtx, node, sourcePath)...)
+			}
+			return nil
+		})
+	}
+	waitErr := group.Wait()
+	for _, diagnostics := range diagnosticsByChunk {
+		tree.Diagnostics = append(tree.Diagnostics, diagnostics...)
+	}
+	return reportExpressionParseFailure(ctx, tree, waitErr, sourcePath)
+}
+
+// reportExpressionParseFailure handles an incomplete expression parse.
+//
+// Cancellation takes precedence and adds no diagnostic. Other failures, including
+// recovered panics, produce an error diagnostic at the start of the template.
+//
+// Takes tree (*TemplateAST) which receives any non-cancellation diagnostic.
+// Takes err (error) which is what stopped the parse, or nil when it finished.
+// Takes sourcePath (string) which identifies the template.
+//
+// Returns error which is the wrapped cancellation cause, or nil otherwise.
+func reportExpressionParseFailure(ctx context.Context, tree *TemplateAST, err error, sourcePath string) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return fmt.Errorf("parsing template expressions of %q: %w", sourcePath, cause)
+	}
+	if err == nil {
+		return nil
+	}
+	tree.Diagnostics = append(tree.Diagnostics, NewDiagnostic(Error,
+		fmt.Sprintf("Template expressions could not all be parsed: %v", err),
+		"", Location{Line: 1, Column: 1}, sourcePath))
+	return nil
 }
 
 // parseExpressionsForNode parses all expressions within a single template node.
 //
 // Takes node (*TemplateNode) which contains directives, dynamic attributes, and rich text
-// to parse.
+// to parse. The parser leaves an element's directives in its slots, in source order,
+// until distributeDirectives sorts them.
 // Takes sourcePath (string) which identifies the source file for diagnostics.
 //
 // Returns []*Diagnostic which contains any parsing errors found in the node.
 func parseExpressionsForNode(ctx context.Context, node *TemplateNode, sourcePath string) []*Diagnostic {
-	var allNodeDiags []*Diagnostic
+	allNodeDiags := parseDirectiveExpressionsForNode(ctx, node, sourcePath)
 
-	for i := range node.Directives {
-		if diagnostics := parseExpressionForDirective(ctx, &node.Directives[i], sourcePath); len(diagnostics) > 0 {
+	for i := range node.DynamicAttributes() {
+		if diagnostics := parseExpressionForDynamicAttribute(ctx, &node.DynamicAttributes()[i], sourcePath); len(diagnostics) > 0 {
 			allNodeDiags = append(allNodeDiags, diagnostics...)
 		}
 	}
 
-	for i := range node.DynamicAttributes {
-		if diagnostics := parseExpressionForDynamicAttribute(ctx, &node.DynamicAttributes[i], sourcePath); len(diagnostics) > 0 {
-			allNodeDiags = append(allNodeDiags, diagnostics...)
-		}
-	}
-
-	for i := range node.RichText {
-		part := &node.RichText[i]
+	for i := range node.RichText() {
+		part := &node.RichText()[i]
 		if !part.IsLiteral && part.RawExpression != "" {
 			if diagnostics := parseExpressionForTextPart(ctx, part, sourcePath); len(diagnostics) > 0 {
 				allNodeDiags = append(allNodeDiags, diagnostics...)
@@ -410,7 +475,7 @@ func parseAndSetExpression(ctx context.Context, rawExpr string, location Locatio
 	parser, ok := expressionParserPool.Load().Get().(*ExpressionParser)
 	if !ok {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("expressionParserPool returned unexpected type, allocating new instance")
+		l.Error(ctx, "expressionParserPool returned unexpected type, allocating new instance")
 		parser = &ExpressionParser{}
 	}
 	defer expressionParserPool.Load().Put(parser)
@@ -428,6 +493,24 @@ func parseAndSetExpression(ctx context.Context, rawExpr string, location Locatio
 	}
 
 	setExpr(parsed)
+	return diagnostics
+}
+
+// parseDirectiveExpressionsForNode parses the expressions of a node's directives, those
+// in its slots first and then its unslotted ones.
+//
+// Takes node (*TemplateNode) which holds the directives.
+// Takes sourcePath (string) which identifies the source file for diagnostics.
+//
+// Returns diagnostics ([]*Diagnostic) which contains any parsing errors found in the
+// directives.
+func parseDirectiveExpressionsForNode(ctx context.Context, node *TemplateNode, sourcePath string) (diagnostics []*Diagnostic) {
+	for _, slot := range node.directives {
+		diagnostics = append(diagnostics, parseExpressionForDirective(ctx, slot.directive, sourcePath)...)
+	}
+	for i := range node.Directives() {
+		diagnostics = append(diagnostics, parseExpressionForDirective(ctx, &node.Directives()[i], sourcePath)...)
+	}
 	return diagnostics
 }
 
@@ -561,7 +644,7 @@ func adjustDiagnosticLocations(diagnostics []*Diagnostic, baseLocation Location,
 			diagnostic.Location.Column = baseLocation.Column + errColInValue - 1
 		} else {
 			lines := strings.Split(rawValue, "\n")
-			if errLineInValue > 1 && errLineInValue <= len(lines) {
+			if errLineInValue > 1 && int(errLineInValue) <= len(lines) {
 				diagnostic.Location.Line = baseLocation.Line + errLineInValue - 1
 				diagnostic.Location.Column = errColInValue
 			}
@@ -585,6 +668,7 @@ func newKeyAssigner(tree *TemplateAST, sourcePath string) *keyAssigner {
 			Literal:          "r",
 			IsLiteral:        true,
 			RelativeLocation: Location{},
+			LoopItemDepth:    0,
 		}},
 	}
 }
@@ -613,6 +697,7 @@ func buildExpressionFromParts(parts []TemplateLiteralPart, baseLocation Location
 					Literal:          builder.String(),
 					IsLiteral:        true,
 					RelativeLocation: baseLocation,
+					LoopItemDepth:    0,
 				})
 				builder.Reset()
 			}
@@ -625,6 +710,7 @@ func buildExpressionFromParts(parts []TemplateLiteralPart, baseLocation Location
 			Literal:          builder.String(),
 			IsLiteral:        true,
 			RelativeLocation: baseLocation,
+			LoopItemDepth:    0,
 		})
 	}
 
@@ -683,7 +769,7 @@ func linkIfElseChainsRecursive(siblings []*TemplateNode, tree *TemplateAST) {
 // Returns bool which is true if the node breaks the chain.
 func breaksIfElseChain(node *TemplateNode) bool {
 	if node.NodeType == NodeElement {
-		return node.DirIf == nil && node.DirElseIf == nil && node.DirElse == nil
+		return node.GetDirective(DirectiveIf) == nil && node.GetDirective(DirectiveElseIf) == nil && node.GetDirective(DirectiveElse) == nil
 	}
 	return node.NodeType != NodeComment && !node.IsWhitespaceOnlyText()
 }
@@ -697,15 +783,15 @@ func breaksIfElseChain(node *TemplateNode) bool {
 // Returns *TemplateNode which is the new chain head, or nil when an else node ends the
 // chain.
 func processIfElseNode(node *TemplateNode, currentIfNode *TemplateNode) *TemplateNode {
-	if node.DirIf != nil {
+	if node.GetDirective(DirectiveIf) != nil {
 		return node
 	}
 
-	if node.DirElseIf != nil {
+	if node.GetDirective(DirectiveElseIf) != nil {
 		return linkElseIfToChain(node, currentIfNode)
 	}
 
-	if node.DirElse != nil {
+	if node.GetDirective(DirectiveElse) != nil {
 		linkElseToChain(node, currentIfNode)
 		return nil
 	}
@@ -726,7 +812,7 @@ func linkElseIfToChain(node *TemplateNode, currentIfNode *TemplateNode) *Templat
 
 	chainKey := getChainKey(currentIfNode)
 	if chainKey != nil {
-		node.DirElseIf.ChainKey = chainKey
+		node.GetDirective(DirectiveElseIf).ChainKey = chainKey
 	}
 
 	return node
@@ -743,7 +829,7 @@ func linkElseToChain(node *TemplateNode, currentIfNode *TemplateNode) {
 
 	chainKey := getChainKey(currentIfNode)
 	if chainKey != nil {
-		node.DirElse.ChainKey = chainKey
+		node.GetDirective(DirectiveElse).ChainKey = chainKey
 	}
 }
 
@@ -751,14 +837,61 @@ func linkElseToChain(node *TemplateNode, currentIfNode *TemplateNode) {
 //
 // Takes node (*TemplateNode) which is the node to get the chain key from.
 //
-// Returns Expression which is the chain key, or nil if the node has no DirIf or DirElseIf
+// Returns Expression which is the chain key, or nil if the node has no p-if or p-else-if
 // directive.
 func getChainKey(node *TemplateNode) Expression {
-	if node.DirIf != nil {
+	if node.GetDirective(DirectiveIf) != nil {
 		return node.Key
 	}
-	if node.DirElseIf != nil {
-		return node.DirElseIf.ChainKey
+	if node.GetDirective(DirectiveElseIf) != nil {
+		return node.GetDirective(DirectiveElseIf).ChainKey
 	}
 	return nil
+}
+
+// loopItemKeyParts marks item-variable key parts with the depth of their item-keyed loop.
+//
+// Takes node (*TemplateNode) which is the node being keyed.
+// Takes userKeyExpr (Expression) which is the expression the node is keyed by.
+// Takes basePath ([]TemplateLiteralPart) which is the key path the node inherits.
+// Takes parts ([]TemplateLiteralPart) which are the parts of userKeyExpr.
+//
+// Returns []TemplateLiteralPart which is parts, marked when the node is keyed by its
+// loop's item variable.
+func loopItemKeyParts(node *TemplateNode, userKeyExpr Expression, basePath []TemplateLiteralPart, parts []TemplateLiteralPart) []TemplateLiteralPart {
+	if node.GetDirective(DirectiveFor) == nil || node.GetDirective(DirectiveKey) != nil {
+		return parts
+	}
+	forIn, ok := node.GetDirective(DirectiveFor).Expression.(*ForInExpression)
+	if !ok || forIn.IndexVariable != nil || forIn.ItemVariable == nil || userKeyExpr != Expression(forIn.ItemVariable) {
+		return parts
+	}
+	depth := 1
+	for index := range basePath {
+		depth = max(depth, basePath[index].LoopItemDepth+1)
+	}
+	marked := slices.Clone(parts)
+	for index := range marked {
+		if !marked[index].IsLiteral {
+			marked[index].LoopItemDepth = depth
+		}
+	}
+	return marked
+}
+
+// ClearLoopItemMarks removes temporary loop-depth marks after annotation.
+//
+// Takes tree (*TemplateAST) which is the annotated tree. Nil is a no-op.
+func ClearLoopItemMarks(tree *TemplateAST) {
+	if tree == nil {
+		return
+	}
+	tree.Walk(func(node *TemplateNode) bool {
+		if literal, ok := node.Key.(*TemplateLiteral); ok {
+			for index := range literal.Parts {
+				literal.Parts[index].LoopItemDepth = 0
+			}
+		}
+		return true
+	})
 }

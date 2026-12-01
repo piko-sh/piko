@@ -25,10 +25,12 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
+	"piko.sh/piko/internal/typefacts/typesubst"
 )
 
 func TestNewSimpleTypeInfo(t *testing.T) {
@@ -662,43 +664,43 @@ func TestGetNumericFamily(t *testing.T) {
 	testCases := []struct {
 		typeInfo *ast_domain.ResolvedTypeInfo
 		name     string
-		expected int
+		expected typefacts.NumericFamily
 	}{
 		{
-			name:     "nil typeInfo returns familyNone",
+			name:     "nil typeInfo returns typefacts.FamilyNone",
 			typeInfo: nil,
-			expected: familyNone,
+			expected: typefacts.FamilyNone,
 		},
 		{
-			name: "maths.Decimal returns familyDecimal",
+			name: "maths.Decimal returns typefacts.FamilyDecimal",
 			typeInfo: &ast_domain.ResolvedTypeInfo{
 				TypeExpression: &goast.SelectorExpr{X: goast.NewIdent("maths"), Sel: goast.NewIdent("Decimal")},
 				PackageAlias:   "maths",
 			},
-			expected: familyDecimal,
+			expected: typefacts.FamilyDecimal,
 		},
 		{
-			name: "maths.BigInt returns familyBigInt",
+			name: "maths.BigInt returns typefacts.FamilyBigInt",
 			typeInfo: &ast_domain.ResolvedTypeInfo{
 				TypeExpression: &goast.SelectorExpr{X: goast.NewIdent("maths"), Sel: goast.NewIdent("BigInt")},
 				PackageAlias:   "maths",
 			},
-			expected: familyBigInt,
+			expected: typefacts.FamilyBigInt,
 		},
 		{
-			name:     "int returns familyStandard",
+			name:     "int returns typefacts.FamilyStandard",
 			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("int")},
-			expected: familyStandard,
+			expected: typefacts.FamilyStandard,
 		},
 		{
-			name:     "float64 returns familyStandard",
+			name:     "float64 returns typefacts.FamilyStandard",
 			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("float64")},
-			expected: familyStandard,
+			expected: typefacts.FamilyStandard,
 		},
 		{
-			name:     "string returns familyNone",
+			name:     "string returns typefacts.FamilyNone",
 			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("string")},
-			expected: familyNone,
+			expected: typefacts.FamilyNone,
 		},
 	}
 
@@ -706,68 +708,6 @@ func TestGetNumericFamily(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			result := getNumericFamily(tc.typeInfo)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
-
-func TestGetNumericRank(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		typeInfo *ast_domain.ResolvedTypeInfo
-		name     string
-		expected int
-	}{
-		{
-			name:     "nil typeInfo returns rankNone",
-			typeInfo: nil,
-			expected: rankNone,
-		},
-		{
-			name: "maths.Decimal returns rankDecimal",
-			typeInfo: &ast_domain.ResolvedTypeInfo{
-				TypeExpression: &goast.SelectorExpr{X: goast.NewIdent("maths"), Sel: goast.NewIdent("Decimal")},
-				PackageAlias:   "maths",
-			},
-			expected: rankDecimal,
-		},
-		{
-			name:     "float64 returns rankFloat64",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("float64")},
-			expected: rankFloat64,
-		},
-		{
-			name:     "int64 returns rankLargeInt",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("int64")},
-			expected: rankLargeInt,
-		},
-		{
-			name:     "int returns rankStandard",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("int")},
-			expected: rankStandard,
-		},
-		{
-			name:     "int8 returns rankSmallInt",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("int8")},
-			expected: rankSmallInt,
-		},
-		{
-			name:     "bool returns rankBool",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("bool")},
-			expected: rankBool,
-		},
-		{
-			name:     "string returns rankNone",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("string")},
-			expected: rankNone,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			result := getNumericRank(tc.typeInfo)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -1186,7 +1126,7 @@ func TestIsNumeric(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := isNumeric(tc.typeInfo)
+			result := isNumericType(tc.typeInfo)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -1400,13 +1340,13 @@ func TestIsLenable(t *testing.T) {
 			t.Parallel()
 
 			mockInspector := &inspector_domain.MockTypeQuerier{
-				ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+				ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 					return tc.resolvedToAST
 				},
 			}
 
 			tr := &TypeResolver{inspector: mockInspector}
-			result := tr.isLenable(tc.typeInfo)
+			result := tr.isLenable(t.Context(), tc.typeInfo)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -1471,13 +1411,13 @@ func TestGetSliceElementType(t *testing.T) {
 			t.Parallel()
 
 			mockInspector := &inspector_domain.MockTypeQuerier{
-				ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+				ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 					return tc.resolvedToAST
 				},
 			}
 
 			tr := &TypeResolver{inspector: mockInspector}
-			result, ok := tr.getSliceElementType(tc.typeInfo)
+			result, ok := tr.getSliceElementType(t.Context(), tc.typeInfo)
 
 			assert.Equal(t, tc.expectOk, ok)
 			if tc.expectOk {
@@ -1499,7 +1439,6 @@ func createTypeSystemTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "test",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.phtml",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -1562,7 +1501,7 @@ func TestValidateLenCapArgs_ValidTypes(t *testing.T) {
 
 			ctx := createTypeSystemTestContext()
 			mockInspector := &inspector_domain.MockTypeQuerier{
-				ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+				ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 					return tc.resolvedToAST
 				},
 			}
@@ -1590,7 +1529,7 @@ func TestValidateLenCapArgs_InvalidType(t *testing.T) {
 
 	ctx := createTypeSystemTestContext()
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+		ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 			return goast.NewIdent("int")
 		},
 	}
@@ -1704,7 +1643,7 @@ func TestValidateAppendArgs_NonSliceFirstArg(t *testing.T) {
 
 	ctx := createTypeSystemTestContext()
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+		ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 			return goast.NewIdent("int")
 		},
 	}
@@ -1734,7 +1673,7 @@ func TestValidateAppendArgs_ValidSlice(t *testing.T) {
 	ctx := createTypeSystemTestContext()
 	sliceType := &goast.ArrayType{Elt: goast.NewIdent("int")}
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+		ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 			return sliceType
 		},
 	}
@@ -1762,7 +1701,7 @@ func TestValidateAppendArgs_IncompatibleElementType(t *testing.T) {
 	ctx := createTypeSystemTestContext()
 	sliceType := &goast.ArrayType{Elt: goast.NewIdent("string")}
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		ResolveToUnderlyingASTFunc: func(_ goast.Expr, _ string) goast.Expr {
+		ResolveToUnderlyingASTFunc: func(_ context.Context, _ goast.Expr, _ string) goast.Expr {
 			return sliceType
 		},
 	}
@@ -1804,7 +1743,7 @@ func TestSubstituteType_FuncType(t *testing.T) {
 			"T": goast.NewIdent("int"),
 		}
 
-		result := substituteType(funcType, substMap)
+		result := typesubst.Type(funcType, substMap)
 
 		newFuncType, ok := result.(*goast.FuncType)
 		require.True(t, ok)
@@ -1830,7 +1769,7 @@ func TestSubstituteType_StructType(t *testing.T) {
 			"T": goast.NewIdent("string"),
 		}
 
-		result := substituteType(structType, substMap)
+		result := typesubst.Type(structType, substMap)
 
 		assert.Same(t, structType, result, "struct type is not substituted")
 	})
@@ -1848,7 +1787,7 @@ func TestSubstituteType_InterfaceType(t *testing.T) {
 			"T": goast.NewIdent("string"),
 		}
 
-		result := substituteType(interfaceType, substMap)
+		result := typesubst.Type(interfaceType, substMap)
 
 		assert.Same(t, interfaceType, result, "interface type is not substituted")
 	})
@@ -1863,7 +1802,7 @@ func TestSubstituteType_NilExpr(t *testing.T) {
 			"T": goast.NewIdent("int"),
 		}
 
-		result := substituteType(nil, substMap)
+		result := typesubst.Type(nil, substMap)
 
 		assert.Nil(t, result)
 	})
@@ -2200,21 +2139,21 @@ func TestSubstituteType_AdditionalBranches(t *testing.T) {
 
 	t.Run("nil expression returns nil", func(t *testing.T) {
 		t.Parallel()
-		result := substituteType(nil, map[string]goast.Expr{"T": goast.NewIdent("int")})
+		result := typesubst.Type(nil, map[string]goast.Expr{"T": goast.NewIdent("int")})
 		assert.Nil(t, result)
 	})
 
 	t.Run("empty substitution map returns original", func(t *testing.T) {
 		t.Parallel()
 		original := goast.NewIdent("T")
-		result := substituteType(original, map[string]goast.Expr{})
+		result := typesubst.Type(original, map[string]goast.Expr{})
 		assert.Same(t, original, result)
 	})
 
 	t.Run("unmatched type returns original", func(t *testing.T) {
 		t.Parallel()
 		original := &goast.StructType{Fields: &goast.FieldList{}}
-		result := substituteType(original, map[string]goast.Expr{"T": goast.NewIdent("int")})
+		result := typesubst.Type(original, map[string]goast.Expr{"T": goast.NewIdent("int")})
 		assert.Same(t, original, result)
 	})
 
@@ -2225,7 +2164,7 @@ func TestSubstituteType_AdditionalBranches(t *testing.T) {
 			Value: goast.NewIdent("T"),
 		}
 		substMap := map[string]goast.Expr{"T": goast.NewIdent("string")}
-		result := substituteType(chanType, substMap)
+		result := typesubst.Type(chanType, substMap)
 		require.NotNil(t, result)
 		resultChan, ok := result.(*goast.ChanType)
 		require.True(t, ok)
@@ -2249,7 +2188,7 @@ func TestSubstituteType_AdditionalBranches(t *testing.T) {
 			},
 		}
 		substMap := map[string]goast.Expr{"T": goast.NewIdent("int")}
-		result := substituteType(funcType, substMap)
+		result := typesubst.Type(funcType, substMap)
 		require.NotNil(t, result)
 		resultFunc, ok := result.(*goast.FuncType)
 		require.True(t, ok)
@@ -2265,7 +2204,7 @@ func TestSubstituteType_AdditionalBranches(t *testing.T) {
 			Index: goast.NewIdent("T"),
 		}
 		substMap := map[string]goast.Expr{"T": goast.NewIdent("string")}
-		result := substituteType(indexExpr, substMap)
+		result := typesubst.Type(indexExpr, substMap)
 		require.NotNil(t, result)
 		resultIndex, ok := result.(*goast.IndexExpr)
 		require.True(t, ok)
@@ -2284,7 +2223,7 @@ func TestSubstituteType_AdditionalBranches(t *testing.T) {
 			"K": goast.NewIdent("string"),
 			"V": goast.NewIdent("int"),
 		}
-		result := substituteType(indexListExpr, substMap)
+		result := typesubst.Type(indexListExpr, substMap)
 		require.NotNil(t, result)
 		resultIdxList, ok := result.(*goast.IndexListExpr)
 		require.True(t, ok)
@@ -2740,65 +2679,63 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	})
 }
 
-func TestSubstituteType_MapTypeValueOnly(t *testing.T) {
-	t.Parallel()
-
-	t.Run("substitutes only value type when key does not match", func(t *testing.T) {
-		t.Parallel()
-		mapType := &goast.MapType{
-			Key:   goast.NewIdent("string"),
-			Value: goast.NewIdent("T"),
-		}
-		replacement := goast.NewIdent("int")
-		substMap := map[string]goast.Expr{"T": replacement}
-
-		result := substituteMapType(mapType, substMap)
-
-		newMap, ok := result.(*goast.MapType)
-		require.True(t, ok)
-		assert.Same(t, replacement, newMap.Value)
-		keyIdent, ok := newMap.Key.(*goast.Ident)
-		require.True(t, ok)
-		assert.Equal(t, "string", keyIdent.Name)
-	})
+func typeInfoFor(typeString, underlying string) *ast_domain.ResolvedTypeInfo {
+	return &ast_domain.ResolvedTypeInfo{TypeExpression: goastutil.TypeStringToAST(typeString), UnderlyingTypeString: underlying, CanonicalPackagePath: "example.com/shop"}
 }
 
-func TestSubstituteType_IndexExprXSubstitution(t *testing.T) {
+func TestNumericPredicatesFollowGoTypes(t *testing.T) {
 	t.Parallel()
 
-	t.Run("substitutes X of IndexExpr", func(t *testing.T) {
-		t.Parallel()
-		replacement := goast.NewIdent("ConcreteBox")
-		indexExpr := &goast.IndexExpr{
-			X:     goast.NewIdent("T"),
-			Index: goast.NewIdent("string"),
-		}
-		substMap := map[string]goast.Expr{"T": replacement}
+	testCases := []struct {
+		typeInfo *ast_domain.ResolvedTypeInfo
+		name     string
+		numeric  bool
+	}{
+		{name: "error", typeInfo: typeInfoFor("error", ""), numeric: false},
+		{name: "any", typeInfo: typeInfoFor("any", ""), numeric: false},
+		{name: "comparable", typeInfo: typeInfoFor("comparable", ""), numeric: false},
+		{name: "complex128", typeInfo: typeInfoFor("complex128", ""), numeric: false},
+		{name: "nil", typeInfo: typeInfoFor("nil", ""), numeric: false},
+		{name: "named int64", typeInfo: typeInfoFor("Cents", "int64"), numeric: true},
+		{name: "named string", typeInfo: typeInfoFor("Label", "string"), numeric: false},
+	}
 
-		result := substituteIndexExpr(indexExpr, substMap)
-
-		newIndex, ok := result.(*goast.IndexExpr)
-		require.True(t, ok)
-		assert.Same(t, replacement, newIndex.X)
-	})
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.numeric, isNumericType(testCase.typeInfo))
+			assert.Equal(t, testCase.numeric, getNumericFamily(testCase.typeInfo) != 0)
+		})
+	}
 }
 
-func TestSubstituteType_IndexListExprXSubstitution(t *testing.T) {
+func TestArithmeticRejectsErrorAndAny(t *testing.T) {
 	t.Parallel()
 
-	t.Run("substitutes X of IndexListExpr", func(t *testing.T) {
-		t.Parallel()
-		replacement := goast.NewIdent("ConcreteMap")
-		indexListExpr := &goast.IndexListExpr{
-			X:       goast.NewIdent("T"),
-			Indices: []goast.Expr{goast.NewIdent("string"), goast.NewIdent("int")},
-		}
-		substMap := map[string]goast.Expr{"T": replacement}
+	integer := typeInfoFor("int", "")
 
-		result := substituteIndexListExpr(indexListExpr, substMap)
+	assert.False(t, isArithmeticType(typeInfoFor("error", ""), integer))
+	assert.False(t, isArithmeticType(typeInfoFor("any", ""), integer))
+	assert.False(t, isArithmeticType(typeInfoFor("complex64", ""), integer))
+	assert.True(t, isArithmeticType(typeInfoFor("Cents", "int64"), integer))
+}
 
-		newIdxList, ok := result.(*goast.IndexListExpr)
-		require.True(t, ok)
-		assert.Same(t, replacement, newIdxList.X)
-	})
+func TestAnyAcceptsEveryAssignment(t *testing.T) {
+	t.Parallel()
+
+	destination := typeInfoFor("any", "")
+
+	assert.True(t, isAssignable(typeInfoFor("error", ""), destination))
+	assert.True(t, isAssignable(typeInfoFor("[3]int", ""), destination))
+	assert.False(t, isAssignable(typeInfoFor("error", ""), typeInfoFor("int", "")))
+}
+
+func TestNilComparabilityFollowsTheUnderlyingType(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, isComparableWithNil(typeInfoFor("[3]int", "")))
+	assert.True(t, isComparableWithNil(typeInfoFor("[]int", "")))
+	assert.True(t, isComparableWithNil(typeInfoFor("error", "")))
+	assert.True(t, isComparableWithNil(typeInfoFor("Items", "[]string")))
+	assert.False(t, isComparableWithNil(typeInfoFor("Cart", "struct{}")))
 }

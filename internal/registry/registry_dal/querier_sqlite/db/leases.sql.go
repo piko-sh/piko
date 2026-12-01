@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-const claimrelease = `INSERT INTO release_lease (release_id, publish_digest, state, first_seen_at, heartbeat_at)
+const claimRelease = `INSERT INTO release_lease (release_id, publish_digest, state, first_seen_at, heartbeat_at)
 VALUES (?1, ?2, 'publishing', ?3, ?4)
 ON CONFLICT(release_id) DO NOTHING
 RETURNING release_id;`
@@ -25,7 +25,7 @@ type ClaimReleaseRow struct {
 
 func (queries *Queries) ClaimRelease(ctx context.Context, params ClaimReleaseParams) (ClaimReleaseRow, bool, error) {
 	var row ClaimReleaseRow
-	err := queries.writer.QueryRowContext(ctx, claimrelease, params.ReleaseID, params.PublishDigest, params.FirstSeenAt, params.HeartbeatAt).Scan(&row.ReleaseID)
+	err := queries.writer.QueryRowContext(ctx, claimRelease, params.ReleaseID, params.PublishDigest, params.FirstSeenAt, params.HeartbeatAt).Scan(&row.ReleaseID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ClaimReleaseRow{}, false, nil
 	}
@@ -35,14 +35,14 @@ func (queries *Queries) ClaimRelease(ctx context.Context, params ClaimReleasePar
 	return row, true, nil
 }
 
-const deletereleaselease = `DELETE FROM release_lease WHERE release_id = ?1;`
+const deleteReleaseLease = `DELETE FROM release_lease WHERE release_id = ?1;`
 
 func (queries *Queries) DeleteReleaseLease(ctx context.Context, releaseID string) error {
-	_, err := queries.writer.ExecContext(ctx, deletereleaselease, releaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteReleaseLease, releaseID)
 	return err
 }
 
-const deletestalepublishinglease = `DELETE FROM release_lease
+const deleteStalePublishingLease = `DELETE FROM release_lease
 WHERE release_id = ?1 AND state = 'publishing' AND heartbeat_at < ?2;`
 
 type DeleteStalePublishingLeaseParams struct {
@@ -51,11 +51,11 @@ type DeleteStalePublishingLeaseParams struct {
 }
 
 func (queries *Queries) DeleteStalePublishingLease(ctx context.Context, params DeleteStalePublishingLeaseParams) error {
-	_, err := queries.writer.ExecContext(ctx, deletestalepublishinglease, params.ReleaseID, params.HeartbeatAt)
+	_, err := queries.writer.ExecContext(ctx, deleteStalePublishingLease, params.ReleaseID, params.HeartbeatAt)
 	return err
 }
 
-const getrelease = `SELECT release_id, publish_digest, state, first_seen_at, published_at, heartbeat_at, retired_at
+const getRelease = `SELECT release_id, publish_digest, state, first_seen_at, published_at, heartbeat_at, retired_at
 FROM release_lease
 WHERE release_id = ?1;`
 
@@ -71,7 +71,7 @@ type GetReleaseRow struct {
 
 func (queries *Queries) GetRelease(ctx context.Context, releaseID string) (GetReleaseRow, bool, error) {
 	var row GetReleaseRow
-	err := queries.reader.QueryRowContext(ctx, getrelease, releaseID).Scan(&row.ReleaseID, &row.PublishDigest, &row.State, &row.FirstSeenAt, &row.PublishedAt, &row.HeartbeatAt, &row.RetiredAt)
+	err := queries.reader.QueryRowContext(ctx, getRelease, releaseID).Scan(&row.ReleaseID, &row.PublishDigest, &row.State, &row.FirstSeenAt, &row.PublishedAt, &row.HeartbeatAt, &row.RetiredAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return GetReleaseRow{}, false, nil
 	}
@@ -81,7 +81,7 @@ func (queries *Queries) GetRelease(ctx context.Context, releaseID string) (GetRe
 	return row, true, nil
 }
 
-const heartbeatrelease = `UPDATE release_lease
+const heartbeatRelease = `UPDATE release_lease
 SET heartbeat_at = ?1
 WHERE release_id = ?2 AND heartbeat_at < ?3;`
 
@@ -92,11 +92,11 @@ type HeartbeatReleaseParams struct {
 }
 
 func (queries *Queries) HeartbeatRelease(ctx context.Context, params HeartbeatReleaseParams) error {
-	_, err := queries.writer.ExecContext(ctx, heartbeatrelease, params.HeartbeatAt, params.ReleaseID, params.HeartbeatAt2)
+	_, err := queries.writer.ExecContext(ctx, heartbeatRelease, params.HeartbeatAt, params.ReleaseID, params.HeartbeatAt2)
 	return err
 }
 
-const listexpiredreleases = `SELECT release_id
+const listExpiredReleases = `SELECT release_id
 FROM release_lease
 WHERE state = 'published' AND heartbeat_at < ?1 AND release_id <> ?2;`
 
@@ -109,7 +109,7 @@ type ListExpiredReleasesRow struct {
 }
 
 func (queries *Queries) ListExpiredReleases(ctx context.Context, params ListExpiredReleasesParams) ([]ListExpiredReleasesRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listexpiredreleases, params.HeartbeatAt, params.ReleaseID)
+	rows, err := queries.reader.QueryContext(ctx, listExpiredReleases, params.HeartbeatAt, params.ReleaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -132,7 +132,7 @@ func (queries *Queries) ListExpiredReleases(ctx context.Context, params ListExpi
 	return results, nil
 }
 
-const markreleasepublished = `UPDATE release_lease
+const markReleasePublished = `UPDATE release_lease
 SET state = 'published', published_at = ?1, heartbeat_at = MAX(heartbeat_at, ?2)
 WHERE release_id = ?3;`
 
@@ -143,6 +143,6 @@ type MarkReleasePublishedParams struct {
 }
 
 func (queries *Queries) MarkReleasePublished(ctx context.Context, params MarkReleasePublishedParams) error {
-	_, err := queries.writer.ExecContext(ctx, markreleasepublished, params.PublishedAt, params.HeartbeatAt, params.ReleaseID)
+	_, err := queries.writer.ExecContext(ctx, markReleasePublished, params.PublishedAt, params.HeartbeatAt, params.ReleaseID)
 	return err
 }

@@ -16,7 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-export {PPElement, PropTypeDefinition} from "./PPElement";
+export {PPElement, type PropTypeDefinition} from "./PPElement";
 
 export {PikoSvgInline, registerPikoSvgInline} from "./PikoSvgInline";
 

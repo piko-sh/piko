@@ -90,11 +90,11 @@ func TestProcessBuildNotification_AFullBuildOlderThanAnAppliedTargetedBuildIsDro
 	}
 	service := newGenerationTestService(t, coordinator, &MockInterpretedOrchestrator{
 		IsInitialisedFunc: func() bool { return true },
-		MarkDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult) error {
+		MarkDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error {
 			record("full")
 			return nil
 		},
-		MarkComponentsDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult) error {
+		MarkComponentsDirtyFunc: func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error {
 			record("targeted")
 			return nil
 		},

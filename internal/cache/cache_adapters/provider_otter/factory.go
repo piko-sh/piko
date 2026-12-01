@@ -268,7 +268,7 @@ func initialisePersistence[K comparable, V any](ctx context.Context, options cac
 		if quarantineErr != nil {
 			return errors.Join(err, quarantineErr)
 		}
-		l.Error("Persisted cache state is unreadable; moved it aside and starting empty",
+		l.Error(ctx, "Persisted cache state is unreadable; moved it aside and starting empty",
 			logger_domain.String("dir", walConfig.Dir),
 			logger_domain.Strings("moved", moved),
 			logger_domain.Error(err))
@@ -281,7 +281,7 @@ func initialisePersistence[K comparable, V any](ctx context.Context, options cac
 		return err
 	}
 
-	l.Internal("Persistence initialised",
+	l.Internal(ctx, "Persistence initialised",
 		logger_domain.String("dir", persistConfig.WALConfig.Dir),
 		logger_domain.Bool("compression", persistConfig.WALConfig.EnableCompression))
 
@@ -311,7 +311,7 @@ func openPersistence[K comparable, V any](
 
 	snapshot, err := driven_disk.NewDiskSnapshot(ctx, walConfig, codec)
 	if err != nil {
-		_ = wal.Close()
+		_ = wal.Close(ctx)
 		return fmt.Errorf("creating snapshot store: %w", err)
 	}
 
@@ -322,7 +322,7 @@ func openPersistence[K comparable, V any](
 	adapter.maxWALSize = walConfig.MaxWALSize
 
 	if err := recoverFromPersistence(ctx, adapter); err != nil {
-		_ = wal.Close()
+		_ = wal.Close(ctx)
 		_ = snapshot.Close()
 		adapter.wal = nil
 		adapter.snapshot = nil
@@ -395,7 +395,7 @@ func loadReadOnly[K comparable, V any](
 	populateCacheFromState(adapter, state, nowNano)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Cache loaded read-only from persistence",
+	l.Internal(ctx, "Cache loaded read-only from persistence",
 		logger_domain.String("dir", walConfig.Dir),
 		logger_domain.Int("snapshot_entries", snapshotEntries),
 		logger_domain.Int("wal_entries", walEntries),
@@ -488,7 +488,7 @@ func recoverFromPersistence[K comparable, V any](ctx context.Context, adapter *O
 
 	populateCacheFromState(adapter, state, nowNano)
 
-	l.Internal("Cache recovered from persistence",
+	l.Internal(ctx, "Cache recovered from persistence",
 		logger_domain.Int("snapshot_entries", snapshotEntries),
 		logger_domain.Int("wal_entries", walEntries),
 		logger_domain.Int("final_keys", len(state)))

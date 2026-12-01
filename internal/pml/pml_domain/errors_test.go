@@ -34,8 +34,8 @@ func Test_newError(t *testing.T) {
 	assert.Equal(t, "Test message", err.Message)
 	assert.Equal(t, "pml-button", err.TagName)
 	assert.Equal(t, SeverityError, err.Severity)
-	assert.Equal(t, 10, err.Location.Line)
-	assert.Equal(t, 5, err.Location.Column)
+	assert.Equal(t, int32(10), err.Location.Line)
+	assert.Equal(t, int32(5), err.Location.Column)
 }
 
 func TestError_Error_ErrorSeverity(t *testing.T) {

@@ -23,12 +23,6 @@ import (
 	"time"
 
 	"piko.sh/piko/internal/llm/llm_dto"
-	"piko.sh/piko/wdk/goroutine"
-)
-
-const (
-	// DefaultPollingInterval is the default interval for polling batch status.
-	DefaultPollingInterval = 30 * time.Second
 )
 
 // BatchProviderPort defines the interface that batch provider adapters must implement. It
@@ -187,66 +181,4 @@ func (b *BatchBuilder) Build() llm_dto.BatchRequest {
 		CompletionWindow: b.window,
 		Metadata:         b.metadata,
 	}
-}
-
-// BatchPoller checks the status of a batch job at regular intervals.
-type BatchPoller struct {
-	// service provides batch polling operations and timing.
-	service *service
-
-	// batchID is the identifier of the current batch being polled.
-	batchID string
-
-	// providerName identifies the data provider for this poller.
-	providerName string
-
-	// interval is the duration between poll attempts.
-	interval time.Duration
-}
-
-// NewBatchPoller creates a new batch poller for checking batch job status.
-//
-// Takes service (*service) which provides the LLM service for API calls.
-// Takes batchID (string) which identifies the batch job to monitor.
-// Takes providerName (string) which specifies the LLM provider.
-// Takes interval (time.Duration) which sets how often to check status.
-//
-// Returns *BatchPoller which is ready to poll for batch completion.
-func NewBatchPoller(service *service, batchID, providerName string, interval time.Duration) *BatchPoller {
-	if interval == 0 {
-		interval = DefaultPollingInterval
-	}
-	return &BatchPoller{
-		service:      service,
-		batchID:      batchID,
-		providerName: providerName,
-		interval:     interval,
-	}
-}
-
-// PollChannel returns a channel that is closed when the context is cancelled.
-//
-// Returns <-chan *llm_dto.BatchResponse which is closed on cancellation.
-//
-// Spawns a goroutine that polls at the configured interval until the context is
-// cancelled.
-func (p *BatchPoller) PollChannel(ctx context.Context) <-chan *llm_dto.BatchResponse {
-	responseChannel := make(chan *llm_dto.BatchResponse)
-
-	go func() {
-		defer close(responseChannel)
-		defer goroutine.RecoverPanic(ctx, "llm.pollChannel")
-		ticker := p.service.clock.NewTicker(p.interval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C():
-			}
-		}
-	}()
-
-	return responseChannel
 }

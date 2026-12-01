@@ -152,7 +152,7 @@ func (d *document) GetPKDefinition(ctx context.Context, position protocol.Positi
 		return nil, nil
 	}
 
-	l.Debug("GetPKDefinition: Found PK context",
+	l.Debug(ctx, "GetPKDefinition: Found PK context",
 		logger_domain.String("kind", defCtx.kindString()),
 		logger_domain.String("name", defCtx.Name))
 
@@ -488,7 +488,7 @@ func (d *document) findPartialDefinitionByName(partialName string) ([]protocol.L
 		return []protocol.Location{*location}, nil
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return nil, nil
 	}
 
@@ -499,7 +499,7 @@ func (d *document) findPartialDefinitionByName(partialName string) ([]protocol.L
 
 	for _, imp := range currentComponent.Source.PikoImports {
 		if imp.Alias == partialName {
-			for _, vc := range d.AnnotationResult.VirtualModule.ComponentsByHash {
+			for _, vc := range d.annotation().VirtualModule.ComponentsByHash {
 				if vc.Source != nil && strings.HasSuffix(vc.Source.SourcePath, imp.Path+".pk") {
 					return []protocol.Location{{
 						URI:   documentURIForPath(vc.Source.SourcePath),
@@ -523,7 +523,7 @@ func (d *document) findPartialDefinitionByName(partialName string) ([]protocol.L
 func (d *document) findPartialFileByName(ctx context.Context, partialName string) ([]protocol.Location, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return nil, nil
 	}
 
@@ -534,9 +534,9 @@ func (d *document) findPartialFileByName(ctx context.Context, partialName string
 
 	for _, imp := range currentComponent.Source.PikoImports {
 		if imp.Alias == partialName {
-			for _, vc := range d.AnnotationResult.VirtualModule.ComponentsByHash {
+			for _, vc := range d.annotation().VirtualModule.ComponentsByHash {
 				if vc.Source != nil && vc.Source.ModuleImportPath == imp.Path {
-					l.Debug("findPartialFileByName: Found partial file",
+					l.Debug(ctx, "findPartialFileByName: Found partial file",
 						logger_domain.String("alias", partialName),
 						logger_domain.String("path", vc.Source.SourcePath))
 					return []protocol.Location{{
@@ -548,7 +548,7 @@ func (d *document) findPartialFileByName(ctx context.Context, partialName string
 		}
 	}
 
-	l.Debug("findPartialFileByName: Partial not found", logger_domain.String("alias", partialName))
+	l.Debug(ctx, "findPartialFileByName: Partial not found", logger_domain.String("alias", partialName))
 	return nil, nil
 }
 
@@ -603,25 +603,25 @@ func (d *document) findPartialImportLine(partialName string) *protocol.Location 
 // found.
 // Returns error when the lookup fails.
 func (d *document) findRefDefinition(refName string) ([]protocol.Location, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return nil, nil
 	}
 
 	var location *protocol.Location
 
-	d.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
-		if node.DirRef != nil && node.DirRef.RawExpression == refName {
+	d.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+		if node.GetDirective(ast_domain.DirectiveRef) != nil && node.GetDirective(ast_domain.DirectiveRef).RawExpression == refName {
 			if node.Location.Line > 0 {
 				location = &protocol.Location{
 					URI: d.URI,
 					Range: protocol.Range{
 						Start: protocol.Position{
-							Line:      safeconv.IntToUint32(node.Location.Line - 1),
-							Character: safeconv.IntToUint32(node.Location.Column - 1),
+							Line:      safeconv.Int32ToUint32(node.Location.Line - 1),
+							Character: safeconv.Int32ToUint32(node.Location.Column - 1),
 						},
 						End: protocol.Position{
-							Line:      safeconv.IntToUint32(node.Location.Line - 1),
-							Character: safeconv.IntToUint32(node.Location.Column - 1 + len(node.TagName) + 1),
+							Line:      safeconv.Int32ToUint32(node.Location.Line - 1),
+							Character: safeconv.IntToUint32(int(node.Location.Column-1) + len(node.TagName) + 1),
 						},
 					},
 				}
@@ -657,7 +657,7 @@ func (d *document) GetPKReferences(ctx context.Context, position protocol.Positi
 		return nil, nil
 	}
 
-	l.Debug("GetPKReferences: Found PK context",
+	l.Debug(ctx, "GetPKReferences: Found PK context",
 		logger_domain.String("kind", defCtx.kindString()),
 		logger_domain.String("name", defCtx.Name))
 

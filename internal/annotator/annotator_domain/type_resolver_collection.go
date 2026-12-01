@@ -25,7 +25,6 @@ import (
 
 	goast "go/ast"
 
-	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
@@ -37,7 +36,7 @@ import (
 //
 // This is called early in call expression resolution to handle special collection calls.
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call expression to check.
 // Takes location (ast_domain.Location) which specifies the source location.
 //
@@ -52,29 +51,30 @@ func (tr *TypeResolver) tryResolveGetCollectionCall(
 	n *ast_domain.CallExpression,
 	location ast_domain.Location,
 ) (*ast_domain.GoGeneratorAnnotation, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	memberExprForExtraction := tr.extractGetCollectionMemberExpr(n)
 	if memberExprForExtraction == nil {
 		return nil, false
 	}
 
-	analysisContext.Logger.Trace("Detected r.GetCollection() call, delegating to CollectionService",
-		logger_domain.Int("line", location.Line),
-		logger_domain.Int("column", location.Column))
+	l.Trace(ctx, "Detected r.GetCollection() call, delegating to CollectionService",
+		logger_domain.Int("line", int(location.Line)),
+		logger_domain.Int("column", int(location.Column)))
 
 	if tr.collectionService == nil {
-		return tr.handleMissingCollectionService(analysisContext, n, location), true
+		return tr.handleMissingCollectionService(ctx, analysisContext, n, location), true
 	}
 
-	semantics, err := tr.extractGetCollectionSemantics(analysisContext, n, memberExprForExtraction)
+	semantics, err := tr.extractGetCollectionSemantics(ctx, analysisContext, n, memberExprForExtraction)
 	if err != nil {
-		return tr.handleCollectionSemanticsError(analysisContext, n, location, err), true
+		return tr.handleCollectionSemanticsError(ctx, analysisContext, n, location, err), true
 	}
 	collectionName := semantics.CollectionName
 	targetTypeName := semantics.TargetTypeName
 	targetTypeExpr := semantics.TargetTypeExpression
 	options := semantics.Options
 
-	analysisContext.Logger.Trace("Extracted GetCollection semantics",
+	l.Trace(ctx, "Extracted GetCollection semantics",
 		logger_domain.String("collection", collectionName),
 		logger_domain.String("targetType", targetTypeName))
 
@@ -87,10 +87,11 @@ func (tr *TypeResolver) tryResolveGetCollectionCall(
 	)
 
 	if err != nil {
-		return tr.handleCollectionProcessError(analysisContext, n, location, err), true
+		return tr.handleCollectionProcessError(ctx, analysisContext, n, location, err), true
 	}
 
-	analysisContext.Logger.Trace("GetCollection call processed successfully")
+	l.Trace(ctx, "GetCollection call processed successfully")
+	tr.addSourceCanonical(analysisContext, annotation)
 	return annotation, true
 }
 
@@ -177,16 +178,22 @@ func (*TypeResolver) isGetCollectionMemberExpr(memberExpr *ast_domain.MemberExpr
 
 // handleMissingCollectionService creates a diagnostic for missing CollectionService.
 //
-// Takes ctx (*AnalysisContext) which provides the diagnostics collector and logger.
+// Takes analysisContext (*AnalysisContext) which collects the diagnostics.
 // Takes location (ast_domain.Location) which specifies the source location for the
 // diagnostic.
 //
 // Returns *ast_domain.GoGeneratorAnnotation which is always nil after recording the
 // diagnostic.
-func (*TypeResolver) handleMissingCollectionService(ctx *AnalysisContext, _ *ast_domain.CallExpression, location ast_domain.Location) *ast_domain.GoGeneratorAnnotation {
-	ctx.Logger.Warn("CollectionService not available for GetCollection processing")
+func (*TypeResolver) handleMissingCollectionService(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	_ *ast_domain.CallExpression,
+	location ast_domain.Location,
+) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Warn(ctx, "CollectionService not available for GetCollection processing")
 
-	*ctx.Diagnostics = append(*ctx.Diagnostics, &ast_domain.Diagnostic{
+	*analysisContext.Diagnostics = append(*analysisContext.Diagnostics, &ast_domain.Diagnostic{
 		Data:         nil,
 		Message:      "Collection system not initialised (collectionService is nil)",
 		Expression:   "",
@@ -203,7 +210,7 @@ func (*TypeResolver) handleMissingCollectionService(ctx *AnalysisContext, _ *ast
 
 // handleCollectionError creates a diagnostic for errors that occur when gathering data.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call expression that failed.
 // Takes location (ast_domain.Location) which shows where the error occurred.
 // Takes err (error) which is the cause of the failure.
@@ -214,15 +221,17 @@ func (*TypeResolver) handleMissingCollectionService(ctx *AnalysisContext, _ *ast
 // Returns *ast_domain.GoGeneratorAnnotation which is always nil after logging and saving
 // the diagnostic.
 func (*TypeResolver) handleCollectionError(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	n *ast_domain.CallExpression,
 	location ast_domain.Location,
 	err error,
 	logMessage, diagMessageFormat string,
 ) *ast_domain.GoGeneratorAnnotation {
-	ctx.Logger.Error(logMessage, logger_domain.Error(err))
+	ctx, l := logger_domain.From(ctx, log)
+	l.Error(ctx, logMessage, logger_domain.Error(err))
 
-	*ctx.Diagnostics = append(*ctx.Diagnostics, &ast_domain.Diagnostic{
+	*analysisContext.Diagnostics = append(*analysisContext.Diagnostics, &ast_domain.Diagnostic{
 		Data:         nil,
 		Message:      fmt.Sprintf(diagMessageFormat, err),
 		Expression:   n.String(),
@@ -239,14 +248,20 @@ func (*TypeResolver) handleCollectionError(
 
 // handleCollectionSemanticsError creates a diagnostic for semantics extraction failure.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call expression that failed.
 // Takes location (ast_domain.Location) which specifies where the error occurred.
 // Takes err (error) which is the underlying extraction error.
 //
 // Returns *ast_domain.GoGeneratorAnnotation which is the diagnostic annotation.
-func (tr *TypeResolver) handleCollectionSemanticsError(ctx *AnalysisContext, n *ast_domain.CallExpression, location ast_domain.Location, err error) *ast_domain.GoGeneratorAnnotation {
-	return tr.handleCollectionError(ctx, n, location, err,
+func (tr *TypeResolver) handleCollectionSemanticsError(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	n *ast_domain.CallExpression,
+	location ast_domain.Location,
+	err error,
+) *ast_domain.GoGeneratorAnnotation {
+	return tr.handleCollectionError(ctx, analysisContext, n, location, err,
 		"Failed to extract GetCollection semantics",
 		"Invalid GetCollection() call: %v")
 }
@@ -254,14 +269,20 @@ func (tr *TypeResolver) handleCollectionSemanticsError(ctx *AnalysisContext, n *
 // handleCollectionProcessError creates a diagnostic when a collection call cannot be
 // processed.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call expression that failed.
 // Takes location (ast_domain.Location) which specifies where the error occurred.
 // Takes err (error) which is the error that caused the failure.
 //
 // Returns *ast_domain.GoGeneratorAnnotation which contains the diagnostic.
-func (tr *TypeResolver) handleCollectionProcessError(ctx *AnalysisContext, n *ast_domain.CallExpression, location ast_domain.Location, err error) *ast_domain.GoGeneratorAnnotation {
-	return tr.handleCollectionError(ctx, n, location, err,
+func (tr *TypeResolver) handleCollectionProcessError(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	n *ast_domain.CallExpression,
+	location ast_domain.Location,
+	err error,
+) *ast_domain.GoGeneratorAnnotation {
+	return tr.handleCollectionError(ctx, analysisContext, n, location, err,
 		"Failed to process GetCollection call",
 		"Failed to process collection: %v")
 }
@@ -284,7 +305,7 @@ type GetCollectionSemantics struct {
 
 // extractGetCollectionSemantics extracts details from a GetCollection call.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis context.
+// Takes analysisContext (*AnalysisContext) which provides the analysis context.
 // Takes call (*ast_domain.CallExpression) which is the call expression to analyse.
 // Takes memberExpr (*ast_domain.MemberExpression) which contains the generic type
 // parameters.
@@ -294,10 +315,12 @@ type GetCollectionSemantics struct {
 // Returns error when the call has no arguments, the collection name is not a string
 // literal, or type parameter extraction fails.
 func (tr *TypeResolver) extractGetCollectionSemantics(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	call *ast_domain.CallExpression,
 	memberExpr *ast_domain.MemberExpression,
 ) (*GetCollectionSemantics, error) {
+	ctx, l := logger_domain.From(ctx, log)
 	if len(call.Args) < 1 {
 		return nil, errors.New("GetCollection() requires at least 1 argument (collection name)")
 	}
@@ -312,15 +335,15 @@ func (tr *TypeResolver) extractGetCollectionSemantics(
 		return nil, fmt.Errorf("extracting type parameter: %w", err)
 	}
 
-	ctx.Logger.Trace("Extracted type parameter", logger_domain.String("targetType", targetTypeName))
+	l.Trace(ctx, "Extracted type parameter", logger_domain.String("targetType", targetTypeName))
 
-	options, err := tr.parseGetCollectionOptions(ctx, call.Args[1:])
+	options, err := tr.parseGetCollectionOptions(analysisContext, call.Args[1:])
 	if err != nil {
 		return nil, fmt.Errorf("parsing options: %w", err)
 	}
 
 	if len(call.Args) > 1 {
-		ctx.Logger.Trace("Parsed GetCollection options", logger_domain.Int("numOptions", len(call.Args)-1))
+		l.Trace(ctx, "Parsed GetCollection options", logger_domain.Int("numOptions", len(call.Args)-1))
 	}
 
 	return &GetCollectionSemantics{
@@ -346,9 +369,7 @@ func (*TypeResolver) extractTypeParameterFromMemberExpr(memberExpr *ast_domain.M
 		return "", nil, errors.New("GetCollection must have a type parameter: r.GetCollection[TypeName](...)")
 	}
 
-	typeParamExpr := indexExpr.Index
-	targetTypeName := typeParamExpr.String()
-	targetTypeExpr := goastutil.TypeStringToAST(targetTypeName)
+	targetTypeName, targetTypeExpr := templateTypeExpression(indexExpr.Index)
 
 	return targetTypeName, targetTypeExpr, nil
 }

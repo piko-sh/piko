@@ -20,20 +20,17 @@ package generator_domain
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
-	"io/fs"
 	"path"
 	"path/filepath"
 	"strings"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/route_pattern"
-	"piko.sh/safedisk"
 )
 
 const (
@@ -45,14 +42,6 @@ const (
 // applies rules to tell pages from partials and gathers their metadata into the final
 // manifest structure.
 type ManifestBuilder struct {
-	// configSandbox provides file system access for reading the config file. If nil, a
-	// sandbox is created from baseDir.
-	configSandbox safedisk.Sandbox
-
-	// configFactory creates sandboxes with validated paths. When set and configSandbox is
-	// nil, the factory is used before falling back to NewNoOpSandbox.
-	configFactory safedisk.Factory
-
 	// baseDir is the absolute path to the project root (where go.mod is found). It is used
 	// to build paths relative to the project for manifest keys.
 	baseDir string
@@ -68,10 +57,11 @@ type ManifestBuilder struct {
 
 	// i18nDefaultLocale is the default locale for i18n.
 	i18nDefaultLocale string
-}
 
-// ManifestBuilderOption configures a ManifestBuilder during creation.
-type ManifestBuilderOption func(*ManifestBuilder)
+	// websiteConfig is the website configuration bootstrap resolved for this process. Its
+	// i18n settings decide each page's locale route patterns.
+	websiteConfig config.WebsiteConfig
+}
 
 // NewManifestBuilder creates a new ManifestBuilder with the given settings.
 //
@@ -79,37 +69,35 @@ type ManifestBuilderOption func(*ManifestBuilder)
 // Takes i18nDefaultLocale (string) which is the default locale for i18n.
 // Takes baseDir (string) which specifies the base directory for calculating relative
 // paths.
-// Takes opts (...ManifestBuilderOption) which provides optional configuration such as
-// WithConfigSandbox for testing.
+// Takes websiteConfig (config.WebsiteConfig) which is the website configuration bootstrap
+// resolved once for the process. The builder never reads a configuration file.
 //
 // Returns *ManifestBuilder which is ready to build manifests.
-func NewManifestBuilder(pathsConfig GeneratorPathsConfig, i18nDefaultLocale string, baseDir string, opts ...ManifestBuilderOption) *ManifestBuilder {
-	mb := &ManifestBuilder{
+func NewManifestBuilder(
+	pathsConfig GeneratorPathsConfig,
+	i18nDefaultLocale string,
+	baseDir string,
+	websiteConfig config.WebsiteConfig,
+) *ManifestBuilder {
+	return &ManifestBuilder{
+		websiteConfig:     websiteConfig,
 		baseDir:           baseDir,
 		pagesSourceDir:    pathsConfig.PagesSourceDir,
 		e2eSourceDir:      pathsConfig.E2ESourceDir,
 		baseServePath:     pathsConfig.BaseServePath,
 		i18nDefaultLocale: i18nDefaultLocale,
-		configSandbox:     nil,
-		configFactory:     nil,
 	}
-
-	for _, opt := range opts {
-		opt(mb)
-	}
-
-	return mb
 }
 
 // Build creates a complete Manifest from the generated artefacts for a project. A pure
 // transformation with no side effects.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains all generated
-// artefacts for the project.
+// Takes artefacts ([]*EmittedComponent) which contains all generated artefacts for the
+// project.
 //
-// Returns *generator_dto.Manifest which is the complete manifest object.
+// Returns *pagecontract_dto.Manifest which is the complete manifest object.
 // Returns error when an artefact cannot be processed.
-func (mb *ManifestBuilder) Build(artefacts []*generator_dto.GeneratedArtefact) (*generator_dto.Manifest, error) {
+func (mb *ManifestBuilder) Build(artefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error) {
 	return mb.BuildWithContext(artefacts, nil)
 }
 
@@ -118,26 +106,31 @@ func (mb *ManifestBuilder) Build(artefacts []*generator_dto.GeneratedArtefact) (
 //
 // Entries in artefacts take precedence over matching contextArtefacts.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which are the artefacts to create
-// entries for.
-// Takes contextArtefacts ([]*generator_dto.GeneratedArtefact) which are other artefacts
-// of the project, used only for lookups; nil means artefacts is the whole project.
+// Takes artefacts ([]*EmittedComponent) which are the artefacts to create entries for.
+// Takes contextArtefacts ([]*EmittedComponent) which are other artefacts of the project,
+// used only for lookups. With nil, artefacts is the whole project.
 //
-// Returns *generator_dto.Manifest which holds entries for artefacts only.
-// Returns error when an artefact cannot be processed.
-func (mb *ManifestBuilder) BuildWithContext(artefacts, contextArtefacts []*generator_dto.GeneratedArtefact) (*generator_dto.Manifest, error) {
-	manifest := &generator_dto.Manifest{
-		Pages:          make(map[string]generator_dto.ManifestPageEntry),
-		Partials:       make(map[string]generator_dto.ManifestPartialEntry),
-		Emails:         make(map[string]generator_dto.ManifestEmailEntry),
-		Pdfs:           make(map[string]generator_dto.ManifestPdfEntry),
-		ErrorPages:     make(map[string]generator_dto.ManifestErrorPageEntry),
-		PartialScripts: nil,
+// Returns *pagecontract_dto.Manifest which holds entries for artefacts only.
+// Returns error which wraps ErrInvalidWebsiteConfig when the website configuration's i18n
+// settings are invalid, or when an artefact cannot be processed.
+func (mb *ManifestBuilder) BuildWithContext(artefacts, contextArtefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error) {
+	if err := config_domain.ValidateWebsiteConfig(mb.websiteConfig); err != nil {
+		return nil, err
+	}
+
+	manifest := &pagecontract_dto.Manifest{
+		Pages:                    make(map[string]pagecontract_dto.ManifestPageEntry),
+		Partials:                 make(map[string]pagecontract_dto.ManifestPartialEntry),
+		Emails:                   make(map[string]pagecontract_dto.ManifestEmailEntry),
+		Pdfs:                     make(map[string]pagecontract_dto.ManifestPdfEntry),
+		ErrorPages:               make(map[string]pagecontract_dto.ManifestErrorPageEntry),
+		PartialScripts:           nil,
+		WebsiteConfigFingerprint: "",
 	}
 
 	resolverArtefacts := artefacts
 	if len(contextArtefacts) > 0 {
-		resolverArtefacts = make([]*generator_dto.GeneratedArtefact, 0, len(contextArtefacts)+len(artefacts))
+		resolverArtefacts = make([]*EmittedComponent, 0, len(contextArtefacts)+len(artefacts))
 		resolverArtefacts = append(resolverArtefacts, contextArtefacts...)
 		resolverArtefacts = append(resolverArtefacts, artefacts...)
 	}
@@ -155,17 +148,16 @@ func (mb *ManifestBuilder) BuildWithContext(artefacts, contextArtefacts []*gener
 
 // processArtefact processes a single artefact and adds its entry to the manifest.
 //
-// Takes artefact (*generator_dto.GeneratedArtefact) which is the generated artefact to
-// process.
-// Takes manifest (*generator_dto.Manifest) which receives the new entry.
+// Takes artefact (*EmittedComponent) which is the generated artefact to process.
+// Takes manifest (*pagecontract_dto.Manifest) which receives the new entry.
 // Takes jsResolver (*partialJSDependencyResolver) which computes partial JS dependencies
 // for pages.
 //
 // Returns error when the artefact is missing component metadata or the manifest key
 // cannot be computed.
 func (mb *ManifestBuilder) processArtefact(
-	artefact *generator_dto.GeneratedArtefact,
-	manifest *generator_dto.Manifest,
+	artefact *EmittedComponent,
+	manifest *pagecontract_dto.Manifest,
 	jsResolver *partialJSDependencyResolver,
 ) error {
 	vc := artefact.Component
@@ -223,16 +215,16 @@ func (mb *ManifestBuilder) computeManifestKey(vc *annotator_dto.VirtualComponent
 // collection's name and resolves items at runtime by looking up the collection by the
 // matched slug.
 //
-// Takes manifest (*generator_dto.Manifest) which receives the new page entry.
-// Takes artefact (*generator_dto.GeneratedArtefact) which provides the generated output
-// paths and identifiers.
+// Takes manifest (*pagecontract_dto.Manifest) which receives the new page entry.
+// Takes artefact (*EmittedComponent) which provides the generated output paths and
+// identifiers.
 // Takes vc (*annotator_dto.VirtualComponent) which describes the page being added.
 // Takes manifestKey (string) which uniquely identifies this entry.
 // Takes jsResolver (*partialJSDependencyResolver) which computes partial JS dependencies
 // for the page.
 func (mb *ManifestBuilder) addPageEntry(
-	manifest *generator_dto.Manifest,
-	artefact *generator_dto.GeneratedArtefact,
+	manifest *pagecontract_dto.Manifest,
+	artefact *EmittedComponent,
 	vc *annotator_dto.VirtualComponent,
 	manifestKey string,
 	jsResolver *partialJSDependencyResolver,
@@ -246,7 +238,7 @@ func (mb *ManifestBuilder) addPageEntry(
 
 	jsArtefactIDs := buildJSArtefactIDs(artefact.JSArtefactID, jsResolver.ResolveForPage(vc.HashedName))
 
-	pageEntry := generator_dto.ManifestPageEntry{
+	pageEntry := pagecontract_dto.ManifestPageEntry{
 		PackagePath:              vc.CanonicalGoPackagePath,
 		OriginalSourcePath:       manifestKey,
 		RoutePatterns:            routePatterns,
@@ -275,19 +267,19 @@ func (mb *ManifestBuilder) addPageEntry(
 // not added to the Pages map - they are stored separately in the ErrorPages map and
 // rendered by the server when the corresponding HTTP error occurs.
 //
-// Takes manifest (*generator_dto.Manifest) which is the target manifest.
-// Takes artefact (*generator_dto.GeneratedArtefact) which provides generated output data.
+// Takes manifest (*pagecontract_dto.Manifest) which is the target manifest.
+// Takes artefact (*EmittedComponent) which provides generated output data.
 // Takes vc (*annotator_dto.VirtualComponent) which describes the error page component.
 // Takes manifestKey (string) which identifies the entry in the manifest.
 func (mb *ManifestBuilder) addErrorPageEntry(
-	manifest *generator_dto.Manifest,
-	artefact *generator_dto.GeneratedArtefact,
+	manifest *pagecontract_dto.Manifest,
+	artefact *EmittedComponent,
 	vc *annotator_dto.VirtualComponent,
 	manifestKey string,
 ) {
 	scopePath := mb.calculateErrorPageScopePath(vc)
 
-	entry := generator_dto.ManifestErrorPageEntry{
+	entry := pagecontract_dto.ManifestErrorPageEntry{
 		PackagePath:        vc.CanonicalGoPackagePath,
 		OriginalSourcePath: manifestKey,
 		ScopePath:          scopePath,
@@ -333,18 +325,18 @@ func (mb *ManifestBuilder) calculateErrorPageScopePath(vc *annotator_dto.Virtual
 // addPartialEntry creates and adds a partial entry to the manifest if the component is
 // public.
 //
-// Takes manifest (*generator_dto.Manifest) which is the manifest to add the entry to.
-// Takes artefact (*generator_dto.GeneratedArtefact) which provides the style and
-// JavaScript artefact data.
+// Takes manifest (*pagecontract_dto.Manifest) which is the manifest to add the entry to.
+// Takes artefact (*EmittedComponent) which provides the style and JavaScript artefact
+// data.
 // Takes vc (*annotator_dto.VirtualComponent) which is the virtual component to create an
 // entry for.
 // Takes manifestKey (string) which is the key to use in the manifest's partials map.
-func (*ManifestBuilder) addPartialEntry(manifest *generator_dto.Manifest, artefact *generator_dto.GeneratedArtefact, vc *annotator_dto.VirtualComponent, manifestKey string) {
+func (*ManifestBuilder) addPartialEntry(manifest *pagecontract_dto.Manifest, artefact *EmittedComponent, vc *annotator_dto.VirtualComponent, manifestKey string) {
 	if !vc.IsPublic {
 		return
 	}
 
-	partialEntry := generator_dto.ManifestPartialEntry{
+	partialEntry := pagecontract_dto.ManifestPartialEntry{
 		PackagePath:        vc.CanonicalGoPackagePath,
 		OriginalSourcePath: manifestKey,
 		PartialName:        vc.PartialName,
@@ -360,14 +352,13 @@ func (*ManifestBuilder) addPartialEntry(manifest *generator_dto.Manifest, artefa
 
 // addEmailEntry creates and adds an email entry to the manifest.
 //
-// Takes manifest (*generator_dto.Manifest) which is the manifest to add the entry to.
-// Takes artefact (*generator_dto.GeneratedArtefact) which provides the style block for
-// the entry.
+// Takes manifest (*pagecontract_dto.Manifest) which is the manifest to add the entry to.
+// Takes artefact (*EmittedComponent) which provides the style block for the entry.
 // Takes vc (*annotator_dto.VirtualComponent) which provides the package path and locale
 // settings.
 // Takes manifestKey (string) which is the key used to store the email entry.
-func (*ManifestBuilder) addEmailEntry(manifest *generator_dto.Manifest, artefact *generator_dto.GeneratedArtefact, vc *annotator_dto.VirtualComponent, manifestKey string) {
-	emailEntry := generator_dto.ManifestEmailEntry{
+func (*ManifestBuilder) addEmailEntry(manifest *pagecontract_dto.Manifest, artefact *EmittedComponent, vc *annotator_dto.VirtualComponent, manifestKey string) {
+	emailEntry := pagecontract_dto.ManifestEmailEntry{
 		PackagePath:         vc.CanonicalGoPackagePath,
 		OriginalSourcePath:  manifestKey,
 		StyleBlock:          artefact.Result.StyleBlock,
@@ -380,14 +371,13 @@ func (*ManifestBuilder) addEmailEntry(manifest *generator_dto.Manifest, artefact
 
 // addPdfEntry creates and adds a PDF entry to the manifest.
 //
-// Takes manifest (*generator_dto.Manifest) which is the manifest to add the entry to.
-// Takes artefact (*generator_dto.GeneratedArtefact) which provides the style block for
-// the entry.
+// Takes manifest (*pagecontract_dto.Manifest) which is the manifest to add the entry to.
+// Takes artefact (*EmittedComponent) which provides the style block for the entry.
 // Takes vc (*annotator_dto.VirtualComponent) which provides the package path and locale
 // settings.
 // Takes manifestKey (string) which is the key used to store the PDF entry.
-func (*ManifestBuilder) addPdfEntry(manifest *generator_dto.Manifest, artefact *generator_dto.GeneratedArtefact, vc *annotator_dto.VirtualComponent, manifestKey string) {
-	pdfEntry := generator_dto.ManifestPdfEntry{
+func (*ManifestBuilder) addPdfEntry(manifest *pagecontract_dto.Manifest, artefact *EmittedComponent, vc *annotator_dto.VirtualComponent, manifestKey string) {
+	pdfEntry := pagecontract_dto.ManifestPdfEntry{
 		PackagePath:         vc.CanonicalGoPackagePath,
 		OriginalSourcePath:  manifestKey,
 		StyleBlock:          artefact.Result.StyleBlock,
@@ -480,25 +470,20 @@ func (mb *ManifestBuilder) computeRoutePatterns(
 	basePattern string,
 	vc *annotator_dto.VirtualComponent,
 ) (map[string]string, string) {
+	i18nConfig := mb.websiteConfig.I18n
 	defaultLocale := mb.getDefaultLocale()
-
-	websiteConfig, err := mb.loadWebsiteConfig()
-	if err != nil || websiteConfig == nil || len(websiteConfig.I18n.Locales) == 0 {
-		return map[string]string{defaultLocale: basePattern}, "disabled"
+	if len(i18nConfig.Locales) == 0 {
+		return map[string]string{defaultLocale: basePattern}, i18n_domain.StrategyDisabled
 	}
 
-	if websiteConfig.I18n.DefaultLocale != "" {
-		defaultLocale = websiteConfig.I18n.DefaultLocale
-	}
-
+	defaultLocale = cmp.Or(i18nConfig.DefaultLocale, defaultLocale)
 	if !vc.Source.Script.HasSupportedLocales {
-		return map[string]string{defaultLocale: basePattern}, "disabled"
+		return map[string]string{defaultLocale: basePattern}, i18n_domain.StrategyDisabled
 	}
 
-	strategy := cmp.Or(websiteConfig.I18n.Strategy, "query-only")
+	strategy := cmp.Or(i18nConfig.Strategy, i18n_domain.StrategyQueryOnly)
 
-	routePatterns := i18n_domain.RoutesByStrategy(strategy, basePattern, defaultLocale, websiteConfig.I18n.Locales)
-	return routePatterns, strategy
+	return i18n_domain.RoutesByStrategy(strategy, basePattern, defaultLocale, i18nConfig.Locales), strategy
 }
 
 // getDefaultLocale returns the default locale for the manifest.
@@ -509,81 +494,6 @@ func (mb *ManifestBuilder) getDefaultLocale() string {
 		return mb.i18nDefaultLocale
 	}
 	return "en"
-}
-
-// loadWebsiteConfig reads the website settings from the config.json file. This is needed
-// at build time to find the i18n routing method.
-//
-// Returns *config.WebsiteConfig which holds the parsed settings, or nil if no config file
-// exists.
-// Returns error when the sandbox cannot be created or the config file cannot be read or
-// parsed.
-func (mb *ManifestBuilder) loadWebsiteConfig() (*config.WebsiteConfig, error) {
-	const configFileName = "config.json"
-
-	sandbox := mb.configSandbox
-	var shouldClose bool
-	if sandbox == nil {
-		var err error
-		if mb.configFactory != nil {
-			sandbox, err = mb.configFactory.Create("manifest builder config", mb.baseDir, safedisk.ModeReadOnly)
-		} else {
-			sandbox, err = safedisk.NewNoOpSandbox(mb.baseDir, safedisk.ModeReadOnly)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to create sandbox for base directory: %w", err)
-		}
-		shouldClose = true
-	}
-	if shouldClose {
-		defer func() { _ = sandbox.Close() }()
-	}
-
-	data, err := sandbox.ReadFile(configFileName)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to read config.json: %w", err)
-	}
-
-	var websiteConfig config.WebsiteConfig
-	if err := json.Unmarshal(data, &websiteConfig); err != nil {
-		return nil, fmt.Errorf("failed to parse config.json: %w", err)
-	}
-
-	if err := i18n_domain.ValidateLocaleCodes(websiteConfig.I18n.Locales); err != nil {
-		return nil, fmt.Errorf("invalid i18n locale in config.json: %w", err)
-	}
-
-	return &websiteConfig, nil
-}
-
-// WithConfigSandbox sets a custom sandbox for reading the config file. This allows tests
-// to use mock sandboxes for filesystem operations.
-//
-// If not provided, a sandbox is created from baseDir when needed.
-//
-// Takes sandbox (safedisk.Sandbox) which provides filesystem access for reading the
-// config file.
-//
-// Returns ManifestBuilderOption which sets up the builder with the given sandbox.
-func WithConfigSandbox(sandbox safedisk.Sandbox) ManifestBuilderOption {
-	return func(mb *ManifestBuilder) {
-		mb.configSandbox = sandbox
-	}
-}
-
-// WithConfigFactory sets the sandbox factory for the manifest builder. When configSandbox
-// is nil, the factory is tried before falling back to NewNoOpSandbox.
-//
-// Takes factory (safedisk.Factory) which creates sandboxes with validated paths.
-//
-// Returns ManifestBuilderOption which configures the builder with the factory.
-func WithConfigFactory(factory safedisk.Factory) ManifestBuilderOption {
-	return func(mb *ManifestBuilder) {
-		mb.configFactory = factory
-	}
 }
 
 // buildJSArtefactIDs combines the page's own JavaScript artefact ID with partial IDs into

@@ -74,23 +74,23 @@ func (s *emailTemplateService) Render(
 
 	templateAST, metadata, styling, err := s.runner.RunPartialWithProps(ctx, pageDef, request, props)
 	if err != nil {
-		l.ReportError(span, err, "Failed to run email template via manifest runner")
+		l.ReportError(ctx, span, err, "Failed to run email template via manifest runner")
 		return nil, fmt.Errorf("failed to run email template '%s': %w", templatePath, err)
 	}
 	if templateAST == nil {
 		err := fmt.Errorf("manifest runner returned a nil AST for template '%s'", templatePath)
-		l.ReportError(span, err, "Cannot render nil AST")
+		l.ReportError(ctx, span, err, "Cannot render nil AST")
 		return nil, err
 	}
 
 	plainTextContent, err := s.renderer.RenderASTToPlainText(ctx, templateAST)
 	if err != nil {
-		l.ReportError(span, err, "Failed to convert AST to plain text for email")
+		l.ReportError(ctx, span, err, "Failed to convert AST to plain text for email")
 		plainTextContent = ""
 	}
 
 	var htmlBuilder strings.Builder
-	err = s.renderer.RenderEmail(ctx, RenderEmailParams{
+	assetRequests, err := s.renderer.RenderEmail(ctx, RenderEmailParams{
 		Writer:           &htmlBuilder,
 		Request:          request,
 		PageID:           pageDef.OriginalPath,
@@ -101,13 +101,12 @@ func (s *emailTemplateService) Render(
 		IsPreviewMode:    isPreviewMode,
 	})
 	if err != nil {
-		l.ReportError(span, err, "Failed to render email AST to HTML string")
+		l.ReportError(ctx, span, err, "Failed to render email AST to HTML string")
 		return nil, fmt.Errorf("failed to render email template AST for '%s': %w", templatePath, err)
 	}
 	htmlContent := htmlBuilder.String()
 
-	assetRequests := s.renderer.GetLastEmailAssetRequests()
-	l.Trace("Retrieved email asset requests", logger_domain.Int("requestCount", len(assetRequests)))
+	l.Trace(ctx, "Retrieved email asset requests", logger_domain.Int("requestCount", len(assetRequests)))
 
 	return buildRenderedEmailContent(ctx, htmlContent, plainTextContent, styling, assetRequests), nil
 }
@@ -147,7 +146,7 @@ func buildRenderedEmailContent(
 		AttachmentRequests: assetRequests,
 	}
 
-	l.Trace("Successfully rendered email template with HTML and plain text parts",
+	l.Trace(ctx, "Successfully rendered email template with HTML and plain text parts",
 		logger_domain.Int("html_size_bytes", len(result.HTML)),
 		logger_domain.Int("plaintext_size_bytes", len(result.PlainText)),
 		logger_domain.Int("css_size_bytes", len(result.CSS)),

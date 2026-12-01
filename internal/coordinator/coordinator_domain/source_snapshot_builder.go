@@ -58,9 +58,10 @@ func (s *coordinatorService) hashSnapshotPaths(ctx context.Context, snapshot *so
 
 // hashSnapshotPath looks up or computes a source file's content hash.
 //
-// A cached hash requires matching size and modification time older than the snapshot's
-// racy window. Recent timestamps bypass the cache for both reads and writes. Verification
-// mode also bypasses cached hashes.
+// With a source index the file's stamp decides whether it is read. Otherwise a cached
+// hash requires matching size and modification time older than the snapshot's racy
+// window. Recent timestamps bypass the cache for both reads and writes. Verification mode
+// also bypasses cached hashes.
 //
 // Takes snapshot (*sourceSnapshot) which reads the file when needed.
 // Takes path (string) which is the file to hash.
@@ -68,12 +69,21 @@ func (s *coordinatorService) hashSnapshotPaths(ctx context.Context, snapshot *so
 // Returns string which holds the hex-encoded content hash.
 // Returns error when file metadata or contents cannot be read.
 func (s *coordinatorService) hashSnapshotPath(ctx context.Context, snapshot *sourceSnapshot, path string) (string, error) {
+	if !snapshot.diskKeyedCachesApply(path) {
+		return snapshot.hashFresh(ctx, path)
+	}
+	if s.sourceIndex != nil && !s.verifyFileHashesOnHit {
+		if stamp, vouched := s.sourceIndex.Stamp(path); vouched {
+			return s.hashIndexedPath(ctx, snapshot, path, stamp)
+		}
+	}
 	info, err := s.statFile(ctx, path)
 	if err != nil {
 		return "", fmt.Errorf("failed to stat file %s: %w", path, err)
 	}
 
-	if s.fileHashCache != nil && !s.verifyFileHashesOnHit && !snapshot.isRacy(info.ModTime()) {
+	useStatCache := s.fileHashCache != nil && !snapshot.isRacy(info.ModTime())
+	if useStatCache && !s.verifyFileHashesOnHit {
 		if hash, found := s.fileHashCache.Get(ctx, path, info.ModTime(), info.Size()); found {
 			return hash, nil
 		}
@@ -83,11 +93,28 @@ func (s *coordinatorService) hashSnapshotPath(ctx context.Context, snapshot *sou
 	if err != nil {
 		return "", err
 	}
+	snapshot.stats.hashed.Add(1)
 	hash := hashBytes(content)
-	if s.fileHashCache != nil && !snapshot.isRacy(info.ModTime()) {
+	if useStatCache {
 		s.fileHashCache.Set(ctx, path, info.ModTime(), info.Size(), hash)
 	}
 	return hash, nil
+}
+
+// hashFresh reads and hashes a file without any cache keyed on the disk file, for content
+// served from an editor buffer.
+//
+// Takes path (string) which is the file.
+//
+// Returns string which is the content hash.
+// Returns error when the file cannot be read.
+func (s *sourceSnapshot) hashFresh(ctx context.Context, path string) (string, error) {
+	content, err := s.ReadFile(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	s.stats.hashed.Add(1)
+	return hashBytes(content), nil
 }
 
 // hashBytes returns the hex-encoded xxhash of content.

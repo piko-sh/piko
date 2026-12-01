@@ -21,102 +21,98 @@ package cache_transformer_zstd
 import (
 	"bytes"
 	"context"
-	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/cache/cache_dto"
 )
 
-func newTestTransformer(t *testing.T) *ZstdCacheTransformer {
+func newTestTransformer(t *testing.T, options ...Option) *ZstdCacheTransformer {
 	t.Helper()
-	tr, err := NewZstdCacheTransformer(DefaultConfig())
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
+	tr, err := NewZstdCacheTransformer(DefaultConfig(), options...)
+	require.NoError(t, err, "creating transformer")
+	t.Cleanup(func() { assert.NoError(t, tr.Close()) })
 	return tr
+}
+
+func newTestTransformerWithConfig(t *testing.T, config Config, options ...Option) *ZstdCacheTransformer {
+	t.Helper()
+	tr, err := NewZstdCacheTransformer(config, options...)
+	require.NoError(t, err, "creating transformer")
+	t.Cleanup(func() { assert.NoError(t, tr.Close()) })
+	return tr
+}
+
+func compressBytes(t *testing.T, payload []byte, level zstd.EncoderLevel) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	encoder, err := zstd.NewWriter(&buf, zstd.WithEncoderLevel(level))
+	require.NoError(t, err, "creating test encoder")
+	_, err = encoder.Write(payload)
+	require.NoError(t, err, "writing payload")
+	require.NoError(t, encoder.Close(), "closing encoder")
+	return buf.Bytes()
 }
 
 func TestDefaultConfig(t *testing.T) {
 	config := DefaultConfig()
 
-	if config.Name != "zstd" {
-		t.Errorf("expected name %q, got %q", "zstd", config.Name)
-	}
-	if config.Priority != 100 {
-		t.Errorf("expected priority 100, got %d", config.Priority)
-	}
-	if config.Level != zstd.SpeedDefault {
-		t.Errorf("expected level SpeedDefault (%d), got %d", zstd.SpeedDefault, config.Level)
-	}
-	if config.MaxDecompressedBytes != DefaultMaxDecompressedCacheBytes {
-		t.Errorf("expected MaxDecompressedBytes %d, got %d",
-			DefaultMaxDecompressedCacheBytes, config.MaxDecompressedBytes)
-	}
+	assert.Equal(t, "zstd", config.Name)
+	assert.Equal(t, 100, config.Priority)
+	assert.Equal(t, zstd.SpeedDefault, config.Level)
+	assert.Equal(t, DefaultMaxDecompressedCacheBytes, config.MaxDecompressedBytes)
 }
 
 func TestNewZstdCacheTransformer_DefaultConfig(t *testing.T) {
 	tr := newTestTransformer(t)
 
-	if tr.Name() != "zstd" {
-		t.Errorf("expected name %q, got %q", "zstd", tr.Name())
-	}
-	if tr.Priority() != 100 {
-		t.Errorf("expected priority 100, got %d", tr.Priority())
-	}
-	if tr.Type() != cache_dto.TransformerCompression {
-		t.Errorf("expected type TransformerCompression, got %v", tr.Type())
-	}
+	assert.Equal(t, "zstd", tr.Name())
+	assert.Equal(t, 100, tr.Priority())
+	assert.Equal(t, cache_dto.TransformerCompression, tr.Type())
 }
 
 func TestNewZstdCacheTransformer_CustomConfig(t *testing.T) {
-	config := Config{
+	tr := newTestTransformerWithConfig(t, Config{
 		Name:     "custom-zstd",
 		Priority: 50,
 		Level:    zstd.SpeedBestCompression,
-	}
-	tr, err := NewZstdCacheTransformer(config)
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
+	})
 
-	if tr.Name() != "custom-zstd" {
-		t.Errorf("expected name %q, got %q", "custom-zstd", tr.Name())
-	}
-	if tr.Priority() != 50 {
-		t.Errorf("expected priority 50, got %d", tr.Priority())
-	}
+	assert.Equal(t, "custom-zstd", tr.Name())
+	assert.Equal(t, 50, tr.Priority())
 }
 
 func TestNewZstdCacheTransformer_ZeroValueDefaults(t *testing.T) {
-	tr, err := NewZstdCacheTransformer(Config{})
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
+	tr := newTestTransformerWithConfig(t, Config{})
 
-	if tr.Name() != "zstd" {
-		t.Errorf("expected default name %q, got %q", "zstd", tr.Name())
-	}
-	if tr.Priority() != 100 {
-		t.Errorf("expected default priority 100, got %d", tr.Priority())
+	assert.Equal(t, "zstd", tr.Name())
+	assert.Equal(t, 100, tr.Priority())
+}
+
+func TestNewZstdCacheTransformer_RejectsInvalidLevel(t *testing.T) {
+	for _, level := range []zstd.EncoderLevel{-1, 5, 11} {
+		_, err := NewZstdCacheTransformer(Config{Level: level})
+		assert.ErrorIs(t, err, ErrInvalidLevel, "level %d", level)
 	}
 }
 
 func TestTransformReverse_RoundTrip(t *testing.T) {
+	binary := make([]byte, 256)
+	for index := range binary {
+		binary[index] = byte(index)
+	}
+
 	testCases := []struct {
 		name  string
 		input []byte
 	}{
 		{name: "small text", input: []byte("hello world")},
 		{name: "large text", input: []byte(strings.Repeat("the quick brown fox jumps over the lazy dog. ", 1000))},
-		{name: "binary data", input: func() []byte {
-			b := make([]byte, 256)
-			for i := range b {
-				b[i] = byte(i)
-			}
-			return b
-		}()},
+		{name: "binary data", input: binary},
 		{name: "single byte", input: []byte{42}},
 		{name: "empty input", input: []byte{}},
 	}
@@ -127,18 +123,11 @@ func TestTransformReverse_RoundTrip(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			compressed, err := tr.Transform(ctx, tc.input, nil)
-			if err != nil {
-				t.Fatalf("Transform failed: %v", err)
-			}
+			require.NoError(t, err)
 
 			decompressed, err := tr.Reverse(ctx, compressed, nil)
-			if err != nil {
-				t.Fatalf("Reverse failed: %v", err)
-			}
-
-			if !bytes.Equal(decompressed, tc.input) {
-				t.Errorf("round-trip mismatch: got %d bytes, want %d bytes", len(decompressed), len(tc.input))
-			}
+			require.NoError(t, err)
+			assert.True(t, bytes.Equal(decompressed, tc.input), "round-trip mismatch")
 		})
 	}
 }
@@ -159,41 +148,25 @@ func TestTransformReverse_AllCompressionLevels(t *testing.T) {
 
 	for _, tc := range levels {
 		t.Run(tc.name, func(t *testing.T) {
-			tr, err := NewZstdCacheTransformer(Config{Level: tc.level})
-			if err != nil {
-				t.Fatalf("failed to create transformer: %v", err)
-			}
+			tr := newTestTransformerWithConfig(t, Config{Level: tc.level})
 
 			compressed, err := tr.Transform(ctx, input, nil)
-			if err != nil {
-				t.Fatalf("Transform failed: %v", err)
-			}
+			require.NoError(t, err)
 
 			decompressed, err := tr.Reverse(ctx, compressed, nil)
-			if err != nil {
-				t.Fatalf("Reverse failed: %v", err)
-			}
-
-			if !bytes.Equal(decompressed, input) {
-				t.Error("round-trip mismatch after decompression")
-			}
+			require.NoError(t, err)
+			assert.Equal(t, input, decompressed)
 		})
 	}
 }
 
 func TestTransform_CompressesData(t *testing.T) {
 	tr := newTestTransformer(t)
-	ctx := context.Background()
 
 	input := []byte(strings.Repeat("aaaaaaaaaa", 1000))
-	compressed, err := tr.Transform(ctx, input, nil)
-	if err != nil {
-		t.Fatalf("Transform failed: %v", err)
-	}
-
-	if len(compressed) >= len(input) {
-		t.Errorf("expected compressed size (%d) < input size (%d)", len(compressed), len(input))
-	}
+	compressed, err := tr.Transform(context.Background(), input, nil)
+	require.NoError(t, err)
+	assert.Less(t, len(compressed), len(input))
 }
 
 func TestTransform_PerCallLevelOverride(t *testing.T) {
@@ -204,29 +177,46 @@ func TestTransform_PerCallLevelOverride(t *testing.T) {
 	options := map[string]any{"level": int(zstd.SpeedBestCompression)}
 
 	compressed, err := tr.Transform(ctx, input, options)
-	if err != nil {
-		t.Fatalf("Transform failed with level override: %v", err)
-	}
+	require.NoError(t, err)
 
 	decompressed, err := tr.Reverse(ctx, compressed, nil)
-	if err != nil {
-		t.Fatalf("Reverse failed: %v", err)
+	require.NoError(t, err)
+	assert.Equal(t, input, decompressed)
+}
+
+func TestTransform_PerCallLevelUsesThatLevel(t *testing.T) {
+	testCases := []struct {
+		options any
+		name    string
+	}{
+		{name: "int level", options: map[string]any{"level": int(zstd.SpeedFastest)}},
+		{name: "EncoderLevel level", options: map[string]any{"level": zstd.SpeedFastest}},
 	}
 
-	if !bytes.Equal(decompressed, input) {
-		t.Error("round-trip failed with per-call level override")
+	input := []byte(strings.Repeat("per-call level data ", 200))
+	fastest, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedFastest))
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, fastest.Close()) })
+	expected := fastest.EncodeAll(input, nil)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			tr := newTestTransformer(t)
+
+			compressed, err := tr.Transform(context.Background(), input, tc.options)
+			require.NoError(t, err)
+			assert.Equal(t, expected, compressed, "the per-call level override was not applied")
+		})
 	}
 }
 
-func TestTransform_InvalidOptionsFallback(t *testing.T) {
+func TestTransform_OptionsWithoutLevelUseConfiguredLevel(t *testing.T) {
 	testCases := []struct {
 		options any
 		name    string
 	}{
 		{name: "nil options", options: nil},
-		{name: "wrong type", options: "not a map"},
 		{name: "map without level", options: map[string]any{"other": 1}},
-		{name: "level wrong type", options: map[string]any{"level": "high"}},
 	}
 
 	tr := newTestTransformer(t)
@@ -236,19 +226,59 @@ func TestTransform_InvalidOptionsFallback(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			compressed, err := tr.Transform(ctx, input, tc.options)
-			if err != nil {
-				t.Fatalf("Transform should not fail with invalid options: %v", err)
-			}
+			require.NoError(t, err)
 
 			decompressed, err := tr.Reverse(ctx, compressed, nil)
-			if err != nil {
-				t.Fatalf("Reverse failed: %v", err)
-			}
+			require.NoError(t, err)
+			assert.Equal(t, input, decompressed)
+		})
+	}
+}
 
-			if !bytes.Equal(decompressed, input) {
-				t.Error("round-trip failed with fallback options")
+func TestTransform_RejectsInvalidOptions(t *testing.T) {
+	testCases := []struct {
+		options any
+		target  error
+		name    string
+	}{
+		{name: "options not a map", options: "not a map", target: errInvalidOptions},
+		{name: "level wrong type", options: map[string]any{"level": "high"}, target: ErrInvalidLevel},
+		{name: "level above range", options: map[string]any{"level": 11}, target: ErrInvalidLevel},
+		{name: "level below range", options: map[string]any{"level": 0}, target: ErrInvalidLevel},
+	}
+
+	tr := newTestTransformer(t)
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := tr.Transform(context.Background(), []byte("test data"), tc.options)
+			assert.ErrorIs(t, err, tc.target)
+		})
+	}
+}
+
+func TestTransform_ConcurrentPerCallLevelsShareEncoders(t *testing.T) {
+	tr := newTestTransformer(t)
+	input := []byte(strings.Repeat("concurrent level data ", 100))
+
+	var wg sync.WaitGroup
+	for index := range 32 {
+		level := zstd.EncoderLevel(index%int(zstd.SpeedBestCompression) + 1)
+		wg.Go(func() {
+			compressed, err := tr.Transform(context.Background(), input, map[string]any{"level": level})
+			if !assert.NoError(t, err) {
+				return
+			}
+			decompressed, err := tr.Reverse(context.Background(), compressed, nil)
+			if assert.NoError(t, err) {
+				assert.Equal(t, input, decompressed)
 			}
 		})
+	}
+	wg.Wait()
+
+	for level := zstd.SpeedFastest; level <= zstd.SpeedBestCompression; level++ {
+		assert.NotNil(t, tr.encoders[level].Load(), "encoder for level %d", level)
 	}
 }
 
@@ -256,31 +286,29 @@ func TestReverse_CorruptData(t *testing.T) {
 	tr := newTestTransformer(t)
 	ctx := context.Background()
 
+	compressed, err := tr.Transform(ctx, []byte("some data to compress"), nil)
+	require.NoError(t, err)
+
 	testCases := []struct {
 		name  string
 		input []byte
 	}{
 		{name: "random bytes", input: []byte{0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x01, 0x02}},
-		{name: "truncated compressed data", input: func() []byte {
-			compressed, _ := tr.Transform(ctx, []byte("some data to compress"), nil)
-			return compressed[:len(compressed)/2]
-		}()},
+		{name: "truncated compressed data", input: compressed[:len(compressed)/2]},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := tr.Reverse(ctx, tc.input, nil)
-			if err == nil {
-				t.Error("expected error for corrupt data, got nil")
-			}
+			assert.Error(t, err)
 		})
 	}
 }
 
 func TestCreateTransformerFromConfig(t *testing.T) {
 	testCases := []struct {
-		name             string
 		config           any
+		name             string
 		expectedName     string
 		expectedPriority int
 	}{
@@ -313,15 +341,13 @@ func TestCreateTransformerFromConfig(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			tr, err := createTransformerFromConfig(tc.config)
-			if err != nil {
-				t.Fatalf("createTransformerFromConfig failed: %v", err)
-			}
-			if tr.Name() != tc.expectedName {
-				t.Errorf("name: got %q, want %q", tr.Name(), tc.expectedName)
-			}
-			if tr.Priority() != tc.expectedPriority {
-				t.Errorf("priority: got %d, want %d", tr.Priority(), tc.expectedPriority)
-			}
+			require.NoError(t, err)
+			closer, ok := tr.(*ZstdCacheTransformer)
+			require.True(t, ok)
+			t.Cleanup(func() { assert.NoError(t, closer.Close()) })
+
+			assert.Equal(t, tc.expectedName, tr.Name())
+			assert.Equal(t, tc.expectedPriority, tr.Priority())
 		})
 	}
 }
@@ -330,8 +356,8 @@ func TestParseConfig(t *testing.T) {
 	defaults := DefaultConfig()
 
 	testCases := []struct {
-		name             string
 		config           any
+		name             string
 		expectedName     string
 		expectedPriority int
 		expectedLevel    zstd.EncoderLevel
@@ -345,10 +371,10 @@ func TestParseConfig(t *testing.T) {
 		},
 		{
 			name:             "map with all fields",
-			config:           map[string]any{"name": "mapped", "priority": 75, "level": 11},
+			config:           map[string]any{"name": "mapped", "priority": 75, "level": 4},
 			expectedName:     "mapped",
 			expectedPriority: 75,
-			expectedLevel:    zstd.EncoderLevel(11),
+			expectedLevel:    zstd.SpeedBestCompression,
 		},
 		{
 			name:             "map with partial fields",
@@ -364,168 +390,100 @@ func TestParseConfig(t *testing.T) {
 			expectedPriority: defaults.Priority,
 			expectedLevel:    defaults.Level,
 		},
-		{
-			name:             "nil returns defaults",
-			config:           nil,
-			expectedName:     defaults.Name,
-			expectedPriority: defaults.Priority,
-			expectedLevel:    defaults.Level,
-		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			var result Config
-			if tc.config == nil {
-				result = defaults
-			} else {
-				result = parseConfig(tc.config, defaults)
-			}
+			result := parseConfig(tc.config, defaults)
 
-			if result.Name != tc.expectedName {
-				t.Errorf("name: got %q, want %q", result.Name, tc.expectedName)
-			}
-			if result.Priority != tc.expectedPriority {
-				t.Errorf("priority: got %d, want %d", result.Priority, tc.expectedPriority)
-			}
-			if result.Level != tc.expectedLevel {
-				t.Errorf("level: got %d, want %d", result.Level, tc.expectedLevel)
-			}
+			assert.Equal(t, tc.expectedName, result.Name)
+			assert.Equal(t, tc.expectedPriority, result.Priority)
+			assert.Equal(t, tc.expectedLevel, result.Level)
 		})
 	}
 }
 
-func compressBytes(t *testing.T, payload []byte, level zstd.EncoderLevel) []byte {
-	t.Helper()
-	var buf bytes.Buffer
-	encoder, err := zstd.NewWriter(&buf, zstd.WithEncoderLevel(level))
-	if err != nil {
-		t.Fatalf("failed to create test encoder: %v", err)
-	}
-	if _, err := encoder.Write(payload); err != nil {
-		t.Fatalf("failed to write payload: %v", err)
-	}
-	if err := encoder.Close(); err != nil {
-		t.Fatalf("failed to close encoder: %v", err)
-	}
-	return buf.Bytes()
-}
-
 func TestZstdCacheTransformer_Reverse_RejectsOversizeOutput(t *testing.T) {
-	const byteCap = 1024
-	tr, err := NewZstdCacheTransformer(
-		Config{},
-		WithMaxDecompressedCacheBytes(byteCap),
-	)
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
-	defer func() { _ = tr.Close() }()
+	tr := newTestTransformer(t, WithMaxDecompressedCacheBytes(1024))
 
-	bomb := make([]byte, 256*1024)
-	compressed := compressBytes(t, bomb, zstd.SpeedBestCompression)
+	compressed := compressBytes(t, make([]byte, 256*1024), zstd.SpeedBestCompression)
 
-	if len(compressed) > len(bomb)/100 {
-		t.Logf("note: highly redundant payload compressed to %d bytes (zip-bomb shape)", len(compressed))
-	}
-
-	_, err = tr.Reverse(context.Background(), compressed, nil)
-	if err == nil {
-		t.Fatal("expected error for oversize decompression, got nil")
-	}
-	if !errors.Is(err, ErrDecompressedCacheTooLarge) {
-		t.Errorf("expected ErrDecompressedCacheTooLarge, got %v", err)
-	}
+	_, err := tr.Reverse(context.Background(), compressed, nil)
+	assert.ErrorIs(t, err, ErrDecompressedCacheTooLarge)
 }
 
 func TestZstdCacheTransformer_Reverse_AcceptsAtCap(t *testing.T) {
 	const byteCap = 4096
-	tr, err := NewZstdCacheTransformer(
-		Config{},
-		WithMaxDecompressedCacheBytes(byteCap),
-	)
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
-	defer func() { _ = tr.Close() }()
+	tr := newTestTransformer(t, WithMaxDecompressedCacheBytes(byteCap))
 
 	payload := bytes.Repeat([]byte("x"), byteCap)
 	compressed := compressBytes(t, payload, zstd.SpeedDefault)
 
 	decompressed, err := tr.Reverse(context.Background(), compressed, nil)
-	if err != nil {
-		t.Fatalf("Reverse failed at cap: %v", err)
-	}
-	if len(decompressed) != byteCap {
-		t.Errorf("decompressed length: got %d, want %d", len(decompressed), byteCap)
-	}
-	if !bytes.Equal(decompressed, payload) {
-		t.Error("decompressed payload mismatch at cap")
-	}
+	require.NoError(t, err)
+	assert.Equal(t, payload, decompressed)
 }
 
 func TestZstdCacheTransformer_Reverse_DisabledCapAllowsLargeOutput(t *testing.T) {
-	tr, err := NewZstdCacheTransformer(
-		Config{},
-		WithMaxDecompressedCacheBytes(-1),
-	)
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
-	defer func() { _ = tr.Close() }()
+	tr := newTestTransformer(t, WithMaxDecompressedCacheBytes(-1))
 
 	payload := bytes.Repeat([]byte("a"), 4*1024*1024)
 	compressed := compressBytes(t, payload, zstd.SpeedDefault)
 
 	decompressed, err := tr.Reverse(context.Background(), compressed, nil)
-	if err != nil {
-		t.Fatalf("Reverse with disabled cap failed: %v", err)
-	}
-	if len(decompressed) != len(payload) {
-		t.Errorf("expected %d bytes, got %d", len(payload), len(decompressed))
-	}
+	require.NoError(t, err)
+	assert.Len(t, decompressed, len(payload))
 }
 
 func TestWithMaxDecompressedCacheBytes_AppliesOption(t *testing.T) {
-	tr, err := NewZstdCacheTransformer(
-		Config{},
-		WithMaxDecompressedCacheBytes(2048),
-	)
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
-	defer func() { _ = tr.Close() }()
+	tr := newTestTransformerWithConfig(t, Config{}, WithMaxDecompressedCacheBytes(2048))
 
-	if tr.maxDecompressedBytes != 2048 {
-		t.Errorf("expected option to apply 2048, got %d", tr.maxDecompressedBytes)
-	}
+	assert.Equal(t, int64(2048), tr.maxDecompressedBytes)
 }
 
 func TestWithMaxDecompressedCacheBytes_OverridesConfig(t *testing.T) {
-	tr, err := NewZstdCacheTransformer(
-		Config{MaxDecompressedBytes: 999},
-		WithMaxDecompressedCacheBytes(4096),
-	)
-	if err != nil {
-		t.Fatalf("failed to create transformer: %v", err)
-	}
-	defer func() { _ = tr.Close() }()
+	tr := newTestTransformerWithConfig(t, Config{MaxDecompressedBytes: 999}, WithMaxDecompressedCacheBytes(4096))
 
-	if tr.maxDecompressedBytes != 4096 {
-		t.Errorf("expected option to override config to 4096, got %d", tr.maxDecompressedBytes)
-	}
+	assert.Equal(t, int64(4096), tr.maxDecompressedBytes)
 }
 
 func TestZstdCacheTransformer_Close_IsIdempotent(t *testing.T) {
 	tr := newTestTransformer(t)
 
-	if err := tr.Close(); err != nil {
-		t.Fatalf("first Close returned error: %v", err)
+	require.NoError(t, tr.Close())
+	require.NoError(t, tr.Close())
+	require.NoError(t, tr.Close())
+}
+
+func TestZstdCacheTransformer_Close_ReleasesPerLevelEncoders(t *testing.T) {
+	tr := newTestTransformer(t)
+
+	_, err := tr.Transform(context.Background(), []byte("data"), map[string]any{"level": int(zstd.SpeedFastest)})
+	require.NoError(t, err)
+	require.NotNil(t, tr.encoders[zstd.SpeedFastest].Load())
+
+	require.NoError(t, tr.Close())
+
+	for level := range tr.encoders {
+		assert.Nil(t, tr.encoders[level].Load(), "encoder for level %d", level)
 	}
-	if err := tr.Close(); err != nil {
-		t.Fatalf("second Close returned error: %v", err)
-	}
-	if err := tr.Close(); err != nil {
-		t.Fatalf("third Close returned error: %v", err)
-	}
+}
+
+func TestZstdCacheTransformer_CallsAfterCloseFail(t *testing.T) {
+	tr := newTestTransformer(t)
+	ctx := context.Background()
+
+	compressed, err := tr.Transform(ctx, []byte("data"), nil)
+	require.NoError(t, err)
+	require.NoError(t, tr.Close())
+
+	_, err = tr.Transform(ctx, []byte("data"), nil)
+	require.ErrorIs(t, err, ErrTransformerClosed)
+
+	_, err = tr.Transform(ctx, []byte("data"), map[string]any{"level": int(zstd.SpeedFastest)})
+	require.ErrorIs(t, err, ErrTransformerClosed)
+	assert.Nil(t, tr.encoders[zstd.SpeedFastest].Load(), "no encoder is created after Close")
+
+	_, err = tr.Reverse(ctx, compressed, nil)
+	require.ErrorIs(t, err, ErrTransformerClosed)
 }

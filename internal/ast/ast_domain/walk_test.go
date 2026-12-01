@@ -723,13 +723,10 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits directive expressions", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "div",
-			DirIf:    &Directive{Expression: &Identifier{Name: "isVisible"}},
-			DirFor:   &Directive{Expression: &ForInExpression{ItemVariable: &Identifier{Name: "item"}, Collection: &Identifier{Name: "items"}}},
-			DirShow:  &Directive{Expression: &BooleanLiteral{Value: true}},
-		}
+		}).SetDirective(DirectiveIf, &Directive{Expression: &Identifier{Name: "isVisible"}}).SetDirective(DirectiveFor, &Directive{Expression: &ForInExpression{ItemVariable: &Identifier{Name: "item"}, Collection: &Identifier{Name: "items"}}}).SetDirective(DirectiveShow, &Directive{Expression: &BooleanLiteral{Value: true}})
 
 		var visited []Expression
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -743,24 +740,11 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits all directive types", func(t *testing.T) {
-		node := &TemplateNode{
-			NodeType:    NodeElement,
-			TagName:     "div",
-			DirIf:       &Directive{Expression: &Identifier{Name: "dirIf"}},
-			DirElseIf:   &Directive{Expression: &Identifier{Name: "dirElseIf"}},
-			DirFor:      &Directive{Expression: &Identifier{Name: "dirFor"}},
-			DirShow:     &Directive{Expression: &Identifier{Name: "dirShow"}},
-			DirModel:    &Directive{Expression: &Identifier{Name: "dirModel"}},
-			DirClass:    &Directive{Expression: &Identifier{Name: "dirClass"}},
-			DirStyle:    &Directive{Expression: &Identifier{Name: "dirStyle"}},
-			DirText:     &Directive{Expression: &Identifier{Name: "dirText"}},
-			DirHTML:     &Directive{Expression: &Identifier{Name: "dirHTML"}},
-			DirKey:      &Directive{Expression: &Identifier{Name: "dirKey"}},
-			DirRef:      &Directive{Expression: &Identifier{Name: "dirRef"}},
-			DirContext:  &Directive{Expression: &Identifier{Name: "dirContext"}},
-			DirScaffold: &Directive{Expression: &Identifier{Name: "dirScaffold"}},
-			Key:         &Identifier{Name: "key"},
-		}
+		node := (&TemplateNode{
+			NodeType: NodeElement,
+			TagName:  "div",
+			Key:      &Identifier{Name: "key"},
+		}).SetDirective(DirectiveIf, &Directive{Expression: &Identifier{Name: "dirIf"}}).SetDirective(DirectiveElseIf, &Directive{Expression: &Identifier{Name: "dirElseIf"}}).SetDirective(DirectiveFor, &Directive{Expression: &Identifier{Name: "dirFor"}}).SetDirective(DirectiveShow, &Directive{Expression: &Identifier{Name: "dirShow"}}).SetDirective(DirectiveModel, &Directive{Expression: &Identifier{Name: "dirModel"}}).SetDirective(DirectiveClass, &Directive{Expression: &Identifier{Name: "dirClass"}}).SetDirective(DirectiveStyle, &Directive{Expression: &Identifier{Name: "dirStyle"}}).SetDirective(DirectiveText, &Directive{Expression: &Identifier{Name: "dirText"}}).SetDirective(DirectiveHTML, &Directive{Expression: &Identifier{Name: "dirHTML"}}).SetDirective(DirectiveKey, &Directive{Expression: &Identifier{Name: "dirKey"}}).SetDirective(DirectiveRef, &Directive{Expression: &Identifier{Name: "dirRef"}}).SetDirective(DirectiveContext, &Directive{Expression: &Identifier{Name: "dirContext"}}).SetDirective(DirectiveScaffold, &Directive{Expression: &Identifier{Name: "dirScaffold"}})
 
 		var names []string
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -778,14 +762,13 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits dynamic attribute expressions", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "div",
-			DynamicAttributes: []DynamicAttribute{
-				{Name: "class", Expression: &Identifier{Name: "className"}},
-				{Name: "style", Expression: &Identifier{Name: "styleObj"}},
-			},
-		}
+		}).SetDynamicAttributes([]DynamicAttribute{
+			{Name: "class", Expression: &Identifier{Name: "className"}},
+			{Name: "style", Expression: &Identifier{Name: "styleObj"}},
+		})
 
 		var names []string
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -798,14 +781,13 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits RichText expressions", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeText,
-			RichText: []TextPart{
-				{IsLiteral: true, Literal: "Hello, "},
-				{IsLiteral: false, Expression: &Identifier{Name: "userName"}},
-				{IsLiteral: true, Literal: "!"},
-			},
-		}
+		}).SetRichText([]TextPart{
+			{IsLiteral: true, Literal: "Hello, "},
+			{IsLiteral: false, Expression: &Identifier{Name: "userName"}},
+			{IsLiteral: true, Literal: "!"},
+		})
 
 		var names []string
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -818,14 +800,13 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits Binds expressions", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "input",
-			Binds: map[string]*Directive{
-				"value":    {Expression: &Identifier{Name: "inputValue"}},
-				"disabled": {Expression: &Identifier{Name: "isDisabled"}},
-			},
-		}
+		}).SetBinds(map[string]*Directive{
+			"value":    {Expression: &Identifier{Name: "inputValue"}},
+			"disabled": {Expression: &Identifier{Name: "isDisabled"}},
+		})
 
 		var names []string
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -840,19 +821,18 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits OnEvents expressions", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "button",
-			OnEvents: map[string][]Directive{
-				"click": {
-					{Expression: &CallExpression{Callee: &Identifier{Name: "handleClick"}}},
-					{Expression: &CallExpression{Callee: &Identifier{Name: "logEvent"}}},
-				},
-				"mouseover": {
-					{Expression: &Identifier{Name: "onHover"}},
-				},
+		}).SetOnEvents(map[string][]Directive{
+			"click": {
+				{Expression: &CallExpression{Callee: &Identifier{Name: "handleClick"}}},
+				{Expression: &CallExpression{Callee: &Identifier{Name: "logEvent"}}},
 			},
-		}
+			"mouseover": {
+				{Expression: &Identifier{Name: "onHover"}},
+			},
+		})
 
 		var visited []Expression
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -863,18 +843,17 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits CustomEvents expressions", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "my-component",
-			CustomEvents: map[string][]Directive{
-				"submit": {
-					{Expression: &CallExpression{Callee: &Identifier{Name: "handleSubmit"}}},
-				},
-				"cancel": {
-					{Expression: &Identifier{Name: "onCancel"}},
-				},
+		}).SetCustomEvents(map[string][]Directive{
+			"submit": {
+				{Expression: &CallExpression{Callee: &Identifier{Name: "handleSubmit"}}},
 			},
-		}
+			"cancel": {
+				{Expression: &Identifier{Name: "onCancel"}},
+			},
+		})
 
 		var visited []Expression
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -885,11 +864,10 @@ func TestWalkNodeExpressions(t *testing.T) {
 	})
 
 	t.Run("visits nil directive expression without panic", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "div",
-			DirIf:    &Directive{},
-		}
+		}).SetDirective(DirectiveIf, &Directive{})
 
 		var visited []Expression
 		WalkNodeExpressions(node, func(expression Expression) {
@@ -1497,4 +1475,73 @@ type countingVisitorWithError struct {
 
 func (v *countingVisitorWithError) Visit(node *TemplateNode) (VisitorWithError, error) {
 	return v.visitFunc(node)
+}
+
+func TestForEachChildExpressionIsTheOnlyChildEnumerator(t *testing.T) {
+	t.Parallel()
+
+	typeArgument := &Identifier{Name: "Second"}
+	first := &Identifier{Name: "First"}
+	index := &Identifier{Name: "index"}
+	item := &Identifier{Name: "item"}
+	testCases := []struct {
+		name        string
+		expression  Expression
+		wantVisited []string
+	}{
+		{
+			name:        "every generic type argument is visited once",
+			expression:  &IndexExpression{Base: &Identifier{Name: "Pair"}, Index: first, Indices: []Expression{first, typeArgument}},
+			wantVisited: []string{"Pair", "First", "Second"},
+		},
+		{
+			name:        "for-in loop variables declare names and are not visited",
+			expression:  &ForInExpression{Collection: &Identifier{Name: "items"}, IndexVariable: index, ItemVariable: item},
+			wantVisited: []string{"items"},
+		},
+		{
+			name: "literal template parts hold no expression",
+			expression: &TemplateLiteral{Parts: []TemplateLiteralPart{
+				{IsLiteral: true, Literal: "Hello "},
+				{Expression: &Identifier{Name: "name"}},
+			}},
+			wantVisited: []string{"name"},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var visited []string
+			VisitExpression(testCase.expression, func(expression Expression) bool {
+				if identifier, ok := expression.(*Identifier); ok {
+					visited = append(visited, identifier.Name)
+				}
+				return true
+			})
+
+			assert.Equal(t, testCase.wantVisited, visited)
+		})
+	}
+}
+
+func TestRewriteAnnotationsStopsBelowTheWalkDepthBound(t *testing.T) {
+	t.Parallel()
+
+	original := &GoGeneratorAnnotation{}
+	var expression Expression = &Identifier{Name: "leaf", GoAnnotations: original}
+	leaf := expression
+	for range maxWalkDepth + 10 {
+		expression = &UnaryExpression{Right: expression}
+	}
+	tree := &TemplateAST{RootNodes: []*TemplateNode{(&TemplateNode{
+		NodeType: NodeElement,
+		TagName:  "p",
+	}).SetDirectives([]Directive{{Type: DirectiveIf, Expression: expression}})}}
+
+	tree.RewriteAnnotations(func(annotation *GoGeneratorAnnotation) *GoGeneratorAnnotation {
+		return new(*annotation)
+	})
+
+	assert.Same(t, original, leaf.GetGoAnnotation(), "expressions deeper than the walk bound are left as they are")
 }

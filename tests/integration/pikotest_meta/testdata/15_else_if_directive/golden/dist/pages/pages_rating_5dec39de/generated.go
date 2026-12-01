@@ -111,7 +111,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar7.NodeType = pikoruntime.NodeText
 	tempVar8 := arena.GetDirectWriter()
 	tempVar8.AppendString("Score: ")
-	tempVar8.AppendString(strconv.FormatInt(int64(pageData.Score), 10))
+	tempVar8.AppendInt(int64(pageData.Score))
 	tempVar7.TextContentWriter = tempVar8
 	tempVar5.Children = append(tempVar5.Children, tempVar7)
 	tempVar3.Children = append(tempVar3.Children, tempVar5)

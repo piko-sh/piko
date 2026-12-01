@@ -16,26 +16,12 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package ast_adapters implements FlatBuffers serialisation and multi-level caching for
-// template ASTs.
+// Package ast_adapters encodes template trees as FlatBuffers and caches them in memory
+// and on disk.
 //
-// It combines fast in-memory caching with persistent disk storage, using FlatBuffers for
-// compact binary serialisation, and automatic schema versioning for cache invalidation
-// across Piko updates.
+// [EncodeAnnotatedTemplate] includes diagnostics and partial invocations and rejects
+// annotation fields the format cannot represent.
 //
-// # Caching strategy
-//
-// The cache uses a two-level architecture. L1 is a fast in-memory cache using Otter with
-// configurable TTL and capacity. L2 is persistent FlatBuffers files on disk with lazy TTL
-// eviction.
-//
-// Read operations use read-through: L1 misses automatically load from L2. Write
-// operations use write-through: both levels are updated atomically. Expired L2 entries
-// are purged lazily by background deletion workers when next accessed.
-//
-// # Thread safety
-//
-// All cache operations are safe for concurrent use. The L1 cache handles concurrent
-// access internally, and the L2 file cache uses atomic file operations with background
-// deletion workers.
+// The cache supports concurrent access. A memory miss reads through to disk. A failed
+// disk write invalidates the memory entry.
 package ast_adapters

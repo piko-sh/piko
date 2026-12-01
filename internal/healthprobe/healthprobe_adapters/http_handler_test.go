@@ -55,7 +55,7 @@ func TestHTTPHandlerAdapter_ServeLiveness_Healthy(t *testing.T) {
 
 	handler := NewHTTPHandlerAdapter(mockService)
 
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeLiveness(recorder, request)
@@ -96,7 +96,7 @@ func TestHTTPHandlerAdapter_ServeLiveness_Unhealthy(t *testing.T) {
 
 	handler := NewHTTPHandlerAdapter(mockService)
 
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeLiveness(recorder, request)
@@ -135,7 +135,7 @@ func TestHTTPHandlerAdapter_ServeReadiness_Healthy(t *testing.T) {
 
 	handler := NewHTTPHandlerAdapter(mockService)
 
-	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeReadiness(recorder, request)
@@ -171,7 +171,7 @@ func TestHTTPHandlerAdapter_ServeReadiness_Degraded(t *testing.T) {
 
 	handler := NewHTTPHandlerAdapter(mockService)
 
-	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeReadiness(recorder, request)
@@ -226,7 +226,7 @@ func TestHTTPHandlerAdapter_StatusCodeMapping(t *testing.T) {
 			}
 
 			handler := NewHTTPHandlerAdapter(mockService)
-			request := httptest.NewRequest(http.MethodGet, "/live", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 			recorder := httptest.NewRecorder()
 
 			handler.ServeLiveness(recorder, request)
@@ -262,7 +262,7 @@ func TestHTTPHandlerAdapter_JSONEncoding(t *testing.T) {
 	}
 
 	handler := NewHTTPHandlerAdapter(mockService)
-	request := httptest.NewRequest(http.MethodGet, "/ready", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ready", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeReadiness(recorder, request)
@@ -309,7 +309,7 @@ func TestHTTPHandlerAdapter_ContextPropagation(t *testing.T) {
 	}
 
 	handler := NewHTTPHandlerAdapter(wrapper)
-	request := httptest.NewRequest(http.MethodGet, "/live", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/live", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeLiveness(recorder, request)

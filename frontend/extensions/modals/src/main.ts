@@ -19,6 +19,10 @@
 /// <reference path="../../../shared/types/index.d.ts" />
 
 import { waitForPiko } from '../../../shared/utils';
+import { installModalBehaviour } from './modalBehaviour';
+
+/** ModalsConfig holds the modal settings supplied by the server. */
+type ModalsConfig = import('@piko/shared-types').ModalsModuleConfig;
 
 /** HTMLElement augmented with an optional `close` and `update` method for modal elements. */
 interface ModalElement extends HTMLElement {
@@ -35,17 +39,38 @@ interface ReloadableElement extends HTMLElement {
 }
 
 /**
- * Registers modal and partial helper functions with the Piko framework.
+ * findHelperModal finds the named modal, or the modal enclosing the trigger when no name
+ * is supplied.
  *
- * Registers four helpers: `showModal` (opens a modal by selector from
- * `data-modal-*` attributes), `closeModal` (closes the current or named
- * modal), `updateModal` (triggers an update on the current or named modal),
- * and `reloadPartial` (reloads a server-side partial by CSS selector,
- * falling back to a `pk-reload-partial` custom event).
+ * @param helperName - The helper's name, used in warnings.
+ * @param triggerElement - The element that ran the helper.
+ * @param modalName - The value of the target modal's `modal` attribute, if given.
+ * @returns The modal, or null after logging a warning when there is none.
+ */
+function findHelperModal(helperName: string, triggerElement: HTMLElement, modalName: string | undefined): ModalElement | null {
+    if (typeof modalName === 'string' && modalName) {
+        const selector = `[modal="${modalName}"]`;
+        const named = document.querySelector<ModalElement>(selector);
+        if (!named) {
+            console.warn(`${helperName}: Could not find any modal with selector: ${selector}`);
+        }
+        return named;
+    }
+
+    const enclosing = triggerElement.closest<ModalElement>('[modal]');
+    if (!enclosing) {
+        console.warn(`${helperName}: The triggering element is not inside a [modal].`, {triggerElement});
+    }
+    return enclosing;
+}
+
+/**
+ * registerShowModal registers the `showModal` helper, which opens a modal by selector
+ * from the trigger's `data-modal-*` attributes.
  *
  * @param pk - The Piko namespace instance.
  */
-function registerHelpers(pk: typeof window.piko): void {
+function registerShowModal(pk: typeof window.piko): void {
     pk.registerHelper('showModal', (element: HTMLElement, _event: Event) => {
         const selector = element.dataset.modalSelector;
         if (!selector) {
@@ -62,63 +87,47 @@ function registerHelpers(pk: typeof window.piko): void {
             triggerElement: element
         });
     });
+}
 
+/**
+ * registerModalMethodHelpers registers the `closeModal` and `updateModal` helpers, which
+ * call `close()` or `update()` on the current or named modal.
+ *
+ * @param pk - The Piko namespace instance.
+ */
+function registerModalMethodHelpers(pk: typeof window.piko): void {
     pk.registerHelper('closeModal', (triggerElement: HTMLElement, _event: Event, ...args: string[]) => {
-        const modalName = args[0];
-        let modalToClose: ModalElement | null = null;
-
-        if (typeof modalName === 'string' && modalName) {
-            const selector = `[modal="${modalName}"]`;
-            modalToClose = document.querySelector(selector);
-
-            if (!modalToClose) {
-                console.warn(`closeModal: Could not find any modal with selector: ${selector}`);
-                return;
-            }
-        } else {
-            modalToClose = triggerElement.closest('[modal]');
-
-            if (!modalToClose) {
-                console.warn(`closeModal: The triggering element is not inside a [modal].`, {triggerElement});
-                return;
-            }
+        const modal = findHelperModal('closeModal', triggerElement, args[0]);
+        if (!modal) {
+            return;
         }
-
-        if (typeof modalToClose.close === 'function') {
-            modalToClose.close();
+        if (typeof modal.close === 'function') {
+            modal.close();
         } else {
-            console.error(`The found modal does not have a public 'close()' method.`, {modalToClose});
+            console.error(`The found modal does not have a public 'close()' method.`, {modalToClose: modal});
         }
     });
 
     pk.registerHelper('updateModal', (triggerElement: HTMLElement, _event: Event, ...args: string[]) => {
-        const modalName = args[0];
-        let modalToUpdate: ModalElement | null = null;
-
-        if (typeof modalName === 'string' && modalName) {
-            const selector = `[modal="${modalName}"]`;
-            modalToUpdate = document.querySelector(selector);
-
-            if (!modalToUpdate) {
-                console.warn(`updateModal: Could not find any modal with selector: ${selector}`);
-                return;
-            }
-        } else {
-            modalToUpdate = triggerElement.closest('[modal]');
-
-            if (!modalToUpdate) {
-                console.warn(`updateModal: The triggering element is not inside a [modal].`, {triggerElement});
-                return;
-            }
+        const modal = findHelperModal('updateModal', triggerElement, args[0]);
+        if (!modal) {
+            return;
         }
-
-        if (typeof modalToUpdate.update === 'function') {
-            modalToUpdate.update();
+        if (typeof modal.update === 'function') {
+            modal.update();
         } else {
-            console.error(`The found modal does not have a public 'update()' method.`, {modalToUpdate});
+            console.error(`The found modal does not have a public 'update()' method.`, {modalToUpdate: modal});
         }
     });
+}
 
+/**
+ * registerReloadPartial registers the `reloadPartial` helper, which reloads a server-side
+ * partial by CSS selector and falls back to a `pk-reload-partial` custom event.
+ *
+ * @param pk - The Piko namespace instance.
+ */
+function registerReloadPartial(pk: typeof window.piko): void {
     pk.registerHelper('reloadPartial', (_triggerElement: HTMLElement, _event: Event, ...args: string[]) => {
         const selector = args[0];
         if (!selector || typeof selector !== 'string') {
@@ -141,12 +150,25 @@ function registerHelpers(pk: typeof window.piko): void {
             console.error(`The element matching "${selector}" does not have a public 'reload()' method.`);
         }
     });
+}
 
+/**
+ * initModals starts the modals extension. It applies the close-on-Escape and
+ * close-on-backdrop settings from `piko.WithFrontendModule(piko.ModuleModals,
+ * piko.ModalsConfig{...})` and registers the modal helpers.
+ *
+ * @param pk - The Piko namespace instance.
+ */
+function initModals(pk: typeof window.piko): void {
+    installModalBehaviour(pk.getModuleConfig<ModalsConfig>('modals'), pk.hooks);
+    registerShowModal(pk);
+    registerModalMethodHelpers(pk);
+    registerReloadPartial(pk);
     console.debug('[piko/modals] Extension loaded - helpers: showModal, closeModal, updateModal, reloadPartial');
 }
 
 waitForPiko('modals')
-    .then(registerHelpers)
-    .catch((err) => console.error(err.message));
+    .then(initModals)
+    .catch((error: unknown) => console.error(error instanceof Error ? error.message : error));
 
 export {};

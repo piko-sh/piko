@@ -25,7 +25,7 @@ import (
 	"reflect"
 
 	"piko.sh/json"
-	"piko.sh/piko/internal/bootstrap"
+	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/search/search_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -48,25 +48,21 @@ const (
 	logAttrTargetType = "target_type"
 )
 
-// SearchCollection performs fuzzy text search on collection data.
-// Returns results ranked by relevance score.
+// SearchCollection searches the named collection's index.
 //
-// This is a facade function that delegates to the bootstrap SearchService. It handles:
-//  1. Extracting current page data from r.CollectionData (if available)
-//  2. Converting search options to domain configuration
-//  3. Converting domain search results to typed results
+// When the request contains collection page data, only matches for that page's URL are
+// returned. Matches that cannot be converted to T are skipped.
 //
-// The function automatically detects which mode to use:
-//   - Single-page mode: When r.CollectionData is populated (called from collection page)
-//   - Full-collection mode: When r.CollectionData is nil (called from search page)
+// Panics: A nonempty query requires a non-nil request.
 //
-// Takes r (*templater_dto.RequestData) which provides the request context.
+// Takes r (*templater_dto.RequestData) which provides the request and any collection page
+// data.
 // Takes collectionName (string) which identifies the collection to search.
-// Takes query (string) which is the search text.
-// Takes opts (...SearchOption) which provides optional search configuration.
+// Takes query (string) which supplies the search text.
+// Takes opts (...SearchOption) which configure the search.
 //
-// Returns []SearchResult[T] which contains the ranked search results.
-// Returns error when the search fails.
+// Returns []SearchResult[T] which lists matches by relevance, or nil for an empty query.
+// Returns error when reading page data or searching the collection fails.
 //
 //piko:link SearchCollectionLink
 func SearchCollection[T any](
@@ -172,7 +168,7 @@ func executeCollectionSearch(ctx context.Context, collectionName, query string, 
 		CaseSensitive:  searchConfig.caseSensitive,
 	}
 
-	searchService, err := bootstrap.GetSearchService()
+	searchService, err := runtimeservices.SearchService()
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +292,7 @@ func makeEmptySearchResultSlice(tType reflect.Type) reflect.Value {
 func hydrateSearchResultsReflect(ctx context.Context, domainResults []collection_domain.SearchResult, tType reflect.Type) reflect.Value {
 	_, l := logger.From(ctx, log)
 	if len(domainResults) > maxHydratedSearchResults {
-		l.Warn("Truncating search results at hard cap",
+		l.Warn(ctx, "Truncating search results at hard cap",
 			logger.String(logAttrTargetType, tType.String()),
 			logger.Int("returned", len(domainResults)),
 			logger.Int("cap", maxHydratedSearchResults))
@@ -308,14 +304,14 @@ func hydrateSearchResultsReflect(ctx context.Context, domainResults []collection
 		itemPtr := reflect.New(tType)
 		rawBytes, err := json.Marshal(domainResult.Item)
 		if err != nil {
-			l.Warn("Marshalling search item failed; skipping",
+			l.Warn(ctx, "Marshalling search item failed; skipping",
 				logger.String(logAttrTargetType, tType.String()),
 				logger.Int("index", index),
 				logger.Error(err))
 			continue
 		}
 		if len(rawBytes) > maxHydratedSearchItemBytes {
-			l.Warn("Search item exceeds size limit; skipping",
+			l.Warn(ctx, "Search item exceeds size limit; skipping",
 				logger.String(logAttrTargetType, tType.String()),
 				logger.Int("index", index),
 				logger.Int("encoded_bytes", len(rawBytes)),
@@ -323,7 +319,7 @@ func hydrateSearchResultsReflect(ctx context.Context, domainResults []collection
 			continue
 		}
 		if err := json.Unmarshal(rawBytes, itemPtr.Interface()); err != nil {
-			l.Warn("Unmarshalling search item failed; skipping",
+			l.Warn(ctx, "Unmarshalling search item failed; skipping",
 				logger.String(logAttrTargetType, tType.String()),
 				logger.Int("index", index),
 				logger.Error(err))

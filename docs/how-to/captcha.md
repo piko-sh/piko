@@ -10,14 +10,17 @@ nav:
 
 # How to protect an action with a captcha
 
-This guide walks through adding captcha protection to a Piko server action. For the API surface see [captcha API reference](../reference/captcha-api.md). For the rationale behind the four-provider, single-verify-call design see [about captcha](../explanation/about-captcha.md).
+This guide walks through adding captcha protection to a Piko server action.
 
 ## Register a Turnstile provider at bootstrap
 
-Turnstile is the default recommendation. It runs without user friction, avoids a Google dependency, and costs nothing up to the free tier. Wire it in `main.go`:
+Cloudflare Turnstile is a good default, because it shows no visible challenge to most users and does not depend on Google. Register it in `main.go`:
 
 ```go
 import (
+    "log"
+    "os"
+
     "piko.sh/piko"
     "piko.sh/piko/wdk/captcha/captcha_provider_turnstile"
 )
@@ -39,11 +42,11 @@ func main() {
 }
 ```
 
-The site key is public and embeds in the client widget. The secret key stays server-side and Piko forwards it to the verify endpoint.
+The site key is public, so it goes into the client widget. The secret key stays on the server, and Piko sends it to Turnstile's verify endpoint.
 
 ## Call Verify from the action
 
-The server action reads the token field from the input struct and passes it to `captcha.Verify`:
+To check the token, the server action reads it from the input struct and passes it to `captcha.Verify`:
 
 ```go
 package contact
@@ -78,13 +81,13 @@ func (a *SubmitAction) Call(input SubmitInput) (SubmitResponse, error) {
 }
 ```
 
-`captcha.Verify` returns one of the typed errors such as `ErrTokenMissing`, `ErrTokenExpired`, or `ErrScoreBelowThreshold`. Map the error to a user-facing field-level validation message with `piko.ValidationField`.
+When verification fails, `captcha.Verify` returns a typed error such as `ErrTokenMissing`, `ErrTokenExpired` or `ErrScoreBelowThreshold`. Turn it into a validation message on the form field with `piko.ValidationField`, as the example does.
 
-The third argument (`"contact_submit"` above) is the action label. Score-based providers (reCAPTCHA v3, Turnstile) use it to detect mismatched or replayed tokens.
+The third argument (`"contact_submit"` above) is the action label. Piko compares it with the action that the widget recorded, so a token issued for a different form fails verification.
 
 ## Embed the widget on the form
 
-Turnstile ships a small JavaScript widget. Load it once in a layout partial or directly in the page:
+Turnstile provides a small JavaScript widget that produces the token. Load its script once, in a layout partial or directly in the page, and place the widget inside the form:
 
 ```piko
 <template>
@@ -135,11 +138,37 @@ async function handleSubmit(event: SubmitEvent, form: FormDataHandle): Promise<v
 </script>
 ```
 
-The widget puts its generated token into a hidden input named `cf-turnstile-response`. The client script copies that value into the `captchaToken` field expected by the action.
+The widget puts its token into a hidden input named `cf-turnstile-response`, and the client script copies that value into the `captchaToken` field that the action expects.
+
+For the built-in flow, where Piko renders the widget and verifies the token for you, see [Let Piko render and verify the captcha](#let-piko-render-and-verify-the-captcha).
+
+## Let Piko render and verify the captcha
+
+Instead of wiring the widget and calling `captcha.Verify` yourself, place a `<piko:captcha>` element in the form and give the action a `CaptchaConfig` method:
+
+```piko
+<form p-on:submit.prevent="handleSubmit($event, $form)">
+  <input type="email" name="email" required />
+  <piko:captcha />
+  <button type="submit">Send</button>
+</form>
+```
+
+```go
+func (SubmitAction) CaptchaConfig() *piko.CaptchaConfig {
+    return &piko.CaptchaConfig{}
+}
+```
+
+`<piko:captcha>` renders the widget of the default provider. When the form submits, Piko verifies the token before `Call` runs and then removes it from the arguments, so your input struct needs no token field. To pick a provider, an action name or a score threshold for this action alone, set `Provider`, `Action` or `ScoreThreshold` in the returned `CaptchaConfig`.
+
+If the token must travel under another field name, set the `name` attribute, for example `<piko:captcha name="botCheck" />`. Piko still finds and verifies the token under that name.
+
+With reCAPTCHA v3 you do not need to set an action name, because Piko binds each token to the action the form calls. If you do set the element's `action` attribute, set the same value as `Action` in `CaptchaConfig`, otherwise verification rejects the token. reCAPTCHA allows only letters, digits, `/` and `_` in an action name, so in the reCAPTCHA admin console an action such as `contact.Submit` appears as `contact_Submit`.
 
 ## Swap in reCAPTCHA v3
 
-The service interface is provider-agnostic. To switch, replace the provider registration:
+Every provider sits behind the same verify call, so to switch to reCAPTCHA v3 you only replace the provider registration:
 
 ```go
 import "piko.sh/piko/wdk/captcha/captcha_provider_recaptcha_v3"
@@ -153,16 +182,13 @@ piko.WithCaptchaProvider("recaptcha", recaptcha),
 piko.WithDefaultCaptchaProvider("recaptcha"),
 ```
 
-The widget loads Google's script and the action still calls `captcha.Verify`.
-reCAPTCHA v3 reports a score from `0.0` to `1.0`. If you use Google's test keys,
-set [`TestKeyScore`](../reference/captcha-api.md#captcha_provider_recaptcha_v3)
-to supply the score those keys omit.
+The widget then loads Google's script, and the action still calls `captcha.Verify`. reCAPTCHA v3 reports a score from `0.0` to `1.0`. Google's test keys return no score, so if you use them, set `TestKeyScore` in the [provider configuration](../reference/captcha-api.md#providers) to supply one.
 
-hCaptcha (`captcha_provider_hcaptcha`) follows the same shape.
+To use hCaptcha instead, register `captcha_provider_hcaptcha` in the same way.
 
 ## Use the HMAC challenge for local development
 
-Running a third-party captcha during development is friction. The built-in HMAC challenge is a deterministic, no-network provider useful for tests and local servers:
+For tests and local servers, a third-party captcha only gets in the way, so use the built-in HMAC challenge, which is deterministic and makes no network calls:
 
 ```go
 import "piko.sh/piko/wdk/captcha/captcha_provider_hmac_challenge"
@@ -176,19 +202,29 @@ piko.WithCaptchaProvider("hmac", dev),
 piko.WithDefaultCaptchaProvider("hmac"),
 ```
 
-The HMAC provider is not safe for production. Never expose it on a public endpoint.
+Do not use the HMAC provider in production or on any public endpoint, because it is not designed to stop bots.
 
 ## Tune the score threshold
 
-The default threshold is `0.5`. To override, build a service with `WithDefaultScoreThreshold` and register it. See [captcha API reference](../reference/captcha-api.md) for the option list.
+Score-based providers such as reCAPTCHA v3 reject a token whose score falls below a threshold, which defaults to `0.5`. To change it, pass a threshold to `piko.WithCaptcha` at bootstrap:
+
+```go
+ssr := piko.New(
+    piko.WithCaptcha(piko.CaptchaOptions{ScoreThreshold: 0.7}),
+)
+```
+
+To change the threshold for one action instead, set `ScoreThreshold` in that action's `CaptchaConfig`. The [captcha API reference](../reference/captcha-api.md) lists the other captcha options.
 
 ## Troubleshoot verification failures
 
-`captcha.Verify` returns one of `ErrTokenMissing`, `ErrTokenExpired`, `ErrScoreBelowThreshold`, or `ErrProviderUnavailable`. See [captcha API reference](../reference/captcha-api.md) for the full error catalogue and remediation. Call the service directly instead of `captcha.Verify` when you need the underlying `VerifyResponse`.
+When verification fails, start from the error that `captcha.Verify` returns, which is one of `ErrTokenMissing`, `ErrTokenExpired`, `ErrScoreBelowThreshold` or `ErrProviderUnavailable`. The [captcha API reference](../reference/captcha-api.md) lists every error and how to resolve it. If you need the provider's full `VerifyResponse`, for example to log the score, call the captcha service directly instead of `captcha.Verify`.
 
 ## See also
 
+The following pages cover captcha and related protections in more depth:
+
 - [Captcha API reference](../reference/captcha-api.md) for the full API surface.
 - [About captcha](../explanation/about-captcha.md) for score normalisation, why four providers ship, and composition with rate limiting.
-- [How to security](security.md) for the wider CSRF and rate-limit context.
+- [How to harden a Piko site for production](security.md) for CSRF protection and rate limiting.
 - [Scenario 030: CAPTCHA-protected action](../../examples/scenarios/030_captcha/) for a runnable example.

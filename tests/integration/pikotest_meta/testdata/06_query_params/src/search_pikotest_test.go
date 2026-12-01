@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	search "testcase_06_query_params/pages/pages_search_dd0a1a3f"
+	search "testcase_06_query_params/dist/pages/pages_search_3cd6b932"
 )
 
 func TestQueryParams_WithQuery(t *testing.T) {

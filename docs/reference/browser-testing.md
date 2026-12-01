@@ -10,8 +10,8 @@ nav:
 
 # Browser testing harness
 
-The `wdk/browser` test harness runs Piko projects in Chromium. Drive the browser with
-`Page` or run a declarative `TestSpec` JSON file. For recipes, see the
+The `wdk/browser` test harness runs Piko projects in Chromium. A test drives the browser
+with `Page` or runs a declarative `TestSpec` JSON file. For recipes, see the
 [browser testing guide](../how-to/browser-testing.md). For a comparison with pikotest,
 see [about browser testing](../explanation/about-browser-testing.md).
 
@@ -29,14 +29,15 @@ func New(t testing.TB) *Page
 func RunSpec(t testing.TB, specPath string, opts ...SpecOption)
 ```
 
-`NewHarness` builds a reusable harness. Typically called once in `TestMain` so every test shares a single server build. `New(t)` returns a per-test `Page` bound to `t` for automatic cleanup. `NewSession` returns a `Session` for cases that prefer returned errors over `t.Fatalf`. `RunSpec` runs a declarative JSON test spec.
+`NewHarness` builds a reusable harness, which a project usually creates once in `TestMain` so that every test shares a single server build. `New(t)` returns a per-test `Page` bound to `t`, which cleans up automatically. `NewSession` returns a `Session` for code that prefers returned errors over `t.Fatalf`. `RunSpec` runs a declarative JSON test spec.
 
 ## Browser sessions for running applications
 
 `browser.OpenSession(ctx, browser.DefaultBrowserOptions())` opens a private Chromium
-session for an application that is already running. Defer `session.Close()` after
-checking the returned error. The opening context bounds startup and the session's
-lifetime. To limit a single operation, pass a shorter context to that operation.
+session for an application that is already running. The caller defers `session.Close()`
+after checking the returned error. The opening context bounds start-up and the session's
+lifetime, so a shorter context passed to one operation limits only that operation. The
+session offers these operations:
 
 | Operation | API |
 | --- | --- |
@@ -48,50 +49,56 @@ lifetime. To limit a single operation, pass a shorter context to that operation.
 | Correlate requests, responses, cookie inclusion and script exceptions | `ObserveNetwork(ctx, callback)`, `RequestPostData(ctx, id)`, `ResponseBody(ctx, id)` |
 | Collect precise JavaScript function coverage for a page | `StartJSCoverage(ctx)`, `StopJSCoverage(ctx, options)` |
 
-Install network observers before navigation. Read response bodies after the response
-completes and outside the observer callback. Start coverage before navigation to
-capture top-level script execution. Use the URL filter and source, script and range
-limits in `JSCoverageOptions` to bound collection. While coverage is active, breakpoints
-and `debugger` statements do not pause the tab.
+Network observers must be installed before navigation. Response bodies can be read only
+after the response completes and outside the observer callback. Coverage that starts
+before navigation also captures top-level script execution, and the URL filter and the
+source, script and range limits in `JSCoverageOptions` bound how much it collects. While
+coverage is active, breakpoints and `debugger` statements do not pause the tab.
 
-`browser.OpenFirefoxSession(ctx)` opens a headless Firefox tab in a private profile.
-Use `NavigateURL`, `SetViewport`, `Key`, `PressKey` and `EvaluateString` to drive the
-tab. If cancellation interrupts an in-flight command, close the session and open a
-new one. `Version()` reports the Firefox version. `Close()` stops Firefox and removes
+`browser.OpenFirefoxSession(ctx)` opens a headless Firefox tab in a private profile,
+which `NavigateURL`, `SetViewport`, `Key`, `PressKey` and `EvaluateString` drive. If
+cancellation interrupts a command in flight, the session cannot be reused, so the caller
+closes it and opens a new one. `Version()` reports the Firefox version. `Close()` stops Firefox and removes
 its temporary profile.
 
 ## Harness options
 
+These options configure `NewHarness`:
+
 | Option | Purpose |
 |---|---|
 | `WithProjectDir(dir)` | Project root to compile and serve. Defaults to `.`. |
-| `WithOutputDir(dir)` | Destination for screenshots, downloads, and logs. Defaults to CWD. |
+| `WithOutputDir(dir)` | Destination for screenshots, downloads and logs. Defaults to the current working directory. |
 | `WithPort(port)` | Explicit listen port. Zero picks a random free port. |
-| `WithHeadless(bool)` | Headless vs headful. Defaults to headless unless the caller supplies `-headed` or `-interactive`. |
-| `WithInteractive(bool)` | Step-through mode with TUI. Also disables headless. |
-| `WithSimpleInteractive()` | Basic ANSI interactive mode (no TUI). |
-| `WithBuildTimeout(d)` | Max time for the project build. Default 5 minutes. |
-| `WithSkipBuild(bool)` | Reuse a pre-built binary. |
-| `WithEnv(k, v)` | Set an environment variable on the server process. |
-| `WithServerCommand(args...)` | Alternative server-start command. Replaces the default `go run ./cmd/server`. |
+| `WithHeadless(bool)` | Runs the browser headless or with a window. Defaults to headless unless the test run passes `-headed` or `-interactive`. |
+| `WithInteractive(bool)` | Step-through mode with a terminal user interface (TUI). It also turns off headless mode. |
+| `WithSimpleInteractive()` | Basic ANSI interactive mode, without the TUI. |
+| `WithBuildTimeout(d)` | Maximum time for the project build. Default 5 minutes. |
+| `WithSkipBuild(bool)` | Reuses a pre-built binary. |
+| `WithEnv(k, v)` | Sets an environment variable on the server process. |
+| `WithServerCommand(args...)` | Alternative command that starts the server. The default runs a prebuilt `server` binary from the project root when one exists, and otherwise `go run ./cmd/main` (or `go run ./cmd/server` when only that package exists). |
 | `WithServerArgs(args...)` | Extra arguments appended to the server command. |
 | `WithSandboxFactory(factory)` | `safedisk.Factory` for file-operation sandboxing. |
 
 ### Command-line flags
 
+The harness reads these flags from the `go test` command line:
+
 | Flag | Effect |
 |---|---|
-| `-headed` | Run the browser with a visible window. |
-| `-interactive` | Enable step-through mode with TUI. |
-| `-interactive-simple` | Use basic ANSI interactive mode. |
-| `-update-goldens` | Regenerate golden files instead of comparing. |
+| `-headed` | Runs the browser with a visible window. |
+| `-interactive` | Turns on step-through mode with the TUI. |
+| `-interactive-simple` | Uses basic ANSI interactive mode. |
+| `-update-goldens` | Regenerates golden files instead of comparing against them, like `PIKO_UPDATE_GOLDEN=1`. It applies to `MatchGolden`, `Assert(...).MatchesGolden` and spec `captureDOM` steps. |
 
 ## Spec options
 
+These options configure `RunSpec`:
+
 | Option | Purpose |
 |---|---|
-| `WithUpdateGoldens(bool)` | Regenerate golden files. Defaults to the `-update-goldens` flag. |
-| `WithSpecTimeout(d)` | Spec-execution timeout. Default 5 minutes. |
+| `WithUpdateGoldens(bool)` | Regenerates the spec's `captureDOM` golden files. Defaults to the `-update-goldens` flag, and `PIKO_UPDATE_GOLDEN=1` also forces regeneration. |
+| `WithSpecTimeout(d)` | Bounds the whole spec run, navigation included. Default 5 minutes. Zero disables the limit. |
 
 ## Wait options
 
@@ -99,7 +106,7 @@ its temporary profile.
 |---|---|
 | `WithTimeout(d time.Duration)` | Maximum time to wait. Default 5 seconds. |
 
-Use with any wait method that accepts `opts ...WaitOption`: `page.WaitForVisible("#thing", browser.WithTimeout(30 * time.Second))`.
+It works with any wait method that accepts `opts ...WaitOption`, for example `page.WaitForVisible("#thing", browser.WithTimeout(30 * time.Second))`.
 
 ## Page API
 
@@ -107,57 +114,57 @@ A `*Page` exposes the full browser-driving surface. The sections below group met
 
 ### Navigation
 
-`Navigate(url)`, `Reload()`, `Back()`, `Forward()`, `Stop()`, `Title() string`, `URL() string`.
+These methods move between pages and read the current one: `Navigate(url)`, `Reload()`, `Back()`, `Forward()`, `Stop()`, `Title() string`, `URL() string`.
 
 ### Waiting
 
 | Method | Purpose |
 |---|---|
-| `Wait(d time.Duration)` | Sleep for a fixed duration. |
-| `WaitFor(selector string)` | Wait for `selector` to appear in the DOM. |
-| `WaitForText(selector, text string)` | Wait until `selector` contains `text`. Hard-coded 5-second timeout; does not accept `WaitOption`. |
-| `WaitStable()` | Wait for the DOM to settle (no mutations within the stability window). |
-| `WaitForVisible(selector string, opts ...WaitOption)` | Wait until `selector` is visible. |
-| `WaitForNotVisible(selector string, opts ...WaitOption)` | Wait until `selector` becomes hidden or leaves the DOM. |
-| `WaitForEnabled(selector string, opts ...WaitOption)` | Wait until `selector` becomes enabled. |
-| `WaitForDisabled(selector string, opts ...WaitOption)` | Wait until `selector` becomes disabled. |
-| `WaitForNotPresent(selector string, opts ...WaitOption)` | Wait until `selector` is no longer in the DOM. |
+| `Wait(d time.Duration)` | Sleeps for a fixed duration. |
+| `WaitFor(selector string)` | Waits for `selector` to appear in the DOM. |
+| `WaitForText(selector, text string)` | Waits until `selector` contains `text`. It uses a fixed 5-second timeout and does not accept `WaitOption`. |
+| `WaitStable()` | Waits for the DOM to settle, with no mutations within the stability window. |
+| `WaitForVisible(selector string, opts ...WaitOption)` | Waits until `selector` is visible. |
+| `WaitForNotVisible(selector string, opts ...WaitOption)` | Waits until `selector` becomes hidden or leaves the DOM. |
+| `WaitForEnabled(selector string, opts ...WaitOption)` | Waits until `selector` becomes enabled. |
+| `WaitForDisabled(selector string, opts ...WaitOption)` | Waits until `selector` becomes disabled. |
+| `WaitForNotPresent(selector string, opts ...WaitOption)` | Waits until `selector` is no longer in the DOM. |
 
 ### Interaction
 
 | Method | Purpose |
 |---|---|
 | `Click(selector)`, `DoubleClick(selector)`, `RightClick(selector)` | Mouse interaction. |
-| `Fill(selector, value)` | Clear and type. |
-| `Clear(selector)` | Empty a field. |
+| `Fill(selector, value)` | Clears the field, then types `value`. |
+| `Clear(selector)` | Empties a field. |
 | `Focus(selector)`, `Blur(selector)` | Focus management. |
 | `Check(selector)`, `Uncheck(selector)` | Checkbox state. |
-| `Select(selector string, start, end int)` | Set a text-selection range on `selector` (uses `SetSelection` under the hood). Not a `<select>`-option helper; pick options via `Click(...)` on the option element or `Eval(...)`. |
-| `Submit(selector)` | Submit a form. |
-| `Type(text string)` | Type `text` into the currently focused element. No selector argument; combine with `Focus(selector)` first. |
-| `Press(keys ...string)` | Send a sequence of key chord strings (for example `Press("Enter")`, `Press("Shift+Tab")`, `Press("Control+k")`). No selector argument; operates on the focused element. |
-| `PressAndHold(key string)` / `Release(key string)` | Press a key without releasing, then release later. |
+| `Select(selector string, start, end int)` | Sets a text-selection range on `selector`. It does not choose `<select>` options, so a test chooses one with `Click(...)` on the option element or with `Eval(...)`. |
+| `Submit(selector)` | Submits a form. |
+| `Type(text string)` | Types `text` into the focused element. It takes no selector, so a test calls `Focus(selector)` first. |
+| `Press(keys ...string)` | Sends a sequence of key chord strings, for example `Press("Enter")`, `Press("Shift+Tab")` or `Press("Control+k")`. It takes no selector and acts on the focused element. |
+| `PressAndHold(key string)` / `Release(key string)` | Presses a key without releasing it, then releases it later. |
 | `Hover(selector)` | Mouse-over. |
-| `Scroll(selector string, position int)` | Scroll the page so the named element sits at the given pixel Y position. |
-| `ScrollIntoView(selector string)` | Scroll the named element into the viewport. |
+| `Scroll(selector string, position int)` | Scrolls the page so that the named element sits at the given vertical pixel position. |
+| `ScrollIntoView(selector string)` | Scrolls the named element into the viewport. |
 | `DragAndDrop(sourceSelector, targetSelector)`, `DragAndDropHTML5(sourceSelector, targetSelector)` | Drag operations between elements. |
-| `DragTo(sourceSelector string, targetX, targetY float64)` | Drag from `sourceSelector` to absolute viewport coordinates. |
-| `DragByOffset(selector string, offsetX, offsetY float64)` | Drag from `selector` by a relative pixel offset. |
-| `SetViewport(width, height int64)` | Resize the viewport. |
+| `DragTo(sourceSelector string, targetX, targetY float64)` | Drags from `sourceSelector` to absolute viewport coordinates. |
+| `DragByOffset(selector string, offsetX, offsetY float64)` | Drags from `selector` by a relative pixel offset. |
+| `SetViewport(width, height int64)` | Resizes the viewport. |
 
 ### Frames
 
-`ClickInFrame`, `FillInFrame`, `WaitForElementInFrame`, `GetTextInFrame`, `EvalInFrame`, `GetFrameDocument`, `CountFrames`, `GetFrames`, `IsFrameLoaded`.
+These methods work inside frames: `ClickInFrame`, `FillInFrame`, `WaitForElementInFrame`, `GetTextInFrame`, `EvalInFrame`, `GetFrameDocument`, `CountFrames`, `GetFrames`, `IsFrameLoaded`.
 
 ### Assertions
 
-`Assert(selector) *Assertion` returns a builder. Available methods: `.Exists()`, `.NotExists()`, `.Count(n)`, `.HasText(expected)`, `.ContainsText(substring)`, `.HasHTML(expected)`, `.HasAttribute(name, expected)`, `.HasClass(className)`, `.HasStyle(property, expected)`, `.HasValue(expected)`, `.IsChecked()`, `.IsUnchecked()`, `.IsFocused()`, `.IsVisible()`, `.IsHidden()`, `.IsEnabled()`, `.IsDisabled()`, `.MatchesGolden(name)`. Chain assertions for composite checks.
+`Assert(selector) *Assertion` returns a builder with these methods: `.Exists()`, `.NotExists()`, `.Count(n)`, `.HasText(expected)`, `.ContainsText(substring)`, `.HasHTML(expected)`, `.HasAttribute(name, expected)`, `.HasClass(className)`, `.HasStyle(property, expected)`, `.HasValue(expected)`, `.IsChecked()`, `.IsUnchecked()`, `.IsFocused()`, `.IsVisible()`, `.IsHidden()`, `.IsEnabled()`, `.IsDisabled()`, `.MatchesGolden(name)`. Assertions can be chained for composite checks.
 
-Console checks: `AssertNoConsoleErrors()`, `AssertNoConsoleWarnings()`, and the richer `AssertConsole() *ConsoleAssertion` builder with `.HasMessage(contains)`, `.HasError(contains)`, `.HasWarning(contains)`, `.HasLog(contains)`, `.NoErrors()`, `.NoWarnings()`.
+The console checks are `AssertNoConsoleErrors()`, `AssertNoConsoleWarnings()` and the richer `AssertConsole() *ConsoleAssertion` builder with `.HasMessage(contains)`, `.HasError(contains)`, `.HasWarning(contains)`, `.HasLog(contains)`, `.NoErrors()`, `.NoWarnings()`.
 
 ### Console
 
-`ConsoleLogs()`, `ConsoleLogsWithLevel()`, `HasConsoleErrors()`, `ConsoleErrors()`, `ClearConsole()`.
+These methods read and clear the browser console: `ConsoleLogs()`, `ConsoleLogsWithLevel()`, `HasConsoleErrors()`, `ConsoleErrors()`, `ClearConsole()`.
 
 ### Storage
 
@@ -169,16 +176,16 @@ Session storage: `SetSessionStorageItem`, `GetSessionStorageItem`, `HasSessionSt
 
 | Method | Purpose |
 |---|---|
-| `InterceptRequest(urlPattern string, response MockResponse)` | Reply to requests matching `urlPattern` with a canned `MockResponse`. |
-| `RemoveRequestIntercept(urlPattern string)`, `ClearRequestIntercepts()` | Tear down intercepts. |
+| `InterceptRequest(urlPattern string, response MockResponse)` | Replies to requests that match `urlPattern` with a canned `MockResponse`. |
+| `RemoveRequestIntercept(urlPattern string)`, `ClearRequestIntercepts()` | Remove intercepts. |
 | `SetBasicAuthHeader`, `SetAuthorisationHeader` | Auth headers. |
 | `SetCustomHeader`, `SetExtraHTTPHeaders`, `ClearExtraHTTPHeaders` | Custom headers. |
-| `SetAcceptLanguageHeader`, `SetUserAgent` | Locale and UA. |
-| `GetResponseHeaders()` | Inspect the most recent response headers. |
-| `CheckRequestMade(matcher RequestMatcher) bool` | Assertion helper; returns `true` if any captured request matched. |
+| `SetAcceptLanguageHeader`, `SetUserAgent` | Locale and user agent. |
+| `GetResponseHeaders()` | Returns the most recent response headers. |
+| `CheckRequestMade(matcher RequestMatcher) bool` | Returns `true` if any captured request matched. |
 | `WaitForRequest(matcher RequestMatcher, opts ...WaitOption)`, `WaitForNetworkIdle(idleDuration time.Duration, opts ...WaitOption)` | Request synchronisation. |
 
-The internal `browser_provider_chromedp` package defines `RequestMatcher`, `MockResponse`, `NetworkRequest`, and `DownloadInfo`, exposing them only through the `*Page` method surface. Construct them via the helpers Piko provides through `Page` instead of instantiating the chromedp structs directly.
+`RequestMatcher` (`URLContains`, `URLPattern`, `Method`), `MockResponse` (`StatusCode`, `Headers`, `Body`), `NetworkRequest` and `DownloadInfo` are exported from `wdk/browser`, so tests build them as ordinary struct literals such as `browser.MockResponse{StatusCode: 200, Body: "ok"}`. The package also exports `Cookie`, `CookieOptions`, `ConsoleLog`, `FrameInfo`, `PartialReloadOptions`, `PDFOptions`, `ScreenshotOptions` and `ScreenshotFormat` for the other `Page` methods that take or return them.
 
 ### Output
 
@@ -186,47 +193,47 @@ Screenshots: `Screenshot`, `ScreenshotFull`, `ScreenshotViewport`, `ScreenshotRe
 
 `ScreenshotRegion(x, y, width, height float64, opts ...ScreenshotOption)` and `ScreenshotElementWithPadding(selector string, padding float64, opts ...ScreenshotOption)` accept `browser.WithScreenshotTimeout(d time.Duration)`, which bounds the capture. The default is 60 seconds.
 
-Comparison: `CompareScreenshots` diffs PNG bytes. `MatchGolden(selector, name string)` captures the rendered HTML of `selector` and diffs it against the named golden file under `testdata/golden/`. The two helpers operate on different artefacts (image bytes versus DOM HTML).
+`CompareScreenshots` compares two PNG images. `MatchGolden(selector, name)` compares the selected element’s normalised HTML with `testdata/golden/<name>.html`.
 
-PDF: `PrintToPDF`, `PrintToPDFA4`, `PrintToPDFLandscape`, `PrintToPDFNoBackground`, `PrintToPDFWithHeaderFooter`, `PrintToPDFPageRange`, `PrintToPDFWithOptions`, `SavePDF`.
+PDF output: `PrintToPDF`, `PrintToPDFA4`, `PrintToPDFLandscape`, `PrintToPDFNoBackground`, `PrintToPDFWithHeaderFooter`, `PrintToPDFPageRange`, `PrintToPDFWithOptions`, `SavePDF`.
 
 ### Emulation
 
 | Method | Purpose |
 |---|---|
-| `EmulateDevice(device)` | Apply a `Device` preset. |
+| `EmulateDevice(device)` | Applies a `Device` preset. |
 | `EmulateViewportByName(name)` | Named viewport preset. |
 | `EmulateDesktop4K`, `EmulateDesktopHD`, `EmulateMobile`, `EmulateTablet` | Common presets. |
 | `EmulateIPhone13`, `EmulateIPhone14`, `EmulateIPhone14Pro` | iPhone presets. |
 | `EmulateIPad`, `EmulateIPadPro` | iPad presets. |
 | `EmulateGalaxyS9` | Android preset. |
-| `ResetEmulation` | Clear emulation. |
+| `ResetEmulation` | Clears emulation. |
 
 ### Attributes and dimensions
 
-`GetAttribute`, `GetAttributes`, `SetAttribute`, `RemoveAttribute`, `GetDimensions`.
+These methods read and change element attributes and size: `GetAttribute`, `GetAttributes`, `SetAttribute`, `RemoveAttribute`, `GetDimensions`.
 
 ### JavaScript
 
-`Eval(script)`, `EvalReturn(script)`, `EvalInFrame(frameSelector, script)`, `CaptureDOM(selector string) string` (returns the live HTML of `selector`).
+These methods run scripts in the page: `Eval(script)`, `EvalReturn(script)`, `EvalInFrame(frameSelector, script)`, `CaptureDOM(selector string) string` (returns the live HTML of `selector`).
 
 ### Dialogues
 
-`HandleAlert`, `HandleConfirm`, `HandlePrompt`, `SetupDialogAutoAccept`, `SetupDialogAutoDismiss`, `AcceptDialog`, `DismissDialog` (method names match the underlying Chromedp API).
+These methods handle alerts, confirmations and prompts: `HandleAlert`, `HandleConfirm`, `HandlePrompt`, `SetupDialogAutoAccept`, `SetupDialogAutoDismiss`, `AcceptDialog`, `DismissDialog` (method names match the underlying Chromedp API).
 
 ### Downloads
 
 | Method | Purpose |
 |---|---|
-| `SetDownloadPath(path string)` | Set the download directory for future downloads. |
-| `WaitForDownload(downloadDir string, trigger func()) *DownloadInfo` | Run `trigger`, then wait for a file to appear in `downloadDir`. |
-| `TriggerDownload(url, filename string)` | Start a download from `url`, saving as `filename`. |
-| `GetDownloadedFile(sandbox safedisk.Sandbox, filename string) []byte` | Read a previously downloaded file via a sandbox. |
-| `CreateBlobDownload(content, mimeType, filename string)` | Create and trigger a blob download in the page (test helper). |
+| `SetDownloadPath(path string)` | Sets the download directory for future downloads. |
+| `WaitForDownload(downloadDir string, trigger func()) *DownloadInfo` | Runs `trigger`, then waits for a file to appear in `downloadDir`. |
+| `TriggerDownload(url, filename string)` | Starts a download from `url` and saves it as `filename`. |
+| `GetDownloadedFile(sandbox safedisk.Sandbox, filename string) []byte` | Reads a downloaded file through a sandbox. |
+| `CreateBlobDownload(content, mimeType, filename string)` | Creates and triggers a blob download in the page. |
 
 ### Cursor and selection
 
-`GetCursorOffset`, `SetCursor`, `PlaceCursorInElement`, `CollapseToStart`, `CollapseToEnd`, `SelectAll`, `GetSelectionRange`, `SetFiles(selector, paths...)`.
+These methods move the cursor, change the selection and attach files: `GetCursorOffset`, `SetCursor`, `PlaceCursorInElement`, `CollapseToStart`, `CollapseToEnd`, `SelectAll`, `GetSelectionRange`, `SetFiles(selector, paths...)`.
 
 ### Piko-specific helpers
 
@@ -234,24 +241,24 @@ For Piko projects under test, the page exposes helpers for Piko's partial refres
 
 | Method | Purpose |
 |---|---|
-| `PikoBusEmit(eventName string, detail map[string]any)` | Emit a bus event in the browser. |
-| `PikoBusWaitForEvent(eventName string, opts ...WaitOption) map[string]any` | Wait for a bus event; supply a timeout via `browser.WithTimeout`. |
-| `PikoCheckBusEventReceived(eventName string) bool` | Assert an event fired. |
-| `PikoGetEventLog()`, `PikoSetupEventLog()`, `PikoClearEventLog()` | Event-log plumbing. |
-| `TriggerBusEvent(event string, payload any)` | Dispatch a bus event from the test side. |
-| `PikoPartialReload(partialName string, data map[string]any)` | Force a partial refresh of the named partial. |
+| `PikoBusEmit(eventName string, detail map[string]any)` | Emits a bus event in the browser. |
+| `PikoBusWaitForEvent(eventName string, opts ...WaitOption) map[string]any` | Waits for a bus event. `browser.WithTimeout` sets the timeout. |
+| `PikoCheckBusEventReceived(eventName string) bool` | Reports whether an event fired. |
+| `PikoGetEventLog()`, `PikoSetupEventLog()`, `PikoClearEventLog()` | Set up, read and clear the event log. |
+| `TriggerBusEvent(event string, payload any)` | Dispatches a bus event from the test side. |
+| `PikoPartialReload(partialName string, data map[string]any)` | Forces a refresh of the named partial. |
 | `PikoPartialReloadWithLevel(partialName string, data map[string]any, refreshLevel int)` | As above, with an explicit refresh level. |
-| `WaitForPartialReload(partialName string)` | Synchronise with a partial reload using the hard-coded 5-second timeout (no `WaitOption`). |
-| `PikoWaitForPartialReload(partialName string, opts ...WaitOption)` | Synchronise with a partial reload; supply a timeout via `browser.WithTimeout`. |
-| `PikoDispatchFragmentMorph(selector, newHTML string)` | Dispatch a fragment morph against `selector`. |
-| `PikoGetPartialState(partialName string) map[string]any` | Read the named partial's state. |
-| `TriggerPartialReload(name string, data map[string]any)` | Force a partial reload from the test side. |
+| `WaitForPartialReload(partialName string)` | Waits for a partial reload, with a fixed 5-second timeout and no `WaitOption`. |
+| `PikoWaitForPartialReload(partialName string, opts ...WaitOption)` | Waits for a partial reload. `browser.WithTimeout` sets the timeout. |
+| `PikoDispatchFragmentMorph(selector, newHTML string)` | Dispatches a fragment morph against `selector`. |
+| `PikoGetPartialState(partialName string) map[string]any` | Reads the named partial's state. |
+| `TriggerPartialReload(name string, data map[string]any)` | Forces a partial reload from the test side. |
 | `PikoDebugIsAvailable() bool`, `PikoDebugIsConnected(selector string) bool` | Debug-runtime presence. |
 | `PikoDebugGetPartialInfo(selector string)`, `PikoDebugGetCleanupCount(selector string)`, `PikoDebugGetRegisteredCallbacks(selector string)`, `PikoDebugGetAllConnectedPartials()` | Debug-runtime introspection. |
 
 ### Utility
 
-`Close()`, `Pause()`.
+`Close()` closes the page, and `Pause()` pauses the test.
 
 ## Types
 
@@ -276,13 +283,13 @@ func NewCapturer(opts CaptureOptions) (*Capturer, error)
 func DefaultCaptureOptions() CaptureOptions
 ```
 
-Capturer records video or step-by-step screenshots during a run. Useful for regression diffs and review artefacts.
+`Capturer` drives one headless browser and captures the HTML and screenshots of each URL in an isolated page, which suits regression diffs and review artefacts. `CaptureURL(url)` returns a `*CaptureResult`, and `Close()` shuts the browser down.
 
 ## Declarative test specs
 
-`RunSpec` runs a JSON document describing a `TestSpec` object. The spec wraps an ordered list of steps under `browserSteps`, plus optional fields for expected status, network mocks, partial configurations, and additional golden files.
+`RunSpec` navigates to `requestURL` when set, then runs `browserSteps` in order. It does not apply the spec’s `expectedStatus`, `networkMocks` or `partials` fields.
 
-Action and assertion names use camelCase. Action handlers live at [`wdk/browser/internal/browser_provider_chromedp/actions_handlers.go`](https://github.com/piko-sh/piko/blob/master/wdk/browser/internal/browser_provider_chromedp/actions_handlers.go). Assertion handlers live alongside them in `assertions.go`.
+Action and assertion names use camelCase. The table lists the names that a spec step accepts in its `action` field:
 
 | Category | Action names |
 |---|---|
@@ -291,9 +298,10 @@ Action and assertion names use camelCase. Action handlers live at [`wdk/browser/
 | Waiting | `wait`, `waitForSelector`, `waitForText`, `waitForVisible`, `waitForNotVisible`, `waitForEnabled`, `waitForDisabled`, `waitForNotPresent`, `waitForPartialReload` |
 | Piko bus / partials | `dispatchEvent`, `triggerPartialReload`, `triggerBusEvent`, `pikoBusEmit`, `pikoPartialReload` |
 | Misc | `eval`, `comment`, `clearConsole`, `setAttribute`, `removeAttribute`, `setViewport` |
-| Assertions | `checkText`, `checkTextContains`, `checkTextNotContains`, `checkVisible`, `checkHidden`, `checkFocused`, `checkNotFocused`, and other `check*` variants |
+| Assertions | `checkText`, `checkTextContains`, `checkTextNotContains`, `checkValue`, `checkAttribute`, `checkAttributeContains`, `checkAttributeNotContains`, `checkClass`, `checkStyle`, `checkFocused`, `checkNotFocused`, `checkVisible`, `checkHidden`, `checkEnabled`, `checkDisabled`, `checkChecked`, `checkUnchecked`, `checkElementCount`, `checkHTML`, `checkFormData`, `checkConsoleMessage`, `checkNoConsoleMessage`, `checkNoConsoleErrors`, `checkNoConsoleWarnings` |
+| Golden | `captureDOM` |
 
-Example spec:
+Interaction, navigation and wait steps stop the spec when they fail. Assertion steps report a failure and let the remaining steps run. Assertions read the expected value from the step's `expected` field.
 
 ```json
 {
@@ -304,17 +312,18 @@ Example spec:
     { "action": "fill", "selector": "[name=email]", "value": "alice@example.com" },
     { "action": "fill", "selector": "[name=password]", "value": "hunter2" },
     { "action": "click", "selector": "button[type=submit]" },
-    { "action": "waitForText", "selector": "h1", "value": "Welcome" },
-    { "action": "checkText", "selector": "h1", "value": "Welcome" }
+    { "action": "waitForText", "selector": "h1", "expected": "Welcome" },
+    { "action": "checkText", "selector": "h1", "expected": "Welcome" },
+    { "action": "captureDOM", "selector": "main", "goldenFile": "welcome" }
   ]
 }
 ```
 
-Match-against-golden checks happen via the spec's `additionalGoldenFiles` field, not as a per-step action.
+A `captureDOM` step captures the normalised HTML of `selector`, including shadow roots unless `excludeShadowRoots` is `true`, and compares it with `testdata/golden/<goldenFile>.html`. The `.html` suffix on `goldenFile` is optional, and a mismatch is reported as a test error. `RunSpec` does not read the spec's `additionalGoldenFiles` field.
 
 ## See also
 
-- [About browser testing](../explanation/about-browser-testing.md) for the harness-vs-pikotest boundary, when to reach for each, and the rationale for goldens and spec files.
-- [How to browser testing](../how-to/browser-testing.md) for scaffolding a first test, using device emulation, writing a spec file, and refreshing goldens.
+- [About browser testing](../explanation/about-browser-testing.md) for where the harness ends and pikotest begins, when to use each, and why goldens and spec files exist.
+- [How to write browser tests](../how-to/browser-testing.md) for scaffolding a first test, using device emulation, writing a spec file, and refreshing goldens.
 - [Testing API reference](testing-api.md) for AST-level pikotest unit tests.
-- Source: [`wdk/browser/`](https://github.com/piko-sh/piko/tree/master/wdk/browser).
+- The source is [`wdk/browser/`](https://github.com/piko-sh/piko/tree/master/wdk/browser).

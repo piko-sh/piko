@@ -27,6 +27,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/sfcparser"
 	"piko.sh/piko/tests/fuzz/internal/casefile"
+	"piko.sh/safeconv"
 )
 
 // checkDiagnosticPair checks the valid and invalid paired-source diagnostics.
@@ -91,7 +92,7 @@ func checkDiagnosticStage(ctx context.Context, savedCase *casefile.Case, expecte
 	if err != nil {
 		return fmt.Errorf("parsing %s source %s: %w", stage, path, err)
 	}
-	position := ast_domain.Location{Line: blocks.TemplateContentLocation.Line, Column: blocks.TemplateContentLocation.Column, Offset: 0}
+	position := ast_domain.Location{Line: safeconv.IntToInt32(blocks.TemplateContentLocation.Line), Column: safeconv.IntToInt32(blocks.TemplateContentLocation.Column)}
 	tree, err := ast_domain.Parse(ctx, blocks.Template, path, &position)
 	if err != nil {
 		return fmt.Errorf("parsing %s template %s: %w", stage, path, err)
@@ -132,10 +133,8 @@ func countErrorDiagnostics(diagnostics []*ast_domain.Diagnostic, expected *casef
 		}
 		count++
 		exactPosition := expected.Column == 0 ||
-			diagnostic.Location.Column == expected.Column &&
-				diagnostic.Location.Offset == expected.ExpressionOffset &&
-				diagnostic.Expression == expected.Expression
-		if diagnostic.Code == expected.Code && diagnostic.Location.Line == expected.Line && diagnostic.SourcePath == path && exactPosition {
+			int(diagnostic.Location.Column) == expected.Column && diagnostic.Expression == expected.Expression
+		if diagnostic.Code == expected.Code && int(diagnostic.Location.Line) == expected.Line && diagnostic.SourcePath == path && exactPosition {
 			match++
 		}
 	}

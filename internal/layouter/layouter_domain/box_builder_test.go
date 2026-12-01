@@ -136,13 +136,12 @@ func TestExtractTextContent(t *testing.T) {
 		},
 		{
 			name: "concatenates literal rich text parts",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: true, Literal: "foo"},
-					{IsLiteral: true, Literal: "bar"},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: true, Literal: "foo"},
+				{IsLiteral: true, Literal: "bar"},
+			}),
 			expected: "foobar",
 		},
 		{
@@ -154,14 +153,13 @@ func TestExtractTextContent(t *testing.T) {
 		},
 		{
 			name: "skips non-literal rich text parts",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: true, Literal: "kept"},
-					{IsLiteral: false, Literal: "skipped"},
-					{IsLiteral: true, Literal: "also kept"},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: true, Literal: "kept"},
+				{IsLiteral: false, Literal: "skipped"},
+				{IsLiteral: true, Literal: "also kept"},
+			}),
 			expected: "keptalso kept",
 		},
 		{

@@ -23,31 +23,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_domain"
-	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/inspector/inspector_domain"
-	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 func validTCPDependencies(t *testing.T) TCPAdapterDependencies {
 	t.Helper()
-	return TCPAdapterDependencies{
-		Addr:                 "localhost:0",
-		CoordinatorService:   &stdioStubCoordinatorService{},
-		Resolver:             &stdioStubResolverPort{},
-		TypeInspectorManager: inspector_domain.NewTypeBuilder(inspector_dto.Config{}),
-		DocCache:             lsp_domain.NewDocumentCache(),
-		LSPReader:            &stdioStubFSReader{},
-		PathsConfig:          &config.PathsConfig{},
-		FormattingEnabled:    false,
-	}
+	return TCPAdapterDependencies{Addr: "localhost:0", Session: validSessionDependencies(t)}
 }
 
 func TestNewTCPAdapter(t *testing.T) {
@@ -66,7 +52,7 @@ func TestNewTCPAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validTCPDependencies(t)
-		dependencies.CoordinatorService = nil
+		dependencies.Session.CoordinatorService = nil
 
 		adapter, err := NewTCPAdapter(dependencies)
 
@@ -75,11 +61,24 @@ func TestNewTCPAdapter(t *testing.T) {
 		assert.Contains(t, err.Error(), "coordinatorService cannot be nil")
 	})
 
+	t.Run("returns error when ComponentFacts is nil", func(t *testing.T) {
+		t.Parallel()
+
+		dependencies := validTCPDependencies(t)
+		dependencies.Session.ComponentFacts = nil
+
+		adapter, err := NewTCPAdapter(dependencies)
+
+		require.Error(t, err)
+		assert.Nil(t, adapter)
+		assert.Contains(t, err.Error(), "componentFacts cannot be nil")
+	})
+
 	t.Run("returns error when Resolver is nil", func(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validTCPDependencies(t)
-		dependencies.Resolver = nil
+		dependencies.Session.Resolver = nil
 
 		adapter, err := NewTCPAdapter(dependencies)
 
@@ -88,24 +87,11 @@ func TestNewTCPAdapter(t *testing.T) {
 		assert.Contains(t, err.Error(), "resolver cannot be nil")
 	})
 
-	t.Run("returns error when TypeInspectorManager is nil", func(t *testing.T) {
-		t.Parallel()
-
-		dependencies := validTCPDependencies(t)
-		dependencies.TypeInspectorManager = nil
-
-		adapter, err := NewTCPAdapter(dependencies)
-
-		require.Error(t, err)
-		assert.Nil(t, adapter)
-		assert.Contains(t, err.Error(), "typeInspectorManager cannot be nil")
-	})
-
 	t.Run("returns error when DocCache is nil", func(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validTCPDependencies(t)
-		dependencies.DocCache = nil
+		dependencies.Session.DocCache = nil
 
 		adapter, err := NewTCPAdapter(dependencies)
 
@@ -118,7 +104,7 @@ func TestNewTCPAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validTCPDependencies(t)
-		dependencies.LSPReader = nil
+		dependencies.Session.LSPReader = nil
 
 		adapter, err := NewTCPAdapter(dependencies)
 
@@ -131,7 +117,7 @@ func TestNewTCPAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validTCPDependencies(t)
-		dependencies.PathsConfig = nil
+		dependencies.Session.PathsConfig = nil
 
 		adapter, err := NewTCPAdapter(dependencies)
 
@@ -147,7 +133,7 @@ func TestNewTCPAdapter(t *testing.T) {
 		require.NoError(t, err)
 		concrete, ok := adapter.(*tcpAdapter)
 		require.True(t, ok)
-		assert.Equal(t, int64(defaultMaxLSPMessageBytes), concrete.maxMessageBytes)
+		assert.Equal(t, DefaultMaxMessageBytes, concrete.session.messageLimit())
 		assert.Equal(t, defaultLSPConnectionInactivityTimeout, concrete.connectionInactivityTimeout)
 		assert.Equal(t, DefaultMaxConcurrentLSPConnections, cap(concrete.connectionSemaphore))
 	})
@@ -156,7 +142,7 @@ func TestNewTCPAdapter(t *testing.T) {
 		t.Parallel()
 
 		dependencies := validTCPDependencies(t)
-		dependencies.MaxMessageBytes = 4096
+		dependencies.Session.MaxMessageBytes = 4096
 		dependencies.MaxConcurrentConnections = 8
 		dependencies.ConnectionInactivityTimeout = time.Minute
 
@@ -164,74 +150,9 @@ func TestNewTCPAdapter(t *testing.T) {
 		require.NoError(t, err)
 		concrete, ok := adapter.(*tcpAdapter)
 		require.True(t, ok)
-		assert.Equal(t, int64(4096), concrete.maxMessageBytes)
+		assert.Equal(t, int64(4096), concrete.session.messageLimit())
 		assert.Equal(t, time.Minute, concrete.connectionInactivityTimeout)
 		assert.Equal(t, 8, cap(concrete.connectionSemaphore))
-	})
-}
-
-type stubReadWriteCloser struct {
-	reader io.Reader
-	writer bytes.Buffer
-	closed bool
-}
-
-func (s *stubReadWriteCloser) Read(p []byte) (int, error)  { return s.reader.Read(p) }
-func (s *stubReadWriteCloser) Write(p []byte) (int, error) { return s.writer.Write(p) }
-func (s *stubReadWriteCloser) Close() error                { s.closed = true; return nil }
-
-func TestCappedReadWriteCloser_RejectsOversizedMessage(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns errMessageTooLarge once cap is exhausted", func(t *testing.T) {
-		t.Parallel()
-
-		payload := bytes.Repeat([]byte{'x'}, 1024)
-		stub := &stubReadWriteCloser{reader: bytes.NewReader(payload)}
-		capped := newCappedReadWriteCloser(stub, 16)
-
-		buf := make([]byte, 1024)
-		n, err := capped.Read(buf)
-		require.NoError(t, err)
-		assert.Equal(t, 16, n)
-
-		_, err = capped.Read(buf)
-		require.Error(t, err)
-		assert.ErrorIs(t, err, errMessageTooLarge)
-	})
-
-	t.Run("non-positive limit disables the cap", func(t *testing.T) {
-		t.Parallel()
-
-		payload := bytes.Repeat([]byte{'y'}, 1024)
-		stub := &stubReadWriteCloser{reader: bytes.NewReader(payload)}
-		capped := newCappedReadWriteCloser(stub, 0)
-
-		total := 0
-		for {
-			buf := make([]byte, 256)
-			n, err := capped.Read(buf)
-			total += n
-			if err != nil {
-				assert.ErrorIs(t, err, io.EOF)
-				break
-			}
-		}
-		assert.Equal(t, 1024, total)
-	})
-
-	t.Run("write and close pass through to underlying conn", func(t *testing.T) {
-		t.Parallel()
-
-		stub := &stubReadWriteCloser{reader: bytes.NewReader(nil)}
-		capped := newCappedReadWriteCloser(stub, 1024)
-
-		_, err := capped.Write([]byte("hello"))
-		require.NoError(t, err)
-		assert.Equal(t, "hello", stub.writer.String())
-
-		require.NoError(t, capped.Close())
-		assert.True(t, stub.closed)
 	})
 }
 
@@ -267,7 +188,7 @@ func TestLSPTCPAdapter_DrainHandlersWaitsForGoroutines(t *testing.T) {
 	require.True(t, ok)
 
 	finished := make(chan struct{})
-	concrete.goroutineWG.Go(func() {
+	concrete.handlers.Go(func() {
 		time.Sleep(50 * time.Millisecond)
 		close(finished)
 	})
@@ -296,7 +217,7 @@ func TestLSPTCPAdapter_RecoversFromHandlerPanic(t *testing.T) {
 			_ = recover()
 		}()
 
-		_, _ = newCappedReadWriteCloser(panickingReadWriteCloser{}, 1024).Read(make([]byte, 16))
+		_, _, _ = newBoundedStream(panickingReadWriteCloser{}, 1024).Read(context.Background())
 	}()
 
 	select {
@@ -312,7 +233,7 @@ func TestLSPTCPAdapter_RecoversFromHandlerPanic(t *testing.T) {
 	require.True(t, ok)
 
 	done := make(chan struct{})
-	concrete.goroutineWG.Go(func() {
+	concrete.handlers.Go(func() {
 		defer func() {
 			_ = recover()
 			close(done)
@@ -334,7 +255,7 @@ func TestLSPTCPAdapter_RejectsOversizedMessage(t *testing.T) {
 
 	dependencies := validTCPDependencies(t)
 	dependencies.Addr = "127.0.0.1:0"
-	dependencies.MaxMessageBytes = 64
+	dependencies.Session.MaxMessageBytes = 64
 	dependencies.MaxConcurrentConnections = 4
 	dependencies.ConnectionInactivityTimeout = 5 * time.Second
 
@@ -343,7 +264,7 @@ func TestLSPTCPAdapter_RejectsOversizedMessage(t *testing.T) {
 	concrete, ok := adapter.(*tcpAdapter)
 	require.True(t, ok)
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = listener.Close() }()
 
@@ -355,13 +276,11 @@ func TestLSPTCPAdapter_RejectsOversizedMessage(t *testing.T) {
 			return
 		}
 		defer func() { _ = conn.Close() }()
-		capped := newCappedReadWriteCloser(conn, concrete.maxMessageBytes)
-		buf := make([]byte, 256)
-		_, readErr := io.ReadAtLeast(capped, buf, 200)
+		_, _, readErr := newBoundedStream(conn, concrete.session.messageLimit()).Read(context.Background())
 		serverErr <- readErr
 	}()
 
-	clientConn, err := net.Dial("tcp", listener.Addr().String())
+	clientConn, err := new(net.Dialer).DialContext(t.Context(), "tcp", listener.Addr().String())
 	require.NoError(t, err)
 	defer func() { _ = clientConn.Close() }()
 
@@ -501,7 +420,7 @@ func TestNewTCPAdapter_HonoursMaxConnectionsAndVersion(t *testing.T) {
 
 	dependencies := validTCPDependencies(t)
 	dependencies.MaxConcurrentConnections = 1
-	dependencies.ServerVersion = "1.2.3"
+	dependencies.Session.ServerVersion = "1.2.3"
 
 	adapter, err := NewTCPAdapter(dependencies)
 	require.NoError(t, err)
@@ -509,7 +428,7 @@ func TestNewTCPAdapter_HonoursMaxConnectionsAndVersion(t *testing.T) {
 	require.True(t, ok)
 
 	assert.Equal(t, 1, cap(concrete.connectionSemaphore))
-	assert.Equal(t, "1.2.3", concrete.serverVersion)
+	assert.Equal(t, "1.2.3", concrete.session.ServerVersion)
 	assert.True(t, concrete.acquireConnectionSlot(), "the first connection takes the only slot")
 	assert.False(t, concrete.acquireConnectionSlot(), "a second concurrent connection is rejected")
 	concrete.releaseConnectionSlot()
@@ -520,8 +439,8 @@ func TestNewTCPAdapter_HonoursMaxConnectionsAndVersion(t *testing.T) {
 func TestBackoffOnAcceptError(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("the listener is closing"))
 	acceptErr := errors.New("accept failed")
 
 	assert.Equal(t, minAcceptBackoff, backoffOnAcceptError(ctx, acceptErr, 0),
@@ -536,8 +455,8 @@ func TestLogConnectionClose(t *testing.T) {
 	t.Parallel()
 
 	assert.NotPanics(t, func() {
-		logConnectionClose(context.Background(), "203.0.113.7:5000", errMessageTooLarge)
-		logConnectionClose(context.Background(), "203.0.113.7:5000", errors.New("connection reset"))
-		logConnectionClose(context.Background(), "203.0.113.7:5000", nil)
+		logConnectionClose(t.Context(), "203.0.113.7:5000", errMessageTooLarge)
+		logConnectionClose(t.Context(), "203.0.113.7:5000", errors.New("connection reset"))
+		logConnectionClose(t.Context(), "203.0.113.7:5000", nil)
 	})
 }

@@ -28,6 +28,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // resolveBinaryExpression finds the result type of a binary expression.
@@ -37,8 +38,9 @@ import (
 // Returns *ast_domain.GoGeneratorAnnotation which holds the result type, or a fallback
 // value if either operand cannot be resolved.
 func (a *typeExpressionAnalyser) resolveBinaryExpression(ctx context.Context, n *ast_domain.BinaryExpression) *ast_domain.GoGeneratorAnnotation {
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("[TR-DEBUG] Enter resolveBinaryExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
+	ctx, l := logger_domain.From(ctx, log)
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[TR-DEBUG] Enter resolveBinaryExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
 	}
 
 	leftAnn := a.typeResolver.resolveRecursive(ctx, a.ctx, n.Left, a.location, a.depth+1)
@@ -48,8 +50,8 @@ func (a *typeExpressionAnalyser) resolveBinaryExpression(ctx context.Context, n 
 		return a.createBinaryFallbackAnnotation()
 	}
 
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("Binary operands resolved",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "Binary operands resolved",
 			logger_domain.Int(logKeyDepth, a.depth),
 			logger_domain.String("leftType", a.typeResolver.logAnn(leftAnn)),
 			logger_domain.String("rightType", a.typeResolver.logAnn(rightAnn)))
@@ -61,8 +63,8 @@ func (a *typeExpressionAnalyser) resolveBinaryExpression(ctx context.Context, n 
 	}
 
 	ann := a.createBinaryResultAnnotation(ctx, resultTypeExpr, resultPackageAlias)
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveBinaryExpression",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[TR-DEBUG] Exit resolveBinaryExpression",
 			logger_domain.Int(logKeyDepth, a.depth),
 			logger_domain.String(logKeyExpr, n.String()),
 			logger_domain.String(logKeyResolvedType, a.typeResolver.logAnn(ann)))
@@ -279,8 +281,8 @@ func (a *typeExpressionAnalyser) createBinaryResultAnnotation(ctx context.Contex
 // Returns string which is the result type name, or empty when there is an error.
 func (a *typeExpressionAnalyser) resolveMoneyArithmetic(n *ast_domain.BinaryExpression, leftTypeInfo, rightTypeInfo *ast_domain.ResolvedTypeInfo) (goast.Expr, string) {
 	isLeftMoney, isRightMoney := isMoneyType(leftTypeInfo), isMoneyType(rightTypeInfo)
-	isLeftDecimal := getNumericFamily(leftTypeInfo) == familyDecimal
-	isRightDecimal := getNumericFamily(rightTypeInfo) == familyDecimal
+	isLeftDecimal := getNumericFamily(leftTypeInfo) == typefacts.FamilyDecimal
+	isRightDecimal := getNumericFamily(rightTypeInfo) == typefacts.FamilyDecimal
 
 	switch n.Operator {
 	case ast_domain.OpPlus, ast_domain.OpMinus:
@@ -314,7 +316,7 @@ func (a *typeExpressionAnalyser) resolveMoneyAddSub(
 	isLeftMoney, isRightMoney, isLeftDecimal, isRightDecimal bool,
 ) (goast.Expr, string) {
 	if (isLeftMoney && isRightMoney) || (isLeftMoney && isRightDecimal) || (isLeftDecimal && isRightMoney) {
-		return goastutil.TypeStringToAST("maths.Money"), "maths"
+		return mathsTypeExpression("Money"), mathsPackageAlias
 	}
 
 	invalidType := goastutil.ASTToTypeString(rightTypeInfo.TypeExpression, rightTypeInfo.PackageAlias)
@@ -346,7 +348,7 @@ func (a *typeExpressionAnalyser) resolveMoneyMulDiv(n *ast_domain.BinaryExpressi
 	}
 
 	if (isLeftMoney && isNumericType(rightTypeInfo)) || (isNumericType(leftTypeInfo) && isRightMoney) {
-		return goastutil.TypeStringToAST("maths.Money"), "maths"
+		return mathsTypeExpression("Money"), mathsPackageAlias
 	}
 
 	invalidType := goastutil.ASTToTypeString(rightTypeInfo.TypeExpression, rightTypeInfo.PackageAlias)
@@ -365,8 +367,9 @@ func (a *typeExpressionAnalyser) resolveMoneyMulDiv(n *ast_domain.BinaryExpressi
 // Returns *ast_domain.GoGeneratorAnnotation which contains the resolved type information,
 // or a fallback annotation when the operand cannot be resolved.
 func (a *typeExpressionAnalyser) resolveUnaryExpression(ctx context.Context, n *ast_domain.UnaryExpression) *ast_domain.GoGeneratorAnnotation {
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("[TR-DEBUG] Enter resolveUnaryExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
+	ctx, l := logger_domain.From(ctx, log)
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[TR-DEBUG] Enter resolveUnaryExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
 	}
 
 	rightAnn := a.typeResolver.resolveRecursive(ctx, a.ctx, n.Right, a.location, a.depth+1)
@@ -390,7 +393,7 @@ func (a *typeExpressionAnalyser) resolveUnaryExpression(ctx context.Context, n *
 		resultTypeExpr = goast.NewIdent(typeBool)
 
 	case ast_domain.OpNeg:
-		if getNumericFamily(rightAnn.ResolvedType) == familyNone {
+		if getNumericFamily(rightAnn.ResolvedType) == typefacts.FamilyNone {
 			rightType := goastutil.ASTToTypeString(rightAnn.ResolvedType.TypeExpression, rightAnn.ResolvedType.PackageAlias)
 			message := fmt.Sprintf("Unary operator '-' is not defined for non-arithmetic type '%s'", rightType)
 			a.ctx.addDiagnosticForExpression(ast_domain.Error, message, n, a.location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeArithmeticError)
@@ -408,8 +411,8 @@ func (a *typeExpressionAnalyser) resolveUnaryExpression(ctx context.Context, n *
 	stringability, isPointer := a.typeResolver.determineStringability(ctx, a.ctx, resultTypeInfo)
 	ann := newAnnotationFull(resultTypeInfo, &a.ctx.SFCSourcePath, stringability)
 	ann.IsPointerToStringable = isPointer
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveUnaryExpression",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[TR-DEBUG] Exit resolveUnaryExpression",
 			logger_domain.Int(logKeyDepth, a.depth),
 			logger_domain.String(logKeyExpr, n.String()),
 			logger_domain.String(logKeyResolvedType, a.typeResolver.logAnn(ann)))
@@ -423,8 +426,9 @@ func (a *typeExpressionAnalyser) resolveUnaryExpression(ctx context.Context, n *
 //
 // Returns *ast_domain.GoGeneratorAnnotation which holds the type from the true branch.
 func (a *typeExpressionAnalyser) resolveTernaryExpression(ctx context.Context, n *ast_domain.TernaryExpression) *ast_domain.GoGeneratorAnnotation {
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("[TR-DEBUG] Enter resolveTernaryExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
+	ctx, l := logger_domain.From(ctx, log)
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[TR-DEBUG] Enter resolveTernaryExpression", logger_domain.Int(logKeyDepth, a.depth), logger_domain.String(logKeyExpr, n.String()))
 	}
 	conditionAnn := a.typeResolver.resolveRecursive(ctx, a.ctx, n.Condition, a.location, a.depth+1)
 	a.validateBooleanCondition(conditionAnn, n.Condition, n, n.GoAnnotations)
@@ -435,8 +439,8 @@ func (a *typeExpressionAnalyser) resolveTernaryExpression(ctx context.Context, n
 	if !branchResult.Valid {
 		a.ctx.addDiagnosticForExpression(ast_domain.Error, branchResult.Message, n, a.location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeTypeMismatch)
 	}
-	if a.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		a.ctx.Logger.Trace("[TR-DEBUG] Exit resolveTernaryExpression",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[TR-DEBUG] Exit resolveTernaryExpression",
 			logger_domain.Int(logKeyDepth, a.depth),
 			logger_domain.String(logKeyExpr, n.String()),
 			logger_domain.String(logKeyResolvedType, a.typeResolver.logAnn(consequentAnn)))

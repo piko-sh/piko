@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Provides tree traversal utilities for walking AST structures with visitor patterns and
-// iterators. Implements depth-first traversal, parallel walking, and Go 1.23+
-// range-over-func iterators for flexible node processing.
-
 import (
 	"context"
 	"errors"
@@ -885,23 +881,32 @@ func walkWithErrorDepth(v VisitorWithError, node *TemplateNode, depth int) error
 // Takes node (*TemplateNode) which contains the directives to walk.
 // Takes visit (func(...)) which is called for each expression found.
 func walkDirectiveExpressions(node *TemplateNode, visit func(Expression)) {
-	visitDirectiveExpr(node.DirIf, visit)
-	visitDirectiveExpr(node.DirElseIf, visit)
-	visitDirectiveExpr(node.DirFor, visit)
-	visitDirectiveExpr(node.DirShow, visit)
-	visitDirectiveExpr(node.DirModel, visit)
-	visitDirectiveExpr(node.DirClass, visit)
-	visitDirectiveExpr(node.DirStyle, visit)
-	visitDirectiveExpr(node.DirText, visit)
-	visitDirectiveExpr(node.DirHTML, visit)
-	visitDirectiveExpr(node.DirKey, visit)
-	visitDirectiveExpr(node.DirRef, visit)
-	visitDirectiveExpr(node.DirSlot, visit)
-	visitDirectiveExpr(node.DirContext, visit)
-	visitDirectiveExpr(node.DirScaffold, visit)
+	walkDirectiveOnlyExpressions(node, visit)
 	if node.Key != nil {
 		visit(node.Key)
 	}
+}
+
+// walkDirectiveOnlyExpressions visits the expressions of a template node's directives,
+// without its key.
+//
+// Takes node (*TemplateNode) which contains the directives to walk.
+// Takes visit (func(Expression)) which is called for each expression found.
+func walkDirectiveOnlyExpressions(node *TemplateNode, visit func(Expression)) {
+	visitDirectiveExpr(node.GetDirective(DirectiveIf), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveElseIf), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveFor), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveShow), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveModel), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveClass), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveStyle), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveText), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveHTML), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveKey), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveRef), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveSlot), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveContext), visit)
+	visitDirectiveExpr(node.GetDirective(DirectiveScaffold), visit)
 }
 
 // visitDirectiveExpr calls the visit function on a directive's expression.
@@ -919,16 +924,15 @@ func visitDirectiveExpr(directive *Directive, visit func(Expression)) {
 // Takes node (*TemplateNode) which contains the expressions to walk.
 // Takes visit (func(Expression)) which is called for each expression found.
 func walkAttributeExpressions(node *TemplateNode, visit func(Expression)) {
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
-		visit(attr.Expression)
+	for i := range node.DynamicAttributes() {
+		visit(node.DynamicAttributes()[i].Expression)
 	}
-	for _, part := range node.RichText {
+	for _, part := range node.RichText() {
 		if !part.IsLiteral {
 			visit(part.Expression)
 		}
 	}
-	for _, bind := range node.Binds {
+	for _, bind := range node.Binds() {
 		visit(bind.Expression)
 	}
 }
@@ -938,12 +942,12 @@ func walkAttributeExpressions(node *TemplateNode, visit func(Expression)) {
 // Takes node (*TemplateNode) which contains the event handlers to walk.
 // Takes visit (func(Expression)) which is called for each expression found.
 func walkEventExpressions(node *TemplateNode, visit func(Expression)) {
-	for _, handlers := range node.OnEvents {
+	for _, handlers := range node.OnEvents() {
 		for i := range handlers {
 			visit(handlers[i].Expression)
 		}
 	}
-	for _, handlers := range node.CustomEvents {
+	for _, handlers := range node.CustomEvents() {
 		for i := range handlers {
 			visit(handlers[i].Expression)
 		}
@@ -956,7 +960,7 @@ func walkEventExpressions(node *TemplateNode, visit func(Expression)) {
 // Takes visitor (func(...)) which returns true to continue into children.
 // Takes depth (int) which tracks the current level in the tree.
 func visitExpressionWithDepth(expression Expression, visitor func(Expression) bool, depth int) {
-	if expression == nil || depth > maxWalkDepth {
+	if isNilExpression(expression) || depth > maxWalkDepth {
 		return
 	}
 
@@ -964,74 +968,97 @@ func visitExpressionWithDepth(expression Expression, visitor func(Expression) bo
 		return
 	}
 
-	if visitCompoundExprChildrenWithDepth(expression, visitor, depth+1) {
-		return
-	}
-	visitLiteralExprChildrenWithDepth(expression, visitor, depth+1)
+	forEachChildExpression(expression, func(child Expression, binding bool) {
+		if !binding {
+			visitExpressionWithDepth(child, visitor, depth+1)
+		}
+	})
 }
 
-// visitCompoundExprChildrenWithDepth visits the children of compound expression types
-// while tracking the current depth.
+// forEachChildExpression visits the immediate children of an expression.
 //
-// Takes expression (Expression) which is the compound expression to visit.
-// Takes visitor (func(...)) which is called for each child expression.
-// Takes depth (int) which tracks the current depth in the tree.
+// A shared index and first type argument is visited once. Loop variables are visited as
+// bindings. Literal template parts are skipped, and visit must accept nil children.
 //
-// Returns bool which is true if expression was a compound type, false otherwise.
-func visitCompoundExprChildrenWithDepth(expression Expression, visitor func(Expression) bool, depth int) bool {
-	switch n := expression.(type) {
+// Takes expression (Expression) which is a non-nil expression.
+// Takes visit (func(child Expression, binding bool)) which receives each child and
+// whether it is a binding.
+func forEachChildExpression(expression Expression, visit func(child Expression, binding bool)) {
+	switch typed := expression.(type) {
 	case *MemberExpression:
-		visitExpressionWithDepth(n.Base, visitor, depth)
-		visitExpressionWithDepth(n.Property, visitor, depth)
+		visit(typed.Base, false)
+		visit(typed.Property, false)
 	case *IndexExpression:
-		visitExpressionWithDepth(n.Base, visitor, depth)
-		visitExpressionWithDepth(n.Index, visitor, depth)
+		visit(typed.Base, false)
+		visit(typed.Index, false)
+		for position, index := range typed.Indices {
+			if position > 0 || index != typed.Index {
+				visit(index, false)
+			}
+		}
 	case *UnaryExpression:
-		visitExpressionWithDepth(n.Right, visitor, depth)
+		visit(typed.Right, false)
 	case *BinaryExpression:
-		visitExpressionWithDepth(n.Left, visitor, depth)
-		visitExpressionWithDepth(n.Right, visitor, depth)
+		visit(typed.Left, false)
+		visit(typed.Right, false)
+	case *ForInExpression:
+		visitForInChildren(typed, visit)
 	case *CallExpression:
-		visitExpressionWithDepth(n.Callee, visitor, depth)
-		for _, argument := range n.Args {
-			visitExpressionWithDepth(argument, visitor, depth)
+		visit(typed.Callee, false)
+		for _, argument := range typed.Args {
+			visit(argument, false)
 		}
 	case *TernaryExpression:
-		visitExpressionWithDepth(n.Condition, visitor, depth)
-		visitExpressionWithDepth(n.Consequent, visitor, depth)
-		visitExpressionWithDepth(n.Alternate, visitor, depth)
-	case *ForInExpression:
-		visitExpressionWithDepth(n.Collection, visitor, depth)
+		visit(typed.Condition, false)
+		visit(typed.Consequent, false)
+		visit(typed.Alternate, false)
 	case *LinkedMessageExpression:
-		visitExpressionWithDepth(n.Path, visitor, depth)
+		visit(typed.Path, false)
 	default:
-		return false
+		forEachLiteralChildExpression(expression, visit)
 	}
-	return true
 }
 
-// visitLiteralExprChildrenWithDepth visits child expressions within literal types such as
-// templates, objects, and arrays.
+// forEachLiteralChildExpression calls visit with each expression inside a template,
+// object or array literal.
 //
-// Takes expression (Expression) which is the literal expression to visit.
-// Takes visitor (func(...)) which is called for each child expression.
-// Takes depth (int) which tracks the current depth in the tree.
-func visitLiteralExprChildrenWithDepth(expression Expression, visitor func(Expression) bool, depth int) {
-	switch n := expression.(type) {
+// Takes expression (Expression) which is a non-nil expression.
+// Takes visit (func(child Expression, binding bool)) which receives each child.
+func forEachLiteralChildExpression(expression Expression, visit func(child Expression, binding bool)) {
+	switch typed := expression.(type) {
 	case *TemplateLiteral:
-		for _, part := range n.Parts {
-			if !part.IsLiteral {
-				visitExpressionWithDepth(part.Expression, visitor, depth)
+		for index := range typed.Parts {
+			if !typed.Parts[index].IsLiteral {
+				visit(typed.Parts[index].Expression, false)
 			}
 		}
 	case *ObjectLiteral:
-		for _, value := range n.Pairs {
-			visitExpressionWithDepth(value, visitor, depth)
+		for _, value := range typed.Pairs {
+			visit(value, false)
 		}
 	case *ArrayLiteral:
-		for _, element := range n.Elements {
-			visitExpressionWithDepth(element, visitor, depth)
+		for _, element := range typed.Elements {
+			visit(element, false)
 		}
+	case ExpressionWithChildren:
+		typed.ChildExpressions(func(child Expression) {
+			visit(child, false)
+		})
+	}
+}
+
+// visitForInChildren calls visit with a for-in expression's collection, then its
+// variables as bindings.
+//
+// Takes expression (*ForInExpression) which is the expression.
+// Takes visit (func(child Expression, binding bool)) which receives each child.
+func visitForInChildren(expression *ForInExpression, visit func(child Expression, binding bool)) {
+	visit(expression.Collection, false)
+	if expression.IndexVariable != nil {
+		visit(expression.IndexVariable, true)
+	}
+	if expression.ItemVariable != nil {
+		visit(expression.ItemVariable, true)
 	}
 }
 

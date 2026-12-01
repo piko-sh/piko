@@ -36,7 +36,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/email/email_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
@@ -44,18 +44,15 @@ import (
 )
 
 func newRequestWithChiCtx(method, target string) *http.Request {
-	request := httptest.NewRequest(method, target, nil)
-	rctx := chi.NewRouteContext()
-	return request.WithContext(context.WithValue(request.Context(), chi.RouteCtxKey, rctx))
+	return httptest.NewRequestWithContext(context.WithValue(context.Background(), chi.RouteCtxKey, chi.NewRouteContext()), method, target, nil)
 }
 
 type mockRenderService struct {
-	renderASTFunction             func(ctx context.Context, w io.Writer, response http.ResponseWriter, request *http.Request, opts render_domain.RenderASTOptions) error
-	renderEmailFunction           func(ctx context.Context, w io.Writer, request *http.Request, opts render_domain.RenderEmailOptions) error
-	collectMetadataFunction       func(ctx context.Context, request *http.Request, metadata *templater_dto.InternalMetadata, siteConfig *config.WebsiteConfig) ([]render_dto.LinkHeader, *render_dto.ProbeData, error)
-	renderASTToPlainTextFunction  func(ctx context.Context, templateAST *ast_domain.TemplateAST) (string, error)
-	getLastEmailAssetReqsFunction func() []*email_dto.EmailAssetRequest
-	buildThemeCSSFunction         func(ctx context.Context, websiteConfig *config.WebsiteConfig) ([]byte, error)
+	renderASTFunction            func(ctx context.Context, w io.Writer, response http.ResponseWriter, request *http.Request, opts render_domain.RenderASTOptions) error
+	renderEmailFunction          func(ctx context.Context, w io.Writer, request *http.Request, opts render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error)
+	collectMetadataFunction      func(ctx context.Context, request *http.Request, metadata *templater_dto.InternalMetadata, siteConfig *config.WebsiteConfig) ([]render_dto.LinkHeader, *render_dto.ProbeData, error)
+	renderASTToPlainTextFunction func(ctx context.Context, templateAST *ast_domain.TemplateAST) (string, error)
+	buildThemeCSSFunction        func(ctx context.Context, websiteConfig *config.WebsiteConfig) ([]byte, error)
 }
 
 func (m *mockRenderService) BuildThemeCSS(ctx context.Context, websiteConfig *config.WebsiteConfig) ([]byte, error) {
@@ -72,11 +69,11 @@ func (m *mockRenderService) RenderAST(ctx context.Context, w io.Writer, response
 	return nil
 }
 
-func (m *mockRenderService) RenderEmail(ctx context.Context, w io.Writer, request *http.Request, opts render_domain.RenderEmailOptions) error {
+func (m *mockRenderService) RenderEmail(ctx context.Context, w io.Writer, request *http.Request, opts render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error) {
 	if m.renderEmailFunction != nil {
 		return m.renderEmailFunction(ctx, w, request, opts)
 	}
-	return nil
+	return nil, nil
 }
 
 func (m *mockRenderService) CollectMetadata(ctx context.Context, request *http.Request, metadata *templater_dto.InternalMetadata, siteConfig *config.WebsiteConfig) ([]render_dto.LinkHeader, *render_dto.ProbeData, error) {
@@ -91,13 +88,6 @@ func (m *mockRenderService) RenderASTToPlainText(ctx context.Context, templateAS
 		return m.renderASTToPlainTextFunction(ctx, templateAST)
 	}
 	return "", nil
-}
-
-func (m *mockRenderService) GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest {
-	if m.getLastEmailAssetReqsFunction != nil {
-		return m.getLastEmailAssetReqsFunction()
-	}
-	return nil
 }
 
 func TestDrivenRenderer_RenderPage_DelegatesToService(t *testing.T) {
@@ -164,10 +154,11 @@ func TestDrivenRenderer_RenderEmail_DelegatesToService(t *testing.T) {
 	t.Parallel()
 
 	var capturedOpts render_domain.RenderEmailOptions
+	expectedRequests := []*email_dto.EmailAssetRequest{{SourcePath: "assets/logo.png"}}
 	service := &mockRenderService{
-		renderEmailFunction: func(_ context.Context, _ io.Writer, _ *http.Request, opts render_domain.RenderEmailOptions) error {
+		renderEmailFunction: func(_ context.Context, _ io.Writer, _ *http.Request, opts render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error) {
 			capturedOpts = opts
-			return nil
+			return expectedRequests, nil
 		},
 	}
 
@@ -181,8 +172,9 @@ func TestDrivenRenderer_RenderEmail_DelegatesToService(t *testing.T) {
 		Styling:  ".email { color: blue; }",
 	}
 
-	err := renderer.RenderEmail(context.Background(), params)
+	requests, err := renderer.RenderEmail(t.Context(), params)
 	require.NoError(t, err)
+	assert.Equal(t, expectedRequests, requests)
 	assert.Equal(t, "emails/welcome", capturedOpts.PageID)
 	assert.Equal(t, ".email { color: blue; }", capturedOpts.Styling)
 }
@@ -198,7 +190,7 @@ func TestDrivenRenderer_CollectMetadata_DelegatesToService(t *testing.T) {
 	}
 
 	renderer := NewDrivenRenderer(service)
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	headers, _, err := renderer.CollectMetadata(context.Background(), request, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, expectedHeaders, headers)
@@ -217,21 +209,6 @@ func TestDrivenRenderer_RenderASTToPlainText_DelegatesToService(t *testing.T) {
 	text, err := renderer.RenderASTToPlainText(context.Background(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "plain text output", text)
-}
-
-func TestDrivenRenderer_GetLastEmailAssetRequests_DelegatesToService(t *testing.T) {
-	t.Parallel()
-
-	expectedRequests := []*email_dto.EmailAssetRequest{{}}
-	service := &mockRenderService{
-		getLastEmailAssetReqsFunction: func() []*email_dto.EmailAssetRequest {
-			return expectedRequests
-		},
-	}
-
-	renderer := NewDrivenRenderer(service)
-	requests := renderer.GetLastEmailAssetRequests()
-	assert.Equal(t, expectedRequests, requests)
 }
 
 func TestCompiledManifestRunner_GetPageEntry_Found(t *testing.T) {
@@ -290,7 +267,7 @@ func TestCompiledManifestRunner_RunPartial_DelegatesToRunPage(t *testing.T) {
 	entry := &PageEntry{}
 	entry.OriginalSourcePath = "partials/card.pk"
 	entry.RoutePatterns = map[string]string{"": "/_piko/partial/card"}
-	entry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	entry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	})
 
@@ -345,7 +322,7 @@ func TestCompiledManifestRunner_RunPartialWithProps_Success(t *testing.T) {
 
 	entry := &PageEntry{}
 	entry.OriginalSourcePath = "partials/card.pk"
-	entry.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	entry.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		capturedProps = props
 		return expectedAST, templater_dto.InternalMetadata{CustomTags: []string{"card"}}, nil
 	})
@@ -381,7 +358,7 @@ func TestCompiledManifestRunner_RunPage_WithRedirect(t *testing.T) {
 
 	firstEntry := &PageEntry{}
 	firstEntry.OriginalSourcePath = "pages/old.pk"
-	firstEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	firstEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{
 			ServerRedirect: "/new",
 		}, nil
@@ -389,7 +366,7 @@ func TestCompiledManifestRunner_RunPage_WithRedirect(t *testing.T) {
 
 	secondEntry := &PageEntry{}
 	secondEntry.OriginalSourcePath = "pages/new.pk"
-	secondEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	secondEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{NodeType: ast_domain.NodeElement, TagName: "div"},
@@ -429,7 +406,7 @@ func TestCompiledManifestRunner_RunPage_RedirectLoop(t *testing.T) {
 
 	loopEntry := &PageEntry{}
 	loopEntry.OriginalSourcePath = "pages/loop.pk"
-	loopEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	loopEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{
 			ServerRedirect: "/loop",
 		}, nil
@@ -543,12 +520,12 @@ func TestInterpretedManifestRunner_GetKeys_WithOrchestrator(t *testing.T) {
 		keys: []string{"pages/b.pk", "pages/a.pk"},
 		entries: map[string]*PageEntry{
 			"pages/a.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/a"},
 				},
 			},
 			"pages/b.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/b"},
 				},
 			},
@@ -627,7 +604,7 @@ func TestInterpretedManifestRunner_RunPage_Success(t *testing.T) {
 
 	entry := &PageEntry{}
 	entry.OriginalSourcePath = "pages/home.pk"
-	entry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	entry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return expectedAST, templater_dto.InternalMetadata{}, nil
 	})
 
@@ -674,7 +651,7 @@ func TestInterpretedManifestRunner_RunPartialWithProps_Success(t *testing.T) {
 	var capturedProps any
 	entry := &PageEntry{}
 	entry.OriginalSourcePath = "partials/card.pk"
-	entry.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	entry.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		capturedProps = props
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	})
@@ -704,7 +681,7 @@ func TestInterpretedManifestRunner_RunPage_WithRedirect(t *testing.T) {
 
 	firstEntry := &PageEntry{}
 	firstEntry.OriginalSourcePath = "pages/old.pk"
-	firstEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	firstEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{
 			ServerRedirect: "/new",
 		}, nil
@@ -712,7 +689,7 @@ func TestInterpretedManifestRunner_RunPage_WithRedirect(t *testing.T) {
 
 	secondEntry := &PageEntry{}
 	secondEntry.OriginalSourcePath = "pages/new.pk"
-	secondEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	secondEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{NodeType: ast_domain.NodeText, TextContent: "new page"},
@@ -746,7 +723,7 @@ func TestInterpretedManifestRunner_RunPage_RedirectLoop(t *testing.T) {
 
 	loopEntry := &PageEntry{}
 	loopEntry.OriginalSourcePath = "pages/loop.pk"
-	loopEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	loopEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{
 			ServerRedirect: "/loop",
 		}, nil
@@ -868,7 +845,7 @@ func TestCachingManifestRunner_RunPartialWithProps_BypassesCache(t *testing.T) {
 	}
 
 	runner := NewCachingManifestRunner(next, nil)
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath: "partials/card.pk",
 	}
@@ -982,46 +959,41 @@ func TestCachingManifestRunner_ASTRoundTripThroughDisk(t *testing.T) {
 					{Name: "class", Value: "page-wrapper"},
 				},
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "h1",
-						DirText: &ast_domain.Directive{
-							Type:          ast_domain.DirectiveText,
-							RawExpression: "state.Title",
-						},
-					},
+					}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+						Type:          ast_domain.DirectiveText,
+						RawExpression: "state.Title",
+					}),
 					{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "ul",
 						Children: []*ast_domain.TemplateNode{
-							{
+							(&ast_domain.TemplateNode{
 								NodeType: ast_domain.NodeElement,
 								TagName:  "li",
-								DirFor: &ast_domain.Directive{
-									Type:          ast_domain.DirectiveFor,
-									Arg:           "item",
-									RawExpression: "item in state.Items",
-								},
-								DirKey: &ast_domain.Directive{
-									Type:          ast_domain.DirectiveKey,
-									RawExpression: "item.ID",
-								},
-								RichText: []ast_domain.TextPart{
-									{IsLiteral: false, RawExpression: "item.Name"},
-								},
-							},
+							}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+								Type:          ast_domain.DirectiveFor,
+								Arg:           "item",
+								RawExpression: "item in state.Items",
+							}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{
+								Type:          ast_domain.DirectiveKey,
+								RawExpression: "item.ID",
+							}).SetRichText([]ast_domain.TextPart{
+								{IsLiteral: false, RawExpression: "item.Name"},
+							}),
 						},
 					},
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "button",
-						OnEvents: map[string][]ast_domain.Directive{
-							"click": {{Type: ast_domain.DirectiveOn, Arg: "click", RawExpression: "handleSubmit"}},
-						},
 						Children: []*ast_domain.TemplateNode{
 							{NodeType: ast_domain.NodeText, TextContent: "Submit"},
 						},
-					},
+					}).SetOnEvents(map[string][]ast_domain.Directive{
+						"click": {{Type: ast_domain.DirectiveOn, Arg: "click", RawExpression: "handleSubmit"}},
+					}),
 				},
 			},
 		},
@@ -1096,25 +1068,25 @@ func TestCachingManifestRunner_ASTRoundTripThroughDisk(t *testing.T) {
 
 	h1 := root.Children[0]
 	assert.Equal(t, "h1", h1.TagName)
-	require.NotNil(t, h1.DirText)
-	assert.Equal(t, "state.Title", h1.DirText.RawExpression)
+	require.NotNil(t, h1.GetDirective(ast_domain.DirectiveText))
+	assert.Equal(t, "state.Title", h1.GetDirective(ast_domain.DirectiveText).RawExpression)
 
 	ul := root.Children[1]
 	assert.Equal(t, "ul", ul.TagName)
 	require.Len(t, ul.Children, 1)
 	li := ul.Children[0]
-	require.NotNil(t, li.DirFor)
-	assert.Equal(t, "item", li.DirFor.Arg)
-	assert.Equal(t, "item in state.Items", li.DirFor.RawExpression)
-	require.NotNil(t, li.DirKey)
-	assert.Equal(t, "item.ID", li.DirKey.RawExpression)
-	require.Len(t, li.RichText, 1)
-	assert.Equal(t, "item.Name", li.RichText[0].RawExpression)
+	require.NotNil(t, li.GetDirective(ast_domain.DirectiveFor))
+	assert.Equal(t, "item", li.GetDirective(ast_domain.DirectiveFor).Arg)
+	assert.Equal(t, "item in state.Items", li.GetDirective(ast_domain.DirectiveFor).RawExpression)
+	require.NotNil(t, li.GetDirective(ast_domain.DirectiveKey))
+	assert.Equal(t, "item.ID", li.GetDirective(ast_domain.DirectiveKey).RawExpression)
+	require.Len(t, li.RichText(), 1)
+	assert.Equal(t, "item.Name", li.RichText()[0].RawExpression)
 
 	button := root.Children[2]
 	assert.Equal(t, "button", button.TagName)
-	require.Contains(t, button.OnEvents, "click")
-	assert.Equal(t, "handleSubmit", button.OnEvents["click"][0].RawExpression)
+	require.Contains(t, button.OnEvents(), "click")
+	assert.Equal(t, "handleSubmit", button.OnEvents()["click"][0].RawExpression)
 	require.Len(t, button.Children, 1)
 	assert.Equal(t, "Submit", button.Children[0].TextContent)
 }
@@ -1129,7 +1101,7 @@ func TestStartupRunnerRendersNewDocumentWithProps(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 			var received any
 			entry := &PageEntry{}
-			entry.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+			entry.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 				received = props
 				return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 			})

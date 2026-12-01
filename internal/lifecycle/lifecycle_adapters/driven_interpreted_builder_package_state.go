@@ -88,7 +88,7 @@ func (o *InterpretedBuildOrchestrator) warnSeparatePackageState(
 		if _, warned := o.packageStateWarned.LoadOrStore(relativeDirectory, true); warned {
 			continue
 		}
-		l.Warn(packageStateWarningMessage,
+		l.Warn(ctx, packageStateWarningMessage,
 			logger_domain.String(fieldPackagePath, relativeDirectory),
 			logger_domain.Strings("variables", variables))
 	}

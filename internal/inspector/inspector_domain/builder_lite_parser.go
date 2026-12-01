@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file implements the AST type extractor for the lite builder. It walks parsed Go
-// AST files and extracts type definitions into DTOs.
-
 import (
 	"context"
 	"errors"
@@ -74,7 +71,7 @@ func (e *liteTypeExtractor) ExtractFromFiles(ctx context.Context, files map[stri
 		}
 		filesByPackage[packagePath][path] = file
 
-		l.Trace("Grouped file into package",
+		l.Trace(ctx, "Grouped file into package",
 			logger_domain.String("file", path),
 			logger_domain.String("pkg_name", packageName),
 			logger_domain.String("pkg_path", packagePath),
@@ -138,6 +135,8 @@ func (e *liteTypeExtractor) extractPackage(ctx context.Context, packagePath stri
 		FileImports: make(map[string]map[string]string),
 		Variables:   nil,
 	}
+
+	e.resolver.SetPackageScope(packageName, collectDeclaredTypeNames(files))
 
 	for filePath, file := range files {
 		select {
@@ -242,7 +241,7 @@ func (e *liteTypeExtractor) extractAndAddType(ctx context.Context, typeSpec *ast
 	typ, err := e.extractType(ctx, typeSpec, filePath, pkg.Path)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Skipping type due to extraction error",
+		l.Warn(ctx, "Skipping type due to extraction error",
 			logger_domain.String("type", typeSpec.Name.Name),
 			logger_domain.String("file", filePath),
 			logger_domain.Error(err),
@@ -284,20 +283,22 @@ func (e *liteTypeExtractor) extractType(ctx context.Context, spec *ast.TypeSpec,
 // Takes position (token.Position) which provides the source position.
 //
 // Returns *inspector_dto.Type which is the populated type descriptor.
-func (*liteTypeExtractor) newTypeDTO(spec *ast.TypeSpec, filePath, packagePath string, position token.Position) *inspector_dto.Type {
+func (e *liteTypeExtractor) newTypeDTO(spec *ast.TypeSpec, filePath, packagePath string, position token.Position) *inspector_dto.Type {
 	return &inspector_dto.Type{
-		Name:                 spec.Name.Name,
-		PackagePath:          packagePath,
-		DefinedInFilePath:    filePath,
-		TypeString:           spec.Name.Name,
-		UnderlyingTypeString: "",
-		Fields:               nil,
-		Methods:              nil,
-		TypeParams:           nil,
-		Stringability:        inspector_dto.StringableNone,
-		IsAlias:              spec.Assign.IsValid(),
-		DefinitionLine:       position.Line,
-		DefinitionColumn:     position.Column,
+		Name:                          spec.Name.Name,
+		PackagePath:                   packagePath,
+		DefinedInFilePath:             filePath,
+		TypeString:                    aliasTypeNamer{resolver: e.resolver}.identName(spec.Name.Name),
+		UnderlyingTypeString:          "",
+		CanonicalTypeString:           canonicalDeclaredName(packagePath, spec.Name.Name),
+		CanonicalUnderlyingTypeString: "",
+		Fields:                        nil,
+		Methods:                       nil,
+		TypeParams:                    nil,
+		Stringability:                 inspector_dto.StringableNone,
+		IsAlias:                       spec.Assign.IsValid(),
+		DefinitionLine:                position.Line,
+		DefinitionColumn:              position.Column,
 	}
 }
 
@@ -315,6 +316,8 @@ func (e *liteTypeExtractor) extractAliasType(typ *inspector_dto.Type, spec *ast.
 		return nil, fmt.Errorf("resolving alias type: %w", err)
 	}
 	typ.UnderlyingTypeString = typeString
+	typ.CanonicalTypeString, _ = e.resolver.canonicalTypeExprToString(spec.Type)
+	typ.CanonicalUnderlyingTypeString = typ.CanonicalTypeString
 	return typ, nil
 }
 
@@ -337,6 +340,7 @@ func (e *liteTypeExtractor) extractNonAliasType(ctx context.Context, typ *inspec
 		return e.extractSimpleTypeDTO(typ, spec.Type)
 	case *ast.FuncType:
 		typ.UnderlyingTypeString = e.funcTypeString(t)
+		typ.CanonicalUnderlyingTypeString = e.resolver.funcTypeToString(t, canonicalTypeNamer{resolver: e.resolver})
 		return typ, nil
 	default:
 		return nil, newLiteBuildError("unknown type", spec.Name.Name, filePath, position,
@@ -359,6 +363,7 @@ func (e *liteTypeExtractor) extractStructTypeDTO(ctx context.Context, typ *inspe
 	}
 	typ.Fields = fields
 	typ.UnderlyingTypeString = "struct{...}"
+	typ.CanonicalUnderlyingTypeString = typ.UnderlyingTypeString
 	return typ, nil
 }
 
@@ -372,6 +377,7 @@ func (e *liteTypeExtractor) extractStructTypeDTO(ctx context.Context, typ *inspe
 func (e *liteTypeExtractor) extractInterfaceTypeDTO(typ *inspector_dto.Type, iface *ast.InterfaceType, filePath string) *inspector_dto.Type {
 	typ.Methods = e.extractInterfaceMethods(iface, filePath)
 	typ.UnderlyingTypeString = "interface{...}"
+	typ.CanonicalUnderlyingTypeString = typ.UnderlyingTypeString
 	return typ
 }
 
@@ -389,6 +395,7 @@ func (e *liteTypeExtractor) extractSimpleTypeDTO(typ *inspector_dto.Type, typeEx
 		return nil, fmt.Errorf("converting type expression to string for %q: %w", typ.Name, err)
 	}
 	typ.UnderlyingTypeString = typeString
+	typ.CanonicalUnderlyingTypeString, _ = e.resolver.canonicalTypeExprToString(typeExpr)
 	return typ, nil
 }
 
@@ -445,7 +452,7 @@ func (e *liteTypeExtractor) tryExtractEmbeddedField(ctx context.Context, field *
 	embeddedField, err := e.extractEmbeddedField(field, filePath)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Skipping embedded field due to extraction error",
+		l.Warn(ctx, "Skipping embedded field due to extraction error",
 			logger_domain.String("type", typeName),
 			logger_domain.String("file", filePath),
 			logger_domain.Error(err),
@@ -511,6 +518,7 @@ func (e *liteTypeExtractor) extractEmbeddedField(field *ast.Field, filePath stri
 		Name:                     fieldName,
 		TypeString:               resolved.TypeString,
 		UnderlyingTypeString:     resolved.UnderlyingTypeString,
+		CanonicalTypeString:      resolved.CanonicalTypeString,
 		PackagePath:              resolved.PackagePath,
 		CompositeType:            resolved.CompositeType,
 		CompositeParts:           resolved.CompositeParts,
@@ -576,6 +584,7 @@ func (e *liteTypeExtractor) extractField(name *ast.Ident, field *ast.Field, file
 		Name:                     name.Name,
 		TypeString:               resolved.TypeString,
 		UnderlyingTypeString:     resolved.UnderlyingTypeString,
+		CanonicalTypeString:      resolved.CanonicalTypeString,
 		PackagePath:              resolved.PackagePath,
 		CompositeType:            resolved.CompositeType,
 		CompositeParts:           resolved.CompositeParts,
@@ -642,48 +651,7 @@ func (e *liteTypeExtractor) extractFuncsFromFile(file *ast.File, filePath string
 //
 // Returns string which is the formatted function signature.
 func (e *liteTypeExtractor) funcTypeString(ft *ast.FuncType) string {
-	var builder strings.Builder
-	builder.WriteString("func(")
-	e.writeFieldListTypes(&builder, ft.Params)
-	builder.WriteString(")")
-	e.writeResultTypes(&builder, ft.Results)
-	return builder.String()
-}
-
-// writeFieldListTypes writes type strings from a field list, separated by commas.
-//
-// Takes builder (*strings.Builder) which receives the formatted output.
-// Takes fields (*ast.FieldList) which contains the fields to format.
-func (e *liteTypeExtractor) writeFieldListTypes(builder *strings.Builder, fields *ast.FieldList) {
-	if fields == nil {
-		return
-	}
-	for i, field := range fields.List {
-		if i > 0 {
-			builder.WriteString(", ")
-		}
-		typeString, _ := e.resolver.TypeExprToString(field.Type)
-		builder.WriteString(typeString)
-	}
-}
-
-// writeResultTypes writes function result types to the builder.
-//
-// Takes builder (*strings.Builder) which receives the formatted output.
-// Takes results (*ast.FieldList) which holds the result type declarations.
-func (e *liteTypeExtractor) writeResultTypes(builder *strings.Builder, results *ast.FieldList) {
-	if results == nil || results.NumFields() == 0 {
-		return
-	}
-	builder.WriteString(" ")
-	needsParens := results.NumFields() > 1
-	if needsParens {
-		builder.WriteString("(")
-	}
-	e.writeFieldListTypes(builder, results)
-	if needsParens {
-		builder.WriteString(")")
-	}
+	return e.resolver.funcTypeToString(ft, aliasTypeNamer{resolver: e.resolver})
 }
 
 // extractSignature extracts a function signature DTO.
@@ -696,9 +664,11 @@ func (e *liteTypeExtractor) extractSignature(ft *ast.FuncType) inspector_dto.Fun
 	typeParamNames, typeParamConstraints := e.extractTypeParams(ft.TypeParams)
 
 	return inspector_dto.FunctionSignature{
-		Params:               e.extractFieldListTypeStrings(ft.Params),
+		Params:               extractFieldListTypeStrings(ft.Params, e.resolver.TypeExprToString),
 		ParamNames:           extractFieldListNames(ft.Params),
-		Results:              e.extractFieldListTypeStrings(ft.Results),
+		Results:              extractFieldListTypeStrings(ft.Results, e.resolver.TypeExprToString),
+		CanonicalParams:      extractFieldListTypeStrings(ft.Params, e.resolver.canonicalTypeExprToString),
+		CanonicalResults:     extractFieldListTypeStrings(ft.Results, e.resolver.canonicalTypeExprToString),
 		TypeParamNames:       typeParamNames,
 		TypeParamConstraints: typeParamConstraints,
 	}
@@ -733,15 +703,16 @@ func (e *liteTypeExtractor) extractTypeParams(fields *ast.FieldList) (names, con
 // share the same type, it creates a separate entry for each name.
 //
 // Takes fields (*ast.FieldList) which contains the fields to extract types from.
+// Takes render (func(ast.Expr) (string, error)) which renders one type expression.
 //
 // Returns []string which contains the type strings, with one entry per name.
-func (e *liteTypeExtractor) extractFieldListTypeStrings(fields *ast.FieldList) []string {
+func extractFieldListTypeStrings(fields *ast.FieldList, render func(ast.Expr) (string, error)) []string {
 	if fields == nil {
 		return nil
 	}
 	var types []string
 	for _, field := range fields.List {
-		typeString, _ := e.resolver.TypeExprToString(field.Type)
+		typeString, _ := render(field.Type)
 		count := max(len(field.Names), 1)
 		for range count {
 			types = append(types, typeString)
@@ -927,4 +898,18 @@ func extractFieldListNames(fields *ast.FieldList) []string {
 		}
 	}
 	return names
+}
+
+// canonicalDeclaredName qualifies a type declared in a package by the package's import
+// path.
+//
+// Takes packagePath (string) which is the declaring package's import path.
+// Takes name (string) which is the declared type name.
+//
+// Returns string which is the canonical name, or the bare name without a package path.
+func canonicalDeclaredName(packagePath, name string) string {
+	if packagePath == "" {
+		return name
+	}
+	return packagePath + "." + name
 }

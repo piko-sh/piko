@@ -28,7 +28,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func createTestAstBuilder() *astBuilder {
@@ -45,7 +45,7 @@ func createTestAnnotationResultWithInvocations(invocations []*annotator_dto.Part
 		AnnotatedAST: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{},
 		},
-		AssetRefs:  []templater_dto.AssetRef{},
+		AssetRefs:  []pagecontract_dto.AssetRef{},
 		CustomTags: []string{},
 	}
 }
@@ -90,10 +90,11 @@ func TestBuildASTFunction_EmptyAST(t *testing.T) {
 			},
 		},
 		UniqueInvocations: []*annotator_dto.PartialInvocation{},
-		AssetRefs:         []templater_dto.AssetRef{},
+		AssetRefs:         []pagecontract_dto.AssetRef{},
 		CustomTags:        []string{},
 	}
 
+	builder.emitter.template = result.AnnotatedAST
 	funcDecl, diagnostics := builder.buildASTFunction(ctx, request, result)
 
 	require.NotNil(t, funcDecl, "Expected function declaration, got nil")
@@ -151,10 +152,11 @@ func TestBuildASTFunction_WithRootNodes(t *testing.T) {
 			},
 		},
 		UniqueInvocations: []*annotator_dto.PartialInvocation{},
-		AssetRefs:         []templater_dto.AssetRef{},
+		AssetRefs:         []pagecontract_dto.AssetRef{},
 		CustomTags:        []string{},
 	}
 
+	builder.emitter.template = result.AnnotatedAST
 	funcDecl, diagnostics := builder.buildASTFunction(ctx, request, result)
 
 	require.NotNil(t, funcDecl, "Expected function declaration, got nil")
@@ -381,7 +383,7 @@ func TestBuildPartialRenderCalls_Empty(t *testing.T) {
 	builder := createTestAstBuilder()
 	result := createTestAnnotationResultWithInvocations(nil)
 
-	statements, diagnostics := builder.buildPartialRenderCalls(result, nil)
+	statements, diagnostics := builder.buildPartialRenderCalls(t.Context(), result, nil)
 
 	if len(statements) != 0 {
 		t.Errorf("Expected no statements for empty invocations, got %d", len(statements))
@@ -424,7 +426,7 @@ func TestBuildPartialRenderCalls_StaticPartial(t *testing.T) {
 		},
 	}
 
-	statements, diagnostics := builder.buildPartialRenderCalls(result, invocations)
+	statements, diagnostics := builder.buildPartialRenderCalls(t.Context(), result, invocations)
 
 	if len(statements) == 0 {
 		t.Error("Expected statements for static partial, got none")
@@ -458,7 +460,7 @@ func TestBuildPartialRenderCalls_LoopDependentPartial(t *testing.T) {
 
 	result := createTestAnnotationResultWithInvocations(invocations)
 
-	statements, diagnostics := builder.buildPartialRenderCalls(result, invocations)
+	statements, diagnostics := builder.buildPartialRenderCalls(t.Context(), result, invocations)
 
 	if len(statements) != 0 {
 		t.Errorf("Expected no statements for loop-dependent partial, got %d", len(statements))
@@ -586,10 +588,10 @@ func TestIsConditionalNode(t *testing.T) {
 		node *ast_domain.TemplateNode
 		want bool
 	}{
-		{name: "p-if", node: &ast_domain.TemplateNode{DirIf: &ast_domain.Directive{}}, want: true},
-		{name: "p-else-if", node: &ast_domain.TemplateNode{DirElseIf: &ast_domain.Directive{}}, want: true},
-		{name: "p-else", node: &ast_domain.TemplateNode{DirElse: &ast_domain.Directive{}}, want: true},
-		{name: "p-for is not conditional", node: &ast_domain.TemplateNode{DirFor: &ast_domain.Directive{}}, want: false},
+		{name: "p-if", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}), want: true},
+		{name: "p-else-if", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{}), want: true},
+		{name: "p-else", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{}), want: true},
+		{name: "p-for is not conditional", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{}), want: false},
 		{name: "plain element", node: &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement}, want: false},
 	}
 
@@ -615,11 +617,10 @@ func TestCollectConditionallyGuardedKeys_PartialUnderConditional(t *testing.T) {
 	t.Parallel()
 
 	guarded := partialNode("guarded_key")
-	ifNode := &ast_domain.TemplateNode{
+	ifNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		DirIf:    &ast_domain.Directive{},
 		Children: []*ast_domain.TemplateNode{guarded},
-	}
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 
 	hoisted := partialNode("hoisted_key")
 
@@ -639,7 +640,7 @@ func TestCollectConditionallyGuardedKeys_ConditionalPartialItself(t *testing.T) 
 	t.Parallel()
 
 	node := partialNode("self_guarded")
-	node.DirIf = &ast_domain.Directive{}
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 
 	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 
@@ -651,11 +652,10 @@ func TestCollectConditionallyGuardedKeys_ConditionalPartialItself(t *testing.T) 
 func TestCollectConditionallyGuardedKeys_MultiScopeNotGuarded(t *testing.T) {
 	t.Parallel()
 
-	insideIf := &ast_domain.TemplateNode{
+	insideIf := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		DirIf:    &ast_domain.Directive{},
 		Children: []*ast_domain.TemplateNode{partialNode("shared_icon")},
-	}
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 	atRoot := partialNode("shared_icon")
 
 	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{insideIf, atRoot}}
@@ -668,14 +668,13 @@ func TestCollectConditionallyGuardedKeys_MultiScopeNotGuarded(t *testing.T) {
 func TestCollectConditionallyGuardedKeys_AllOccurrencesSameScopeGuarded(t *testing.T) {
 	t.Parallel()
 
-	ifNode := &ast_domain.TemplateNode{
+	ifNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		DirIf:    &ast_domain.Directive{},
 		Children: []*ast_domain.TemplateNode{
 			partialNode("twice"),
 			partialNode("twice"),
 		},
-	}
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{ifNode}}
 
 	if !collectConditionallyGuardedKeys(ast)["twice"] {
@@ -692,16 +691,14 @@ func TestCollectConditionallyGuardedKeys_AllOccurrencesSameScopeGuarded(t *testi
 func TestCollectConditionallyGuardedKeys_TwoIndependentConditionalsGuarded(t *testing.T) {
 	t.Parallel()
 
-	firstIf := &ast_domain.TemplateNode{
+	firstIf := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		DirIf:    &ast_domain.Directive{},
 		Children: []*ast_domain.TemplateNode{partialNode("badge")},
-	}
-	secondIf := &ast_domain.TemplateNode{
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
+	secondIf := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		DirIf:    &ast_domain.Directive{},
 		Children: []*ast_domain.TemplateNode{partialNode("badge")},
-	}
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 
 	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{firstIf, secondIf}}
 
@@ -714,17 +711,15 @@ func TestCollectConditionallyGuardedKeys_TwoInnerConditionalsInLoopsGuarded(t *t
 	t.Parallel()
 
 	makeLoopWithInnerIf := func() *ast_domain.TemplateNode {
-		return &ast_domain.TemplateNode{
+		return (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
-			DirFor:   &ast_domain.Directive{},
 			Children: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
-					DirIf:    &ast_domain.Directive{},
 					Children: []*ast_domain.TemplateNode{partialNode("row")},
-				},
+				}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}),
 			},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{})
 	}
 
 	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{makeLoopWithInnerIf(), makeLoopWithInnerIf()}}
@@ -743,22 +738,19 @@ func TestCollectGovernedPartialInvocations_StopsAtNestedScopes(t *testing.T) {
 		{InvocationKey: "in_nested_if"},
 	}
 
-	nestedFor := &ast_domain.TemplateNode{
-		DirFor:   &ast_domain.Directive{},
+	nestedFor := (&ast_domain.TemplateNode{
 		Children: []*ast_domain.TemplateNode{partialNode("in_nested_for")},
-	}
-	nestedIf := &ast_domain.TemplateNode{
-		DirIf:    &ast_domain.Directive{},
+	}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{})
+	nestedIf := (&ast_domain.TemplateNode{
 		Children: []*ast_domain.TemplateNode{partialNode("in_nested_if")},
-	}
-	scope := &ast_domain.TemplateNode{
-		DirIf: &ast_domain.Directive{},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
+	scope := (&ast_domain.TemplateNode{
 		Children: []*ast_domain.TemplateNode{
 			partialNode("direct"),
 			nestedFor,
 			nestedIf,
 		},
-	}
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 
 	governed := collectGovernedPartialInvocations(scope, invocations)
 
@@ -776,7 +768,7 @@ func TestCollectGovernedPartialInvocations_ScopeNodeIsPartial(t *testing.T) {
 	invocations := []*annotator_dto.PartialInvocation{{InvocationKey: "self"}}
 
 	scope := partialNode("self")
-	scope.DirIf = &ast_domain.Directive{}
+	scope.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 
 	governed := collectGovernedPartialInvocations(scope, invocations)
 
@@ -825,12 +817,11 @@ func TestCollectGovernedPartialInvocations_SkipsNestedLoops(t *testing.T) {
 		TagName:  "div",
 		Children: []*ast_domain.TemplateNode{
 			partialNode("outer_inv"),
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "ul",
-				DirFor:   &ast_domain.Directive{},
 				Children: []*ast_domain.TemplateNode{partialNode("nested_inv")},
-			},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{}),
 		},
 	}
 
@@ -853,12 +844,11 @@ func TestCollectGovernedPartialInvocations_SiblingAfterNestedLoop(t *testing.T) 
 		NodeType: ast_domain.NodeElement,
 		TagName:  "tr",
 		Children: []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "td",
-				DirFor:   &ast_domain.Directive{},
 				Children: []*ast_domain.TemplateNode{partialNode("nested_inv")},
-			},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{}),
 			{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "td",
@@ -895,15 +885,15 @@ func TestBuildPartialRenderCalls_GuardedPartialSkipped(t *testing.T) {
 
 	guardedNode := partialNode("guarded_key")
 	result.AnnotatedAST.RootNodes = []*ast_domain.TemplateNode{
-		{
+		(&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
-			DirIf:    &ast_domain.Directive{},
 			Children: []*ast_domain.TemplateNode{guardedNode},
-		},
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}),
 	}
 	builder.emitter.AnnotationResult = result
+	builder.emitter.template = result.AnnotatedAST
 
-	statements, diagnostics := builder.buildPartialRenderCalls(result, invocations)
+	statements, diagnostics := builder.buildPartialRenderCalls(t.Context(), result, invocations)
 
 	if len(statements) != 0 {
 		t.Errorf("Expected no hoisted statements for conditionally-guarded partial, got %d", len(statements))
@@ -927,7 +917,6 @@ func TestEmitNode_TextNode(t *testing.T) {
 		ParentSliceExpression: parentSliceExpr,
 		Index:                 0,
 		Siblings:              []*ast_domain.TemplateNode{textNode},
-		IsRootNode:            true,
 		PartialScopeID:        "",
 		MainComponentScope:    "",
 	})
@@ -977,7 +966,6 @@ func TestEmitNode_StaticElement(t *testing.T) {
 		ParentSliceExpression: parentSliceExpr,
 		Index:                 0,
 		Siblings:              []*ast_domain.TemplateNode{staticNode},
-		IsRootNode:            false,
 		PartialScopeID:        "",
 		MainComponentScope:    "",
 	})
@@ -1017,7 +1005,6 @@ func TestEmitNode_Fragment(t *testing.T) {
 		ParentSliceExpression: parentSliceExpr,
 		Index:                 0,
 		Siblings:              []*ast_domain.TemplateNode{fragmentNode},
-		IsRootNode:            true,
 		PartialScopeID:        "",
 		MainComponentScope:    "",
 	})
@@ -1034,61 +1021,6 @@ func TestEmitNode_Fragment(t *testing.T) {
 
 	if len(statements) == 0 {
 		t.Error("Expected statements for fragment children")
-	}
-}
-
-func TestNodeContainsForLoops_NoLoop(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-
-	if builder.nodeContainsForLoops(node) {
-		t.Error("Expected false for node without loop")
-	}
-}
-
-func TestNodeContainsForLoops_WithLoop(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-	node.DirFor = &ast_domain.Directive{
-		Expression: &ast_domain.Identifier{Name: "items"},
-	}
-
-	if !builder.nodeContainsForLoops(node) {
-		t.Error("Expected true for node with p-for directive")
-	}
-}
-
-func TestNodeContainsForLoops_ChildHasLoop(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	childWithLoop := createMockTemplateNode(ast_domain.NodeElement, "li", "")
-	childWithLoop.DirFor = &ast_domain.Directive{
-		Expression: &ast_domain.Identifier{Name: "items"},
-	}
-
-	parentNode := createMockTemplateNode(ast_domain.NodeElement, "ul", "")
-	parentNode.Children = []*ast_domain.TemplateNode{childWithLoop}
-
-	if !builder.nodeContainsForLoops(parentNode) {
-		t.Error("Expected true for node with child containing loop")
-	}
-}
-
-func TestNodeContainsForLoops_NilNode(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	if builder.nodeContainsForLoops(nil) {
-		t.Error("Expected false for nil node")
 	}
 }
 
@@ -1240,7 +1172,7 @@ func TestBuildReturnStatement_EmptyAssets(t *testing.T) {
 	t.Parallel()
 
 	result := &annotator_dto.AnnotationResult{
-		AssetRefs:  []templater_dto.AssetRef{},
+		AssetRefs:  []pagecontract_dto.AssetRef{},
 		CustomTags: []string{},
 	}
 
@@ -1264,7 +1196,7 @@ func TestBuildReturnStatement_WithAssets(t *testing.T) {
 	t.Parallel()
 
 	result := &annotator_dto.AnnotationResult{
-		AssetRefs: []templater_dto.AssetRef{
+		AssetRefs: []pagecontract_dto.AssetRef{
 			{
 				Kind: "css",
 				Path: "/styles/main.css",

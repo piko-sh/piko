@@ -36,19 +36,19 @@ import (
 
 type MockProvider struct{ mock.Mock }
 
-func (m *MockProvider) GetTypeData(ctx context.Context, key string) (*inspector_dto.TypeData, error) {
+func (m *MockProvider) GetTypeData(ctx context.Context, key string) (*inspector_dto.TypeCacheEntry, error) {
 	arguments := m.Called(ctx, key)
-	if arguments.Get(0) == nil {
+	switch result := arguments.Get(0).(type) {
+	case *inspector_dto.TypeCacheEntry:
+		return result, arguments.Error(1)
+	case *inspector_dto.TypeData:
+		return &inspector_dto.TypeCacheEntry{TypeData: result, EncoderVersion: inspector_domain.EncoderVersionForTest}, arguments.Error(1)
+	default:
 		return nil, arguments.Error(1)
 	}
-	result, ok := arguments.Get(0).(*inspector_dto.TypeData)
-	if !ok {
-		return nil, arguments.Error(1)
-	}
-	return result, arguments.Error(1)
 }
-func (m *MockProvider) SaveTypeData(ctx context.Context, key string, data *inspector_dto.TypeData) error {
-	arguments := m.Called(ctx, key, data)
+func (m *MockProvider) SaveTypeData(ctx context.Context, key string, entry inspector_dto.TypeCacheEntry) error {
+	arguments := m.Called(ctx, key, entry.TypeData)
 	return arguments.Error(0)
 }
 func (m *MockProvider) InvalidateCache(ctx context.Context, key string) error {
@@ -60,8 +60,8 @@ func (m *MockProvider) ClearCache(ctx context.Context) error {
 
 type MockKeyGenerator struct{ mock.Mock }
 
-func (m *MockKeyGenerator) Generate(ctx context.Context, config inspector_dto.Config, sources map[string][]byte, scriptHashes map[string]string) (string, error) {
-	arguments := m.Called(ctx, config, sources, scriptHashes)
+func (m *MockKeyGenerator) Generate(ctx context.Context, request inspector_dto.TypeBuildRequest) (string, error) {
+	arguments := m.Called(ctx, request)
 	return arguments.String(0), arguments.Error(1)
 }
 
@@ -95,7 +95,7 @@ func (m *MockLoader) Load(ctx context.Context, config inspector_dto.Config, over
 
 type MockEncoder struct{ mock.Mock }
 
-func (m *MockEncoder) Encode(pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
+func (m *MockEncoder) Encode(_ context.Context, pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
 	arguments := m.Called(pkgs, moduleName)
 	if arguments.Get(0) == nil {
 		return nil, arguments.Error(1)
@@ -115,7 +115,30 @@ type testRig struct {
 	mockLoader     *MockLoader
 	mockEncoder    *MockEncoder
 	sourceContents map[string][]byte
-	scriptHashes   map[string]string
+	config         inspector_dto.Config
+	lastPrepared   *inspector_domain.PreparedTypes
+}
+
+func (r *testRig) build(ctx context.Context) error {
+	prepared, err := r.manager.PrepareForBuild(ctx, inspector_dto.TypeBuildRequest{Config: r.config, Overlay: r.sourceContents})
+	if err == nil {
+		r.lastPrepared = prepared
+	}
+	return err
+}
+
+func (r *testRig) querier() (*inspector_domain.TypeQuerier, bool) {
+	if r.lastPrepared == nil {
+		return nil, false
+	}
+	return r.lastPrepared.Querier(), true
+}
+
+func (r *testRig) typeData() (*inspector_dto.TypeData, error) {
+	if r.lastPrepared == nil {
+		return nil, errors.New("typeBuilder has not been built yet")
+	}
+	return r.lastPrepared.TypeData(), nil
 }
 
 func setupManagerTest(t *testing.T) *testRig {
@@ -130,7 +153,7 @@ func setupManagerTest(t *testing.T) *testRig {
 		mockLoader:     new(MockLoader),
 		mockEncoder:    new(MockEncoder),
 		sourceContents: map[string][]byte{"main.go": []byte("package main")},
-		scriptHashes:   map[string]string{},
+		config:         initialConfig,
 	}
 
 	rig.manager = inspector_domain.NewTypeBuilder(
@@ -147,7 +170,7 @@ func setupManagerTest(t *testing.T) *testRig {
 		expectedConfig.MaxParseWorkers = new(4)
 	}
 
-	rig.mockKeyGen.On("Generate", mock.Anything, expectedConfig, rig.sourceContents, rig.scriptHashes).Return("test-cache-key", nil)
+	rig.mockKeyGen.On("Generate", mock.Anything, inspector_dto.TypeBuildRequest{Config: expectedConfig, Overlay: rig.sourceContents}).Return("test-cache-key", nil)
 
 	return rig
 }
@@ -192,8 +215,8 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockEncoder.On("Encode", mock.Anything, mock.Anything).Return(mockTypeData, nil).Once()
 			rig.mockProvider.On("SaveTypeData", mock.Anything, "test-cache-key", mockTypeData).Return(nil).Once()
 
-			err1 := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
-			err2 := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err1 := rig.build(ctx)
+			err2 := rig.build(ctx)
 
 			require.NoError(t, err1)
 			require.NoError(t, err2, "Second build call should also succeed without doing work")
@@ -212,23 +235,21 @@ func TestTypeBuilder(t *testing.T) {
 			t.Parallel()
 			rig := setupManagerTest(t)
 			ctx := context.Background()
-			mockCachedData := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{"cached": {Name: "cached"}}}
-			mockAST := map[string]*ast.File{"main.go": {}}
+			mockCachedData := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{"cached": {Name: "cached", Path: "cached"}}}
 
 			rig.mockProvider.On("GetTypeData", mock.Anything, "test-cache-key").Return(mockCachedData, nil)
-			rig.mockParser.On("Parse", mock.Anything, rig.sourceContents, 4).Return(mockAST, nil)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.NoError(t, err)
 			rig.mockProvider.AssertCalled(t, "GetTypeData", mock.Anything, "test-cache-key")
-			rig.mockParser.AssertCalled(t, "Parse", mock.Anything, rig.sourceContents, 4)
+			rig.mockParser.AssertNotCalled(t, "Parse", mock.Anything, mock.Anything, mock.Anything)
 
 			rig.mockLoader.AssertNotCalled(t, "Load")
 			rig.mockEncoder.AssertNotCalled(t, "Encode")
 			rig.mockProvider.AssertNotCalled(t, "SaveTypeData")
 
-			inspector, ok := rig.manager.GetQuerier()
+			inspector, ok := rig.querier()
 			require.True(t, ok)
 			require.NotNil(t, inspector)
 		})
@@ -253,14 +274,14 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockEncoder.On("Encode", mock.Anything, mock.Anything).Return(mockLiveBuildData, nil)
 			rig.mockProvider.On("SaveTypeData", mock.Anything, "test-cache-key", mockLiveBuildData).Return(nil)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.NoError(t, err)
 			rig.mockProvider.AssertExpectations(t)
 			rig.mockLoader.AssertExpectations(t)
 			rig.mockEncoder.AssertExpectations(t)
 
-			data, err := rig.manager.GetTypeData()
+			data, err := rig.typeData()
 			require.NoError(t, err)
 			assert.Equal(t, mockLiveBuildData, data)
 		})
@@ -280,14 +301,14 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockEncoder.On("Encode", mock.Anything, mock.Anything).Return(mockLiveBuildData, nil)
 			rig.mockProvider.On("SaveTypeData", mock.Anything, "test-cache-key", mockLiveBuildData).Return(nil)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.NoError(t, err)
 			rig.mockProvider.AssertExpectations(t)
 			rig.mockLoader.AssertExpectations(t)
 			rig.mockEncoder.AssertExpectations(t)
 
-			data, err := rig.manager.GetTypeData()
+			data, err := rig.typeData()
 			require.NoError(t, err)
 			assert.Equal(t, mockLiveBuildData, data)
 		})
@@ -312,12 +333,12 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockEncoder.On("Encode", mock.Anything, mock.Anything).Return(mockLiveBuildData, nil)
 			rig.mockProvider.On("SaveTypeData", mock.Anything, "test-cache-key", mockLiveBuildData).Return(errors.New("disk full"))
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.NoError(t, err, "Build should succeed even if saving to cache fails")
 			rig.mockProvider.AssertCalled(t, "SaveTypeData", mock.Anything, "test-cache-key", mockLiveBuildData)
 
-			inspector, ok := rig.manager.GetQuerier()
+			inspector, ok := rig.querier()
 			require.True(t, ok, "Inspector should be available even if cache save fails")
 			require.NotNil(t, inspector)
 		})
@@ -332,14 +353,14 @@ func TestTypeBuilder(t *testing.T) {
 			keyGenErr := errors.New("failed to read go.mod")
 
 			rig.mockKeyGen.ExpectedCalls = nil
-			rig.mockKeyGen.On("Generate", mock.Anything, mock.Anything, mock.Anything, mock.Anything).Return("", keyGenErr)
+			rig.mockKeyGen.On("Generate", mock.Anything, mock.Anything).Return("", keyGenErr)
 
 			rig.mockParser.On("Parse", mock.Anything, rig.sourceContents, 4).Return(map[string]*ast.File{}, nil)
 			rig.mockLoader.On("Load", mock.Anything, mock.Anything, rig.sourceContents).Return([]*packages.Package{}, nil)
 			mockLiveBuildData := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{}}
 			rig.mockEncoder.On("Encode", mock.Anything, mock.Anything).Return(mockLiveBuildData, nil)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 			require.NoError(t, err)
 
 			rig.mockLoader.AssertCalled(t, "Load", mock.Anything, mock.Anything, mock.Anything)
@@ -358,7 +379,7 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockProvider.On("GetTypeData", mock.Anything, "test-cache-key").Return(nil, errors.New("cache miss"))
 			rig.mockParser.On("Parse", mock.Anything, rig.sourceContents, 4).Return(nil, parserErr)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "failed to parse source contents into ASTs")
@@ -378,7 +399,7 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockParser.On("Parse", mock.Anything, rig.sourceContents, 4).Return(map[string]*ast.File{}, nil)
 			rig.mockLoader.On("Load", mock.Anything, mock.Anything, rig.sourceContents).Return(nil, loaderErr)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "failed to load packages from source")
@@ -398,7 +419,7 @@ func TestTypeBuilder(t *testing.T) {
 			rig.mockLoader.On("Load", mock.Anything, mock.Anything, rig.sourceContents).Return([]*packages.Package{}, nil)
 			rig.mockEncoder.On("Encode", mock.Anything, mock.Anything).Return(nil, encoderErr)
 
-			err := rig.manager.Build(ctx, rig.sourceContents, rig.scriptHashes)
+			err := rig.build(ctx)
 
 			require.Error(t, err)
 			assert.ErrorContains(t, err, "failed to encode live package data")
@@ -413,7 +434,7 @@ func TestTypeBuilder(t *testing.T) {
 			t.Parallel()
 			rig := setupManagerTest(t)
 
-			_, err := rig.manager.GetTypeData()
+			_, err := rig.typeData()
 			assert.Error(t, err)
 			assert.Contains(t, err.Error(), "has not been built yet")
 		})
@@ -422,7 +443,7 @@ func TestTypeBuilder(t *testing.T) {
 			t.Parallel()
 			rig := setupManagerTest(t)
 
-			inspector, ok := rig.manager.GetQuerier()
+			inspector, ok := rig.querier()
 			assert.False(t, ok)
 			assert.Nil(t, inspector)
 		})

@@ -1,6 +1,3 @@
-<!-- Navigation partial. Receives current-page as a prop and uses p-class
-     to highlight the active link. piko:a provides SPA-style navigation.
-     See https://piko.sh/docs/guide/pk-templates -->
 <template>
   <nav class="site-nav">
     <span class="site-name">Piko blog</span>

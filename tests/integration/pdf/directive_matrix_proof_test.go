@@ -83,7 +83,7 @@ func pdfToText(t *testing.T, path string) string {
 	if err != nil {
 		t.Skip("pdftotext (poppler-utils) not installed")
 	}
-	out, err := exec.Command(bin, "-layout", path, "-").Output()
+	out, err := exec.CommandContext(t.Context(), bin, "-layout", path, "-").Output()
 	require.NoError(t, err, "pdftotext %s", path)
 	return string(out)
 }
@@ -92,7 +92,7 @@ func hasGreenBlob(t *testing.T, pdfPath string) bool {
 	t.Helper()
 	dir := t.TempDir()
 	prefix := filepath.Join(dir, "page")
-	out, err := exec.Command("pdftoppm", "-png", "-r", "150", pdfPath, prefix).CombinedOutput()
+	out, err := exec.CommandContext(t.Context(), "pdftoppm", "-png", "-r", "150", pdfPath, prefix).CombinedOutput()
 	require.NoError(t, err, "pdftoppm %s\n%s", pdfPath, out)
 	pages, _ := filepath.Glob(prefix + "*.png")
 	for _, p := range pages {

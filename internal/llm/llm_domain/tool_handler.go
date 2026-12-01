@@ -130,7 +130,7 @@ func (b *CompletionBuilder) executeToolLoop(ctx context.Context, providerName st
 		}
 
 		if maxRounds >= 0 && round >= maxRounds {
-			l.Debug("Tool loop reached maximum rounds",
+			l.Debug(ctx, "Tool loop reached maximum rounds",
 				logger_domain.Int("max_rounds", maxRounds),
 			)
 			toolLoopMaxRoundsCount.Add(ctx, 1)
@@ -187,7 +187,7 @@ func (b *CompletionBuilder) dispatchToolCall(ctx context.Context, tc llm_dto.Too
 	result, err := handler(ctx, tc.Function.Arguments)
 	if err != nil {
 		toolLoopErrorsCount.Add(ctx, 1)
-		l.Error("Tool handler failed",
+		l.Error(ctx, "Tool handler failed",
 			logger_domain.String("tool", tc.Function.Name),
 			logger_domain.Error(err),
 		)

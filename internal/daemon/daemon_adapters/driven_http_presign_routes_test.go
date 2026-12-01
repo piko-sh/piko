@@ -77,7 +77,7 @@ func TestPresignPreflightIsAnsweredByCORS(t *testing.T) {
 		}))
 	})
 
-	request := httptest.NewRequest(http.MethodOptions, presignUploadPath, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, presignUploadPath, nil)
 	request.Header.Set("Origin", "https://example.test")
 	request.Header.Set("Access-Control-Request-Method", http.MethodPut)
 
@@ -117,7 +117,7 @@ func TestPresignRoutesRegisterTheirMethods(t *testing.T) {
 			router := newPresignRouter(t, upload, download)
 
 			recorder := httptest.NewRecorder()
-			router.ServeHTTP(recorder, httptest.NewRequest(testCase.method, testCase.path, nil))
+			router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), testCase.method, testCase.path, nil))
 
 			require.Equal(t, testCase.expected, recorder.Code)
 
@@ -134,7 +134,7 @@ func TestPresignRoutesSkippedWhenHandlersAbsent(t *testing.T) {
 
 	for _, path := range []string{presignUploadPath, presignDownloadPath} {
 		recorder := httptest.NewRecorder()
-		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, path, nil))
+		router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPut, path, nil))
 
 		assert.Equal(t, http.StatusNotFound, recorder.Code, "path %s", path)
 	}
@@ -163,7 +163,7 @@ func TestDynamicRoutesSurviveBothPresignAndAuthGuard(t *testing.T) {
 	}, "registering presign routes must not stop later middleware from being installed")
 
 	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPut, presignUploadPath, nil))
+	router.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodPut, presignUploadPath, nil))
 	assert.Equal(t, http.StatusOK, recorder.Code)
 }
 
@@ -191,10 +191,10 @@ func TestPresignRoutesBypassLaterMiddleware(t *testing.T) {
 		}))
 	})
 
-	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPut, presignUploadPath, nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodPut, presignUploadPath, nil))
 	assert.True(t, upload.called)
 	assert.Zero(t, guardCalls, "the presigned token is the credential; the guard must not run")
 
-	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/page", nil))
+	router.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/page", nil))
 	assert.Equal(t, 1, guardCalls, "ordinary routes must still run the guard")
 }

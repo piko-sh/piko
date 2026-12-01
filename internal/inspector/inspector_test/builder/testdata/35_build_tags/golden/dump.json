@@ -12,6 +12,8 @@
           "defined_in_file_path": "35_build_tags/src/config_linux.go",
           "type_string": "main.MyConfig",
           "underlying_type_string": "struct{Path string}",
+          "canonical_type_string": "testcase_35_build_tags.MyConfig",
+          "canonical_underlying_type_string": "struct{Path string}",
           "fields": [
             {
               "definition_file_path": "35_build_tags/src/config_linux.go",
@@ -21,6 +23,7 @@
               "declaring_type_name": "MyConfig",
               "name": "Path",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -43,6 +46,8 @@
           "defined_in_file_path": "35_build_tags/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Config main.MyConfig}",
+          "canonical_type_string": "testcase_35_build_tags.Response",
+          "canonical_underlying_type_string": "struct{Config testcase_35_build_tags.MyConfig}",
           "fields": [
             {
               "definition_file_path": "35_build_tags/src/main.go",
@@ -52,6 +57,7 @@
               "declaring_type_name": "Response",
               "name": "Config",
               "type_string": "main.MyConfig",
+              "canonical_type_string": "testcase_35_build_tags.MyConfig",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,

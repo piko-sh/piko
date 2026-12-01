@@ -94,7 +94,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar7.NodeType = pikoruntime.NodeText
 	tempVar8 := arena.GetDirectWriter()
 	tempVar8.AppendString(". You have ")
-	tempVar8.AppendString(strconv.FormatInt(int64(pageData.MessageCount), 10))
+	tempVar8.AppendInt(int64(pageData.MessageCount))
 	tempVar8.AppendString(" new messages.\n  ")
 	tempVar7.TextContentWriter = tempVar8
 	tempVar1.Children = append(tempVar1.Children, tempVar7)
@@ -116,7 +116,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = " Welcome back, "
+	staticNode_1.PrerenderedHTML = []byte(" Welcome back, ")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
 }
 func init() {

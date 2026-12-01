@@ -159,12 +159,12 @@ func (g *GCSProvider) Put(ctx context.Context, params *storage.PutParams) error 
 
 	if params.MultipartConfig != nil {
 		writer.ChunkSize = int(params.MultipartConfig.PartSize)
-		l.Trace("Using configured chunked upload for GCS",
+		l.Trace(ctx, "Using configured chunked upload for GCS",
 			logger.String(attributeKeyName, params.Key),
 			logger.Int("chunk_size", writer.ChunkSize))
 	} else if params.Size > largeFileThreshold {
 		writer.ChunkSize = defaultMultipartChunk
-		l.Trace("Auto-enabling chunked upload for large file",
+		l.Trace(ctx, "Auto-enabling chunked upload for large file",
 			logger.String(attributeKeyName, params.Key),
 			logger.Int("chunk_size", writer.ChunkSize))
 	}
@@ -399,7 +399,7 @@ func (g *GCSProvider) Rename(ctx context.Context, repo string, oldKey, newKey st
 		TransformConfig: nil,
 	}
 	if err := g.Remove(ctx, params); err != nil {
-		l.Warn("Rename delete phase failed, orphan object may exist",
+		l.Warn(ctx, "Rename delete phase failed, orphan object may exist",
 			logger.String("old_key", oldKey),
 			logger.Error(err))
 	}
@@ -548,7 +548,7 @@ func (*GCSProvider) SupportsPresignedURLs() bool {
 // Returns error when the underlying GCS client fails to close.
 func (g *GCSProvider) Close(ctx context.Context) error {
 	_, l := logger.From(ctx, log)
-	l.Internal("Closing GCS client")
+	l.Internal(ctx, "Closing GCS client")
 	return g.client.Close()
 }
 
@@ -711,7 +711,7 @@ func (*GCSProvider) getRangeReader(ctx context.Context, objHandle *gcsstorage.Ob
 		length = params.ByteRange.End - params.ByteRange.Start + 1
 	}
 
-	l.Trace("GCS range request",
+	l.Trace(ctx, "GCS range request",
 		logger.String(attributeKeyName, params.Key),
 		logger.Int64("offset", offset),
 		logger.Int64("length", length))
@@ -727,7 +727,7 @@ func (*GCSProvider) getRangeReader(ctx context.Context, objHandle *gcsstorage.Ob
 // Returns error when the object cannot be read or hashed.
 func (g *GCSProvider) fallbackToStreamingHash(ctx context.Context, params storage.GetParams) (string, error) {
 	ctx, l := logger.From(ctx, log)
-	l.Warn("MD5 not available in GCS metadata, streaming object to compute hash", logger.String(attributeKeyName, params.Key))
+	l.Warn(ctx, "MD5 not available in GCS metadata, streaming object to compute hash", logger.String(attributeKeyName, params.Key))
 
 	reader, err := g.Get(ctx, params)
 	if err != nil {
@@ -1105,7 +1105,7 @@ func collectBatchResults[T jobResult](resultsChan <-chan T, total int) *storage.
 // Takes result (*storage.BatchResult) which contains the batch statistics.
 func logBatchResult(ctx context.Context, op, provider string, concurrency int, result *storage.BatchResult) {
 	_, l := logger.From(ctx, log)
-	l.Trace("Batch operation completed",
+	l.Trace(ctx, "Batch operation completed",
 		logger.String("operation", op),
 		logger.String("provider", provider),
 		logger.Int("total", result.TotalRequested),

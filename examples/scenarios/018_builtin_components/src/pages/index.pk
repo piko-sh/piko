@@ -1,7 +1,7 @@
 <template>
     <div id="app">
         <h1 class="page-title">Built-in components</h1>
-        <p class="page-intro">Demonstrating Piko's built-in components loaded via <code>components.Piko()</code>.</p>
+        <p class="page-intro">These are Piko's built-in demo components, which the app registers with <code>piko.WithComponents(components.Piko()...)</code>.</p>
 
         <h2 class="section-heading">piko-counter</h2>
         <piko-counter></piko-counter>

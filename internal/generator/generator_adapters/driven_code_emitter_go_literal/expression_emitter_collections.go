@@ -371,18 +371,19 @@ func validateHybridCollectionInfo(ann *ast_domain.GoGeneratorAnnotation) (*colle
 	return info, nil
 }
 
-// handleNonHybridMode handles the case where IsHybridCollection is set but HybridMode is
-// false.
+// handleNonHybridMode reports inconsistent hybrid collection settings and uses a static
+// literal when available.
 //
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which contains the annotation with hybrid
 // collection settings.
 //
-// Returns goast.Expr which is the static collection literal, or nil if none exists.
+// Returns goast.Expr which is the static collection literal, or the Go identifier nil if
+// none exists.
 // Returns []goast.Stmt which is always nil in this mode.
-// Returns []*ast_domain.Diagnostic which contains a warning about falling back to a
-// static literal.
+// Returns []*ast_domain.Diagnostic which contains the error for the inconsistent
+// annotation.
 func handleNonHybridMode(ann *ast_domain.GoGeneratorAnnotation) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-	diagnostic := ast_domain.NewDiagnostic(ast_domain.Warning,
+	diagnostic := ast_domain.NewDiagnostic(ast_domain.Error,
 		"IsHybridCollection set but HybridMode is false, falling back to static literal",
 		"", ast_domain.Location{}, "")
 	if ann.StaticCollectionLiteral != nil {

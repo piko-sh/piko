@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -767,7 +766,7 @@ func TestGetPKDefinition_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			locs, err := tc.document.GetPKDefinition(context.Background(), protocol.Position{})
+			locs, err := tc.document.GetPKDefinition(t.Context(), protocol.Position{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -813,7 +812,7 @@ func TestGetPKReferences_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			locs, err := tc.document.GetPKReferences(context.Background(), protocol.Position{})
+			locs, err := tc.document.GetPKReferences(t.Context(), protocol.Position{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1465,7 +1464,7 @@ func TestFindPartialFileByName(t *testing.T) {
 				WithProjectResult(tc.projectRes).
 				Build()
 
-			locs, err := document.findPartialFileByName(context.Background(), tc.partialName)
+			locs, err := document.findPartialFileByName(t.Context(), tc.partialName)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1513,9 +1512,9 @@ func TestFindRefDefinition(t *testing.T) {
 			annResult: &annotator_dto.AnnotationResult{
 				AnnotatedAST: func() *ast_domain.TemplateAST {
 					node := newTestNode("canvas", 5, 3)
-					node.DirRef = &ast_domain.Directive{
+					node.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
 						RawExpression: "myCanvas",
-					}
+					})
 					return newTestAnnotatedAST(node)
 				}(),
 			},
@@ -1527,9 +1526,9 @@ func TestFindRefDefinition(t *testing.T) {
 			annResult: &annotator_dto.AnnotationResult{
 				AnnotatedAST: func() *ast_domain.TemplateAST {
 					node := newTestNode("canvas", 5, 3)
-					node.DirRef = &ast_domain.Directive{
+					node.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
 						RawExpression: "myCanvas",
-					}
+					})
 					return newTestAnnotatedAST(node)
 				}(),
 			},
@@ -1540,14 +1539,13 @@ func TestFindRefDefinition(t *testing.T) {
 			refName: "myRef",
 			annResult: &annotator_dto.AnnotationResult{
 				AnnotatedAST: func() *ast_domain.TemplateAST {
-					node := &ast_domain.TemplateNode{
+					node := (&ast_domain.TemplateNode{
 						TagName:  "div",
 						NodeType: ast_domain.NodeElement,
 						Location: ast_domain.Location{},
-						DirRef: &ast_domain.Directive{
-							RawExpression: "myRef",
-						},
-					}
+					}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+						RawExpression: "myRef",
+					})
 					return newTestAnnotatedAST(node)
 				}(),
 			},

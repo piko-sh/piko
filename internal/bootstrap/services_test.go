@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/crypto/crypto_domain"
 	"piko.sh/piko/internal/events/events_domain"
 	"piko.sh/piko/internal/image/image_dto"
@@ -67,7 +68,6 @@ func TestGlobalServiceAccessors_FailBeforeInitialisation(t *testing.T) {
 		"captcha":      func() error { _, err := GetCaptchaService(); return err },
 		"spam":         func() error { _, err := GetSpamDetectService(); return err },
 		"llm":          func() error { _, err := GetLLMService(); return err },
-		"search":       func() error { _, err := GetSearchService(); return err },
 		"image":        func() error { _, err := GetImageService(); return err },
 		"events":       func() error { _, err := GetEventsProvider(); return err },
 		"router":       func() error { _, err := GetEventsRouter(); return err },
@@ -150,10 +150,6 @@ func TestGlobalServiceAccessors_DelegateToTheInstalledContainer(t *testing.T) {
 	require.NoError(t, err)
 	assert.Same(t, llm, gotLLM)
 
-	gotSearch, err := GetSearchService()
-	require.NoError(t, err)
-	assert.Same(t, search, gotSearch)
-
 	gotImage, err := GetImageService()
 	require.NoError(t, err)
 	assert.Same(t, image, gotImage)
@@ -197,4 +193,38 @@ func TestGlobalServiceAccessors_ReportMissingPdfWriterAndStoppedEvents(t *testin
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pdf writer service not initialised")
 	assert.False(t, IsEventsRunning())
+}
+
+func TestPublishRuntimeServices(t *testing.T) {
+	testCases := []struct {
+		name        string
+		global      bool
+		wantService bool
+	}{
+		{name: "the global container hands wdk/runtime its search service", global: true, wantService: true},
+		{name: "a container that is not the global one publishes nothing", global: false, wantService: false},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			search := &stubSearchServicePort{}
+			c := NewContainer(WithSearchService(search))
+			installGlobalContainer(t, nil)
+			if testCase.global {
+				installGlobalContainer(t, c)
+			}
+			runtimeservices.SetSearchServiceSource(nil)
+			t.Cleanup(func() { runtimeservices.SetSearchServiceSource(nil) })
+
+			c.publishRuntimeServices()
+
+			got, err := runtimeservices.SearchService()
+			if !testCase.wantService {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Same(t, search, got)
+		})
+	}
 }

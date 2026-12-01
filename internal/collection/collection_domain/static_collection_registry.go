@@ -175,7 +175,7 @@ func (r *defaultStaticCollectionRegistry) GetItem(ctx context.Context, collectio
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("GetItem: item found successfully",
+	l.Trace(ctx, "GetItem: item found successfully",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String(logKeySlug, slug))
 
@@ -327,7 +327,7 @@ func RegisterStaticCollectionBlob(ctx context.Context, collectionName string, da
 	}
 	staticCollectionRegistry.writeMu.Unlock()
 
-	l.Internal("Static collection blob registered",
+	l.Internal(ctx, "Static collection blob registered",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.Int("blob_size", len(data)),
 		logger_domain.Int("items", len(items)))
@@ -352,13 +352,13 @@ func RegisterStaticCollectionBlob(ctx context.Context, collectionName string, da
 // Returns err (error) when the collection or slug is not found.
 func GetStaticCollectionItem(ctx context.Context, collectionName, slug string) (metadata map[string]any, contentAST *ast_domain.TemplateAST, excerptAST *ast_domain.TemplateAST, err error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("GetStaticCollectionItem called",
+	l.Trace(ctx, "GetStaticCollectionItem called",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String(logKeySlug, slug))
 
 	data, err := getCollectionData(collectionName)
 	if err != nil {
-		l.Error("Failed to get collection data",
+		l.Error(ctx, "Failed to get collection data",
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Error(err))
 		return nil, nil, nil, fmt.Errorf(errFmtGettingCollectionBlob, collectionName, err)
@@ -370,7 +370,7 @@ func GetStaticCollectionItem(ctx context.Context, collectionName, slug string) (
 		return nil, nil, nil, err
 	}
 
-	l.Trace("GetStaticCollectionItem: item found successfully",
+	l.Trace(ctx, "GetStaticCollectionItem: item found successfully",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String(logKeySlug, slug))
 
@@ -484,14 +484,14 @@ func decodeAllItemMetadata(ctx context.Context, blob []byte) ([]map[string]any, 
 
 	payload, err := collection_schema.Unpack(blob)
 	if err != nil {
-		l.Warn("Skipping collection blob: schema version mismatch", logger_domain.Error(err))
+		l.Warn(ctx, "Skipping collection blob: schema version mismatch", logger_domain.Error(err))
 		return nil, nil
 	}
 
 	coll := coll_fb.GetRootAsStaticCollectionFB(payload, 0)
 	itemsLength := coll.ItemsLength()
 	if itemsLength > MaxStaticCollectionItems {
-		l.Warn("Truncating collection blob: item count exceeds cap",
+		l.Warn(ctx, "Truncating collection blob: item count exceeds cap",
 			logger_domain.Int("blob_items", itemsLength),
 			logger_domain.Int("max_items", MaxStaticCollectionItems))
 		itemsLength = MaxStaticCollectionItems
@@ -503,7 +503,7 @@ func decodeAllItemMetadata(ctx context.Context, blob []byte) ([]map[string]any, 
 	for i := range itemsLength {
 		item := &coll_fb.ContentItemFB{}
 		if !coll.Items(item, i) {
-			l.Warn("Skipping collection item: FlatBuffer Items returned false",
+			l.Warn(ctx, "Skipping collection item: FlatBuffer Items returned false",
 				logger_domain.Int(logKeyItemIndex, i))
 			continue
 		}
@@ -511,7 +511,7 @@ func decodeAllItemMetadata(ctx context.Context, blob []byte) ([]map[string]any, 
 		metadataJSON := item.MetadataJsonBytes()
 		var metadata map[string]any
 		if err := cache_domain.CacheAPI.Unmarshal(metadataJSON, &metadata); err != nil {
-			l.Warn("Skipping collection item: metadata JSON unmarshal failed",
+			l.Warn(ctx, "Skipping collection item: metadata JSON unmarshal failed",
 				logger_domain.Int(logKeyItemIndex, i),
 				logger_domain.Error(err))
 			continue
@@ -522,12 +522,12 @@ func decodeAllItemMetadata(ctx context.Context, blob []byte) ([]map[string]any, 
 
 		slug := string(item.Route())
 		if slug == "" {
-			l.Warn("Skipping collection item: empty slug",
+			l.Warn(ctx, "Skipping collection item: empty slug",
 				logger_domain.Int(logKeyItemIndex, i))
 			continue
 		}
 		if !utf8.ValidString(slug) {
-			l.Warn("Skipping collection item: slug is not valid UTF-8",
+			l.Warn(ctx, "Skipping collection item: slug is not valid UTF-8",
 				logger_domain.Int(logKeyItemIndex, i))
 			continue
 		}
@@ -695,13 +695,13 @@ func getCollectionData(collectionName string) (*staticCollectionData, error) {
 // Returns err (error) when the item cannot be found.
 func lookupItemWithEncoder(ctx context.Context, encoder CollectionEncoderPort, blob []byte, collectionName, slug string) (metadataJSON, contentASTBytes, excerptASTBytes []byte, err error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("lookupItemWithEncoder: looking up item",
+	l.Trace(ctx, "lookupItemWithEncoder: looking up item",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String(logKeySlug, slug))
 
 	metadataJSON, contentASTBytes, excerptASTBytes, err = encoder.DecodeCollectionItem(blob, slug)
 	if err != nil {
-		l.Trace("lookupItemWithEncoder: item not found",
+		l.Trace(ctx, "lookupItemWithEncoder: item not found",
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.String(logKeySlug, slug),
 			logger_domain.Error(err))

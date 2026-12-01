@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	"fmt"
 	goast "go/ast"
 	"path/filepath"
@@ -115,7 +116,7 @@ func (ti *TypeQuerier) GetImportsForFile(importerPackagePath, importerFilePath s
 //
 // Returns goast.Expr which is the Props type expression, or nil if not found.
 func (ti *TypeQuerier) FindPropsType(filePath string) goast.Expr {
-	file, ok := ti.localPackageFiles[filePath]
+	file, ok := ti.localFiles.file(filePath)
 	if !ok {
 		return nil
 	}
@@ -141,12 +142,12 @@ func (ti *TypeQuerier) FindPropsType(filePath string) goast.Expr {
 //
 // Returns []string which contains the sorted field and method names, or nil if the type
 // cannot be resolved.
-func (ti *TypeQuerier) GetAllFieldsAndMethods(baseType goast.Expr, importerPackagePath, importerFilePath string) []string {
+func (ti *TypeQuerier) GetAllFieldsAndMethods(ctx context.Context, baseType goast.Expr, importerPackagePath, importerFilePath string) []string {
 	if baseType == nil {
 		return nil
 	}
 
-	resolvedBaseType := ti.ResolveToUnderlyingAST(baseType, importerFilePath)
+	resolvedBaseType := ti.ResolveToUnderlyingAST(ctx, baseType, importerFilePath)
 	namedType, _ := ti.ResolveExprToNamedType(resolvedBaseType, importerPackagePath, importerFilePath)
 	if namedType == nil {
 		return nil
@@ -295,7 +296,7 @@ func (ti *TypeQuerier) appendFocusedContext(lines []string, importerPackagePath,
 	lines = appendPackageInfo(lines, pkgData)
 	lines = appendFileScopedImports(lines, pkgData, importerFilePath)
 	lines = appendDeclarations(lines, pkgData)
-	lines = appendLiveASTImports(ti.localPackageFiles, lines, importerFilePath)
+	lines = appendLiveASTImports(ti.localFiles, lines, importerFilePath)
 	return lines
 }
 
@@ -595,18 +596,17 @@ func appendDeclarations(lines []string, pkgData *inspector_dto.Package) []string
 
 // appendLiveASTImports adds import details from the current live AST to the debug output.
 //
-// Takes localPackageFiles (map[string]*goast.File) which maps file paths to their parsed
-// AST data.
+// Takes localFiles (*localFileSource) which provides the parsed overlay files.
 // Takes lines ([]string) which is the current debug output to add to.
 // Takes importerFilePath (string) which names the file to get imports from.
 //
 // Returns []string which is the updated debug output with import details added.
-func appendLiveASTImports(localPackageFiles map[string]*goast.File, lines []string, importerFilePath string) []string {
+func appendLiveASTImports(localFiles *localFileSource, lines []string, importerFilePath string) []string {
 	if importerFilePath == "" {
 		return lines
 	}
 
-	file, ok := localPackageFiles[importerFilePath]
+	file, ok := localFiles.file(importerFilePath)
 	if !ok {
 		return lines
 	}

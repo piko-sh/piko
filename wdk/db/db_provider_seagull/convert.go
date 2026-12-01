@@ -38,6 +38,8 @@ type migrationService struct {
 var (
 	_ sqldb_domain.MigrationService = (*migrationService)(nil)
 
+	_ sqldb_domain.MigrationForcer = (*migrationService)(nil)
+
 	_ sqldb_domain.SeedService = (*seedService)(nil)
 )
 
@@ -59,6 +61,17 @@ func (s *migrationService) Up(ctx context.Context) (int, error) {
 func (s *migrationService) Down(ctx context.Context, steps int) (int, error) {
 	reverted, err := s.inner.Down(ctx, steps)
 	return reverted, translateError(err)
+}
+
+// Force records a migration as applied without running its SQL.
+//
+// Takes version (int64) which identifies the migration to record.
+//
+// Returns error when the version is unknown, a later migration is recorded, or reading
+// or editing migration history fails. Errors with a Piko equivalent also match the
+// original Seagull error.
+func (s *migrationService) Force(ctx context.Context, version int64) error {
+	return translateError(s.inner.Force(ctx, version))
 }
 
 // Status reports every migration and whether it has been applied.
@@ -290,8 +303,8 @@ func toSeagullCustomFunctions(functions []sqldb_dto.CustomFunction) []seagull.Cu
 		result = append(result, seagull.CustomFunction{
 			Name:         function.Name,
 			ReturnType:   function.ReturnType,
-			Nullable:     function.Nullable,
-			DataAccess:   function.DataAccess,
+			Nullable:     seagull.CustomNullability(function.Nullable),
+			DataAccess:   seagull.CustomDataAccess(function.DataAccess),
 			Arguments:    function.Arguments,
 			MinArguments: function.MinArguments,
 			IsAggregate:  function.IsAggregate,

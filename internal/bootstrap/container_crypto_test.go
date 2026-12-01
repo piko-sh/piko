@@ -21,7 +21,7 @@ package bootstrap
 import (
 	"context"
 	"encoding/base64"
-	"maps"
+	"errors"
 	"testing"
 	"time"
 
@@ -30,6 +30,7 @@ import (
 
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/crypto/crypto_domain"
+	"piko.sh/piko/internal/storage/storage_domain"
 )
 
 type stubEncryptionProvider struct {
@@ -39,36 +40,56 @@ type stubEncryptionProvider struct {
 func TestSelectCryptoProvider(t *testing.T) {
 	t.Parallel()
 
+	awsProvider := &stubEncryptionProvider{}
+	firstProvider := &stubEncryptionProvider{}
+	secondProvider := &stubEncryptionProvider{}
+
 	testCases := []struct {
 		wantProvider     crypto_domain.EncryptionProvider
-		providers        map[string]crypto_domain.EncryptionProvider
 		name             string
 		defaultProvider  string
 		wantName         string
 		wantActiveKeyID  string
 		wantErrSubstring string
+		providerNames    []string
+		providers        []crypto_domain.EncryptionProvider
 		securityConfig   config.SecurityConfig
 		wantErr          bool
 	}{
 		{
-			name:            "custom provider with explicit default",
-			providers:       map[string]crypto_domain.EncryptionProvider{"aws": &stubEncryptionProvider{}},
+			name:            "custom provider uses its own configured key when no active key is set",
+			providerNames:   []string{"aws"},
+			providers:       []crypto_domain.EncryptionProvider{awsProvider},
 			defaultProvider: "aws",
 			wantName:        "aws",
-			wantActiveKeyID: "default",
+			wantProvider:    awsProvider,
+			wantActiveKeyID: "",
+		},
+		{
+			name:            "custom provider uses the configured active key",
+			providerNames:   []string{"aws"},
+			providers:       []crypto_domain.EncryptionProvider{awsProvider},
+			defaultProvider: "aws",
+			securityConfig:  config.SecurityConfig{ActiveKeyID: new("alias/app-key-2")},
+			wantName:        "aws",
+			wantProvider:    awsProvider,
+			wantActiveKeyID: "alias/app-key-2",
 		},
 		{
 			name:             "custom provider with missing default",
-			providers:        map[string]crypto_domain.EncryptionProvider{"aws": &stubEncryptionProvider{}},
+			providerNames:    []string{"aws"},
+			providers:        []crypto_domain.EncryptionProvider{awsProvider},
 			defaultProvider:  "missing",
 			wantErr:          true,
 			wantErrSubstring: "not registered",
 		},
 		{
-			name:            "custom providers with no default picks first",
-			providers:       map[string]crypto_domain.EncryptionProvider{"local": &stubEncryptionProvider{}},
-			wantName:        "local",
-			wantActiveKeyID: "default",
+			name:            "custom providers with no default pick the first registered",
+			providerNames:   []string{"first", "second"},
+			providers:       []crypto_domain.EncryptionProvider{firstProvider, secondProvider},
+			wantName:        "first",
+			wantProvider:    firstProvider,
+			wantActiveKeyID: "",
 		},
 		{
 			name:            "no custom providers with empty key returns disabled",
@@ -83,15 +104,10 @@ func TestSelectCryptoProvider(t *testing.T) {
 			t.Parallel()
 			c := NewContainer()
 
-			if len(tc.providers) > 0 {
-				c.cryptoProviders = make(map[string]crypto_domain.EncryptionProvider, len(tc.providers))
-				maps.Copy(c.cryptoProviders, tc.providers)
+			for index, name := range tc.providerNames {
+				c.AddCryptoProvider(name, tc.providers[index])
 			}
 			c.cryptoDefaultProvider = tc.defaultProvider
-
-			if tc.wantProvider == nil && !tc.wantErr && len(tc.providers) > 0 {
-				tc.wantProvider = tc.providers[tc.wantName]
-			}
 
 			gotName, gotProvider, gotKeyID, err := c.selectCryptoProvider(context.Background(), &tc.securityConfig)
 
@@ -275,4 +291,44 @@ func TestGetCryptoService_ReportsAnInvalidKey(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Nil(t, service)
+}
+
+func TestRegisterStorageCryptoTransformer_SkipsWhenCryptoDisabled(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	storageService := storage_domain.NewService(t.Context())
+	t.Cleanup(func() { _ = storageService.Close(context.Background()) })
+
+	c.registerStorageCryptoTransformer(storageService)
+
+	assert.False(t, storageService.HasTransformer("crypto-service"),
+		"a disabled crypto service must not be registered as a storage transformer")
+}
+
+func TestRegisterStorageCryptoTransformer_SkipsWhenCryptoFailed(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	c.cryptoOnce.Do(func() { c.cryptoErr = errors.New("key provider unreachable") })
+	storageService := storage_domain.NewService(t.Context())
+	t.Cleanup(func() { _ = storageService.Close(context.Background()) })
+
+	c.registerStorageCryptoTransformer(storageService)
+
+	assert.False(t, storageService.HasTransformer("crypto-service"),
+		"a crypto service that failed to start must not be registered as a storage transformer")
+}
+
+func TestRegisterStorageCryptoTransformer_RegistersWhenCryptoConfigured(t *testing.T) {
+	runGlobalShutdownOnCleanup(t)
+
+	c := NewContainer()
+	c.serverConfig.Security.EncryptionKey = new(base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef")))
+	storageService := storage_domain.NewService(t.Context())
+	t.Cleanup(func() { _ = storageService.Close(context.Background()) })
+
+	c.registerStorageCryptoTransformer(storageService)
+
+	assert.True(t, storageService.HasTransformer("crypto-service"))
 }

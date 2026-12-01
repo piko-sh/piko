@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	buttons "testcase_20_p_class/pages/pages_buttons_5ace0ecd"
+	buttons "testcase_20_p_class/dist/pages/pages_buttons_2b692de0"
 )
 
 func TestPClass_DefaultState(t *testing.T) {

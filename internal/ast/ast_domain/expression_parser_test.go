@@ -1499,7 +1499,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 				be, ok := expression.(*BinaryExpression)
 				require.True(t, ok)
 
-				assert.Equal(t, 0, be.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), be.RelativeLocation.Column)
 
 				assert.Equal(t, 7, be.SourceLength)
 			},
@@ -1511,7 +1511,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				ue, ok := expression.(*UnaryExpression)
 				require.True(t, ok)
-				assert.Equal(t, 0, ue.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), ue.RelativeLocation.Column)
 				assert.Equal(t, 4, ue.SourceLength)
 			},
 		},
@@ -1522,7 +1522,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				me, ok := expression.(*MemberExpression)
 				require.True(t, ok)
-				assert.Equal(t, 0, me.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), me.RelativeLocation.Column)
 				assert.Equal(t, 5, me.SourceLength)
 			},
 		},
@@ -1533,7 +1533,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				ie, ok := expression.(*IndexExpression)
 				require.True(t, ok)
-				assert.Equal(t, 0, ie.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), ie.RelativeLocation.Column)
 				assert.Equal(t, 8, ie.SourceLength)
 			},
 		},
@@ -1544,7 +1544,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				ce, ok := expression.(*CallExpression)
 				require.True(t, ok)
-				assert.Equal(t, 0, ce.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), ce.RelativeLocation.Column)
 				assert.Equal(t, 6, ce.SourceLength)
 			},
 		},
@@ -1555,7 +1555,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				te, ok := expression.(*TernaryExpression)
 				require.True(t, ok)
-				assert.Equal(t, 0, te.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), te.RelativeLocation.Column)
 				assert.Equal(t, 11, te.SourceLength)
 			},
 		},
@@ -1566,7 +1566,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				id, ok := expression.(*Identifier)
 				require.True(t, ok)
-				assert.Equal(t, 0, id.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), id.RelativeLocation.Column)
 				assert.Equal(t, 3, id.SourceLength)
 			},
 		},
@@ -1577,7 +1577,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				il, ok := expression.(*IntegerLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, il.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), il.RelativeLocation.Column)
 				assert.Equal(t, 5, il.SourceLength)
 			},
 		},
@@ -1588,7 +1588,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				fl, ok := expression.(*FloatLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, fl.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), fl.RelativeLocation.Column)
 				assert.Equal(t, 5, fl.SourceLength)
 			},
 		},
@@ -1599,7 +1599,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				sl, ok := expression.(*StringLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, sl.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), sl.RelativeLocation.Column)
 				assert.Equal(t, 9, sl.SourceLength)
 			},
 		},
@@ -1610,7 +1610,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				bl, ok := expression.(*BooleanLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, bl.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), bl.RelativeLocation.Column)
 				assert.Equal(t, 6, bl.SourceLength)
 			},
 		},
@@ -1621,7 +1621,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				nl, ok := expression.(*NilLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, nl.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), nl.RelativeLocation.Column)
 				assert.Equal(t, 5, nl.SourceLength)
 			},
 		},
@@ -1632,7 +1632,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				dl, ok := expression.(*DecimalLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, dl.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), dl.RelativeLocation.Column)
 				assert.Equal(t, 6, dl.SourceLength)
 			},
 		},
@@ -1643,7 +1643,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				bi, ok := expression.(*BigIntLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, bi.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), bi.RelativeLocation.Column)
 				assert.Equal(t, 6, bi.SourceLength)
 			},
 		},
@@ -1654,7 +1654,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				dl, ok := expression.(*DateLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, dl.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), dl.RelativeLocation.Column)
 				assert.Equal(t, 15, dl.SourceLength)
 			},
 		},
@@ -1665,7 +1665,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				al, ok := expression.(*ArrayLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, al.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), al.RelativeLocation.Column)
 				assert.Equal(t, 8, al.SourceLength)
 			},
 		},
@@ -1676,7 +1676,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				ol, ok := expression.(*ObjectLiteral)
 				require.True(t, ok)
-				assert.Equal(t, 0, ol.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), ol.RelativeLocation.Column)
 				assert.Equal(t, 8, ol.SourceLength)
 			},
 		},
@@ -1687,7 +1687,7 @@ func TestParser_ParenthesisedExpressionLocations(t *testing.T) {
 			checkLocFunc: func(t *testing.T, expression Expression) {
 				id, ok := expression.(*Identifier)
 				require.True(t, ok)
-				assert.Equal(t, 0, id.RelativeLocation.Offset)
+				assert.Equal(t, int32(1), id.RelativeLocation.Column)
 				assert.Equal(t, 5, id.SourceLength)
 			},
 		},
@@ -2045,4 +2045,28 @@ func TestParseIndexExpression_TypeArguments(t *testing.T) {
 		require.NotEmpty(t, diagnostics)
 		assertHasError(t, diagnostics, "Trailing comma")
 	})
+}
+
+func TestOffsetAt(t *testing.T) {
+	testCases := []struct {
+		name     string
+		input    string
+		location Location
+		want     int
+	}{
+		{name: "a token start is found among the tokens", input: "alpha + beta", location: Location{Line: 1, Column: 9}, want: 8},
+		{name: "a prefixed literal starts at its prefix", input: "x + du'24h'", location: Location{Line: 1, Column: 5}, want: 4},
+		{name: "a token on a later line is found", input: "a +\n  b", location: Location{Line: 2, Column: 3}, want: 6},
+		{name: "a position inside a token is counted from the input", input: "alpha", location: Location{Line: 1, Column: 3}, want: 2},
+		{name: "columns count runes, not bytes", input: "'\u00e9t\u00e9' + y", location: Location{Line: 1, Column: 3}, want: 3},
+		{name: "a line past the input clamps to its length", input: "a", location: Location{Line: 3, Column: 1}, want: 1},
+		{name: "a column past the line clamps to the input", input: "ab", location: Location{Line: 1, Column: 9}, want: 2},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			parser := NewExpressionParser(t.Context(), testCase.input, "test.pk")
+			defer parser.Release()
+			assert.Equal(t, testCase.want, parser.offsetAt(testCase.location))
+		})
+	}
 }

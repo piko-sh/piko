@@ -19,12 +19,14 @@
 package lsp_domain
 
 import (
-	"context"
 	goast "go/ast"
 	"strings"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
@@ -1129,11 +1131,10 @@ func TestGetDirectiveCompletions(t *testing.T) {
 
 func TestHasCompletionPrerequisites_AllPresent(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
-			AnnotatedAST: &ast_domain.TemplateAST{},
-		},
-		AnalysisMap:   map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
 		TypeInspector: &mockTypeInspector{},
+		component: testComponent(&annotator_dto.AnnotationResult{
+			AnnotatedAST: &ast_domain.TemplateAST{},
+		}, &annotator_dto.EditorScope{}),
 	}
 
 	if !document.hasCompletionPrerequisites() {
@@ -1155,26 +1156,25 @@ func TestHasCompletionPrerequisites_MissingFields(t *testing.T) {
 		{
 			name: "nil AnnotatedAST",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{},
+				component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 			},
 			want: false,
 		},
 		{
-			name: "nil AnalysisMap",
+			name: "no scopes",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{
+				component: testComponent(&annotator_dto.AnnotationResult{
 					AnnotatedAST: &ast_domain.TemplateAST{},
-				},
+				}, nil),
 			},
 			want: false,
 		},
 		{
 			name: "nil TypeInspector",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{
+				component: testComponent(&annotator_dto.AnnotationResult{
 					AnnotatedAST: &ast_domain.TemplateAST{},
-				},
-				AnalysisMap: map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
+				}, &annotator_dto.EditorScope{}),
 			},
 			want: false,
 		},
@@ -1203,7 +1203,7 @@ func TestGetPartialAliasCompletions_NilAnnotationResult(t *testing.T) {
 
 func TestGetPartialAliasCompletions_NilVirtualModule(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{},
+		component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 	}
 	result, err := document.getPartialAliasCompletions("")
 	if err != nil {
@@ -1227,7 +1227,7 @@ func TestGetPartialNameCompletions_NilAnnotationResult(t *testing.T) {
 
 func TestGetPartialNameCompletions_NilVirtualModule(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{},
+		component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 	}
 	result, err := document.getPartialNameCompletions("")
 	if err != nil {
@@ -1251,7 +1251,7 @@ func TestGetRefCompletions_NilAnnotationResult(t *testing.T) {
 
 func TestGetRefCompletions_NilAnnotatedAST(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{},
+		component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 	}
 	result, err := document.getRefCompletions("")
 	if err != nil {
@@ -1264,18 +1264,18 @@ func TestGetRefCompletions_NilAnnotatedAST(t *testing.T) {
 
 func TestGetRefCompletions_WithRefs(t *testing.T) {
 	node1 := newTestNode("input", 1, 1)
-	node1.DirRef = &ast_domain.Directive{RawExpression: "emailInput"}
+	node1.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{RawExpression: "emailInput"})
 
 	node2 := newTestNode("button", 2, 1)
-	node2.DirRef = &ast_domain.Directive{RawExpression: "submitBtn"}
+	node2.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{RawExpression: "submitBtn"})
 
 	tree := newTestAnnotatedAST(node1, node2)
 
 	document := &document{
 		URI: "file:///test.pk",
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
-		},
+		}, nil),
 	}
 
 	t.Run("no prefix returns all refs", func(t *testing.T) {
@@ -1350,7 +1350,7 @@ func TestGetActionNamespaceCompletions_NilProjectResult(t *testing.T) {
 
 func TestGetActionNamespaceCompletions_NilVirtualModule(t *testing.T) {
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{},
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{}),
 	}
 	result, err := document.getActionNamespaceCompletions("")
 	if err != nil {
@@ -1363,11 +1363,11 @@ func TestGetActionNamespaceCompletions_NilVirtualModule(t *testing.T) {
 
 func TestGetActionNamespaceCompletions_EmptyManifest(t *testing.T) {
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: annotator_dto.NewActionManifest(),
 			},
-		},
+		}),
 	}
 	result, err := document.getActionNamespaceCompletions("")
 	if err != nil {
@@ -1394,11 +1394,11 @@ func TestGetActionNamespaceCompletions_WithActions(t *testing.T) {
 	})
 
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 	}
 
 	t.Run("no prefix returns namespace groups", func(t *testing.T) {
@@ -1484,7 +1484,7 @@ func TestFindCurrentComponent_NilProjectResult(t *testing.T) {
 
 func TestFindCurrentComponent_NilVirtualModule(t *testing.T) {
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{},
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{}),
 	}
 	result := document.findCurrentComponent()
 	if result != nil {
@@ -1494,9 +1494,9 @@ func TestFindCurrentComponent_NilVirtualModule(t *testing.T) {
 
 func TestFindCurrentComponent_NilGraph(t *testing.T) {
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{},
-		},
+		}),
 	}
 	result := document.findCurrentComponent()
 	if result != nil {
@@ -1507,7 +1507,7 @@ func TestFindCurrentComponent_NilGraph(t *testing.T) {
 func TestGetMemberCompletions_NoPrerequisites(t *testing.T) {
 	document := &document{}
 	position := protocol.Position{Line: 0, Character: 5}
-	result, err := document.getMemberCompletions(context.Background(), position, "state", "")
+	result, err := document.getMemberCompletions(t.Context(), position, "state", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1518,15 +1518,14 @@ func TestGetMemberCompletions_NoPrerequisites(t *testing.T) {
 
 func TestGetMemberCompletions_ZeroCharacter(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
-			AnnotatedAST: &ast_domain.TemplateAST{},
-		},
-		AnalysisMap:   map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
 		TypeInspector: &mockTypeInspector{},
+		component: testComponent(&annotator_dto.AnnotationResult{
+			AnnotatedAST: &ast_domain.TemplateAST{},
+		}, &annotator_dto.EditorScope{}),
 	}
 
 	position := protocol.Position{}
-	result, err := document.getMemberCompletions(context.Background(), position, "state", "")
+	result, err := document.getMemberCompletions(t.Context(), position, "state", "")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1537,7 +1536,7 @@ func TestGetMemberCompletions_ZeroCharacter(t *testing.T) {
 
 func TestGetCompletions_NilAnnotationResult(t *testing.T) {
 	document := &document{}
-	result, err := document.GetCompletions(context.Background(), protocol.Position{})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1549,13 +1548,13 @@ func TestGetCompletions_NilAnnotationResult(t *testing.T) {
 	}
 }
 
-func TestGetCompletions_NilAnalysisMap(t *testing.T) {
+func TestGetCompletions_WithoutScopes(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: &ast_domain.TemplateAST{},
-		},
+		}, nil),
 	}
-	result, err := document.GetCompletions(context.Background(), protocol.Position{})
+	result, err := document.GetCompletions(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1585,10 +1584,9 @@ func TestGetFieldCompletionsJS_NilTypeInspector(t *testing.T) {
 func TestGetScopeCompletions_NoMatchingNode(t *testing.T) {
 	document := &document{
 		URI: "file:///test/component.pk",
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: &ast_domain.TemplateAST{},
-		},
-		AnalysisMap: map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
+		}, &annotator_dto.EditorScope{}),
 	}
 
 	result, err := document.getScopeCompletions(protocol.Position{Line: 99, Character: 0})
@@ -1603,10 +1601,9 @@ func TestGetScopeCompletions_NoMatchingNode(t *testing.T) {
 func TestGetScopeCompletionsWithPrefix_NoMatchingNode(t *testing.T) {
 	document := &document{
 		URI: "file:///test/component.pk",
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: &ast_domain.TemplateAST{},
-		},
-		AnalysisMap: map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
+		}, &annotator_dto.EditorScope{}),
 	}
 
 	result, err := document.getScopeCompletionsWithPrefix(protocol.Position{Line: 99, Character: 0}, "test")
@@ -1621,14 +1618,50 @@ func TestGetScopeCompletionsWithPrefix_NoMatchingNode(t *testing.T) {
 func TestGetCompletionContext_NoMatchingNode(t *testing.T) {
 	document := &document{
 		URI: "file:///test/component.pk",
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: &ast_domain.TemplateAST{},
-		},
-		AnalysisMap: map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
+		}, &annotator_dto.EditorScope{}),
 	}
 
 	result := document.getCompletionContext(protocol.Position{Line: 99, Character: 0})
 	if result != nil {
 		t.Error("expected nil for position with no matching node")
 	}
+}
+
+func TestLookupTypeByCanonicalPath(t *testing.T) {
+	t.Parallel()
+
+	expected := &inspector_dto.Type{Name: "User", PackagePath: "example.org/b/models"}
+	var requestedPath, requestedName string
+	inspector := &mockTypeInspector{
+		LookupNamedFunc: func(packagePath, typeName string) *inspector_dto.Type {
+			requestedPath, requestedName = packagePath, typeName
+			return expected
+		},
+	}
+
+	resolved := &ast_domain.ResolvedTypeInfo{
+		TypeExpression:       &goast.StarExpr{X: &goast.SelectorExpr{X: goast.NewIdent("bmodels"), Sel: goast.NewIdent("User")}},
+		PackageAlias:         "bmodels",
+		CanonicalPackagePath: "example.org/b/models",
+	}
+
+	require.Same(t, expected, lookupTypeByCanonicalPath(inspector, resolved))
+	assert.Equal(t, "example.org/b/models", requestedPath)
+	assert.Equal(t, "User", requestedName)
+}
+
+func TestLookupTypeByCanonicalPath_WithoutCanonicalPath(t *testing.T) {
+	t.Parallel()
+
+	inspector := &mockTypeInspector{
+		LookupNamedFunc: func(_, _ string) *inspector_dto.Type {
+			t.Fatal("LookupNamed must not be called without a canonical package path")
+			return nil
+		},
+	}
+
+	assert.Nil(t, lookupTypeByCanonicalPath(inspector, nil))
+	assert.Nil(t, lookupTypeByCanonicalPath(inspector, &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent("User")}))
 }

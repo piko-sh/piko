@@ -18,13 +18,10 @@
 
 package ast_domain
 
-// Provides debugging utilities for formatting AST structures into human-readable text
-// representations. Outputs detailed node information including elements, attributes,
-// directives, annotations, and expressions with proper indentation for inspection.
-
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	goast "go/ast"
 	"go/token"
@@ -38,6 +35,9 @@ import (
 const (
 	// dumpIndentUnit is the indent string for each nesting level when dumping.
 	dumpIndentUnit = "  "
+
+	// prerenderedDigestBytes sets the length of the SHA-256 prefix shown in a node dump.
+	prerenderedDigestBytes = 4
 )
 
 // DumpAST returns a debugging dump wrapped in a block comment with embedded comment
@@ -67,7 +67,7 @@ func SortAttributesByName(tree *TemplateAST) {
 	tree.Walk(func(node *TemplateNode) bool {
 		if node.NodeType == NodeElement {
 			slices.SortFunc(node.Attributes, compareAttributeNames)
-			slices.SortFunc(node.DynamicAttributes, compareDynamicAttributeNames)
+			slices.SortFunc(node.DynamicAttributes(), compareDynamicAttributeNames)
 		}
 		return true
 	})
@@ -94,7 +94,7 @@ func dumpNode(ctx context.Context, builder *strings.Builder, node *TemplateNode,
 		dumpCommentNode(builder, node, indent)
 	default:
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Unknown node type in AST dump",
+		l.Warn(ctx, "Unknown node type in AST dump",
 			logger_domain.Int("node_type", int(node.NodeType)),
 			logger_domain.String("tag_name", node.TagName))
 	}
@@ -115,6 +115,7 @@ func dumpElementNode(ctx context.Context, builder *strings.Builder, node *Templa
 	dumpDirectives(builder, node, nodePackageAlias)
 	dumpEvents(builder, node, nodePackageAlias)
 	dumpAnnotations(builder, node)
+	dumpHoisted(builder, node)
 
 	if len(node.Children) == 0 {
 		builder.WriteString(" />\n")
@@ -148,6 +149,7 @@ func dumpFragmentNode(ctx context.Context, builder *strings.Builder, node *Templ
 		}
 		builder.WriteString("]")
 	}
+	dumpHoisted(builder, node)
 
 	if len(node.Children) == 0 {
 		builder.WriteString(" />\n")
@@ -168,9 +170,9 @@ func dumpFragmentNode(ctx context.Context, builder *strings.Builder, node *Templ
 func dumpTextNode(builder *strings.Builder, node *TemplateNode, indent int) {
 	prefix := strings.Repeat(dumpIndentUnit, indent)
 
-	if len(node.RichText) > 0 {
+	if len(node.RichText()) > 0 {
 		_, _ = fmt.Fprintf(builder, "%s<RichText>\n", prefix)
-		for _, part := range node.RichText {
+		for _, part := range node.RichText() {
 			if part.IsLiteral {
 				_, _ = fmt.Fprintf(builder, "%s  \"%s\"\n", prefix, escapeString(part.Literal))
 			} else {
@@ -182,8 +184,10 @@ func dumpTextNode(builder *strings.Builder, node *TemplateNode, indent int) {
 	}
 
 	trimmed := strings.TrimSpace(node.TextContent)
-	if trimmed != "" {
-		_, _ = fmt.Fprintf(builder, "%s\"%s\"\n", prefix, escapeString(trimmed))
+	if trimmed != "" || node.IsHoisted || node.PrerenderedHTML != nil {
+		_, _ = fmt.Fprintf(builder, "%s\"%s\"", prefix, escapeString(trimmed))
+		dumpHoisted(builder, node)
+		builder.WriteString("\n")
 	}
 }
 
@@ -194,7 +198,9 @@ func dumpTextNode(builder *strings.Builder, node *TemplateNode, indent int) {
 // Takes indent (int) which sets the indentation level.
 func dumpCommentNode(builder *strings.Builder, node *TemplateNode, indent int) {
 	prefix := strings.Repeat(dumpIndentUnit, indent)
-	_, _ = fmt.Fprintf(builder, "%s<!-- %s -->\n", prefix, escapeString(node.TextContent))
+	_, _ = fmt.Fprintf(builder, "%s<!-- %s -->", prefix, escapeString(node.TextContent))
+	dumpHoisted(builder, node)
+	builder.WriteString("\n")
 }
 
 // getNodePackageAlias returns the package alias from the node's annotations.
@@ -230,7 +236,7 @@ func dumpAttributes(builder *strings.Builder, node *TemplateNode) {
 // Takes nodePackageAlias (string) which is the package alias used to filter origin notes
 // that match the owning package from the output.
 func dumpDynamicAttributes(builder *strings.Builder, node *TemplateNode, nodePackageAlias string) {
-	dynAttrs := slices.Clone(node.DynamicAttributes)
+	dynAttrs := slices.Clone(node.DynamicAttributes())
 	slices.SortFunc(dynAttrs, compareDynamicAttributeNames)
 
 	for i := range dynAttrs {
@@ -287,25 +293,25 @@ func dumpDirectives(builder *strings.Builder, node *TemplateNode, nodePackageAli
 		_, _ = fmt.Fprintf(builder, " [%s%s]", name, detailsString)
 	}
 
-	dumpDirective(node.DirIf, "p-if")
-	dumpDirective(node.DirElseIf, "p-else-if")
-	dumpDirective(node.DirElse, "p-else")
-	dumpDirective(node.DirFor, "p-for")
-	dumpDirective(node.DirShow, "p-show")
-	dumpDirective(node.DirText, "p-text")
-	dumpDirective(node.DirHTML, "p-html")
-	dumpDirective(node.DirClass, "p-class")
-	dumpDirective(node.DirStyle, "p-style")
-	dumpDirective(node.DirModel, "p-model")
-	dumpDirective(node.DirRef, "p-ref")
-	dumpDirective(node.DirMemo, "p-memo")
-	dumpDirective(node.DirSlot, "p-slot")
-	dumpDirective(node.DirKey, "p-key")
-	dumpDirective(node.DirContext, "p-context")
-	dumpDirective(node.DirScaffold, "p-scaffold")
+	dumpDirective(node.GetDirective(DirectiveIf), "p-if")
+	dumpDirective(node.GetDirective(DirectiveElseIf), "p-else-if")
+	dumpDirective(node.GetDirective(DirectiveElse), "p-else")
+	dumpDirective(node.GetDirective(DirectiveFor), "p-for")
+	dumpDirective(node.GetDirective(DirectiveShow), "p-show")
+	dumpDirective(node.GetDirective(DirectiveText), "p-text")
+	dumpDirective(node.GetDirective(DirectiveHTML), "p-html")
+	dumpDirective(node.GetDirective(DirectiveClass), "p-class")
+	dumpDirective(node.GetDirective(DirectiveStyle), "p-style")
+	dumpDirective(node.GetDirective(DirectiveModel), "p-model")
+	dumpDirective(node.GetDirective(DirectiveRef), "p-ref")
+	dumpDirective(node.GetDirective(DirectiveMemo), "p-memo")
+	dumpDirective(node.GetDirective(DirectiveSlot), "p-slot")
+	dumpDirective(node.GetDirective(DirectiveKey), "p-key")
+	dumpDirective(node.GetDirective(DirectiveContext), "p-context")
+	dumpDirective(node.GetDirective(DirectiveScaffold), "p-scaffold")
 
-	for _, arg := range slices.Sorted(maps.Keys(node.TimelineDirectives)) {
-		dumpDirective(node.TimelineDirectives[arg], "p-timeline:"+arg)
+	for _, arg := range slices.Sorted(maps.Keys(node.TimelineDirectives())) {
+		dumpDirective(node.TimelineDirectives()[arg], "p-timeline:"+arg)
 	}
 }
 
@@ -317,7 +323,7 @@ func dumpDirectives(builder *strings.Builder, node *TemplateNode, nodePackageAli
 // Takes node (*TemplateNode) which provides the events to write.
 // Takes nodePackageAlias (string) which specifies the package alias for nodes.
 func dumpEvents(builder *strings.Builder, node *TemplateNode, nodePackageAlias string) {
-	if len(node.OnEvents) == 0 && len(node.CustomEvents) == 0 {
+	if len(node.OnEvents()) == 0 && len(node.CustomEvents()) == 0 {
 		return
 	}
 
@@ -338,11 +344,11 @@ func dumpEvents(builder *strings.Builder, node *TemplateNode, nodePackageAlias s
 //
 // Returns []string which holds sorted keys with "on:" or "event:" prefixes.
 func collectEventKeys(node *TemplateNode) []string {
-	eventKeys := make([]string, 0, len(node.OnEvents)+len(node.CustomEvents))
-	for k := range node.OnEvents {
+	eventKeys := make([]string, 0, len(node.OnEvents())+len(node.CustomEvents()))
+	for k := range node.OnEvents() {
 		eventKeys = append(eventKeys, "on:"+k)
 	}
-	for k := range node.CustomEvents {
+	for k := range node.CustomEvents() {
 		eventKeys = append(eventKeys, "event:"+k)
 	}
 	slices.Sort(eventKeys)
@@ -359,9 +365,9 @@ func collectEventKeys(node *TemplateNode) []string {
 // Returns []Directive which contains the matching directives for the event.
 func getDirectivesForEvent(node *TemplateNode, prefix, event string) []Directive {
 	if prefix == "on" {
-		return node.OnEvents[event]
+		return node.OnEvents()[event]
 	}
-	return node.CustomEvents[event]
+	return node.CustomEvents()[event]
 }
 
 // writeEventDirectives writes formatted directives to a string builder.
@@ -459,6 +465,21 @@ func dumpAnnotations(builder *strings.Builder, node *TemplateNode) {
 			ann.Symbol.DeclarationLocation.Line, ann.Symbol.DeclarationLocation.Column)
 	}
 	builder.WriteString("]")
+}
+
+// dumpHoisted writes the hoisting mark and, for prerendered HTML, its byte length and
+// digest prefix.
+//
+// Takes builder (*strings.Builder) which receives the formatted output.
+// Takes node (*TemplateNode) which is the node whose mark is written.
+func dumpHoisted(builder *strings.Builder, node *TemplateNode) {
+	if node.IsHoisted {
+		builder.WriteString(" [HOISTED]")
+	}
+	if node.PrerenderedHTML != nil {
+		digest := sha256.Sum256(node.PrerenderedHTML)
+		_, _ = fmt.Fprintf(builder, " [PRERENDERED %d bytes sha256:%x]", len(node.PrerenderedHTML), digest[:prerenderedDigestBytes])
+	}
 }
 
 // escapeString replaces newlines and double quotes with escape sequences.

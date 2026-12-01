@@ -20,11 +20,14 @@ package bootstrap
 import (
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/healthprobe/healthprobe_adapters"
+	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
+	"piko.sh/piko/wdk/clock"
 )
 
 func TestRegisterDirectProbesRegistersTheCSRFProbe(t *testing.T) {
@@ -54,4 +57,22 @@ func TestRegisterDirectProbesSkipsAFailedCSRFService(t *testing.T) {
 	registerDirectProbes(c, registry)
 
 	require.Empty(t, registry.GetAll())
+}
+
+func TestFailedServiceProbe_ReportsTheServiceAsUnhealthy(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	probe := &failedServiceProbe{
+		err:   errors.New("duplicate column name: build_tag"),
+		clock: clock.NewMockClock(now),
+		name:  "OrchestratorService",
+	}
+
+	status := probe.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
+
+	assert.Equal(t, "OrchestratorService", probe.Name())
+	assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State)
+	assert.Contains(t, status.Message, "duplicate column name: build_tag")
+	assert.Equal(t, now, status.Timestamp)
 }

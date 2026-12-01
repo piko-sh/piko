@@ -2421,3 +2421,14 @@ func TestAppendWriterAttrsFiltered(t *testing.T) {
 		})
 	}
 }
+
+func TestCollectClassesToBufFromWriters_EscapesEscapedBytes(t *testing.T) {
+	escaped := &ast_domain.DirectWriter{Name: "class"}
+	escaped.AppendEscapePooledBytes(new([]byte(`icon" onload="alert(1) & <b>`)))
+	trusted := &ast_domain.DirectWriter{Name: "class"}
+	trusted.AppendPooledBytes(new([]byte("plain")))
+
+	result := collectClassesToBufFromWriters(nil, []*ast_domain.DirectWriter{escaped, trusted})
+
+	assert.Equal(t, "icon&quot; onload=&quot;alert(1) &amp; &lt;b&gt; plain", string(result))
+}

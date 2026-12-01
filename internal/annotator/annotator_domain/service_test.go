@@ -19,93 +19,22 @@
 package annotator_domain
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_domain"
+	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
 )
-
-func TestShouldIncludeGoFile(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name     string
-		filename string
-		expected bool
-	}{
-		{
-			name:     "regular Go file",
-			filename: "main.go",
-			expected: true,
-		},
-		{
-			name:     "test file excluded",
-			filename: "main_test.go",
-			expected: false,
-		},
-		{
-			name:     "package test file excluded",
-			filename: "service_test.go",
-			expected: false,
-		},
-		{
-			name:     "not a Go file",
-			filename: "readme.md",
-			expected: false,
-		},
-		{
-			name:     "Go file with path",
-			filename: "internal/service/handler.go",
-			expected: true,
-		},
-		{
-			name:     "test file with path",
-			filename: "internal/service/handler_test.go",
-			expected: false,
-		},
-		{
-			name:     "file ending with go but not .go",
-			filename: "flamingo",
-			expected: false,
-		},
-		{
-			name:     "hidden go file",
-			filename: ".hidden.go",
-			expected: true,
-		},
-		{
-			name:     "empty string",
-			filename: "",
-			expected: false,
-		},
-		{
-			name:     "just .go extension",
-			filename: ".go",
-			expected: true,
-		},
-		{
-			name:     "generated file included",
-			filename: "generated.pb.go",
-			expected: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := shouldIncludeGoFile(tc.filename)
-
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
 
 func TestGetMainComponent(t *testing.T) {
 	t.Parallel()
@@ -349,4 +278,39 @@ func TestGetEffectiveResolver(t *testing.T) {
 
 		assert.Same(t, defaultResolver, result)
 	})
+}
+
+func TestTypeInspectorConfigIsAppliedForTheEffectiveResolverOnEveryBuild(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var applied []inspector_dto.Config
+	builder := &MockTypeInspectorBuilder{
+		PrepareTypesFunc: func(_ context.Context, request inspector_dto.TypeBuildRequest) (TypeInspectorPort, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			applied = append(applied, request.Config)
+			return &inspector_domain.MockTypeQuerier{}, nil
+		},
+	}
+	service := &AnnotatorService{
+		resolver:      newMockResolver("default-module", "/default"),
+		typeInspector: builder,
+		typeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName, UseStandardLoader: true}
+		},
+	}
+	virtualModule := &annotator_dto.VirtualModule{}
+
+	override := &annotationOptions{resolver: newMockResolver("module-b", "/module-b")}
+	_, err := service.initialiseTypeResolver(t.Context(), virtualModule, override)
+	require.NoError(t, err)
+	_, err = service.initialiseTypeResolver(t.Context(), virtualModule, &annotationOptions{})
+	require.NoError(t, err)
+
+	require.Len(t, applied, 2)
+	assert.Equal(t, "/module-b", applied[0].BaseDir)
+	assert.Equal(t, "/default", applied[1].BaseDir, "an override does not leak into the next build")
+	assert.Equal(t, "/module-b", applied[0].BaseDir, "each request carries its own configuration")
+	assert.True(t, applied[1].UseStandardLoader, "the producer's loader kind reaches the builder")
 }

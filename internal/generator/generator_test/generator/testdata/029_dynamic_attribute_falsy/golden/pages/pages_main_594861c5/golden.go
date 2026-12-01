@@ -86,12 +86,12 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	_, tempVar4Slice := arena.GetAttrSlice(5)
 	tempVar3.Attributes = tempVar4Slice
 	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
 	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
 	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "value", Value: "Bool False"})
 	if pageData.IsDisabled {
 		tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	// line pages/main.pk:25
 	tempVar5 := arena.GetNode()
@@ -100,12 +100,12 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	_, tempVar6Slice := arena.GetAttrSlice(5)
 	tempVar5.Attributes = tempVar6Slice
 	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
 	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
 	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "value", Value: "Bool True"})
 	if !pageData.IsDisabled {
 		tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
 	tempVar1.Children = append(tempVar1.Children, tempVar5)
 	// line pages/main.pk:26
 	tempVar7 := arena.GetNode()
@@ -114,12 +114,12 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	_, tempVar8Slice := arena.GetAttrSlice(5)
 	tempVar7.Attributes = tempVar8Slice
 	tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
 	tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
 	tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "value", Value: "Bool True"})
 	if pageData.IsEnabled {
 		tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
 	tempVar1.Children = append(tempVar1.Children, tempVar7)
 	// line pages/main.pk:27
 	tempVar9 := arena.GetNode()
@@ -128,12 +128,12 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	_, tempVar10Slice := arena.GetAttrSlice(5)
 	tempVar9.Attributes = tempVar10Slice
 	tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"})
 	tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
 	tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "value", Value: "Bool False"})
 	if !pageData.IsEnabled {
 		tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar9.Attributes = append(tempVar9.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"})
 	tempVar1.Children = append(tempVar1.Children, tempVar9)
 	// line pages/main.pk:28
 	tempVar11 := arena.GetNode()
@@ -222,48 +222,39 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 28
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 29
-	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
-	staticAttrs_5        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 28
-	staticNode_3         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
-	staticNode_4         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 30
-	staticNode_5         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 28
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 29
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 28
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
+	staticNode_4  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 30
+	staticNode_5  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Dynamic Attribute Falsy Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Dynamic Attribute Falsy Test</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
-	staticNode_2.TextContent = "Nil Pointer"
+	staticNode_2.PrerenderedHTML = []byte("Nil Pointer")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeText
-	staticNode_3.TextContent = "Empty String Pointer"
+	staticNode_3.PrerenderedHTML = []byte("Empty String Pointer")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeText
-	staticNode_4.TextContent = "Valid String Pointer"
+	staticNode_4.PrerenderedHTML = []byte("Valid String Pointer")
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:8"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeText
-	staticNode_5.TextContent = "Static String &#34;false&#34;"
+	staticNode_5.PrerenderedHTML = []byte("Static String &quot;false&quot;")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_029_dynamic_attribute_falsy/dist/pages/pages_main_594861c5", BuildAST)

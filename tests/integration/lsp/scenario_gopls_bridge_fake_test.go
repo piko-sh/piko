@@ -64,7 +64,7 @@ func testBridgeWedgedGopls(t *testing.T) {
 	harness, client, cleanup := fakeBridgeSession(t, fakeModeWedge)
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -74,7 +74,7 @@ func testBridgeWedgedGopls(t *testing.T) {
 
 	printlnPosition := findPosition(t, indexContent, "fmt.Println", "Println")
 
-	requestCtx, requestCancel := context.WithTimeout(ctx, requestTimeout)
+	requestCtx, requestCancel := context.WithTimeoutCause(ctx, requestTimeout, errRequestTimedOut)
 	defer requestCancel()
 	start := time.Now()
 	_, err := client.Hover(requestCtx, indexURI, printlnPosition)
@@ -91,7 +91,7 @@ func testBridgeCrashedGopls(t *testing.T) {
 	harness, client, cleanup := fakeBridgeSession(t, fakeModeCrash)
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -102,7 +102,7 @@ func testBridgeCrashedGopls(t *testing.T) {
 	time.Sleep(crashSettleWait)
 
 	printlnPosition := findPosition(t, indexContent, "fmt.Println", "Println")
-	requestCtx, requestCancel := context.WithTimeout(ctx, requestTimeout)
+	requestCtx, requestCancel := context.WithTimeoutCause(ctx, requestTimeout, errRequestTimedOut)
 	defer requestCancel()
 	_, err := client.Hover(requestCtx, indexURI, printlnPosition)
 	require.NoError(t, err, "a crashed gopls child must not surface a hover error")
@@ -116,7 +116,7 @@ func testBridgeTooOldGopls(t *testing.T) {
 	harness, client, cleanup := fakeBridgeSession(t, fakeModeOldVersion)
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -136,7 +136,7 @@ func testBridgeNullInitGopls(t *testing.T) {
 	harness, client, cleanup := fakeBridgeSession(t, fakeModeNullInit)
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -163,7 +163,7 @@ func testBridgeCrashRecovery(t *testing.T) {
 	})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")

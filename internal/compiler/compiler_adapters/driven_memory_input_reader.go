@@ -56,7 +56,7 @@ func (reader *memoryInputReader) ReadSFC(ctx context.Context, sourceIdentifier s
 	var content []byte
 	var found bool
 
-	err := l.RunInSpan(ctx, "ReadFromMemory", func(_ context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "ReadFromMemory", func(_ context.Context) error {
 		reader.lock.RLock()
 		defer reader.lock.RUnlock()
 
@@ -68,7 +68,7 @@ func (reader *memoryInputReader) ReadSFC(ctx context.Context, sourceIdentifier s
 	})
 
 	if err != nil {
-		l.ReportError(span, err, "No in-memory data found for key",
+		l.ReportError(ctx, span, err, "No in-memory data found for key",
 			logger_domain.String("key", sourceIdentifier))
 		memoryReadErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("reading SFC from memory for %q: %w", sourceIdentifier, err)
@@ -78,7 +78,7 @@ func (reader *memoryInputReader) ReadSFC(ctx context.Context, sourceIdentifier s
 	memoryReadSize.Record(ctx, int64(contentSize))
 	memoryReadCount.Add(ctx, 1)
 
-	l.Trace("Read SFC from memory", logger_domain.Int("contentSize", contentSize))
+	l.Trace(ctx, "Read SFC from memory", logger_domain.Int("contentSize", contentSize))
 
 	return content, nil
 }

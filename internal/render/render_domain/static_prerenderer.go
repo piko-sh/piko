@@ -26,24 +26,20 @@ import (
 
 	qt "github.com/valyala/quicktemplate"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/render/render_dto"
 )
 
-// RenderStaticNode renders a fully-static template node subtree to HTML bytes. Implements
-// generator_domain.StaticPrerenderer for generation-time use, enabling precomputation of
-// HTML for static subtrees.
+// RenderStaticNode renders a static subtree to HTML at build time.
 //
-// The node must have IsFullyPrerenderable=true, meaning its entire subtree contains no
-// piko:svg, piko:img, piko:a, or piko:video tags that require runtime processing.
+// Text and attribute values are written verbatim. Supply the same escaped values as the
+// runtime renderer to get byte-identical HTML.
 //
-// Uses a minimal render context with no registry, CSRF service, or HTTP request/response,
-// since those are not needed for static content.
-//
-// Takes node (*ast_domain.TemplateNode) which is the root of the static subtree to
-// render.
+// Takes node (*ast_domain.TemplateNode) which contains the static subtree.
+// Takes options (render_dto.StaticRenderOptions) which holds the render's settings.
 //
 // Returns []byte which contains the rendered HTML.
 // Returns error when rendering fails or the buffer cannot be flushed.
-func (ro *RenderOrchestrator) RenderStaticNode(node *ast_domain.TemplateNode) ([]byte, error) {
+func (ro *RenderOrchestrator) RenderStaticNode(ctx context.Context, node *ast_domain.TemplateNode, options render_dto.StaticRenderOptions) ([]byte, error) {
 	var buffer bytes.Buffer
 	const staticNodeBufferSize = 256
 	buffer.Grow(staticNodeBufferSize)
@@ -53,10 +49,10 @@ func (ro *RenderOrchestrator) RenderStaticNode(node *ast_domain.TemplateNode) ([
 	defer qt.ReleaseWriter(qw)
 
 	rctx := &renderContext{}
-	rctx.originalCtx = context.Background()
-	rctx.stripHTMLComments = ro.stripHTMLComments
+	rctx.originalCtx = ctx
+	rctx.stripHTMLComments = options.StripHTMLComments
 
-	if err := ro.renderNode(context.Background(), node, qw, rctx); err != nil {
+	if err := ro.renderNode(ctx, node, qw, rctx); err != nil {
 		return nil, fmt.Errorf("rendering static node: %w", err)
 	}
 

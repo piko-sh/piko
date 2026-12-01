@@ -20,15 +20,15 @@ package driven_code_emitter_go_literal
 
 import (
 	"context"
-	"fmt"
 	goast "go/ast"
 	"go/token"
-	"html"
 	"slices"
 	"strings"
 
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
 const (
@@ -56,12 +56,6 @@ const (
 	// fieldChildren is the field name for accessing child elements of a node.
 	fieldChildren = "Children"
 
-	// attributeNameClass is the HTML attribute name for CSS classes.
-	attributeNameClass = "class"
-
-	// attributeNameStyle is the HTML attribute name for inline styles.
-	attributeNameStyle = "style"
-
 	// fieldDirModel is the field name for the model directive.
 	fieldDirModel = "DirModel"
 
@@ -70,22 +64,13 @@ const (
 
 	// runtimePackageName is the package name used when building AST references to the
 	// generated runtime code.
-	runtimePackageName = "pikoruntime"
+	runtimePackageName = annotator_dto.CodegenRuntimeQualifier
 
 	// arenaVarName is the variable name for the RenderArena used for pooled allocations.
 	arenaVarName = "arena"
 
 	// facadePackageName is the package name for the Piko facade in generated code.
-	facadePackageName = "piko"
-
-	// pkeyAttributeName is the HTML attribute name for Piko component keys.
-	pkeyAttributeName = "p-key"
-
-	// prefAttributeName is the HTML attribute name for preload reference hints.
-	prefAttributeName = "p-ref"
-
-	// partialAttrName is the HTML attribute name for partial scope identification.
-	partialAttrName = "partial"
+	facadePackageName = annotator_dto.CodegenFacadeQualifier
 
 	// maxCollectionInitStmts is the pre-allocation capacity for collection initialiser
 	// statements (Attributes, AttributeWriters, Children).
@@ -123,40 +108,12 @@ func (ne *nodeEmitter) getPartialScopeID() string {
 	return mainComp.HashedName
 }
 
-// getChildScopeID determines the CSS scope ID for a node's children.
-//
-// If the node is a partial invocation (has PartialInfo), children get a combined scope ID
-// (child + parent) to enable cross-partial CSS styling. The child scope comes first for
-// CSS specificity. Otherwise, children inherit the parent's scope ID.
-//
-// Takes node (*ast_domain.TemplateNode) which is the current node being emitted.
-// Takes parentScopeID (string) which is the scope ID from the parent context.
-//
-// Returns string which is the scope ID to use for this node's children.
-func (ne *nodeEmitter) getChildScopeID(node *ast_domain.TemplateNode, parentScopeID string) string {
-	if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-		return parentScopeID
-	}
-
-	pInfo := node.GoAnnotations.PartialInfo
-	partialVC, ok := ne.emitter.AnnotationResult.VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
-	if !ok {
-		return parentScopeID
-	}
-
-	childScope := partialVC.HashedName
-	if parentScopeID != "" && parentScopeID != childScope && !containsScope(parentScopeID, childScope) {
-		return childScope + " " + parentScopeID
-	}
-	return childScope
-}
-
 // emit generates Go code for a template node and is the main entry point for this
 // emitter.
 //
 // Takes node (*ast_domain.TemplateNode) which specifies the template node to process.
-// Takes partialScopeID (string) which is the current partial's HashedName for CSS
-// scoping. If non-empty, a `partial` attribute will be emitted.
+// Takes partialScopeID (string) which is the scope chain the node's parent hands its
+// children. The attribute plan derives the node's own scope from it.
 //
 // Returns string which is the temporary variable name for the emitted node.
 // Returns []goast.Stmt which contains the generated Go statements.
@@ -166,6 +123,7 @@ func (ne *nodeEmitter) emit(ctx context.Context, node *ast_domain.TemplateNode, 
 	var allDiags []*ast_domain.Diagnostic
 	tempVarName := ne.emitter.nextTempName()
 	tempVarIdent := cachedIdent(tempVarName)
+	plan := ne.emitter.planner().PlanMaterialised(node, partialScopeID)
 
 	statements = append(statements,
 		ne.emitter.sourceMappingStmt(node),
@@ -186,15 +144,14 @@ func (ne *nodeEmitter) emit(ctx context.Context, node *ast_domain.TemplateNode, 
 		allDiags = append(allDiags, extractDiags...)
 		loopInfoByIndex = loopInfo
 
-		elemStmts, elemDiags, hasContent := ne.emitElementSpecificCode(tempVarIdent, node, loopInfoByIndex, partialScopeID)
+		elemStmts, elemDiags, hasContent := ne.emitElementSpecificCode(tempVarIdent, node, loopInfoByIndex, &plan)
 		statements = append(statements, elemStmts...)
 		allDiags = append(allDiags, elemDiags...)
 		hasContentDirective = hasContent
 	}
 
 	if !hasContentDirective && node.NodeType != ast_domain.NodeText {
-		childScopeID := ne.getChildScopeID(node, partialScopeID)
-		childStmts, childDiags := ne.emitChildren(ctx, tempVarIdent, node, loopInfoByIndex, childScopeID)
+		childStmts, childDiags := ne.emitChildren(ctx, tempVarIdent, node, loopInfoByIndex, ne.emitter.planner().ChildContextScopeID(node, plan.ScopeID))
 		statements = append(statements, childStmts...)
 		allDiags = append(allDiags, childDiags...)
 	}
@@ -209,8 +166,7 @@ func (ne *nodeEmitter) emit(ctx context.Context, node *ast_domain.TemplateNode, 
 // Takes node (*ast_domain.TemplateNode) which is the template node to generate code for.
 // Takes loopInfoByIndex (map[int]*LoopIterableInfo) which contains pre-extracted loop
 // iterable info for p-for children, enabling accurate child slice capacity calculation.
-// Takes partialScopeID (string) which is the current partial's HashedName for CSS
-// scoping.
+// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
 //
 // Returns []goast.Stmt which contains the generated statements.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics encountered.
@@ -219,42 +175,17 @@ func (ne *nodeEmitter) emitElementSpecificCode(
 	tempVarIdent *goast.Ident,
 	node *ast_domain.TemplateNode,
 	loopInfoByIndex map[int]*LoopIterableInfo,
-	partialScopeID string,
+	plan *optimisation.AttributePlan,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic, bool) {
 	statements := make([]goast.Stmt, 0, StatementSliceCapacity)
-	var allDiags []*ast_domain.Diagnostic
+	allDiags := make([]*ast_domain.Diagnostic, 0, defaultDiagnosticCapacity)
 
-	initStmts, usedStaticAttrs := ne.emitCollectionInitialisers(tempVarIdent, node, loopInfoByIndex, partialScopeID)
+	initStmts, slotsToEmit := ne.emitCollectionInitialisers(tempVarIdent, node, loopInfoByIndex, plan)
 	statements = append(statements, initStmts...)
 
-	if usedStaticAttrs {
-		dynAttrStmts, dynAttrDiags := ne.attributeEmitter.emitDynamicAttributesOnly(tempVarIdent, node)
-		statements = append(statements, dynAttrStmts...)
-		allDiags = append(allDiags, dynAttrDiags...)
-	} else {
-		partialStmts := ne.emitPartialInfoAttributes(tempVarIdent, node)
-		statements = append(statements, partialStmts...)
-
-		effectiveScopeID := getEffectivePartialScopeID(node, partialScopeID, ne.getPartialScopeID())
-		if len(partialStmts) == 0 && effectiveScopeID != "" && node.NodeType == ast_domain.NodeElement && !nodeHasPartialAttribute(node) {
-			scopeStmt := ne.emitPartialScopeAttribute(tempVarIdent, effectiveScopeID)
-			if scopeStmt != nil {
-				statements = append(statements, scopeStmt)
-			}
-		}
-
-		attributeStatements, attributeDiagnostics := ne.attributeEmitter.emit(tempVarIdent, node)
-		statements = append(statements, attributeStatements...)
-		allDiags = append(allDiags, attributeDiagnostics...)
-
-		if node.TagName == "piko:img" && node.GoAnnotations != nil && len(node.GoAnnotations.Srcset) > 0 {
-			srcsetStmts := ne.emitSrcsetAttributes(tempVarIdent, node)
-			statements = append(statements, srcsetStmts...)
-		}
-	}
-
-	partialPropsStmts := ne.emitPartialPropsAttribute(tempVarIdent, node)
-	statements = append(statements, partialPropsStmts...)
+	attributeStatements, attributeDiagnostics := ne.attributeEmitter.emitSlots(tempVarIdent, node, slotsToEmit)
+	statements = append(statements, attributeStatements...)
+	allDiags = append(allDiags, attributeDiagnostics...)
 
 	miscStmts, miscDiags := ne.emitMiscDirectives(tempVarIdent, node)
 	statements = append(statements, miscStmts...)
@@ -267,152 +198,6 @@ func (ne *nodeEmitter) emitElementSpecificCode(
 	return statements, allDiags, hasContentDirective
 }
 
-// emitPartialInfoAttributes creates metadata attributes for public partials. Skips if
-// partial attributes already exist, such as those added by addPartialMetadataToNode for
-// root nodes that gather both outer and inner partial IDs.
-//
-// Takes tempVarIdent (*goast.Ident) which is the temporary variable holding the node.
-// Takes node (*ast_domain.TemplateNode) which is the template node to add attributes to.
-//
-// Returns []goast.Stmt which contains the attribute assignment statements, or nil if no
-// attributes are needed.
-func (ne *nodeEmitter) emitPartialInfoAttributes(tempVarIdent *goast.Ident, node *ast_domain.TemplateNode) []goast.Stmt {
-	if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-		return nil
-	}
-
-	for i := range node.Attributes {
-		if node.Attributes[i].Name == partialAttrName {
-			return nil
-		}
-	}
-
-	pInfo := node.GoAnnotations.PartialInfo
-	partialVC, ok := ne.emitter.AnnotationResult.VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
-	if !ok {
-		return nil
-	}
-
-	attributeSliceExpression := &goast.SelectorExpr{X: tempVarIdent, Sel: cachedIdent(fieldAttributes)}
-	statements := make([]goast.Stmt, 0, PartialAttributeCapacity)
-
-	partialAttr := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-		Elts: []goast.Expr{
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(partialAttrName)},
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit(partialVC.HashedName)},
-		},
-	}
-	statements = append(statements, appendToSlice(attributeSliceExpression, partialAttr))
-
-	partialNameAttr := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-		Elts: []goast.Expr{
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit("partial_name")},
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit(partialVC.PartialName)},
-		},
-	}
-	statements = append(statements, appendToSlice(attributeSliceExpression, partialNameAttr))
-
-	if partialVC.IsPublic {
-		partialSrcAttr := &goast.CompositeLit{
-			Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-			Elts: []goast.Expr{
-				&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit("partial_src")},
-				&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit(partialVC.PartialSrc)},
-			},
-		}
-		statements = append(statements, appendToSlice(attributeSliceExpression, partialSrcAttr))
-	}
-
-	return statements
-}
-
-// emitPartialPropsAttribute creates a "partial_props" attribute for public partials that
-// have query-bound primitive props. The attribute value is computed at render time by
-// calling pikoruntime.BuildPartialPropsQuery with the resolved prop values converted to
-// strings.
-//
-// Runs after both the static and dynamic attribute paths so that the dynamic
-// partial_props value is always emitted regardless of which path the node took.
-//
-// Takes tempVarIdent (*goast.Ident) which is the temporary variable holding the node.
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns []goast.Stmt which contains the attribute append statement, or nil when the
-// partial has no query-bound primitive props.
-func (ne *nodeEmitter) emitPartialPropsAttribute(tempVarIdent *goast.Ident, node *ast_domain.TemplateNode) []goast.Stmt {
-	if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-		return nil
-	}
-
-	pInfo := node.GoAnnotations.PartialInfo
-	partialVC, ok := ne.emitter.AnnotationResult.VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
-	if !ok || !partialVC.IsPublic {
-		return nil
-	}
-
-	queryProps := extractPrimitiveQueryPropsFromComponent(partialVC)
-	if len(queryProps) == 0 {
-		return nil
-	}
-
-	propsVarName := "props_" + pInfo.InvocationKey
-	pairArguments := make([]goast.Expr, 0, len(queryProps)*2)
-	for _, queryProp := range queryProps {
-		fieldAccess := &goast.SelectorExpr{
-			X:   cachedIdent(propsVarName),
-			Sel: cachedIdent(queryProp.GoFieldName),
-		}
-		valueExpression := buildPropToStringExpr(fieldAccess, getBaseTypeName(queryProp.TypeExpr))
-		pairArguments = append(pairArguments, strLit(queryProp.QueryParamName), valueExpression)
-	}
-
-	buildQueryCall := &goast.CallExpr{
-		Fun:  &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent("BuildPartialPropsQuery")},
-		Args: pairArguments,
-	}
-
-	attributeSliceExpression := &goast.SelectorExpr{X: tempVarIdent, Sel: cachedIdent(fieldAttributes)}
-
-	partialPropsAttr := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-		Elts: []goast.Expr{
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit("partial_props")},
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: buildQueryCall},
-		},
-	}
-
-	return []goast.Stmt{appendToSlice(attributeSliceExpression, partialPropsAttr)}
-}
-
-// emitPartialScopeAttribute creates a partial scope attribute for CSS scoping on non-root
-// elements. It adds only the scope ID to elements that did not receive partial attributes
-// from emitPartialInfoAttributes.
-//
-// Takes tempVarIdent (*goast.Ident) which is the temporary variable that holds the node.
-// Takes partialScopeID (string) which is the HashedName of the current partial.
-//
-// Returns goast.Stmt which is the statement to append the partial attribute, or nil if no
-// scope ID is given.
-func (*nodeEmitter) emitPartialScopeAttribute(tempVarIdent *goast.Ident, partialScopeID string) goast.Stmt {
-	if partialScopeID == "" {
-		return nil
-	}
-
-	attributeSliceExpression := &goast.SelectorExpr{X: tempVarIdent, Sel: cachedIdent(fieldAttributes)}
-
-	partialAttr := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-		Elts: []goast.Expr{
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(partialAttrName)},
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit(partialScopeID)},
-		},
-	}
-
-	return appendToSlice(attributeSliceExpression, partialAttr)
-}
-
 // emitChildren creates Go statements to emit all child nodes.
 //
 // Takes tempVarIdent (*goast.Ident) which is the temporary variable for the parent node.
@@ -420,8 +205,7 @@ func (*nodeEmitter) emitPartialScopeAttribute(tempVarIdent *goast.Ident, partial
 // emitted.
 // Takes loopInfoByIndex (map[int]*LoopIterableInfo) which holds loop data for p-for
 // children. This is used by the node emission context in for_emitter.
-// Takes partialScopeID (string) which is the current partial's hashed name for CSS
-// scoping.
+// Takes partialScopeID (string) which is the scope chain the node hands its children.
 //
 // Returns []goast.Stmt which holds the generated statements for all children.
 // Returns []*ast_domain.Diagnostic which holds any problems found during emission.
@@ -445,14 +229,12 @@ func (ne *nodeEmitter) emitChildren(
 			return statements, allDiags
 		}
 
-		childScopeID := getEffectivePartialScopeID(child, partialScopeID, ne.getPartialScopeID())
 		childCtx := newNodeEmissionContext(nodeEmissionParams{
 			Node:                  child,
 			ParentSliceExpression: childSliceExpr,
 			Index:                 i,
 			Siblings:              node.Children,
-			IsRootNode:            false,
-			PartialScopeID:        childScopeID,
+			PartialScopeID:        partialScopeID,
 			MainComponentScope:    ne.getPartialScopeID(),
 		})
 
@@ -511,9 +293,9 @@ func (ne *nodeEmitter) emitBasicProperties(nodeVar *goast.Ident, node *ast_domai
 // Returns []*ast_domain.Diagnostic which contains any compile-time issues.
 func (ne *nodeEmitter) emitPikoElementTagName(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	var isAttr *ast_domain.DynamicAttribute
-	for i := range node.DynamicAttributes {
-		if strings.EqualFold(node.DynamicAttributes[i].Name, "is") {
-			isAttr = &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		if strings.EqualFold(node.DynamicAttributes()[i].Name, "is") {
+			isAttr = &node.DynamicAttributes()[i]
 			break
 		}
 	}
@@ -525,7 +307,7 @@ func (ne *nodeEmitter) emitPikoElementTagName(nodeVar *goast.Ident, node *ast_do
 
 	ann := isAttr.GoAnnotations
 	if ann == nil {
-		ann = getAnnotationFromExpression(isAttr.Expression)
+		ann = optimisation.AnnotationFromExpression(isAttr.Expression)
 	}
 
 	stringExpr := &goast.CallExpr{
@@ -545,8 +327,8 @@ func (ne *nodeEmitter) emitPikoElementTagName(nodeVar *goast.Ident, node *ast_do
 			cachedIdent(DiagnosticsVarName),
 			strLit(sourcePath),
 			strLit(isAttr.RawExpression),
-			intLit(isAttr.Location.Line),
-			intLit(isAttr.Location.Column),
+			intLit(int(isAttr.Location.Line)),
+			intLit(int(isAttr.Location.Column)),
 		},
 	}
 
@@ -573,7 +355,7 @@ func (ne *nodeEmitter) emitPikoElementTagName(nodeVar *goast.Ident, node *ast_do
 // Returns []*ast_domain.Diagnostic which contains any issues found during rich text
 // processing.
 func (ne *nodeEmitter) emitTextContent(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	if len(node.RichText) > 0 {
+	if len(node.RichText()) > 0 {
 		return ne.emitRichText(nodeVar, node)
 	}
 
@@ -604,7 +386,7 @@ func (ne *nodeEmitter) emitRichText(nodeVar *goast.Ident, node *ast_domain.Templ
 		Fun: &goast.SelectorExpr{X: cachedIdent(arenaVarName), Sel: cachedIdent("GetDirectWriter")},
 	})}
 
-	for _, part := range node.RichText {
+	for _, part := range node.RichText() {
 		partStmts, partDiags := ne.emitRichTextPartToWriter(dwIdent, part)
 		statements = append(statements, partStmts...)
 		allDiags = append(allDiags, partDiags...)
@@ -647,10 +429,7 @@ func (ne *nodeEmitter) emitRichTextPartToWriter(dwIdent *goast.Ident, part ast_d
 	partGoExpr = ne.expressionEmitter.valueToString(partGoExpr, part.GoAnnotations)
 
 	if shouldSkipEscaping(part.GoAnnotations) {
-		statements = append(statements, &goast.ExprStmt{X: &goast.CallExpr{
-			Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent("AppendString")},
-			Args: []goast.Expr{partGoExpr},
-		}})
+		statements = append(statements, appendMarkupFree(dwIdent, partGoExpr))
 	} else {
 		statements = append(statements, &goast.ExprStmt{X: &goast.CallExpr{
 			Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent("AppendEscapeString")},
@@ -661,67 +440,37 @@ func (ne *nodeEmitter) emitRichTextPartToWriter(dwIdent *goast.Ident, part ast_d
 	return statements, diagnostics
 }
 
-// emitCollectionInitialisers generates pooled slice retrieval calls for slices on the
-// node.
+// emitCollectionInitialisers sizes pooled slices for a node and shares static attribute
+// slices when possible.
 //
-// Takes nodeVar (*goast.Ident) which identifies the node variable to assign to.
+// Takes nodeVar (*goast.Ident) which is the node variable.
 // Takes node (*ast_domain.TemplateNode) which provides the template structure.
 // Takes loopInfoByIndex (map[int]*LoopIterableInfo) which maps loop indices to their
 // iterable information for dynamic capacity calculation.
-// Takes partialScopeID (string) which identifies the partial scope for static attribute
-// registration.
+// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
 //
 // Returns []goast.Stmt which contains the slice initialisation statements.
-// Returns bool which indicates whether static attributes were used.
-//
-// Performance optimisations:
-//
-// OnEvents and CustomEvents maps are NOT allocated - they are never written to in
-// generated code (events are converted to attributes during code generation). The
-// renderer handles nil maps gracefully via range over nil (which is a no-op in Go).
-//
-// Slices with capacity 0 are NOT allocated - pooled nodes already have properly
-// initialised slices from Reset. Avoids allocating slice headers (24 bytes each) for
-// empty slices.
-//
-// Accurate capacity calculation prevents append reallocations - includes partial info
-// attrs, srcset attrs, etc. that are added after the initial make call.
-//
-// Slice pooling eliminates allocations after warmup - GetAttrSlice and GetChildSlice
-// retrieve from size-class pools (buckets: 2, 4, 6, 8, 10, 12, 16, 24, 32). Only first
-// render allocates.
-//
-// Dynamic child capacity for p-for loops - uses len(loopIter_N) to calculate actual size,
-// preventing reallocation during loop iterations.
-//
-// Combined, these optimisations eliminate ~250+ allocations per page render after warmup.
+// Returns []optimisation.AttributeSlot which holds the slots still to emit as code.
 func (ne *nodeEmitter) emitCollectionInitialisers(
 	nodeVar *goast.Ident,
 	node *ast_domain.TemplateNode,
 	loopInfoByIndex map[int]*LoopIterableInfo,
-	partialScopeID string,
-) ([]goast.Stmt, bool) {
-	numAttrs := ne.calculateAttributeCapacity(node, partialScopeID)
-	numAttrWriters := ne.calculateAttributeWriterCapacity(node)
-
+	plan *optimisation.AttributePlan,
+) ([]goast.Stmt, []optimisation.AttributeSlot) {
 	statements := make([]goast.Stmt, 0, maxCollectionInitStmts)
-	usedStaticAttrs := false
+	slotsToEmit := plan.Slots
 
-	canUseStaticAttrs := numAttrs > 0 && ne.hasAllStaticAttributes(node) && ne.emitter.staticEmitter != nil
-	if canUseStaticAttrs {
-		staticAttrVarName := ne.emitter.staticEmitter.registerStaticAttributes(node, partialScopeID)
-		if staticAttrVarName != "" {
-			statements = append(statements, createStaticSliceAssignment(nodeVar, fieldAttributes, staticAttrVarName))
-			usedStaticAttrs = true
-		} else {
-			statements = append(statements, ne.createPooledSliceStmts(nodeVar, fieldAttributes, "GetAttrSlice", numAttrs)...)
-		}
-	} else if numAttrs > 0 {
-		statements = append(statements, ne.createPooledSliceStmts(nodeVar, fieldAttributes, "GetAttrSlice", numAttrs)...)
+	if canShareStaticSlice(plan, node.NodeType) && ne.emitter.staticEmitter != nil {
+		statements = append(statements, createStaticSliceAssignment(nodeVar, fieldAttributes, ne.emitter.staticEmitter.registerStaticAttributes(node, plan.StaticEntries())))
+		slotsToEmit = plan.RenderTimeSlots()
+		ne.emitter.stats.staticAttributeSlices.Add(1)
+	} else if capacity := attributeCapacity(plan); capacity > 0 {
+		statements = append(statements, ne.createPooledSliceStmts(nodeVar, fieldAttributes, "GetAttrSlice", capacity)...)
+		ne.emitter.stats.pooledAttributeSlices.Add(1)
 	}
 
-	if numAttrWriters > 0 {
-		statements = append(statements, ne.createPooledSliceStmts(nodeVar, fieldAttributeWriters, "GetAttrWriterSlice", numAttrWriters)...)
+	if plan.WriterCount > 0 {
+		statements = append(statements, ne.createPooledSliceStmts(nodeVar, fieldAttributeWriters, "GetAttrWriterSlice", plan.WriterCount)...)
 	}
 
 	childCapacityExpr := ne.calculateChildCapacityExpr(node, loopInfoByIndex)
@@ -729,7 +478,7 @@ func (ne *nodeEmitter) emitCollectionInitialisers(
 		statements = append(statements, ne.createPooledSliceStmtsDynamic(nodeVar, fieldChildren, "GetChildSlice", childCapacityExpr)...)
 	}
 
-	return statements, usedStaticAttrs
+	return statements, slotsToEmit
 }
 
 // calculateChildCapacityExpr builds the capacity expression for a children slice. Returns
@@ -793,253 +542,6 @@ func (*nodeEmitter) calculateChildCapacityExpr(
 	return expression
 }
 
-// calculateAttributeCapacity calculates the required capacity for the Attributes slice.
-//
-// This counts items that go to node.Attributes (HTMLAttribute structs): static
-// attributes, boolean dynamic attributes, class directive result, static key attribute,
-// partial info attributes for public partials, srcset/sizes attributes for piko:img
-// elements, and event handler attributes.
-//
-// Non-boolean dynamic attributes, dynamic keys, and style directive go to
-// AttributeWriters instead (see calculateAttributeWriterCapacity).
-//
-// Accurate capacity prevents costly append() reallocations.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to analyse for
-// attribute capacity.
-// Takes partialScopeID (string) which is the current partial's HashedName for CSS
-// scoping.
-//
-// Returns int which is the total capacity needed for the Attributes slice.
-func (ne *nodeEmitter) calculateAttributeCapacity(node *ast_domain.TemplateNode, partialScopeID string) int {
-	numAttrs := len(node.Attributes)
-
-	numAttrs += countBooleanDynamicAttributes(node.DynamicAttributes)
-	numAttrs += countBooleanBinds(node.Binds)
-
-	if node.Key != nil {
-		if _, isLiteral := node.Key.(*ast_domain.StringLiteral); isLiteral {
-			numAttrs += SingleDirectiveAttrCount
-		}
-	}
-
-	if node.DirRef != nil && node.DirRef.RawExpression != "" {
-		numAttrs += SingleDirectiveAttrCount
-	}
-
-	if ne.willEmitPartialInfoAttributes(node) {
-		numAttrs += PartialAttributeCapacity
-	} else if partialScopeID != "" && node.NodeType == ast_domain.NodeElement && !nodeHasPartialAttribute(node) {
-		numAttrs += SingleDirectiveAttrCount
-	}
-	if ne.willEmitPartialPropsAttribute(node) {
-		numAttrs += PartialPropsAttributeCapacity
-	}
-
-	if node.TagName == "piko:img" && node.GoAnnotations != nil && len(node.GoAnnotations.Srcset) > 0 {
-		numAttrs += PikoImgSrcsetAttrCount
-		if hasWidthDescriptors(node.GoAnnotations.Srcset) && findAttributeValue(node.Attributes, "sizes") != "" {
-			numAttrs += PikoImgSizesAttrCount
-		}
-	}
-
-	numAttrs += ne.countEmittedEventAttributes(node.OnEvents, node)
-	numAttrs += ne.countEmittedEventAttributes(node.CustomEvents, node)
-
-	return numAttrs
-}
-
-// calculateAttributeWriterCapacity counts how many DirectWriter slots are needed for a
-// template node.
-//
-// This counts items that use DirectWriter for zero-allocation rendering: non-boolean
-// dynamic attributes, asset src attributes, dynamic key expressions, style directives
-// with dynamic content, and event handlers. Getting the right capacity avoids costly
-// slice reallocations from append().
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns int which is the number of DirectWriter slots needed.
-func (ne *nodeEmitter) calculateAttributeWriterCapacity(node *ast_domain.TemplateNode) int {
-	numWriters := 0
-
-	numWriters += countNonBooleanDynamicAttributes(node.DynamicAttributes, node.TagName)
-	numWriters += countNonBooleanBinds(node.Binds)
-
-	if node.Key != nil {
-		if _, isLiteral := node.Key.(*ast_domain.StringLiteral); !isLiteral {
-			numWriters += SingleDirectiveAttrCount
-		}
-	}
-
-	if hasDynamicClassContent(node) {
-		numWriters += SingleDirectiveAttrCount
-	}
-
-	if hasDynamicStyleContent(node) {
-		numWriters += SingleDirectiveAttrCount
-	}
-
-	numWriters += ne.countEmittedEventAttributes(node.OnEvents, node)
-	numWriters += ne.countEmittedEventAttributes(node.CustomEvents, node)
-
-	return numWriters
-}
-
-// hasAllStaticAttributes checks if all attributes on a node are static. When true, the
-// attribute slice can be moved to package level, which removes pool allocations at
-// runtime.
-//
-// All of these must be true for the node to qualify:
-//   - No boolean dynamic attributes (`:disabled="expr"` bindings)
-//   - No boolean p-bind directives
-//   - Key is nil or a string literal
-//   - No event handlers with action or helper modifiers
-//   - Node is an element type
-//   - Not a piko:img with srcset (processed at runtime)
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns bool which is true if all attributes are static.
-//
-// Note: Dynamic class and style directives (p-class, p-style) are not checked because
-// they now go to AttributeWriters instead of Attributes, so static moving works even when
-// the node has dynamic class or style bindings.
-func (ne *nodeEmitter) hasAllStaticAttributes(node *ast_domain.TemplateNode) bool {
-	if node.NodeType != ast_domain.NodeElement {
-		return false
-	}
-
-	if countBooleanDynamicAttributes(node.DynamicAttributes) > 0 {
-		return false
-	}
-
-	if countBooleanBinds(node.Binds) > 0 {
-		return false
-	}
-
-	if node.Key != nil {
-		if _, isLiteral := node.Key.(*ast_domain.StringLiteral); !isLiteral {
-			return false
-		}
-	}
-
-	if ne.countEmittedEventAttributes(node.OnEvents, node) > 0 {
-		return false
-	}
-	if ne.countEmittedEventAttributes(node.CustomEvents, node) > 0 {
-		return false
-	}
-
-	if node.TagName == "piko:img" && node.GoAnnotations != nil && len(node.GoAnnotations.Srcset) > 0 {
-		return false
-	}
-
-	return true
-}
-
-// countEmittedEventAttributes counts event directives that will become HTML attributes.
-//
-// Takes events (map[string][]ast_domain.Directive) which maps event names to their
-// directives.
-// Takes node (*ast_domain.TemplateNode) which provides source path for HasClientScript
-// lookup.
-//
-// Returns int which is the count of directives that will become attributes.
-func (ne *nodeEmitter) countEmittedEventAttributes(events map[string][]ast_domain.Directive, node *ast_domain.TemplateNode) int {
-	count := 0
-	for _, directives := range events {
-		for i := range directives {
-			d := &directives[i]
-			switch d.Modifier {
-			case actionModifierName, helperModifierName:
-				count++
-			case "":
-				if ne.directiveHasClientScript(d, node) {
-					count++
-				}
-			}
-		}
-	}
-	return count
-}
-
-// directiveHasClientScript checks whether a directive's source file has a linked client
-// script.
-//
-// Takes d (*ast_domain.Directive) which is the directive to check.
-// Takes node (*ast_domain.TemplateNode) which provides a fallback source path.
-//
-// Returns bool which is true if the source has a client script.
-func (ne *nodeEmitter) directiveHasClientScript(d *ast_domain.Directive, node *ast_domain.TemplateNode) bool {
-	if ne.emitter.config.SourcePathHasClientScript == nil {
-		return false
-	}
-
-	if d.GoAnnotations != nil && d.GoAnnotations.OriginalSourcePath != nil {
-		sourcePath := *d.GoAnnotations.OriginalSourcePath
-		if hasScript, ok := ne.emitter.config.SourcePathHasClientScript[sourcePath]; ok {
-			return hasScript
-		}
-	}
-
-	if node != nil && node.GoAnnotations != nil && node.GoAnnotations.OriginalSourcePath != nil {
-		sourcePath := *node.GoAnnotations.OriginalSourcePath
-		if hasScript, ok := ne.emitter.config.SourcePathHasClientScript[sourcePath]; ok {
-			return hasScript
-		}
-	}
-
-	return false
-}
-
-// willEmitPartialInfoAttributes checks whether partial info attributes will be added for
-// the given node.
-//
-// This mirrors the logic in emitPartialInfoAttributes to ensure accurate capacity
-// calculation.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to check.
-//
-// Returns bool which is true when partial info attributes will be added.
-func (ne *nodeEmitter) willEmitPartialInfoAttributes(node *ast_domain.TemplateNode) bool {
-	if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-		return false
-	}
-	for i := range node.Attributes {
-		if node.Attributes[i].Name == partialAttrName {
-			return false
-		}
-	}
-	if ne.emitter.AnnotationResult == nil || ne.emitter.AnnotationResult.VirtualModule == nil {
-		return false
-	}
-	pInfo := node.GoAnnotations.PartialInfo
-	_, ok := ne.emitter.AnnotationResult.VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
-	return ok
-}
-
-// willEmitPartialPropsAttribute checks whether a partial_props attribute will be emitted
-// for the given node.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to check.
-//
-// Returns bool which is true when partial_props will be emitted.
-func (ne *nodeEmitter) willEmitPartialPropsAttribute(node *ast_domain.TemplateNode) bool {
-	if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-		return false
-	}
-	if ne.emitter.AnnotationResult == nil || ne.emitter.AnnotationResult.VirtualModule == nil {
-		return false
-	}
-	pInfo := node.GoAnnotations.PartialInfo
-	partialVC, ok := ne.emitter.AnnotationResult.VirtualModule.ComponentsByHash[pInfo.PartialPackageName]
-	if !ok || !partialVC.IsPublic {
-		return false
-	}
-	return len(extractPrimitiveQueryPropsFromComponent(partialVC)) > 0
-}
-
 // extractLoopIterables scans children for p-for directives and extracts their collection
 // expressions to variables. This enables accurate child slice capacity calculation and
 // guarantees collection expressions (which may be method calls) are only evaluated once.
@@ -1059,11 +561,11 @@ func (ne *nodeEmitter) extractLoopIterables(
 	loopInfoByIndex = make(map[int]*LoopIterableInfo)
 
 	for i, child := range children {
-		if child.DirFor == nil {
+		if child.GetDirective(ast_domain.DirectiveFor) == nil {
 			continue
 		}
 
-		forExpr, ok := child.DirFor.Expression.(*ast_domain.ForInExpression)
+		forExpr, ok := child.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 		if !ok {
 			continue
 		}
@@ -1076,8 +578,8 @@ func (ne *nodeEmitter) extractLoopIterables(
 
 		extractStmts = append(extractStmts, defineAndAssign(varName, collGoExpr))
 
-		collAnn := getAnnotationFromExpression(forExpr.Collection)
-		isNillable := ne.isCollectionNillable(collAnn)
+		collAnn := optimisation.AnnotationFromExpression(forExpr.Collection)
+		isNillable := collAnn == nil || isNillableType(collAnn.ResolvedType)
 
 		loopInfoByIndex[i] = &LoopIterableInfo{
 			VarName:              varName,
@@ -1088,28 +590,6 @@ func (ne *nodeEmitter) extractLoopIterables(
 	}
 
 	return extractStmts, loopInfoByIndex, diagnostics
-}
-
-// isCollectionNillable checks if a collection type can be nil and needs a nil check.
-//
-// Takes ann (*ast_domain.GoGeneratorAnnotation) which provides the type information to
-// check.
-//
-// Returns bool which is true if the type can be nil.
-func (*nodeEmitter) isCollectionNillable(ann *ast_domain.GoGeneratorAnnotation) bool {
-	if ann == nil || ann.ResolvedType == nil {
-		return true
-	}
-
-	switch ann.ResolvedType.TypeExpression.(type) {
-	case *goast.ArrayType, *goast.MapType:
-		return true
-	case *goast.Ident:
-		if identifier, ok := ann.ResolvedType.TypeExpression.(*goast.Ident); ok {
-			return identifier.Name != "string"
-		}
-	}
-	return true
 }
 
 // createPooledSliceStmts creates statements that retrieve a slice from the arena and
@@ -1179,11 +659,11 @@ func (ne *nodeEmitter) createPooledSliceStmtsDynamic(nodeVar *goast.Ident, field
 // Returns []goast.Stmt which contains the generated statements.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics raised.
 func (ne *nodeEmitter) emitContentDirectives(nodeVar *goast.Ident, node *ast_domain.TemplateNode) (bool, []goast.Stmt, []*ast_domain.Diagnostic) {
-	if node.DirText != nil {
-		return ne.emitPTextDirective(nodeVar, node.DirText)
+	if node.GetDirective(ast_domain.DirectiveText) != nil {
+		return ne.emitPTextDirective(nodeVar, node.GetDirective(ast_domain.DirectiveText))
 	}
-	if node.DirHTML != nil {
-		return ne.emitPHTMLDirective(nodeVar, node.DirHTML)
+	if node.GetDirective(ast_domain.DirectiveHTML) != nil {
+		return ne.emitPHTMLDirective(nodeVar, node.GetDirective(ast_domain.DirectiveHTML))
 	}
 	return false, nil, nil
 }
@@ -1202,7 +682,7 @@ func (ne *nodeEmitter) emitPTextDirective(nodeVar *goast.Ident, directive *ast_d
 
 	dwStmts := ne.buildTextContentWriterStmts(nodeVar, valGoExpr, directive.GoAnnotations)
 
-	if ann := directive.GoAnnotations; ann != nil && ann.ResolvedType != nil && isNillableType(ann.ResolvedType.TypeExpression) {
+	if ann := directive.GoAnnotations; ann != nil && ann.ResolvedType != nil && isNillableType(ann.ResolvedType) {
 		ifStmt := &goast.IfStmt{
 			Cond: &goast.BinaryExpr{X: valGoExpr, Op: token.NEQ, Y: cachedIdent("nil")},
 			Body: &goast.BlockStmt{List: dwStmts},
@@ -1232,19 +712,19 @@ func (ne *nodeEmitter) buildTextContentWriterStmts(
 
 	stringValExpr := ne.expressionEmitter.valueToString(valGoExpr, ann)
 
-	appendMethod := "AppendEscapeString"
+	var appendStatement goast.Stmt = &goast.ExprStmt{X: &goast.CallExpr{
+		Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent("AppendEscapeString")},
+		Args: []goast.Expr{stringValExpr},
+	}}
 	if shouldSkipEscaping(ann) {
-		appendMethod = "AppendString"
+		appendStatement = appendMarkupFree(dwIdent, stringValExpr)
 	}
 
 	return []goast.Stmt{
 		defineAndAssign(dwVar, &goast.CallExpr{
 			Fun: &goast.SelectorExpr{X: cachedIdent(arenaVarName), Sel: cachedIdent("GetDirectWriter")},
 		}),
-		&goast.ExprStmt{X: &goast.CallExpr{
-			Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent(appendMethod)},
-			Args: []goast.Expr{stringValExpr},
-		}},
+		appendStatement,
 		&goast.AssignStmt{
 			Lhs: []goast.Expr{&goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldTextContentWriter)}},
 			Tok: token.ASSIGN,
@@ -1273,7 +753,7 @@ func (ne *nodeEmitter) emitPHTMLDirective(nodeVar *goast.Ident, directive *ast_d
 		Rhs: []goast.Expr{stringValExpr},
 	}
 
-	if ann := directive.GoAnnotations; ann != nil && ann.ResolvedType != nil && isNillableType(ann.ResolvedType.TypeExpression) {
+	if ann := directive.GoAnnotations; ann != nil && ann.ResolvedType != nil && isNillableType(ann.ResolvedType) {
 		ifStmt := &goast.IfStmt{
 			Cond: &goast.BinaryExpr{X: valGoExpr, Op: token.NEQ, Y: cachedIdent("nil")},
 			Body: &goast.BlockStmt{List: []goast.Stmt{assignment}},
@@ -1284,14 +764,8 @@ func (ne *nodeEmitter) emitPHTMLDirective(nodeVar *goast.Ident, directive *ast_d
 	return true, append(prereqStmts, assignment), expressionDiagnostics
 }
 
-// emitMiscDirectives handles simple directives and flags attached to the node.
-//
-// DirRef is not included here as it is handled separately in
-// attribute_emitter.emitRefAttribute because p-ref is always a static string literal (per
-// validation) and emits as an HTML attribute.
-//
-// p-model is always emitted before p-scaffold so the generated code is identical between
-// runs.
+// emitMiscDirectives emits node flags and directives, with p-model before p-scaffold. The
+// attribute plan supplies p-ref as a static string.
 //
 // Takes nodeVar (*goast.Ident) which identifies the node variable to assign to.
 // Takes node (*ast_domain.TemplateNode) which provides the template node with directives.
@@ -1306,8 +780,8 @@ func (ne *nodeEmitter) emitMiscDirectives(nodeVar *goast.Ident, node *ast_domain
 		directive *ast_domain.Directive
 		fieldName string
 	}{
-		{directive: node.DirModel, fieldName: fieldDirModel},
-		{directive: node.DirScaffold, fieldName: fieldDirScaffold},
+		{directive: node.GetDirective(ast_domain.DirectiveModel), fieldName: fieldDirModel},
+		{directive: node.GetDirective(ast_domain.DirectiveScaffold), fieldName: fieldDirScaffold},
 	}
 
 	for _, entry := range directives {
@@ -1347,29 +821,6 @@ func (ne *nodeEmitter) emitMiscDirectives(nodeVar *goast.Ident, node *ast_domain
 	return statements, allDiags
 }
 
-// emitSrcsetAttributes builds srcset and sizes attributes for responsive piko:img tags.
-//
-// Takes nodeVar (*goast.Ident) which identifies the node variable in the AST.
-// Takes node (*ast_domain.TemplateNode) which holds the template node data.
-//
-// Returns []goast.Stmt which contains the statements that add the attributes.
-func (*nodeEmitter) emitSrcsetAttributes(nodeVar *goast.Ident, node *ast_domain.TemplateNode) []goast.Stmt {
-	attributeSliceExpression := &goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldAttributes)}
-
-	useWidthDescriptors := shouldUseWidthDescriptors(node.GoAnnotations.Srcset)
-	srcsetValue := buildSrcsetValue(node.GoAnnotations.Srcset, useWidthDescriptors)
-
-	statements := []goast.Stmt{
-		appendToSlice(attributeSliceExpression, createHTMLAttributeLiteral("srcset", srcsetValue)),
-	}
-
-	if sizesStmt := buildSizesAttributeIfNeeded(node, attributeSliceExpression, useWidthDescriptors); sizesStmt != nil {
-		statements = append(statements, sizesStmt)
-	}
-
-	return statements
-}
-
 // newNodeEmitter creates a node emitter with the given parts.
 //
 // Takes emitter (*emitter) which handles writing output.
@@ -1385,22 +836,6 @@ func newNodeEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, attri
 		attributeEmitter:  attributeEmitter,
 		astBuilder:        astBuilder,
 	}
-}
-
-// nodeHasPartialAttribute checks if a node already has a partial attribute. This prevents
-// adding partial metadata twice when prepareNodeForEmission has already added it to root
-// nodes.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to check.
-//
-// Returns bool which is true if the node has a partial attribute.
-func nodeHasPartialAttribute(node *ast_domain.TemplateNode) bool {
-	for i := range node.Attributes {
-		if node.Attributes[i].Name == partialAttrName {
-			return true
-		}
-	}
-	return false
 }
 
 // emitNodeType creates an assignment statement that sets the type field of a node.
@@ -1434,177 +869,16 @@ func emitTagName(nodeVar *goast.Ident, tagName string) goast.Stmt {
 // emitStaticTextContent creates an assignment statement for static text.
 //
 // Takes nodeVar (*goast.Ident) which is the variable for the node.
-// Takes textContent (string) which is the text to assign. The text is escaped for HTML
-// before being assigned.
+// Takes textContent (string) which is the text to assign, already escaped by the
+// optimisation stage.
 //
 // Returns goast.Stmt which is the assignment statement for the text content.
 func emitStaticTextContent(nodeVar *goast.Ident, textContent string) goast.Stmt {
 	return &goast.AssignStmt{
 		Lhs: []goast.Expr{&goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldTextContent)}},
 		Tok: token.ASSIGN,
-		Rhs: []goast.Expr{strLit(html.EscapeString(textContent))},
+		Rhs: []goast.Expr{strLit(textContent)},
 	}
-}
-
-// hasDynamicClassContent checks if a node has dynamic class content that gets passed to
-// Attributes.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns bool which is true if the node has a DirClass directive or a dynamic class
-// attribute such as `:class="..."`.
-func hasDynamicClassContent(node *ast_domain.TemplateNode) bool {
-	if node.DirClass != nil {
-		return true
-	}
-	for i := range node.DynamicAttributes {
-		if strings.EqualFold(node.DynamicAttributes[i].Name, "class") {
-			return true
-		}
-	}
-	return false
-}
-
-// hasDynamicStyleContent checks whether a template node has dynamic style content that
-// needs a DirectWriter.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns bool which is true if the node has a DirStyle directive or a dynamic style
-// attribute.
-func hasDynamicStyleContent(node *ast_domain.TemplateNode) bool {
-	if node.DirStyle != nil {
-		return true
-	}
-	for i := range node.DynamicAttributes {
-		if strings.EqualFold(node.DynamicAttributes[i].Name, "style") {
-			return true
-		}
-	}
-	return false
-}
-
-// countBooleanDynamicAttributes counts how many dynamic attributes have a boolean type.
-// Boolean attributes are added to the Attributes collection and are only shown when their
-// value is true.
-//
-// Takes dynAttrs ([]ast_domain.DynamicAttribute) which contains the dynamic attributes to
-// check.
-//
-// Returns int which is the number of boolean-typed dynamic attributes.
-func countBooleanDynamicAttributes(dynAttrs []ast_domain.DynamicAttribute) int {
-	count := 0
-	for i := range dynAttrs {
-		if isDynamicAttributeBoolean(&dynAttrs[i]) {
-			count++
-		}
-	}
-	return count
-}
-
-// countNonBooleanDynamicAttributes counts dynamic attributes with non-boolean type that
-// go to AttributeWriters, excluding class and style attributes which are handled
-// separately.
-//
-// Takes dynAttrs ([]ast_domain.DynamicAttribute) which contains the attributes to
-// inspect.
-// Takes tagName (string) which identifies the element used to classify boolean
-// attributes.
-//
-// Returns int which is the number of non-boolean dynamic attributes found.
-func countNonBooleanDynamicAttributes(dynAttrs []ast_domain.DynamicAttribute, tagName string) int {
-	count := 0
-	for i := range dynAttrs {
-		da := &dynAttrs[i]
-		if strings.EqualFold(da.Name, "class") || strings.EqualFold(da.Name, "style") {
-			continue
-		}
-		if tagName == "piko:element" && strings.EqualFold(da.Name, "is") {
-			continue
-		}
-		if !isDynamicAttributeBoolean(da) {
-			count++
-		}
-	}
-	return count
-}
-
-// countBooleanBinds counts the bind directives that have a boolean type.
-//
-// Takes binds (map[string]*ast_domain.Directive) which contains the bind directives to
-// check.
-//
-// Returns int which is the count of boolean bind directives found.
-func countBooleanBinds(binds map[string]*ast_domain.Directive) int {
-	count := 0
-	for _, directive := range binds {
-		if isBindDirectiveBoolean(directive) {
-			count++
-		}
-	}
-	return count
-}
-
-// countNonBooleanBinds counts bind directives that are not boolean.
-//
-// Takes binds (map[string]*ast_domain.Directive) which maps directive names to their
-// definitions.
-//
-// Returns int which is the number of non-boolean bind directives.
-func countNonBooleanBinds(binds map[string]*ast_domain.Directive) int {
-	count := 0
-	for _, directive := range binds {
-		if !isBindDirectiveBoolean(directive) {
-			count++
-		}
-	}
-	return count
-}
-
-// isDynamicAttributeBoolean reports whether a dynamic attribute has a boolean type.
-//
-// Takes da (*ast_domain.DynamicAttribute) which is the attribute to check.
-//
-// Returns bool which is true when the attribute's resolved type is boolean.
-func isDynamicAttributeBoolean(da *ast_domain.DynamicAttribute) bool {
-	ann := da.GoAnnotations
-	if ann == nil {
-		ann = getAnnotationFromExpression(da.Expression)
-	}
-	return ann != nil && ann.ResolvedType != nil && isBoolType(ann.ResolvedType.TypeExpression)
-}
-
-// isBindDirectiveBoolean checks whether a bind directive has a boolean type.
-//
-// Takes directive (*ast_domain.Directive) which is the directive to check.
-//
-// Returns bool which is true if the directive has a boolean type.
-func isBindDirectiveBoolean(directive *ast_domain.Directive) bool {
-	if directive == nil {
-		return false
-	}
-	ann := directive.GoAnnotations
-	if ann == nil {
-		ann = getAnnotationFromExpression(directive.Expression)
-	}
-	return ann != nil && ann.ResolvedType != nil && isBoolType(ann.ResolvedType.TypeExpression)
-}
-
-// hasWidthDescriptors checks whether all srcset variants have width values set for use as
-// width descriptors.
-//
-// Takes srcset ([]ast_domain.ResponsiveVariantMetadata) which contains the image variants
-// to check.
-//
-// Returns bool which is true if all variants have a width value greater than zero, or
-// false if any variant has a width of zero.
-func hasWidthDescriptors(srcset []ast_domain.ResponsiveVariantMetadata) bool {
-	for _, variant := range srcset {
-		if variant.Width == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // createStaticSliceAssignment creates an assignment statement that sets a field to a
@@ -1624,74 +898,6 @@ func createStaticSliceAssignment(nodeVar *goast.Ident, fieldName string, staticV
 	}
 }
 
-// shouldUseWidthDescriptors checks whether to use width (w) or density (x) descriptors in
-// a srcset attribute.
-//
-// Takes srcset ([]ast_domain.ResponsiveVariantMetadata) which contains the image variants
-// to check.
-//
-// Returns bool which is true if all variants have a width set, or false if any variant
-// has no width set.
-func shouldUseWidthDescriptors(srcset []ast_domain.ResponsiveVariantMetadata) bool {
-	for _, variant := range srcset {
-		if variant.Width == 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// buildSrcsetValue builds the srcset attribute value string from variants, where
-// useWidthDescriptors is a computed property of the srcset data (whether all variants
-// have width values).
-//
-// Takes srcset ([]ast_domain.ResponsiveVariantMetadata) which contains the image variants
-// to format.
-// Takes useWidthDescriptors (bool) which selects width descriptors when true, density
-// descriptors when false.
-//
-// Returns string which is the formatted srcset attribute value.
-//
-// represents data property, not control flag.
-func buildSrcsetValue(srcset []ast_domain.ResponsiveVariantMetadata, useWidthDescriptors bool) string {
-	srcsetParts := make([]string, 0, len(srcset))
-	for _, variant := range srcset {
-		descriptor := variant.Density
-		if useWidthDescriptors {
-			descriptor = fmt.Sprintf("%dw", variant.Width)
-		}
-		srcsetParts = append(srcsetParts, fmt.Sprintf("%s %s", variant.URL, descriptor))
-	}
-	return strings.Join(srcsetParts, ", ")
-}
-
-// buildSizesAttributeIfNeeded adds a sizes attribute when present and width descriptors
-// are in use, where useWidthDescriptors is a computed property determining descriptor
-// type.
-//
-// Takes node (*ast_domain.TemplateNode) which provides the attribute list to search for a
-// sizes value.
-// Takes attributeSliceExpression (goast.Expr) which is the slice to append the sizes
-// attribute to.
-// Takes useWidthDescriptors (bool) which gates whether the sizes attribute is needed.
-//
-// Returns goast.Stmt which appends the sizes attribute, or nil when width descriptors are
-// not used or no sizes value exists.
-//
-// represents data property, not control flag.
-func buildSizesAttributeIfNeeded(node *ast_domain.TemplateNode, attributeSliceExpression goast.Expr, useWidthDescriptors bool) goast.Stmt {
-	if !useWidthDescriptors {
-		return nil
-	}
-
-	sizesValue := findAttributeValue(node.Attributes, "sizes")
-	if sizesValue == "" {
-		return nil
-	}
-
-	return appendToSlice(attributeSliceExpression, createHTMLAttributeLiteral("sizes", html.EscapeString(sizesValue)))
-}
-
 // findAttributeValue returns the value of an attribute with the given name.
 //
 // Takes attributes ([]ast_domain.HTMLAttribute) which is the list to search.
@@ -1705,4 +911,24 @@ func findAttributeValue(attributes []ast_domain.HTMLAttribute, name string) stri
 		}
 	}
 	return ""
+}
+
+// appendMarkupFree returns the statement that writes a value needing no escaping to a
+// DirectWriter, through the typed append when the value is a strconv conversion, so the
+// number is formatted into the output instead of into a string first.
+//
+// Takes dwVar (*goast.Ident) which is the DirectWriter variable.
+// Takes expression (goast.Expr) which is the value as a string expression.
+//
+// Returns goast.Stmt which is the append statement.
+func appendMarkupFree(dwVar *goast.Ident, expression goast.Expr) goast.Stmt {
+	if call, ok := expression.(*goast.CallExpr); ok {
+		if statement := typedAppend(dwVar, call); statement != nil {
+			return statement
+		}
+	}
+	return &goast.ExprStmt{X: &goast.CallExpr{
+		Fun:  &goast.SelectorExpr{X: dwVar, Sel: cachedIdent("AppendString")},
+		Args: []goast.Expr{expression},
+	}}
 }

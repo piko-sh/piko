@@ -65,7 +65,7 @@ func newTestWAL(t *testing.T) (*DiskWAL[string, testValue], string) {
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		_ = wal.Close()
+		_ = wal.Close(context.Background())
 	})
 
 	return wal, directory
@@ -142,11 +142,11 @@ func TestDiskWAL_RecoverAfterReopen(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	wal2, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal2.Close() }()
+	defer func() { _ = wal2.Close(context.Background()) }()
 
 	recovered, err := collectEntries(wal2.Recover(ctx))
 	require.NoError(t, err)
@@ -206,7 +206,7 @@ func TestDiskWAL_RecoverDetectsCorruption(t *testing.T) {
 	}
 
 	sizeBefore := wal1.Size()
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	walPath := filepath.Join(directory, "data.wal")
 	data, err := os.ReadFile(walPath)
@@ -220,7 +220,7 @@ func TestDiskWAL_RecoverDetectsCorruption(t *testing.T) {
 
 	wal2, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal2.Close() }()
+	defer func() { _ = wal2.Close(context.Background()) }()
 
 	recovered, err := collectEntries(wal2.Recover(ctx))
 	require.NoError(t, err)
@@ -254,7 +254,7 @@ func TestDiskWAL_RecoverPartialWrite(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	walPath := filepath.Join(directory, "data.wal")
 	data, err := os.ReadFile(walPath)
@@ -266,7 +266,7 @@ func TestDiskWAL_RecoverPartialWrite(t *testing.T) {
 
 	wal2, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal2.Close() }()
+	defer func() { _ = wal2.Close(context.Background()) }()
 
 	recovered, err := collectEntries(wal2.Recover(ctx))
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestDiskWAL_ClosedOperations(t *testing.T) {
 	wal, _ := newTestWAL(t)
 	ctx := context.Background()
 
-	require.NoError(t, wal.Close())
+	require.NoError(t, wal.Close(t.Context()))
 
 	err := wal.Append(ctx, wal_domain.Entry[string, testValue]{})
 	assert.ErrorIs(t, err, wal_domain.ErrWALClosed)
@@ -292,7 +292,7 @@ func TestDiskWAL_ClosedOperations(t *testing.T) {
 	err = wal.Sync(ctx)
 	assert.ErrorIs(t, err, wal_domain.ErrWALClosed)
 
-	err = wal.Close()
+	err = wal.Close(t.Context())
 	assert.ErrorIs(t, err, wal_domain.ErrWALClosed)
 }
 
@@ -321,7 +321,7 @@ func TestDiskWAL_SyncModes(t *testing.T) {
 
 			wal, err := NewDiskWAL(context.Background(), config, codec)
 			require.NoError(t, err)
-			defer func() { _ = wal.Close() }()
+			defer func() { _ = wal.Close(context.Background()) }()
 
 			for i := range 10 {
 				err := wal.Append(ctx, wal_domain.Entry[string, testValue]{
@@ -405,7 +405,7 @@ func BenchmarkDiskWAL_Append(b *testing.B) {
 
 	wal, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(b, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -433,7 +433,7 @@ func BenchmarkDiskWAL_AppendWithSync(b *testing.B) {
 
 	wal, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(b, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -463,7 +463,7 @@ func TestDiskWAL_WithClock(t *testing.T) {
 
 	wal, err := NewDiskWAL(context.Background(), config, codec, WithWALClock[string, testValue](mockClk))
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	assert.NotNil(t, wal)
 }
@@ -542,7 +542,7 @@ func TestDiskWAL_ConcurrentAppendAndClose(t *testing.T) {
 	})
 
 	time.Sleep(10 * time.Millisecond)
-	err = wal.Close()
+	err = wal.Close(t.Context())
 	require.NoError(t, err)
 
 	done := make(chan struct{})
@@ -594,7 +594,7 @@ func TestDiskWAL_BatchedSyncWithTicker(t *testing.T) {
 
 	wal, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	for i := range 5 {
 		err := wal.Append(ctx, wal_domain.Entry[string, testValue]{
@@ -636,7 +636,7 @@ func TestDiskWAL_RecoverPartialLengthPrefix(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	walPath := filepath.Join(directory, "data.wal")
 	file, err := os.OpenFile(walPath, os.O_APPEND|os.O_WRONLY, 0600)
@@ -647,7 +647,7 @@ func TestDiskWAL_RecoverPartialLengthPrefix(t *testing.T) {
 
 	wal2, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal2.Close() }()
+	defer func() { _ = wal2.Close(context.Background()) }()
 
 	recovered, err := collectEntries(wal2.Recover(ctx))
 	require.NoError(t, err)
@@ -672,7 +672,7 @@ func TestDiskWAL_RecoverEmptyFile(t *testing.T) {
 
 	wal, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	recovered, err := collectEntries(wal.Recover(ctx))
 	require.NoError(t, err)
@@ -699,7 +699,7 @@ func TestDiskWAL_RecoverReadError(t *testing.T) {
 		Timestamp: time.Now().UnixNano(),
 	})
 	require.NoError(t, err)
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	walPath := filepath.Join(directory, "data.wal")
 	data, err := os.ReadFile(walPath)
@@ -711,7 +711,7 @@ func TestDiskWAL_RecoverReadError(t *testing.T) {
 
 	wal2, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal2.Close() }()
+	defer func() { _ = wal2.Close(context.Background()) }()
 
 	recovered, err := collectEntries(wal2.Recover(ctx))
 	require.NoError(t, err)
@@ -746,7 +746,7 @@ func TestDiskWAL_AppendCloseRace_NoDeadlock(t *testing.T) {
 
 	time.Sleep(10 * time.Millisecond)
 
-	closeErr := wal.Close()
+	closeErr := wal.Close(t.Context())
 	require.NoError(t, closeErr)
 
 	select {
@@ -809,7 +809,7 @@ func TestDiskWAL_ManyAppendersCloseConcurrently(t *testing.T) {
 
 		time.Sleep(5 * time.Millisecond)
 
-		err := wal.Close()
+		err := wal.Close(t.Context())
 		if err != nil && !errors.Is(err, wal_domain.ErrWALClosed) {
 			t.Errorf("Close returned unexpected error: %v", err)
 		}
@@ -869,7 +869,7 @@ func TestDiskWAL_AppendDuringDrainPending(t *testing.T) {
 
 	time.Sleep(100 * time.Microsecond)
 
-	closeErr := wal.Close()
+	closeErr := wal.Close(t.Context())
 	require.NoError(t, closeErr)
 
 	select {
@@ -921,7 +921,7 @@ func TestDiskWAL_RepeatedOpenAppendCloseCycles(t *testing.T) {
 		}
 
 		time.Sleep(2 * time.Millisecond)
-		closeErr := wal.Close()
+		closeErr := wal.Close(t.Context())
 		require.NoError(t, closeErr, "cycle %d close", cycle)
 
 		done := make(chan struct{})
@@ -966,7 +966,7 @@ func TestDiskWAL_ContextCancelDuringCloseRace(t *testing.T) {
 	}()
 
 	go cancel(fmt.Errorf("test: simulating cancelled context"))
-	go func() { _ = wal.Close() }()
+	go func() { _ = wal.Close(context.Background()) }()
 
 	select {
 	case err := <-errChan:
@@ -1002,7 +1002,7 @@ func TestDiskWAL_WithMockSandbox_WriteError(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	entry := wal_domain.Entry[string, testValue]{
 		Operation: wal_domain.OpSet,
@@ -1041,7 +1041,7 @@ func TestDiskWAL_WithMockSandbox_SyncError(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	entry := wal_domain.Entry[string, testValue]{
 		Operation: wal_domain.OpSet,
@@ -1102,7 +1102,7 @@ func TestDiskWAL_WithMockSandbox_MultipleAppends(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 
@@ -1144,7 +1144,7 @@ func TestDiskWAL_WithMockSandbox_TruncateError(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	err = wal.Truncate(ctx)
@@ -1184,7 +1184,7 @@ func TestDiskWAL_WithMockSandbox_CloseError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	err = wal.Close()
+	err = wal.Close(t.Context())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "closing WAL file")
 }
@@ -1275,7 +1275,7 @@ func TestDiskWAL_Append_ContextCancelBeforeEnqueue(t *testing.T) {
 
 	wal, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
@@ -1383,7 +1383,7 @@ func TestDiskWAL_AlignedWriteSize(t *testing.T) {
 	assert.Equal(t, int64(0), info.Size()%4096,
 		"physical file size should be 4KB-aligned during operation, got %d", info.Size())
 
-	require.NoError(t, wal.Close())
+	require.NoError(t, wal.Close(t.Context()))
 
 	info, err = os.Stat(filepath.Join(directory, "data.wal"))
 	require.NoError(t, err)
@@ -1416,7 +1416,7 @@ func TestDiskWAL_AlignedWriteAfterReopen(t *testing.T) {
 		})
 		require.NoError(t, err)
 	}
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	wal2, err := NewDiskWAL(context.Background(), config, codec)
 	require.NoError(t, err)
@@ -1439,7 +1439,7 @@ func TestDiskWAL_AlignedWriteAfterReopen(t *testing.T) {
 		assert.Equal(t, fmt.Sprintf("key%d", i), entry.Key)
 	}
 
-	require.NoError(t, wal2.Close())
+	require.NoError(t, wal2.Close(t.Context()))
 }
 
 func TestDiskWAL_AlignedWriteMultipleBatches(t *testing.T) {
@@ -1503,7 +1503,7 @@ func TestDiskWAL_AlignedWriteRecoverWithPadding(t *testing.T) {
 	}
 	assert.True(t, hasTrailingZeros, "file should have trailing zero padding")
 
-	require.NoError(t, wal1.Close())
+	require.NoError(t, wal1.Close(t.Context()))
 
 	f, err := os.OpenFile(filepath.Join(directory, "data.wal"), os.O_RDWR, 0o600)
 	require.NoError(t, err)
@@ -1525,7 +1525,7 @@ func TestDiskWAL_AlignedWriteRecoverWithPadding(t *testing.T) {
 	assert.Len(t, entries, 1)
 	assert.Equal(t, "padded", entries[0].Key)
 
-	require.NoError(t, wal2.Close())
+	require.NoError(t, wal2.Close(t.Context()))
 }
 
 func TestDiskWAL_TruncateResetsAlignment(t *testing.T) {
@@ -1579,7 +1579,7 @@ func TestDiskWAL_FatalError_WriteAtFailure(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -1618,7 +1618,7 @@ func TestDiskWAL_FatalError_SyncFailure(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -1657,7 +1657,7 @@ func TestDiskWAL_FatalError_DoesNotBlock(t *testing.T) {
 		WithSandbox[string, testValue](mockSandbox, mockFile),
 	)
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	ctx := context.Background()
 	entry := wal_domain.Entry[string, testValue]{
@@ -1724,7 +1724,7 @@ func TestDiskWAL_FatalError_CloseStillWorks(t *testing.T) {
 
 	_ = wal.Append(ctx, entry)
 
-	err = wal.Close()
+	err = wal.Close(t.Context())
 	assert.NoError(t, err)
 }
 
@@ -1811,7 +1811,7 @@ func TestDiskWAL_EnqueueEncodedOnClosedWALReleasesTheEntry(t *testing.T) {
 		Timestamp: time.Now().UnixNano(),
 	})
 	require.NoError(t, err)
-	require.NoError(t, wal.Close())
+	require.NoError(t, wal.Close(t.Context()))
 
 	_, err = wal.EnqueueEncoded(context.Background(), encoded)
 
@@ -1876,7 +1876,7 @@ func newIntervalSyncWAL(t *testing.T, mockClock *clock.MockClock) (*DiskWAL[stri
 		WithSandbox[string, testValue](safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite), file),
 		WithWALClock[string, testValue](mockClock))
 	require.NoError(t, err)
-	t.Cleanup(func() { _ = wal.Close() })
+	t.Cleanup(func() { _ = wal.Close(context.Background()) })
 	return wal, file
 }
 
@@ -1916,6 +1916,47 @@ func TestDiskWAL_BatchedModeSyncsInlineOnceTheIntervalHasPassed(t *testing.T) {
 	assert.Equal(t, int32(1), file.syncs.Load(), "a batch written after the interval is synced before its writers are told")
 }
 
+func TestDiskWAL_CloseSyncsAndReleasesTheFileWhateverTheCallerContext(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		context func(t *testing.T) context.Context
+		name    string
+	}{
+		{
+			name:    "live context",
+			context: func(t *testing.T) context.Context { return t.Context() },
+		},
+		{
+			name: "cancelled context",
+			context: func(t *testing.T) context.Context {
+				ctx, cancel := context.WithCancelCause(t.Context())
+				cancel(errors.New("shutdown already over"))
+				return ctx
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockClock := clock.NewMockClock(time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC))
+			wal, file := newIntervalSyncWAL(t, mockClock)
+			require.NoError(t, wal.Append(t.Context(), wal_domain.Entry[string, testValue]{
+				Operation: wal_domain.OpSet, Key: "pending", Value: testValue{Name: "v"}, Timestamp: 1,
+			}))
+			require.Equal(t, int32(0), file.syncs.Load())
+
+			require.NoError(t, wal.Close(testCase.context(t)))
+
+			assert.Positive(t, file.syncs.Load(), "the unsynced write is synced on close")
+			assert.True(t, file.IsClosed(), "the file is released on close")
+			assert.ErrorIs(t, wal.Close(testCase.context(t)), wal_domain.ErrWALClosed)
+		})
+	}
+}
+
 func TestDiskWAL_IntervalSyncFailureIsFatal(t *testing.T) {
 	t.Parallel()
 
@@ -1950,11 +1991,11 @@ func TestDiskWAL_ReadsBackEveryEntryAfterTheLengthOnlyEndSignal(t *testing.T) {
 			Operation: wal_domain.OpSet, Key: fmt.Sprintf("key-%d", index), Value: testValue{Name: "v", Count: index}, Timestamp: int64(index),
 		}))
 	}
-	require.NoError(t, wal.Close())
+	require.NoError(t, wal.Close(t.Context()))
 
 	reopened, err := NewDiskWAL(ctx, config, newSlowTestCodec())
 	require.NoError(t, err)
-	defer func() { _ = reopened.Close() }()
+	defer func() { _ = reopened.Close(context.Background()) }()
 	entries, err := collectEntries(reopened.Recover(ctx))
 	require.NoError(t, err)
 	require.Len(t, entries, 50)
@@ -1995,11 +2036,11 @@ func TestDiskWAL_QueueEncodedKeepsQueueOrderAndWritesOnSignal(t *testing.T) {
 	wait, err := wal.QueueEncoded(ctx, encoded)
 	require.NoError(t, err)
 	require.NoError(t, wait(), "the wait of a quietly queued entry signals before it waits")
-	require.NoError(t, wal.Close())
+	require.NoError(t, wal.Close(t.Context()))
 
 	reopened, err := NewDiskWAL(ctx, config, newTestCodec())
 	require.NoError(t, err)
-	defer func() { _ = reopened.Close() }()
+	defer func() { _ = reopened.Close(context.Background()) }()
 	entries, err := collectEntries(reopened.Recover(ctx))
 	require.NoError(t, err)
 	keys := make([]string, 0, len(entries))
@@ -2015,7 +2056,7 @@ func TestDiskWAL_QuietEntryIsWrittenByTheNextSignalledWrite(t *testing.T) {
 	ctx := context.Background()
 	wal, err := NewDiskWAL(ctx, wal_domain.Config{Dir: t.TempDir(), SyncMode: wal_domain.SyncModeNone}, newTestCodec())
 	require.NoError(t, err)
-	defer func() { _ = wal.Close() }()
+	defer func() { _ = wal.Close(context.Background()) }()
 
 	encoded, err := wal.Encode(wal_domain.Entry[string, testValue]{Operation: wal_domain.OpSet, Key: "quiet", Timestamp: 1})
 	require.NoError(t, err)
@@ -2034,7 +2075,7 @@ func TestDiskWAL_QueueEncodedRefusesAClosedLog(t *testing.T) {
 	require.NoError(t, err)
 	encoded, err := wal.Encode(wal_domain.Entry[string, testValue]{Operation: wal_domain.OpSet, Key: "late", Timestamp: 1})
 	require.NoError(t, err)
-	require.NoError(t, wal.Close())
+	require.NoError(t, wal.Close(t.Context()))
 
 	_, err = wal.QueueEncoded(ctx, encoded)
 

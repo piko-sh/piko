@@ -52,7 +52,7 @@ func setupTest(t testing.TB) (*render_domain.RenderOrchestrator, *mocks.MockRegi
 	mockRegistry := mocks.NewMockRegistry(t)
 	mockCSRF := mocks.NewMockCSRF()
 	orchestrator := render_domain.NewRenderOrchestrator(nil, nil, mockRegistry, mockCSRF)
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 	return orchestrator, mockRegistry, request
 }
 

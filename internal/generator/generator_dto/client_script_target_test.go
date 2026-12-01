@@ -23,8 +23,6 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"piko.sh/piko/internal/annotator/annotator_dto"
 )
 
 func TestClientScriptTarget_Validate(t *testing.T) {
@@ -89,98 +87,6 @@ func TestClientScriptKind_String(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, tt.want, tt.kind.String())
-		})
-	}
-}
-
-func TestClientScriptTargetFor(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		component *annotator_dto.VirtualComponent
-		want      ClientScriptTarget
-		name      string
-		wantErr   bool
-	}{
-		{
-			name:      "page",
-			component: &annotator_dto.VirtualComponent{IsPage: true},
-			want:      PageScriptTarget(),
-		},
-		{
-			name:      "error page",
-			component: &annotator_dto.VirtualComponent{IsErrorPage: true},
-			want:      PageScriptTarget(),
-		},
-		{
-			name:      "error page that is also a page",
-			component: &annotator_dto.VirtualComponent{IsPage: true, IsErrorPage: true},
-			want:      PageScriptTarget(),
-		},
-		{
-			name:      "email",
-			component: &annotator_dto.VirtualComponent{IsEmail: true},
-			want:      PageScriptTarget(),
-		},
-		{
-			name:      "pdf",
-			component: &annotator_dto.VirtualComponent{IsPdf: true},
-			want:      PageScriptTarget(),
-		},
-		{
-			name:      "partial under the default partials directory",
-			component: &annotator_dto.VirtualComponent{PartialName: "widgets/counter"},
-			want:      PartialScriptTarget("widgets/counter"),
-		},
-		{
-			name:      "partial under a custom partials directory",
-			component: &annotator_dto.VirtualComponent{PartialName: "layout"},
-			want:      PartialScriptTarget("layout"),
-		},
-		{
-			name:      "partial from another module",
-			component: &annotator_dto.VirtualComponent{PartialName: "card"},
-			want:      PartialScriptTarget("card"),
-		},
-		{
-			name:    "nil component is rejected",
-			wantErr: true,
-		},
-		{
-			name:      "component with no kind and no partial name is rejected",
-			component: &annotator_dto.VirtualComponent{},
-			wantErr:   true,
-		},
-		{
-			name:      "page with a partial name is rejected",
-			component: &annotator_dto.VirtualComponent{IsPage: true, PartialName: "layout"},
-			wantErr:   true,
-		},
-		{
-			name:      "page that is also an email is rejected",
-			component: &annotator_dto.VirtualComponent{IsPage: true, IsEmail: true},
-			wantErr:   true,
-		},
-		{
-			name:      "email that is also a pdf is rejected",
-			component: &annotator_dto.VirtualComponent{IsEmail: true, IsPdf: true},
-			wantErr:   true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			got, err := ClientScriptTargetFor(tt.component)
-
-			if tt.wantErr {
-				require.ErrorIs(t, err, ErrInvalidClientScriptTarget)
-				assert.Equal(t, ClientScriptTarget{}, got)
-				return
-			}
-			require.NoError(t, err)
-			assert.Equal(t, tt.want, got)
 		})
 	}
 }

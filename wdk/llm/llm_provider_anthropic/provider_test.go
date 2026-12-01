@@ -19,7 +19,9 @@
 package llm_provider_anthropic
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"testing"
 
 	"github.com/anthropics/anthropic-sdk-go"
@@ -27,6 +29,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/llm/llm_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/logger"
 )
 
 func newTestProvider(t *testing.T) *anthropicProvider {
@@ -100,7 +104,7 @@ func TestAnthropicProvider_ConvertMessages(t *testing.T) {
 			{Role: llm_dto.RoleAssistant, Content: "Hi there"},
 		}
 
-		result := p.convertMessages(messages)
+		result := p.convertMessages(t.Context(), messages)
 
 		require.Len(t, result, 2)
 		assert.Equal(t, anthropic.MessageParamRoleUser, result[0].Role)
@@ -108,7 +112,7 @@ func TestAnthropicProvider_ConvertMessages(t *testing.T) {
 	})
 
 	t.Run("converts empty messages", func(t *testing.T) {
-		result := p.convertMessages(nil)
+		result := p.convertMessages(t.Context(), nil)
 
 		assert.Empty(t, result)
 	})
@@ -123,7 +127,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			Content: "Hello, how are you?",
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 1)
@@ -137,7 +141,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			Content: "I'm doing well!",
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleAssistant, result.Role)
 		require.Len(t, result.Content, 1)
@@ -161,7 +165,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleAssistant, result.Role)
 		require.Len(t, result.Content, 2)
@@ -187,7 +191,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleAssistant, result.Role)
 		require.Len(t, result.Content, 1)
@@ -201,7 +205,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			ToolCallID: new("call_123"),
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 1)
@@ -215,7 +219,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			Content: `{"result": "ok"}`,
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 1)
@@ -231,7 +235,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 1)
@@ -248,7 +252,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 2)
@@ -268,7 +272,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 2)
@@ -290,7 +294,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, anthropic.MessageParamRoleUser, result.Role)
 		require.Len(t, result.Content, 3)
@@ -310,7 +314,7 @@ func TestAnthropicProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		require.Len(t, result.Content, 1)
 		require.NotNil(t, result.Content[0].OfText)
@@ -612,7 +616,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			},
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		assert.Equal(t, anthropic.Model("claude-sonnet-4-5-20250929"), result.Model)
 		assert.Equal(t, int64(DefaultMaxTokens), result.MaxTokens)
@@ -627,7 +631,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			},
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		require.Len(t, result.System, 1)
 		assert.Equal(t, "You are helpful.", result.System[0].Text)
@@ -640,7 +644,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			MaxTokens: new(100),
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		assert.Equal(t, int64(100), result.MaxTokens)
 	})
@@ -651,7 +655,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			Temperature: new(0.7),
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		require.NotNil(t, result.Temperature)
 	})
@@ -662,7 +666,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			TopP:     new(0.9),
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		require.NotNil(t, result.TopP)
 	})
@@ -673,7 +677,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			Stop:     []string{"END", "STOP"},
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		assert.Equal(t, []string{"END", "STOP"}, result.StopSequences)
 	})
@@ -693,7 +697,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			ToolChoice: &llm_dto.ToolChoice{Type: llm_dto.ToolChoiceTypeAuto},
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		require.Len(t, result.Tools, 1)
 		assert.NotNil(t, result.ToolChoice.OfAuto)
@@ -707,7 +711,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			},
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		assert.True(t, result.Metadata.UserID.Valid())
 		assert.Equal(t, "usr-abc-123", result.Metadata.UserID.Value)
@@ -721,7 +725,7 @@ func TestAnthropicProvider_BuildMessageParams(t *testing.T) {
 			},
 		}
 
-		result := p.buildMessageParams(request, "claude-sonnet-4-5-20250929")
+		result := p.buildMessageParams(t.Context(), request, "claude-sonnet-4-5-20250929")
 
 		assert.False(t, result.Metadata.UserID.Valid())
 	})
@@ -752,4 +756,44 @@ func TestAnthropicProvider_ReturnsPanicsAsErrors(t *testing.T) {
 	_, err = p.completeWithStructuredOutput(t.Context(), nil, "claude")
 	require.Error(t, err, "structured completion")
 	assert.Contains(t, err.Error(), "panic in llm.anthropicProvider.completeWithStructuredOutput")
+}
+
+func TestAnthropicProvider_ConvertAssistantMessage_LogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		arguments   string
+		wantWarning bool
+	}{
+		{name: "malformed tool call arguments are reported to the context's logger", arguments: "{not json", wantWarning: true},
+		{name: "valid tool call arguments log nothing", arguments: `{"city":"Leeds"}`, wantWarning: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			message := llm_dto.Message{
+				Role: llm_dto.RoleAssistant,
+				ToolCalls: []llm_dto.ToolCall{{
+					ID:       "call_1",
+					Type:     "function",
+					Function: llm_dto.FunctionCall{Name: "weather", Arguments: tc.arguments},
+				}},
+			}
+
+			result := newTestProvider(t).convertAssistantMessage(ctx, message)
+
+			require.Len(t, result.Content, 1)
+			if tc.wantWarning {
+				assert.Contains(t, buffer.String(), "failed to unmarshal tool call arguments")
+				assert.Contains(t, buffer.String(), `"function":"weather"`)
+				return
+			}
+			assert.Empty(t, buffer.String())
+		})
+	}
 }

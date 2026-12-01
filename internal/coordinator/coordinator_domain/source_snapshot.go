@@ -22,11 +22,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 const (
@@ -40,6 +42,10 @@ const (
 //
 // Reads use the configured reader, which can supply unsaved editor buffers.
 type sourceSnapshot struct {
+	// recent holds bytes earlier builds read, reused when this build vouches for the same
+	// hash, or nil to read every file.
+	recent *recentContents
+
 	// reader reads sources the snapshot has not read yet.
 	reader annotator_domain.FSReaderPort
 
@@ -49,11 +55,42 @@ type sourceSnapshot struct {
 	// hashes stores computed and trusted file hashes by path under mu.
 	hashes map[string]string
 
+	// inMemory holds the files the reader serves from memory, such as editor buffers, filled
+	// on first use.
+	inMemory map[string]struct{}
+
+	// stampedHits holds the files whose hash came from a hash recorded at their unchanged
+	// source index stamp, without reading them, under mu.
+	stampedHits map[string]struct{}
+
+	// universe is the request's type universe key once computed, under mu.
+	universe *inspector_dto.UniverseKey
+
+	// contentVersion is the request's collection content digest once computed, under mu.
+	contentVersion *string
+
+	// sources holds the request's discovered Go sources and components once walked, under
+	// mu.
+	sources *projectSourcePaths
+
 	// takenAt is when the snapshot started, for the racy window.
 	takenAt time.Time
 
-	// mu guards contents and hashes.
+	// indexVersion records the source index version before discovery or hashing when indexed
+	// is true.
+	indexVersion uint64
+
+	// stats counts the build's work.
+	stats buildStatsCounters
+
+	// mu guards contents, hashes and universe.
 	mu sync.Mutex
+
+	// inMemoryOnce guards the single DirtyFiles query.
+	inMemoryOnce sync.Once
+
+	// indexed is true when the snapshot was taken with a source index.
+	indexed bool
 }
 
 var (
@@ -85,10 +122,24 @@ func (s *sourceSnapshot) ReadFile(ctx context.Context, path string) ([]byte, err
 		return content, nil
 	}
 
+	if trusted, known := s.hashOf(path); known {
+		if remembered, ok := s.recent.get(path, trusted); ok {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if existing, ok := s.contents[path]; ok {
+				return existing, nil
+			}
+			s.contents[path] = remembered
+			return remembered, nil
+		}
+	}
+
 	content, err := s.reader.ReadFile(ctx, path)
 	if err != nil {
 		return nil, fmt.Errorf("reading %s for the build snapshot: %w", path, err)
 	}
+	s.stats.reads.Add(1)
+	s.recent.put(path, hashBytes(content), content)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -100,6 +151,65 @@ func (s *sourceSnapshot) ReadFile(ctx context.Context, path string) ([]byte, err
 	}
 	s.contents[path] = content
 	return content, nil
+}
+
+// StatFile describes a path through the snapshot's reader without reading or storing its
+// contents.
+//
+// Takes path (string) which is the file to describe.
+//
+// Returns fs.FileInfo which describes the file.
+// Returns error which wraps fs.ErrNotExist when the file does not exist.
+func (s *sourceSnapshot) StatFile(ctx context.Context, path string) (fs.FileInfo, error) {
+	info, err := s.reader.StatFile(ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("describing %s for the build snapshot: %w", path, err)
+	}
+	return info, nil
+}
+
+// DirtyFiles reports the files the snapshot's reader serves with content that differs
+// from disk.
+//
+// Returns map[string]struct{} which holds the paths.
+// Returns bool which is false when the reader cannot tell.
+func (s *sourceSnapshot) DirtyFiles() (map[string]struct{}, bool) {
+	if dirtyReader, ok := s.reader.(annotator_domain.DirtyFilesReader); ok {
+		return dirtyReader.DirtyFiles()
+	}
+	return nil, false
+}
+
+// ContentUnchanged reports whether a path's content, as hashed for this build, equals
+// previous, without reading the file.
+//
+// Takes path (string) which is the file.
+// Takes previous ([]byte) which is the content to compare with.
+//
+// Returns bool which is false when the snapshot holds no hash for the path or the content
+// differs.
+func (s *sourceSnapshot) ContentUnchanged(_ context.Context, path string, previous []byte) bool {
+	s.stats.compared.Add(1)
+	hash, ok := s.hashOf(path)
+	return ok && hash == hashBytes(previous)
+}
+
+// diskKeyedCachesApply reports whether caches keyed on the file on disk, its stat or its
+// index stamp, describe what the reader returns for path. They do not for a file the
+// reader serves from an editor buffer, whose content changes without the disk file
+// changing.
+//
+// Takes path (string) which is the file.
+//
+// Returns bool which is true when disk-keyed hash caches apply.
+func (s *sourceSnapshot) diskKeyedCachesApply(path string) bool {
+	s.inMemoryOnce.Do(func() {
+		if dirtyReader, ok := s.reader.(annotator_domain.DirtyFilesReader); ok {
+			s.inMemory, _ = dirtyReader.DirtyFiles()
+		}
+	})
+	_, served := s.inMemory[path]
+	return !served
 }
 
 // contentsFor loads the requested paths from the snapshot.
@@ -178,10 +288,20 @@ func (s *sourceSnapshot) isRacy(modTime time.Time) bool {
 // Returns *sourceSnapshot which is empty.
 func newSourceSnapshot(reader annotator_domain.FSReaderPort, takenAt time.Time) *sourceSnapshot {
 	return &sourceSnapshot{
-		reader:   reader,
-		contents: make(map[string][]byte),
-		hashes:   make(map[string]string),
-		takenAt:  takenAt,
-		mu:       sync.Mutex{},
+		reader:         reader,
+		contents:       make(map[string][]byte),
+		hashes:         make(map[string]string),
+		recent:         nil,
+		universe:       nil,
+		contentVersion: nil,
+		sources:        nil,
+		takenAt:        takenAt,
+		stats:          buildStatsCounters{},
+		mu:             sync.Mutex{},
+		inMemory:       nil,
+		inMemoryOnce:   sync.Once{},
+		stampedHits:    make(map[string]struct{}),
+		indexVersion:   0,
+		indexed:        false,
 	}
 }

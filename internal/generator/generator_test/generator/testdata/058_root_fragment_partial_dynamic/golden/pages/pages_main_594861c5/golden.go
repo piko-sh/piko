@@ -76,7 +76,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	rootAST.RootNodes = arena.GetRootNodesSlice(1)
 	tempVar1 := arena.GetNode()
 	tempVar1.NodeType = pikoruntime.NodeFragment
-	_, tempVar2Slice := arena.GetAttrSlice(5)
+	_, tempVar2Slice := arena.GetAttrSlice(4)
 	tempVar1.Attributes = tempVar2Slice
 	_, tempVar3Slice := arena.GetAttrWriterSlice(1)
 	tempVar1.AttributeWriters = tempVar3Slice
@@ -84,12 +84,12 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1.Children = tempVar4Slice
 	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"})
 	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "layout"})
+	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
+	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "main-content"})
 	tempVar5 := arena.GetDirectWriter()
 	tempVar5.SetName("test")
 	tempVar5.AppendEscapeString(pageData.Test)
 	tempVar1.AttributeWriters = append(tempVar1.AttributeWriters, tempVar5)
-	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "main-content"})
-	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
 	tempVar1.Children = append(tempVar1.Children, staticNode_1)
 	tempVar1.Children = append(tempVar1.Children, staticNode_2)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)

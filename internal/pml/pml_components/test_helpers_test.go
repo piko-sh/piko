@@ -60,16 +60,14 @@ func (b *TestNodeBuilder) WithAttribute(name, value string) *TestNodeBuilder {
 		Location: ast_domain.Location{
 			Line:   1,
 			Column: 1,
-			Offset: 0,
 		},
 		NameLocation: ast_domain.Location{
 			Line:   1,
 			Column: 1,
-			Offset: 0,
 		},
 		AttributeRange: ast_domain.Range{
-			Start: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-			End:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Start: ast_domain.Location{Line: 1, Column: 1},
+			End:   ast_domain.Location{Line: 1, Column: 1},
 		},
 	})
 	return b
@@ -92,7 +90,7 @@ func (b *TestNodeBuilder) AsFragmentNode() *TestNodeBuilder {
 }
 
 func (b *TestNodeBuilder) Build() *ast_domain.TemplateNode {
-	loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+	loc := ast_domain.Location{Line: 1, Column: 1}
 	nodeRange := ast_domain.Range{Start: loc, End: loc}
 
 	node := ast_domain.TemplateNode{}
@@ -161,7 +159,7 @@ func (b *TestContextBuilder) WithParentComponent(parent pml_domain.Component) *T
 
 func (b *TestContextBuilder) Build(node *ast_domain.TemplateNode, component pml_domain.Component) *pml_domain.TransformationContext {
 	if len(b.styles) > 0 {
-		loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+		loc := ast_domain.Location{Line: 1, Column: 1}
 		for key, value := range b.styles {
 			node.Attributes = append(node.Attributes, ast_domain.HTMLAttribute{
 				Name:           key,

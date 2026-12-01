@@ -23,7 +23,7 @@ import (
 	"slices"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
@@ -60,20 +60,20 @@ func (s *Server) tryFastPathSignatureHelp(ctx context.Context, params *protocol.
 
 	document, exists := s.workspace.GetDocument(uri)
 	if !exists {
-		l.Trace("Fast-path signature help: no document found",
+		l.Trace(ctx, "Fast-path signature help: no document found",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil
 	}
 
 	if !document.hasSignatureHelpPrerequisites() {
-		l.Trace("Fast-path signature help: document lacks analysis data",
+		l.Trace(ctx, "Fast-path signature help: document lacks analysis data",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil
 	}
 
 	content, ok := s.workspace.docCache.Get(uri)
 	if !ok {
-		l.Trace("Fast-path signature help: no content in cache",
+		l.Trace(ctx, "Fast-path signature help: no content in cache",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil
 	}
@@ -83,7 +83,7 @@ func (s *Server) tryFastPathSignatureHelp(ctx context.Context, params *protocol.
 		return nil
 	}
 
-	l.Debug("Fast-path signature help: attempting",
+	l.Debug(ctx, "Fast-path signature help: attempting",
 		logger_domain.String(keyURI, uri.Filename()),
 		logger_domain.String("function", callCtx.FunctionName),
 		logger_domain.String("base", callCtx.BaseExpression),
@@ -91,12 +91,12 @@ func (s *Server) tryFastPathSignatureHelp(ctx context.Context, params *protocol.
 
 	result := document.getSignatureHelpFast(ctx, callCtx, position)
 	if result == nil || len(result.Signatures) == 0 {
-		l.Debug("Fast-path signature help: resolution failed",
+		l.Debug(ctx, "Fast-path signature help: resolution failed",
 			logger_domain.String("function", callCtx.FunctionName))
 		return nil
 	}
 
-	l.Debug("Fast-path signature help: success",
+	l.Debug(ctx, "Fast-path signature help: success",
 		logger_domain.String("function", callCtx.FunctionName),
 		logger_domain.Int("activeParam", callCtx.ActiveParameter))
 
@@ -108,9 +108,9 @@ func (s *Server) tryFastPathSignatureHelp(ctx context.Context, params *protocol.
 //
 // Returns bool which is true when all required fields are present.
 func (d *document) hasSignatureHelpPrerequisites() bool {
-	return d.AnnotationResult != nil &&
-		d.AnnotationResult.AnnotatedAST != nil &&
-		d.AnalysisMap != nil &&
+	return d.annotation() != nil &&
+		d.annotation().AnnotatedAST != nil &&
+		d.hasScopes() &&
 		d.TypeInspector != nil
 }
 
@@ -123,13 +123,13 @@ func (d *document) hasSignatureHelpPrerequisites() bool {
 // Returns *protocol.SignatureHelp which contains the signature help, or nil if resolution
 // fails.
 func (d *document) getSignatureHelpFast(ctx context.Context, callCtx *signatureCallContext, position protocol.Position) *protocol.SignatureHelp {
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil {
 		return nil
 	}
 
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil {
+	analysisCtx, exists := d.scopeAt(targetNode)
+	if !exists {
 		return nil
 	}
 
@@ -151,14 +151,14 @@ func (d *document) getSignatureHelpFast(ctx context.Context, callCtx *signatureC
 // resolveFunctionSignatureFast looks up a standalone function signature.
 //
 // Takes callCtx (*signatureCallContext) which contains the function name.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides the current
-// package and source context.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides the current package and
+// source context.
 //
 // Returns *inspector_dto.FunctionSignature which is the resolved signature, or nil if not
 // found.
 func (d *document) resolveFunctionSignatureFast(
 	callCtx *signatureCallContext,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 ) *inspector_dto.FunctionSignature {
 	if analysisCtx.Symbols != nil {
 		if symbol, found := analysisCtx.Symbols.Find(callCtx.FunctionName); found && symbol.TypeInfo != nil {
@@ -187,8 +187,8 @@ func (d *document) resolveFunctionSignatureFast(
 // resolveMethodSignatureFast finds the signature for a method call.
 //
 // Takes callCtx (*signatureCallContext) which holds the base expression and method name.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides the current
-// package context.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides the current package
+// context.
 // Takes position (protocol.Position) which specifies the cursor position.
 //
 // Returns *inspector_dto.FunctionSignature which is the method signature, or nil if not
@@ -196,7 +196,7 @@ func (d *document) resolveFunctionSignatureFast(
 func (d *document) resolveMethodSignatureFast(
 	ctx context.Context,
 	callCtx *signatureCallContext,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 	position protocol.Position,
 ) *inspector_dto.FunctionSignature {
 	baseType := d.resolveExpressionFromText(ctx, callCtx.BaseExpression, position)
@@ -205,6 +205,7 @@ func (d *document) resolveMethodSignatureFast(
 	}
 
 	return d.TypeInspector.FindMethodSignature(
+		ctx,
 		baseType.TypeExpression,
 		callCtx.FunctionName,
 		analysisCtx.CurrentGoFullPackagePath,

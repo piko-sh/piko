@@ -212,7 +212,7 @@ func defaultTestRegistry() *MockRegistryPort {
 }
 
 func testHTTPRequest() *http.Request {
-	return httptest.NewRequest(http.MethodGet, "/test", nil)
+	return httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/test", nil)
 }
 
 func newTestCSRFMock() *security_domain.MockCSRFTokenService {

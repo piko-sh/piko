@@ -90,6 +90,13 @@ func (*MockCMSProvider) Type() collection_domain.ProviderType {
 	return collection_domain.ProviderTypeDynamic
 }
 
+// ConcurrencySafe reports whether the provider accepts concurrent calls.
+//
+// Returns bool which is always true.
+func (*MockCMSProvider) ConcurrencySafe() bool {
+	return true
+}
+
 // DiscoverCollections returns an empty list; the mock has no content types.
 //
 // Returns []collection_dto.CollectionInfo which is always empty for this mock.
@@ -99,7 +106,7 @@ func (*MockCMSProvider) DiscoverCollections(
 	_ collection_dto.ProviderConfig,
 ) ([]collection_dto.CollectionInfo, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Mock CMS provider discovery called")
+	l.Internal(ctx, "Mock CMS provider discovery called")
 	return []collection_dto.CollectionInfo{}, nil
 }
 
@@ -151,7 +158,7 @@ func (p *MockCMSProvider) GenerateRuntimeFetcher(
 	options collection_dto.FetchOptions,
 ) (*collection_dto.RuntimeFetcherCode, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Generating runtime fetcher for mock CMS",
+	l.Internal(ctx, "Generating runtime fetcher for mock CMS",
 		logger_domain.String("collection", collectionName))
 
 	fetcherFunc := p.buildFetcherFunctionAST(collectionName, targetType)

@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 )
 
@@ -133,17 +134,17 @@ func TestValidateAndReturn(t *testing.T) {
 	t.Run("valid sort", func(t *testing.T) {
 		t.Parallel()
 
-		artefact1 := &generator_dto.GeneratedArtefact{SuggestedPath: "a.go"}
-		artefact2 := &generator_dto.GeneratedArtefact{SuggestedPath: "b.go"}
+		artefact1 := &generator_domain.EmittedComponent{GeneratedArtefact: generator_dto.GeneratedArtefact{SuggestedPath: "a.go"}}
+		artefact2 := &generator_domain.EmittedComponent{GeneratedArtefact: generator_dto.GeneratedArtefact{SuggestedPath: "b.go"}}
 
 		sorter := &topologicalSorter{
-			artefactByPackagePath: map[string]*generator_dto.GeneratedArtefact{
+			artefactByPackagePath: map[string]*generator_domain.EmittedComponent{
 				"pkg/a": artefact1,
 				"pkg/b": artefact2,
 			},
 		}
 
-		sorted := []*generator_dto.GeneratedArtefact{artefact1, artefact2}
+		sorted := []*generator_domain.EmittedComponent{artefact1, artefact2}
 		result, err := sorter.validateAndReturn(sorted)
 		require.NoError(t, err)
 		assert.Equal(t, sorted, result)
@@ -153,14 +154,14 @@ func TestValidateAndReturn(t *testing.T) {
 		t.Parallel()
 
 		sorter := &topologicalSorter{
-			artefactByPackagePath: map[string]*generator_dto.GeneratedArtefact{
+			artefactByPackagePath: map[string]*generator_domain.EmittedComponent{
 				"pkg/a": {},
 				"pkg/b": {},
 				"pkg/c": {},
 			},
 		}
 
-		sorted := []*generator_dto.GeneratedArtefact{{}}
+		sorted := []*generator_domain.EmittedComponent{{}}
 		_, err := sorter.validateAndReturn(sorted)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "circular dependency detected")
@@ -171,7 +172,7 @@ func TestValidateAndReturn(t *testing.T) {
 		t.Parallel()
 
 		sorter := &topologicalSorter{
-			artefactByPackagePath: map[string]*generator_dto.GeneratedArtefact{},
+			artefactByPackagePath: map[string]*generator_domain.EmittedComponent{},
 		}
 
 		result, err := sorter.validateAndReturn(nil)

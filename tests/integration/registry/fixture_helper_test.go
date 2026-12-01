@@ -229,7 +229,7 @@ func insertFixtureData(t *testing.T, db *sql.DB, artefacts []fixtureArtefact, bl
 	t.Helper()
 
 	for _, br := range blobRefs {
-		_, err := db.Exec(`
+		_, err := db.ExecContext(t.Context(), `
 			INSERT INTO blob_reference (storage_key, storage_backend_id, ref_count, content_hash, size_bytes, mime_type, created_at, last_referenced_at)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			br.StorageKey, br.StorageBackendID, br.RefCount, br.ContentHash, br.SizeBytes, br.MimeType, br.CreatedAt, br.LastReferencedAt)
@@ -242,21 +242,21 @@ func insertFixtureData(t *testing.T, db *sql.DB, artefacts []fixtureArtefact, bl
 
 		dataFbs := registry_schema.BuildArtefactMeta(meta)
 
-		_, err := db.Exec(`
+		_, err := db.ExecContext(t.Context(), `
 			INSERT INTO artefact (id, source_path, created_at, updated_at, data_fbs)
 			VALUES (?, ?, ?, ?, ?)`,
 			art.ID, art.SourcePath, art.CreatedAt, art.UpdatedAt, dataFbs)
 		require.NoError(t, err, "failed to insert artefact: %s", art.ID)
 
 		for _, v := range art.Variants {
-			_, err := db.Exec(`
+			_, err := db.ExecContext(t.Context(), `
 				INSERT INTO variant (artefact_id, variant_id, storage_key, storage_backend_id, mime_type, size_bytes, status, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 				art.ID, v.VariantID, v.StorageKey, v.StorageBackendID, v.MimeType, v.SizeBytes, v.Status, v.CreatedAt)
 			require.NoError(t, err, "failed to insert variant: %s/%s", art.ID, v.VariantID)
 
 			for key, value := range v.Tags {
-				_, err := db.Exec(`
+				_, err := db.ExecContext(t.Context(), `
 					INSERT INTO variant_tag (artefact_id, variant_id, tag_key, tag_value)
 					VALUES (?, ?, ?, ?)`,
 					art.ID, v.VariantID, key, value)
@@ -275,7 +275,7 @@ func insertFixtureData(t *testing.T, db *sql.DB, artefacts []fixtureArtefact, bl
 				tagsJSON = buildTagsJSON(p.Tags)
 			}
 
-			_, err := db.Exec(`
+			_, err := db.ExecContext(t.Context(), `
 				INSERT INTO desired_profile (artefact_id, name, capability_name, priority, depends_on_json, tags_json)
 				VALUES (?, ?, ?, ?, ?, ?)`,
 				art.ID, p.Name, p.CapabilityName, p.Priority, dependsOnJSON, tagsJSON)

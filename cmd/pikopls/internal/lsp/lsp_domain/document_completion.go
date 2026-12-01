@@ -31,6 +31,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts/tstype"
 )
 
 const (
@@ -145,9 +146,7 @@ var (
 	}
 )
 
-// GetCompletions returns completion suggestions for the given position. It uses the
-// AnalysisMap to access the SymbolTable at that location and provides context-aware
-// suggestions based on what the user is typing.
+// GetCompletions finds suggestions at the cursor position.
 //
 // Takes position (protocol.Position) which specifies the cursor location.
 //
@@ -158,7 +157,7 @@ func (d *document) GetCompletions(ctx context.Context, position protocol.Positio
 		return d.getPKCCompletions(position)
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil || d.AnalysisMap == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil || !d.hasScopes() {
 		return &protocol.CompletionList{
 			IsIncomplete: false,
 			Items:        []protocol.CompletionItem{},
@@ -219,7 +218,7 @@ func (d *document) GetCompletions(ctx context.Context, position protocol.Positio
 // Returns *protocol.CompletionList which contains the available symbols.
 // Returns error when the scope lookup fails.
 func (d *document) getScopeCompletions(position protocol.Position) (*protocol.CompletionList, error) {
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil {
 		return &protocol.CompletionList{
 			IsIncomplete: false,
@@ -227,8 +226,8 @@ func (d *document) getScopeCompletions(position protocol.Position) (*protocol.Co
 		}, nil
 	}
 
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil || analysisCtx.Symbols == nil {
+	analysisCtx, exists := d.scopeAt(targetNode)
+	if !exists {
 		return &protocol.CompletionList{
 			IsIncomplete: false,
 			Items:        []protocol.CompletionItem{},
@@ -258,16 +257,16 @@ func (d *document) getScopeCompletions(position protocol.Position) (*protocol.Co
 // Returns *protocol.CompletionList which contains the matching symbols.
 // Returns error when the scope lookup fails.
 func (d *document) getScopeCompletionsWithPrefix(position protocol.Position, prefix string) (*protocol.CompletionList, error) {
-	if d.AnnotationResult == nil {
+	if d.annotation() == nil {
 		return emptyCompletionList(), nil
 	}
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil {
 		return emptyCompletionList(), nil
 	}
 
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil || analysisCtx.Symbols == nil {
+	analysisCtx, exists := d.scopeAt(targetNode)
+	if !exists {
 		return emptyCompletionList(), nil
 	}
 
@@ -318,7 +317,7 @@ func (d *document) getMemberCompletions(ctx context.Context, position protocol.P
 		return emptyCompletionList(), nil
 	}
 
-	namedType := d.resolveToNamedType(baseAnnotation, analysisCtx)
+	namedType := d.resolveToNamedType(ctx, baseAnnotation, analysisCtx)
 	if namedType == nil {
 		return emptyCompletionList(), nil
 	}
@@ -334,9 +333,9 @@ func (d *document) getMemberCompletions(ctx context.Context, position protocol.P
 //
 // Returns bool which is true when all required fields are present.
 func (d *document) hasCompletionPrerequisites() bool {
-	return d.AnnotationResult != nil &&
-		d.AnnotationResult.AnnotatedAST != nil &&
-		d.AnalysisMap != nil &&
+	return d.annotation() != nil &&
+		d.annotation().AnnotatedAST != nil &&
+		d.hasScopes() &&
 		d.TypeInspector != nil
 }
 
@@ -356,13 +355,13 @@ func (d *document) resolveBaseAnnotation(ctx context.Context, position protocol.
 		Character: position.Character - 1,
 	}
 
-	if baseExprNode, _ := findExpressionAtPosition(ctx, d.AnnotationResult.AnnotatedAST, posBeforeDot, d.URI.Filename()); baseExprNode != nil {
+	if baseExprNode, _ := findExpressionAtPosition(ctx, d.annotation().AnnotatedAST, posBeforeDot, d.URI.Filename()); baseExprNode != nil {
 		if ann := baseExprNode.GetGoAnnotation(); ann != nil && ann.ResolvedType != nil {
 			return ann
 		}
 	}
 
-	l.Trace("Completion: AST lookup failed, using text-based resolution",
+	l.Trace(ctx, "Completion: AST lookup failed, using text-based resolution",
 		logger_domain.String("baseExpr", baseExpr))
 
 	resolvedType := d.resolveExpressionFromText(ctx, baseExpr, position)
@@ -379,16 +378,16 @@ func (d *document) resolveBaseAnnotation(ctx context.Context, position protocol.
 //
 // Takes position (protocol.Position) which specifies the cursor location.
 //
-// Returns *annotator_domain.AnalysisContext which provides the analysis context for the
-// node at the position, or nil if no node is found.
-func (d *document) getCompletionContext(position protocol.Position) *annotator_domain.AnalysisContext {
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+// Returns *annotator_dto.EditorScope which provides the analysis context for the node at
+// the position, or nil if no node is found.
+func (d *document) getCompletionContext(position protocol.Position) *annotator_dto.EditorScope {
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil {
 		return nil
 	}
 
-	analysisCtx, exists := d.AnalysisMap[targetNode]
-	if !exists || analysisCtx == nil {
+	analysisCtx, exists := d.scopeAt(targetNode)
+	if !exists {
 		return nil
 	}
 	return analysisCtx
@@ -398,16 +397,22 @@ func (d *document) getCompletionContext(position protocol.Position) *annotator_d
 //
 // Takes baseAnnotation (*ast_domain.GoGeneratorAnnotation) which contains the type to
 // resolve.
-// Takes analysisCtx (*annotator_domain.AnalysisContext) which provides the current
-// analysis context, including source paths.
+// Takes analysisCtx (*annotator_dto.EditorScope) which provides the current analysis
+// context, including source paths.
 //
 // Returns *inspector_dto.Type which is the resolved named type, or nil if resolution
 // fails.
 func (d *document) resolveToNamedType(
+	ctx context.Context,
 	baseAnnotation *ast_domain.GoGeneratorAnnotation,
-	analysisCtx *annotator_domain.AnalysisContext,
+	analysisCtx *annotator_dto.EditorScope,
 ) *inspector_dto.Type {
+	if namedType := lookupTypeByCanonicalIdentity(d.TypeInspector, baseAnnotation.ResolvedType); namedType != nil {
+		return namedType
+	}
+
 	resolvedType := d.TypeInspector.ResolveToUnderlyingAST(
+		ctx,
 		baseAnnotation.ResolvedType.TypeExpression,
 		analysisCtx.CurrentGoSourcePath,
 	)
@@ -421,18 +426,38 @@ func (d *document) resolveToNamedType(
 		return namedType
 	}
 
-	return resolveTypeViaCanonicalPath(d.TypeInspector, baseAnnotation.ResolvedType)
+	return lookupTypeByCanonicalPath(d.TypeInspector, baseAnnotation.ResolvedType)
 }
 
-// resolveTypeViaCanonicalPath resolves a type using the canonical package path stored in
-// the annotation.
+// lookupTypeByCanonicalIdentity finds the named type a resolved annotation refers to
+// through its canonical type string, without consulting the document's import aliases.
 //
-// Takes ti (TypeInspectorPort) which provides type resolution.
-// Takes resolvedType (*ast_domain.ResolvedTypeInfo) which contains the canonical package
+// Takes ti (TypeInspectorPort) which provides type lookup.
+// Takes resolvedType (*ast_domain.ResolvedTypeInfo) which carries the type expression and
+// its canonical type string.
+//
+// Returns *inspector_dto.Type which is the declared type, or nil when the annotation has
+// no usable canonical identity.
+func lookupTypeByCanonicalIdentity(ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
+	if resolvedType == nil {
+		return nil
+	}
+	namedType, _, ok := ti.ResolveCanonicalNamedType(resolvedType.TypeExpression, resolvedType.CanonicalTypeString)
+	if !ok {
+		return nil
+	}
+	return namedType
+}
+
+// lookupTypeByCanonicalPath finds the named type a resolved annotation refers to through
+// its canonical package path.
+//
+// Takes ti (TypeInspectorPort) which provides type lookup.
+// Takes resolvedType (*ast_domain.ResolvedTypeInfo) which carries the canonical package
 // path from the original type resolution.
 //
-// Returns *inspector_dto.Type which is the resolved type, or nil if lookup fails.
-func resolveTypeViaCanonicalPath(ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
+// Returns *inspector_dto.Type which is the declared type, or nil if lookup fails.
+func lookupTypeByCanonicalPath(ti TypeInspectorPort, resolvedType *ast_domain.ResolvedTypeInfo) *inspector_dto.Type {
 	if resolvedType == nil || resolvedType.CanonicalPackagePath == "" {
 		return nil
 	}
@@ -442,13 +467,7 @@ func resolveTypeViaCanonicalPath(ti TypeInspectorPort, resolvedType *ast_domain.
 		return nil
 	}
 
-	directExpr := &goast.Ident{Name: typeName}
-	namedType, _ := ti.ResolveExprToNamedType(
-		directExpr,
-		resolvedType.CanonicalPackagePath,
-		"",
-	)
-	return namedType
+	return ti.LookupNamed(resolvedType.CanonicalPackagePath, typeName)
 }
 
 // directiveCompletionInfo holds completion details for a directive.
@@ -493,7 +512,7 @@ func (*document) getDirectiveCompletions(prefix string) (*protocol.CompletionLis
 // Returns *protocol.CompletionList which contains the matching completions.
 // Returns error when the completion list cannot be built.
 func (d *document) getPartialAliasCompletions(prefix string) (*protocol.CompletionList, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return emptyCompletionList(), nil
 	}
 
@@ -514,7 +533,8 @@ func (d *document) getPartialAliasCompletions(prefix string) (*protocol.Completi
 // Returns *annotator_dto.VirtualComponent which matches the document's file path, or nil
 // if no match is found.
 func (d *document) findCurrentComponent() *annotator_dto.VirtualComponent {
-	if d.ProjectResult == nil || d.ProjectResult.VirtualModule == nil || d.ProjectResult.VirtualModule.Graph == nil {
+	virtualModule := d.virtualModule()
+	if virtualModule == nil || virtualModule.Graph == nil {
 		return nil
 	}
 
@@ -523,7 +543,7 @@ func (d *document) findCurrentComponent() *annotator_dto.VirtualComponent {
 		return nil
 	}
 
-	for _, comp := range d.ProjectResult.VirtualModule.ComponentsByHash {
+	for _, comp := range virtualModule.ComponentsByHash {
 		if comp.Source.SourcePath == filePath {
 			return comp
 		}
@@ -606,7 +626,7 @@ func (*document) getEventPlaceholderCompletions(prefix string) []protocol.Comple
 // current component.
 // Returns error when completion generation fails.
 func (d *document) getPartialNameCompletions(prefix string) (*protocol.CompletionList, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return emptyCompletionList(), nil
 	}
 
@@ -642,11 +662,11 @@ func (d *document) getPartialNameCompletions(prefix string) (*protocol.Completio
 // Returns *protocol.CompletionList which contains matching element references.
 // Returns error when extraction fails.
 func (d *document) getRefCompletions(prefix string) (*protocol.CompletionList, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return emptyCompletionList(), nil
 	}
 
-	refNames := extractPRefNames(d.AnnotationResult.AnnotatedAST, d.URI.Filename())
+	refNames := extractPRefNames(d.annotation().AnnotatedAST, d.URI.Filename())
 
 	items := make([]protocol.CompletionItem, 0, len(refNames))
 	for _, name := range refNames {
@@ -744,7 +764,6 @@ func (d *document) getFieldCompletionsJS(
 		return emptyCompletionList(), nil
 	}
 
-	tsGen := newTypeScriptGenerator()
 	items := make([]protocol.CompletionItem, 0, len(namedType.Fields))
 
 	for _, field := range namedType.Fields {
@@ -756,7 +775,7 @@ func (d *document) getFieldCompletionsJS(
 			continue
 		}
 
-		tsType := tsGen.goTypeToTypeScript(field)
+		tsType := tstype.Of(field, tstype.ModeDeclared)
 
 		items = append(items, protocol.CompletionItem{
 			Label:  field.Name,
@@ -885,11 +904,12 @@ func (*document) getPikoSubNamespaceCompletions(namespace, prefix string) (*prot
 // Returns *protocol.CompletionList which contains action completions.
 // Returns error when completion fails.
 func (d *document) getActionNamespaceCompletions(prefix string) (*protocol.CompletionList, error) {
-	if d.ProjectResult == nil || d.ProjectResult.VirtualModule == nil {
+	virtualModule := d.virtualModule()
+	if virtualModule == nil {
 		return &protocol.CompletionList{IsIncomplete: false, Items: []protocol.CompletionItem{}}, nil
 	}
 
-	manifest := d.ProjectResult.VirtualModule.ActionManifest
+	manifest := virtualModule.ActionManifest
 	if manifest == nil || len(manifest.Actions) == 0 {
 		return &protocol.CompletionList{IsIncomplete: false, Items: []protocol.CompletionItem{}}, nil
 	}
@@ -1363,8 +1383,8 @@ func extractPRefNames(tree *ast_domain.TemplateAST, docPath string) []string {
 			}
 		}
 
-		if node.DirRef != nil && node.DirRef.RawExpression != "" {
-			name := node.DirRef.RawExpression
+		if node.GetDirective(ast_domain.DirectiveRef) != nil && node.GetDirective(ast_domain.DirectiveRef).RawExpression != "" {
+			name := node.GetDirective(ast_domain.DirectiveRef).RawExpression
 			if !seen[name] {
 				seen[name] = true
 				refNames = append(refNames, name)

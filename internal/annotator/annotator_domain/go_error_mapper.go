@@ -28,6 +28,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/safeconv"
 )
 
 // goCompileError holds a single error from the Go compiler.
@@ -186,9 +187,8 @@ func mapGoErrorToDiagnostic(ctx context.Context, goErr *goCompileError, virtualM
 		Code:        annotator_dto.CodeGoCompilationError,
 		RelatedInfo: nil,
 		Location: ast_domain.Location{
-			Line:   pkLocation.Line,
-			Column: pkLocation.Column,
-			Offset: 0,
+			Line:   safeconv.IntToInt32(pkLocation.Line),
+			Column: safeconv.IntToInt32(pkLocation.Column),
 		},
 		SourceLength: pkLocation.Length,
 		Severity:     ast_domain.Error,
@@ -223,7 +223,7 @@ func createDiagnosticForGoFile(ctx context.Context, goErr *goCompileError, vm *a
 
 	sourceBytes, err := fsReader.ReadFile(ctx, sourcePath)
 	if err != nil {
-		l.Trace("Failed to read Go source file for error mapping",
+		l.Trace(ctx, "Failed to read Go source file for error mapping",
 			logger_domain.String("source_path", sourcePath),
 			logger_domain.Error(err),
 		)
@@ -247,9 +247,8 @@ func createDiagnosticForGoFile(ctx context.Context, goErr *goCompileError, vm *a
 		Code:        annotator_dto.CodeGoCompilationError,
 		RelatedInfo: nil,
 		Location: ast_domain.Location{
-			Line:   goErr.Line,
-			Column: goErr.Column,
-			Offset: 0,
+			Line:   safeconv.IntToInt32(goErr.Line),
+			Column: safeconv.IntToInt32(goErr.Column),
 		},
 		SourceLength: length,
 		Severity:     ast_domain.Error,
@@ -298,7 +297,7 @@ func mapGeneratedLineToSource(ctx context.Context, goErr *goCompileError, vc *an
 	if vc.Source.SourcePath != "" {
 		sourceBytes, err := fsReader.ReadFile(ctx, vc.Source.SourcePath)
 		if err != nil {
-			l.Trace("Failed to read PK source file for error mapping",
+			l.Trace(ctx, "Failed to read PK source file for error mapping",
 				logger_domain.String("source_path", vc.Source.SourcePath),
 				logger_domain.Error(err),
 			)
@@ -423,7 +422,7 @@ func isCommentLine(line string) bool {
 func estimateLineFromGeneratedLine(generatedLine int, vc *annotator_dto.VirtualComponent) int {
 	if vc.Source.Script != nil && vc.Source.Script.ScriptStartLocation.Line > 0 {
 		offset := max(generatedLine-generatedLinePreambleEstimate, 1)
-		return vc.Source.Script.ScriptStartLocation.Line + offset
+		return int(vc.Source.Script.ScriptStartLocation.Line) + offset
 	}
 
 	return generatedLine

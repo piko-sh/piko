@@ -165,7 +165,7 @@ func (s *Server) Start(ctx context.Context) error {
 	s.actualAddress.Store(&addr)
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Notice("Starting gRPC monitoring server",
+	l.Notice(ctx, "Starting gRPC monitoring server",
 		String("address", addr),
 	)
 
@@ -198,7 +198,7 @@ func (s *Server) Start(ctx context.Context) error {
 // timeout expires.
 func (s *Server) Stop(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
-	l.Notice("Stopping gRPC monitoring server")
+	l.Notice(ctx, "Stopping gRPC monitoring server")
 
 	done := make(chan struct{})
 	go func() {
@@ -208,9 +208,9 @@ func (s *Server) Stop(ctx context.Context) {
 
 	select {
 	case <-done:
-		l.Notice("gRPC monitoring server stopped gracefully")
+		l.Notice(ctx, "gRPC monitoring server stopped gracefully")
 	case <-time.After(gracefulStopTimeout):
-		l.Warn("gRPC monitoring server graceful stop timed out, forcing stop")
+		l.Warn(ctx, "gRPC monitoring server graceful stop timed out, forcing stop")
 		s.grpcServer.Stop()
 	}
 }
@@ -232,7 +232,7 @@ func (s *Server) Address() string {
 func (s *Server) listen(ctx context.Context) (net.Listener, error) {
 	_, l := logger_domain.From(ctx, log)
 	if !s.config.AutoNextPort {
-		listener, err := net.Listen("tcp", s.config.Address)
+		listener, err := new(net.ListenConfig).Listen(ctx, "tcp", s.config.Address)
 		if err != nil {
 			return nil, fmt.Errorf("failed to listen on %s: %w", s.config.Address, err)
 		}
@@ -249,7 +249,7 @@ func (s *Server) listen(ctx context.Context) (net.Listener, error) {
 		return nil, fmt.Errorf("invalid port in monitoring address %q: %w", s.config.Address, err)
 	}
 
-	l.Internal("Starting gRPC monitoring server with auto-port selection",
+	l.Internal(ctx, "Starting gRPC monitoring server with auto-port selection",
 		Int("initial_port", initialPort),
 		Int("max_retries", maxPortRetries))
 
@@ -257,10 +257,10 @@ func (s *Server) listen(ctx context.Context) (net.Listener, error) {
 		currentPort := initialPort + i
 		addr := net.JoinHostPort(host, strconv.Itoa(currentPort))
 
-		listener, listenErr := net.Listen("tcp", addr)
+		listener, listenErr := new(net.ListenConfig).Listen(ctx, "tcp", addr)
 		if listenErr == nil {
 			if i > 0 {
-				l.Notice("gRPC monitoring server using alternative port",
+				l.Notice(ctx, "gRPC monitoring server using alternative port",
 					Int("port", currentPort),
 					String("address", addr))
 			}
@@ -271,7 +271,7 @@ func (s *Server) listen(ctx context.Context) (net.Listener, error) {
 			return nil, fmt.Errorf("failed to listen on %s: %w", addr, listenErr)
 		}
 
-		l.Warn("Monitoring port in use, trying next port...",
+		l.Warn(ctx, "Monitoring port in use, trying next port...",
 			String("address", addr),
 			Int("attempt", i+1))
 	}

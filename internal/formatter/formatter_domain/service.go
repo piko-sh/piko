@@ -68,7 +68,7 @@ func (s *formatterServiceImpl) FormatWithOptions(ctx context.Context, source []b
 	s.recordFormatMetrics(ctx, source)
 	defer s.recordformatDuration(ctx, startTime)
 
-	l.Trace("Starting format operation", logger_domain.Int("sourceSize", len(source)))
+	l.Trace(ctx, "Starting format operation", logger_domain.Int("sourceSize", len(source)))
 
 	fileFormat := s.detectFileFormat(source, opts)
 
@@ -94,7 +94,7 @@ func (s *formatterServiceImpl) FormatRange(ctx context.Context, source []byte, f
 		opts = s.options
 	}
 
-	l.Trace("Starting range format operation",
+	l.Trace(ctx, "Starting range format operation",
 		logger_domain.Int("sourceSize", len(source)),
 		logger_domain.Int("startLine", int(formatRange.StartLine)),
 		logger_domain.Int("endLine", int(formatRange.EndLine)))
@@ -118,7 +118,7 @@ func (s *formatterServiceImpl) FormatRange(ctx context.Context, source []byte, f
 		formattedEnd:   formattedEndOffset,
 	})
 
-	l.Trace("Range format operation completed",
+	l.Trace(ctx, "Range format operation completed",
 		logger_domain.Int("originalSize", len(source)),
 		logger_domain.Int("resultSize", len(result)))
 
@@ -165,7 +165,7 @@ func (s *formatterServiceImpl) formatPK(ctx context.Context, source []byte, opts
 	sfcResult, err := sfcparser.Parse(source)
 	if err != nil {
 		formatErrorCount.Add(ctx, 1)
-		l.Error("Failed to parse SFC", logger_domain.Error(err))
+		l.Error(ctx, "Failed to parse SFC", logger_domain.Error(err))
 		return nil, fmt.Errorf("parsing SFC: %w", err)
 	}
 
@@ -178,7 +178,7 @@ func (s *formatterServiceImpl) formatPK(ctx context.Context, source []byte, opts
 	resultBytes := []byte(result)
 
 	formatBytesOut.Add(ctx, int64(len(resultBytes)))
-	l.Trace("Format operation completed (PK)",
+	l.Trace(ctx, "Format operation completed (PK)",
 		logger_domain.Int("inputSize", len(source)),
 		logger_domain.Int("outputSize", len(resultBytes)))
 
@@ -195,12 +195,11 @@ func (s *formatterServiceImpl) formatPK(ctx context.Context, source []byte, opts
 // Returns error when the HTML cannot be parsed or contains errors.
 func (*formatterServiceImpl) formatHTMLOnly(ctx context.Context, source []byte, opts *FormatOptions) ([]byte, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Formatting plain HTML", logger_domain.Int("sourceSize", len(source)))
+	l.Trace(ctx, "Formatting plain HTML", logger_domain.Int("sourceSize", len(source)))
 
 	startLocation := &ast_domain.Location{
 		Line:   1,
 		Column: 1,
-		Offset: 0,
 	}
 
 	var tree *ast_domain.TemplateAST
@@ -214,7 +213,7 @@ func (*formatterServiceImpl) formatHTMLOnly(ctx context.Context, source []byte, 
 
 	if err != nil {
 		formatErrorCount.Add(ctx, 1)
-		l.Error("Failed to parse HTML", logger_domain.Error(err))
+		l.Error(ctx, "Failed to parse HTML", logger_domain.Error(err))
 		return nil, fmt.Errorf("parsing HTML: %w", err)
 	}
 
@@ -236,7 +235,7 @@ func (*formatterServiceImpl) formatHTMLOnly(ctx context.Context, source []byte, 
 	resultBytes := []byte(result)
 
 	formatBytesOut.Add(ctx, int64(len(resultBytes)))
-	l.Trace("Format operation completed (HTML)",
+	l.Trace(ctx, "Format operation completed (HTML)",
 		logger_domain.Int("inputSize", len(source)),
 		logger_domain.Int("outputSize", len(resultBytes)))
 
@@ -271,10 +270,10 @@ func (s *formatterServiceImpl) formatTemplateBlock(ctx context.Context, template
 		return ""
 	}
 
-	l.Trace("Formatting template block", logger_domain.Int("templateSize", len(template)))
+	l.Trace(ctx, "Formatting template block", logger_domain.Int("templateSize", len(template)))
 	formatted, err := s.formatTemplate(ctx, template, opts)
 	if err != nil {
-		l.Error("Failed to format template", logger_domain.Error(err))
+		l.Error(ctx, "Failed to format template", logger_domain.Error(err))
 		return template
 	}
 	return formatted
@@ -294,10 +293,10 @@ func (s *formatterServiceImpl) formatScriptBlocks(ctx context.Context, scripts [
 		script := scripts[i]
 
 		if script.IsGo() && script.Content != "" {
-			l.Trace("Formatting Go script block", logger_domain.Int("scriptIndex", i))
+			l.Trace(ctx, "Formatting Go script block", logger_domain.Int("scriptIndex", i))
 			formatted, err := s.formatGoScript(script.Content)
 			if err != nil {
-				l.Warn("Failed to format Go script, keeping original",
+				l.Warn(ctx, "Failed to format Go script, keeping original",
 					logger_domain.Int("scriptIndex", i),
 					logger_domain.Error(err))
 			} else {
@@ -325,10 +324,10 @@ func (s *formatterServiceImpl) formatStyleBlocks(ctx context.Context, styles []s
 		style := styles[i]
 
 		if style.Content != "" {
-			l.Trace("Formatting style block", logger_domain.Int("styleIndex", i))
+			l.Trace(ctx, "Formatting style block", logger_domain.Int("styleIndex", i))
 			formatted, err := s.formatCSS(style.Content, opts)
 			if err != nil {
-				l.Warn("Failed to format style block, keeping original",
+				l.Warn(ctx, "Failed to format style block, keeping original",
 					logger_domain.Int("styleIndex", i),
 					logger_domain.Error(err))
 			} else {
@@ -357,10 +356,10 @@ func (s *formatterServiceImpl) formatI18nBlocks(ctx context.Context, i18nBlocks 
 		lang := i18n.Attributes["lang"]
 
 		if (lang == "json" || lang == "") && i18n.Content != "" {
-			l.Trace("Formatting i18n block", logger_domain.Int("i18nIndex", i))
+			l.Trace(ctx, "Formatting i18n block", logger_domain.Int("i18nIndex", i))
 			formatted, err := s.formatI18nJSON(i18n.Content)
 			if err != nil {
-				l.Warn("Failed to format i18n block, keeping original",
+				l.Warn(ctx, "Failed to format i18n block, keeping original",
 					logger_domain.Int("i18nIndex", i),
 					logger_domain.Error(err))
 			} else {
@@ -385,7 +384,6 @@ func (*formatterServiceImpl) formatTemplate(ctx context.Context, templateContent
 	tree, err := ast_domain.ParseWithOptions(ctx, templateContent, "formatter", &ast_domain.Location{
 		Line:   1,
 		Column: 1,
-		Offset: 0,
 	}, &ast_domain.ParseOptions{
 		RawMode:                false,
 		DecodeStaticAttributes: false,

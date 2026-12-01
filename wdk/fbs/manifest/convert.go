@@ -21,7 +21,7 @@ package manifest
 import (
 	"errors"
 
-	gen_fb "piko.sh/piko/internal/generator/generator_schema/generator_schema_gen"
+	gen_fb "piko.sh/piko/internal/pagecontract/pagecontract_schema/pagecontract_schema_gen"
 )
 
 var (

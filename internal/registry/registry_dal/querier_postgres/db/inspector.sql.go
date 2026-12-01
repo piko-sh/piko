@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const listallartefactswithdata = `SELECT id, source_path, created_at, updated_at, data_fbs
+const listAllArtefactsWithData = `SELECT id, source_path, created_at, updated_at, data_fbs
 FROM registry_artefact;`
 
 type ListAllArtefactsWithDataRow struct {
@@ -16,7 +16,7 @@ type ListAllArtefactsWithDataRow struct {
 }
 
 func (queries *Queries) ListAllArtefactsWithData(ctx context.Context) ([]ListAllArtefactsWithDataRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listallartefactswithdata)
+	rows, err := queries.reader.QueryContext(ctx, listAllArtefactsWithData)
 	if err != nil {
 		return nil, err
 	}
@@ -35,7 +35,7 @@ func (queries *Queries) ListAllArtefactsWithData(ctx context.Context) ([]ListAll
 	return results, nil
 }
 
-const listrecentartefactswithdata = `SELECT id, source_path, created_at, updated_at, data_fbs
+const listRecentArtefactsWithData = `SELECT id, source_path, created_at, updated_at, data_fbs
 FROM registry_artefact
 ORDER BY updated_at DESC
 LIMIT $1;`
@@ -49,18 +49,23 @@ type ListRecentArtefactsWithDataRow struct {
 }
 
 func (queries *Queries) ListRecentArtefactsWithData(ctx context.Context, limit int) ([]ListRecentArtefactsWithDataRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listrecentartefactswithdata, limit)
+	rows, err := queries.reader.QueryContext(ctx, listRecentArtefactsWithData, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListRecentArtefactsWithDataRow
-	for rows.Next() {
-		var row ListRecentArtefactsWithDataRow
-		if err := rows.Scan(&row.ID, &row.SourcePath, &row.CreatedAt, &row.UpdatedAt, &row.DataFbs); err != nil {
-			return nil, err
+	if rows.Next() {
+		if limit > 0 {
+			results = make([]ListRecentArtefactsWithDataRow, 0, min(limit, 256))
 		}
-		results = append(results, row)
+		for more := true; more; more = rows.Next() {
+			var row ListRecentArtefactsWithDataRow
+			if err := rows.Scan(&row.ID, &row.SourcePath, &row.CreatedAt, &row.UpdatedAt, &row.DataFbs); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -68,7 +73,7 @@ func (queries *Queries) ListRecentArtefactsWithData(ctx context.Context, limit i
 	return results, nil
 }
 
-const listvariantstatuscounts = `SELECT status, COUNT(*) AS variant_count
+const listVariantStatusCounts = `SELECT status, COUNT(*) AS variant_count
 FROM registry_variant
 GROUP BY status;`
 
@@ -78,7 +83,7 @@ type ListVariantStatusCountsRow struct {
 }
 
 func (queries *Queries) ListVariantStatusCounts(ctx context.Context) ([]ListVariantStatusCountsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listvariantstatuscounts)
+	rows, err := queries.reader.QueryContext(ctx, listVariantStatusCounts)
 	if err != nil {
 		return nil, err
 	}

@@ -41,16 +41,16 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		require.Len(t, tree.RootNodes, 3)
 
 		divNode := findNodeByTagFromRoots(t, tree.RootNodes, "div")
-		assert.Equal(t, 2, divNode.Location.Line, "div line")
-		assert.Equal(t, 1, divNode.Location.Column, "div column")
+		assert.Equal(t, int32(2), divNode.Location.Line, "div line")
+		assert.Equal(t, int32(1), divNode.Location.Column, "div column")
 
 		pNode := findNodeByTagFromRoots(t, tree.RootNodes, "p")
-		assert.Equal(t, 3, pNode.Location.Line, "p line")
-		assert.Equal(t, 3, pNode.Location.Column, "p column")
+		assert.Equal(t, int32(3), pNode.Location.Line, "p line")
+		assert.Equal(t, int32(3), pNode.Location.Column, "p column")
 
 		spanNode := findNodeByTagFromRoots(t, tree.RootNodes, "span")
-		assert.Equal(t, 4, spanNode.Location.Line, "span line")
-		assert.Equal(t, 1, spanNode.Location.Column, "span column")
+		assert.Equal(t, int32(4), spanNode.Location.Line, "span line")
+		assert.Equal(t, int32(1), spanNode.Location.Column, "span column")
 	})
 
 	t.Run("single-line element with various attributes", func(t *testing.T) {
@@ -60,28 +60,28 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		assert.Equal(t, 1, node.Location.Line, "element line")
-		assert.Equal(t, 1, node.Location.Column, "element column")
+		assert.Equal(t, int32(1), node.Location.Line, "element line")
+		assert.Equal(t, int32(1), node.Location.Column, "element column")
 
 		idAttr := getAttribute(t, node, "id")
-		assert.Equal(t, 1, idAttr.Location.Line, "id attr line")
-		assert.Equal(t, 10, idAttr.Location.Column, "id attr value column")
+		assert.Equal(t, int32(1), idAttr.Location.Line, "id attr line")
+		assert.Equal(t, int32(10), idAttr.Location.Column, "id attr value column")
 
 		classAttr := getAttribute(t, node, "class")
-		assert.Equal(t, 1, classAttr.Location.Line, "class attr line")
-		assert.Equal(t, 23, classAttr.Location.Column, "class attr value column")
+		assert.Equal(t, int32(1), classAttr.Location.Line, "class attr line")
+		assert.Equal(t, int32(23), classAttr.Location.Column, "class attr value column")
 
 		disabledAttr := getAttribute(t, node, "disabled")
-		assert.Equal(t, 1, disabledAttr.Location.Line, "disabled attr line")
-		assert.Equal(t, 29, disabledAttr.Location.Column, "disabled attr key column")
+		assert.Equal(t, int32(1), disabledAttr.Location.Line, "disabled attr line")
+		assert.Equal(t, int32(29), disabledAttr.Location.Column, "disabled attr key column")
 
-		require.NotNil(t, node.DirIf)
-		assert.Equal(t, 1, node.DirIf.Location.Line, "p-if line")
-		assert.Equal(t, 44, node.DirIf.Location.Column, "p-if value column")
+		require.NotNil(t, node.GetDirective(DirectiveIf))
+		assert.Equal(t, int32(1), node.GetDirective(DirectiveIf).Location.Line, "p-if line")
+		assert.Equal(t, int32(44), node.GetDirective(DirectiveIf).Location.Column, "p-if value column")
 
 		titleAttr := getDynamicAttribute(t, node, "title")
-		assert.Equal(t, 1, titleAttr.Location.Line, ":title line")
-		assert.Equal(t, 58, titleAttr.Location.Column, ":title value column")
+		assert.Equal(t, int32(1), titleAttr.Location.Line, ":title line")
+		assert.Equal(t, int32(58), titleAttr.Location.Column, ":title value column")
 	})
 
 	t.Run("multi-line element with attributes", func(t *testing.T) {
@@ -95,22 +95,22 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "button")
 
-		assert.Equal(t, 1, node.Location.Line, "element line")
-		assert.Equal(t, 1, node.Location.Column, "element column")
+		assert.Equal(t, int32(1), node.Location.Line, "element line")
+		assert.Equal(t, int32(1), node.Location.Column, "element column")
 
 		classAttr := getAttribute(t, node, "class")
-		assert.Equal(t, 2, classAttr.Location.Line, "class attr line")
-		assert.Equal(t, 14, classAttr.Location.Column, "class attr value column")
+		assert.Equal(t, int32(2), classAttr.Location.Line, "class attr line")
+		assert.Equal(t, int32(14), classAttr.Location.Column, "class attr value column")
 
-		require.Contains(t, node.OnEvents, "click")
-		require.Len(t, node.OnEvents["click"], 1)
-		onClickDirective := node.OnEvents["click"][0]
-		assert.Equal(t, 3, onClickDirective.Location.Line, "p-on:click line")
-		assert.Equal(t, 19, onClickDirective.Location.Column, "p-on:click value column")
+		require.Contains(t, node.OnEvents(), "click")
+		require.Len(t, node.OnEvents()["click"], 1)
+		onClickDirective := node.OnEvents()["click"][0]
+		assert.Equal(t, int32(3), onClickDirective.Location.Line, "p-on:click line")
+		assert.Equal(t, int32(19), onClickDirective.Location.Column, "p-on:click value column")
 
 		disabledAttr := getDynamicAttribute(t, node, "disabled")
-		assert.Equal(t, 4, disabledAttr.Location.Line, ":disabled line")
-		assert.Equal(t, 18, disabledAttr.Location.Column, ":disabled value column")
+		assert.Equal(t, int32(4), disabledAttr.Location.Line, ":disabled line")
+		assert.Equal(t, int32(18), disabledAttr.Location.Column, ":disabled value column")
 	})
 
 	t.Run("diagnostic location for single-line expression error", func(t *testing.T) {
@@ -124,8 +124,8 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		require.Len(t, tree.Diagnostics, 1)
 
 		diagnostic := tree.Diagnostics[0]
-		assert.Equal(t, 1, diagnostic.Location.Line, "diagnostic line should be on the same line")
-		assert.Equal(t, 26, diagnostic.Location.Column, "diagnostic column should be absolute in the file")
+		assert.Equal(t, int32(1), diagnostic.Location.Line, "diagnostic line should be on the same line")
+		assert.Equal(t, int32(26), diagnostic.Location.Column, "diagnostic column should be absolute in the file")
 	})
 
 	t.Run("diagnostic location for multi-line attribute expression error", func(t *testing.T) {
@@ -143,8 +143,8 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		require.Len(t, tree.Diagnostics, 1)
 
 		diagnostic := tree.Diagnostics[0]
-		assert.Equal(t, 4, diagnostic.Location.Line, "diagnostic line should be absolute in the file")
-		assert.Equal(t, 20, diagnostic.Location.Column, "diagnostic column should be relative to its own line")
+		assert.Equal(t, int32(4), diagnostic.Location.Line, "diagnostic line should be absolute in the file")
+		assert.Equal(t, int32(20), diagnostic.Location.Column, "diagnostic column should be relative to its own line")
 	})
 
 	t.Run("diagnostic location inside template literal in attribute", func(t *testing.T) {
@@ -158,8 +158,8 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		require.Len(t, tree.Diagnostics, 1)
 
 		diagnostic := tree.Diagnostics[0]
-		assert.Equal(t, 1, diagnostic.Location.Line, "diagnostic line should be correct")
-		assert.Equal(t, 28, diagnostic.Location.Column, "diagnostic column should be absolute and correctly calculated")
+		assert.Equal(t, int32(1), diagnostic.Location.Line, "diagnostic line should be correct")
+		assert.Equal(t, int32(28), diagnostic.Location.Column, "diagnostic column should be absolute and correctly calculated")
 	})
 
 	t.Run("diagnostic location in template literal with newlines", func(t *testing.T) {
@@ -173,7 +173,7 @@ func TestLocationTracking_Comprehensive(t *testing.T) {
 		require.Len(t, tree.Diagnostics, 1)
 
 		diagnostic := tree.Diagnostics[0]
-		assert.Equal(t, 2, diagnostic.Location.Line, "diagnostic line should be absolute")
-		assert.Equal(t, 9, diagnostic.Location.Column, "diagnostic column should be relative to its line start")
+		assert.Equal(t, int32(2), diagnostic.Location.Line, "diagnostic line should be absolute")
+		assert.Equal(t, int32(9), diagnostic.Location.Column, "diagnostic column should be relative to its line start")
 	})
 }

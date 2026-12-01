@@ -22,14 +22,14 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestNewPartialPageEntry_CopiesRuntimeFields(t *testing.T) {
 	t.Parallel()
 
-	entry := NewPartialPageEntry(generator_dto.ManifestPartialEntry{
+	entry := NewPartialPageEntry(pagecontract_dto.ManifestPartialEntry{
 		PackagePath:        "project/dist/partials/card",
 		OriginalSourcePath: "partials/card.pk",
 		PartialName:        "partials-card",
@@ -53,7 +53,7 @@ func TestNewPartialPageEntry_CopiesRuntimeFields(t *testing.T) {
 func TestNewPartialPageEntry_WithoutJSArtefact(t *testing.T) {
 	t.Parallel()
 
-	entry := NewPartialPageEntry(generator_dto.ManifestPartialEntry{
+	entry := NewPartialPageEntry(pagecontract_dto.ManifestPartialEntry{
 		PackagePath:        "project/dist/partials/static",
 		OriginalSourcePath: "partials/static.pk",
 		PartialSrc:         "/_piko/partial/partials-static",
@@ -67,8 +67,8 @@ func TestNewPartialPageEntry_WithoutJSArtefact(t *testing.T) {
 func TestNewEmailPageEntry_CopiesEveryField(t *testing.T) {
 	t.Parallel()
 
-	translations := i18n_domain.Translations{"en": {"greeting": "Hello"}}
-	entry := NewEmailPageEntry(generator_dto.ManifestEmailEntry{
+	translations := map[string]map[string]string{"en": {"greeting": "Hello"}}
+	entry := NewEmailPageEntry(pagecontract_dto.ManifestEmailEntry{
 		LocalTranslations:   translations,
 		PackagePath:         "project/dist/emails/welcome",
 		OriginalSourcePath:  "emails/welcome.pk",
@@ -88,8 +88,8 @@ func TestNewEmailPageEntry_CopiesEveryField(t *testing.T) {
 func TestNewPdfPageEntry_CopiesEveryField(t *testing.T) {
 	t.Parallel()
 
-	translations := i18n_domain.Translations{"en": {"title": "Invoice"}}
-	entry := NewPdfPageEntry(generator_dto.ManifestPdfEntry{
+	translations := map[string]map[string]string{"en": {"title": "Invoice"}}
+	entry := NewPdfPageEntry(pagecontract_dto.ManifestPdfEntry{
 		LocalTranslations:   translations,
 		PackagePath:         "project/dist/pdfs/invoice",
 		OriginalSourcePath:  "pdfs/invoice.pk",
@@ -112,21 +112,21 @@ func TestNewErrorPageDispatch_CopiesRoutingMetadata(t *testing.T) {
 	testCases := []struct {
 		name      string
 		want      ErrorPageDispatch
-		errorData generator_dto.ManifestErrorPageEntry
+		errorData pagecontract_dto.ManifestErrorPageEntry
 	}{
 		{
 			name:      "exact status page",
-			errorData: generator_dto.ManifestErrorPageEntry{ScopePath: "/app/", StatusCode: 404},
+			errorData: pagecontract_dto.ManifestErrorPageEntry{ScopePath: "/app/", StatusCode: 404},
 			want:      ErrorPageDispatch{ScopePath: "/app/", StatusCode: 404},
 		},
 		{
 			name:      "status range page",
-			errorData: generator_dto.ManifestErrorPageEntry{ScopePath: "/", StatusCodeMin: 500, StatusCodeMax: 599},
+			errorData: pagecontract_dto.ManifestErrorPageEntry{ScopePath: "/", StatusCodeMin: 500, StatusCodeMax: 599},
 			want:      ErrorPageDispatch{ScopePath: "/", StatusCodeMin: 500, StatusCodeMax: 599},
 		},
 		{
 			name:      "catch-all page",
-			errorData: generator_dto.ManifestErrorPageEntry{ScopePath: "/", IsCatchAll: true},
+			errorData: pagecontract_dto.ManifestErrorPageEntry{ScopePath: "/", IsCatchAll: true},
 			want:      ErrorPageDispatch{ScopePath: "/", IsCatchAll: true},
 		},
 	}
@@ -156,7 +156,7 @@ func TestPageEntry_InitialiseLocalStore(t *testing.T) {
 			entry.LocalTranslations = testCase.translations
 			entry.SetBaseDir("/project")
 			entry.SetJSArtefactToPartialNameMap(map[string]string{"pk-js/card.js": "card"})
-			entry.InitialiseLocalStore()
+			entry.InitialiseLocalStore(t.Context())
 			assert.Equal(t, testCase.wantStore, entry.GetLocalStore() != nil)
 			assert.Equal(t, "/project", entry.baseDir)
 			assert.Equal(t, "card", entry.jsArtefactToPartialName["pk-js/card.js"])

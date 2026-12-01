@@ -105,7 +105,7 @@ func (p *mistralProvider) Stream(ctx context.Context, request *llm_dto.Completio
 
 	apiReq := p.buildRequest(request, model, true)
 
-	l.Debug("Starting Mistral streaming completion",
+	l.Debug(ctx, "Starting Mistral streaming completion",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)

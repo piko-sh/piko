@@ -29,7 +29,7 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/daemon/daemon_frontend"
-	"piko.sh/piko/internal/generator/generator_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/tests/fuzz/internal/casefile"
 	"piko.sh/piko/wdk/interp/interp_piko_symbols"
 )
@@ -149,7 +149,7 @@ func (a *artefactSession) manifestPackages(ctx context.Context, phase string) ([
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := generator_adapters.NewFlatBufferManifestProviderFromBytes(data).Load(ctx)
+	manifest, err := pagecontract_adapters.NewFlatBufferManifestProviderFromBytes(data).Load(ctx)
 	if err != nil {
 		return nil, err
 	}

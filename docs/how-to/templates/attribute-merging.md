@@ -10,19 +10,19 @@ nav:
 
 # How to control component attribute merging
 
-When a parent template invokes a partial, Piko merges the invocation's attributes with the partial's root element using three rules. This guide explains the rules and how to predict the result. For the full template syntax see [template syntax reference](../../reference/template-syntax.md). For the partial format see [pk-file format reference](../../reference/pk-file-format.md).
+Use this guide when you need to set an `id`, add classes or pass extra attributes to a partial's root element from the page that invokes it. Piko merges the invocation's attributes with the partial's root element using three rules, and the sections below show how to use each one.
 
 <p align="center">
   <img src="../../diagrams/attribute-merging.svg"
-       alt="The invocation contributes id, class, and other attributes; the partial root contributes its own id, class, and aria-label. Three rules combine them: id overrides with the invocation, class merges both lists, other attributes override on collision and join when only one side defines them. The merged result appears at the bottom."
+       alt="The invocation contributes id, class and other attributes, and the partial root contributes its own id, class and aria-label. Three rules combine them. The id from the invocation wins, class merges both lists, and other attributes take the invocation's value on a collision and pass through when only one side defines them. The merged result appears at the bottom."
        width="640"/>
 </p>
 
-> **Note:** Piko emits merged static attributes in alphabetical order, not source order. The expander sorts the merged set by attribute name before writing it back to the node, so `class` always appears before `id` in the output regardless of how either side wrote them. The example outputs below reflect that order.
+> **Note:** Piko writes merged attributes in alphabetical order, so `class` always appears before `id` in the output, whatever order either side wrote them in. The example outputs below show that order.
 
 ## Override the `id`
 
-The invocation's `id` replaces the partial's `id`:
+To give one instance of a partial its own `id`, set `id` on the invocation, and it replaces the partial's `id`:
 
 ```html
 <!-- partials/card.pk -->
@@ -31,17 +31,17 @@ The invocation's `id` replaces the partial's `id`:
 </template>
 
 <!-- Invocation -->
-<div is="card" id="custom-id"></div>
+<piko:partial is="card" id="custom-id"></piko:partial>
 
 <!-- Output -->
 <div class="card" id="custom-id">...</div>
 ```
 
-Piko keeps `id` overrideable so the parent can produce unique IDs for accessibility (`aria-labelledby`) or DOM lookups.
+Because the parent can override the `id`, it can give each instance a unique value for accessibility attributes such as `aria-labelledby` or for DOM lookups.
 
-## Merge classes additively
+## Add classes
 
-Classes from the partial and the invocation join into one space-separated list:
+To add classes to a partial's root, set `class` on the invocation. Piko joins the classes from the partial and the invocation into one space-separated list:
 
 ```html
 <!-- partials/card.pk -->
@@ -50,17 +50,17 @@ Classes from the partial and the invocation join into one space-separated list:
 </template>
 
 <!-- Invocation -->
-<div is="card" class="highlighted special"></div>
+<piko:partial is="card" class="highlighted special"></piko:partial>
 
 <!-- Output -->
 <div class="card base-style highlighted special">...</div>
 ```
 
-The partial keeps full ownership of its base styles. The parent decorates without rewriting the partial. Class order within the value is partial-first, invocation-second, since `mergeClassAttr` concatenates the existing value with the new one.
+The partial keeps its base styles, and the parent adds to them without rewriting the partial. The partial's classes come first and the invocation's classes follow.
 
-## Override or join other attributes
+## Override or add other attributes
 
-Any other attribute that appears on both the invocation and the partial root takes the invocation's value. Attributes only on one side pass through:
+Any other attribute that appears on both the invocation and the partial root takes the invocation's value, and attributes that appear on only one side pass through unchanged:
 
 ```html
 <!-- partials/card.pk -->
@@ -69,27 +69,29 @@ Any other attribute that appears on both the invocation and the partial root tak
 </template>
 
 <!-- Invocation -->
-<div is="card" data-testid="my-card" aria-hidden="true"></div>
+<piko:partial is="card" data-testid="my-card" aria-hidden="true"></piko:partial>
 
 <!-- Output -->
 <div aria-hidden="true" aria-label="Default label" class="card" data-testid="my-card">...</div>
 ```
 
-`aria-label` keeps its partial value because the invocation does not override it. `data-testid` and `aria-hidden` pass through. The output order is alphabetical (`aria-hidden`, `aria-label`, `class`, `data-testid`), driven by `rebuildSortedStaticAttrs` in `partial_expander_task.go`.
+`aria-label` keeps the partial's value because the invocation does not set it, while `data-testid` and `aria-hidden` pass through from the invocation. The output order is alphabetical (`aria-hidden`, `aria-label`, `class`, `data-testid`).
 
 ## Attributes Piko consumes
 
-Some attributes never appear on the merged root because Piko routes them somewhere other than the DOM:
+Some attributes on the invocation never reach the rendered root, because Piko uses them for something other than the DOM:
 
-- `is`: the partial-invocation marker. The component linker reads it at compile time to resolve which partial to inline, then drops it.
-- `server.*`: a prop-routing prefix. Piko forwards `server.` names as server-only props to the partial's `Props` struct, binding them to the matching `prop:"..."` field and never emitting the prefix as an attribute. See `partial_expander.go`.
-- `request.*`: a per-request prop-override prefix. `request.` names override props for a single request and emit a warning if the named prop does not exist on the partial. See `component_linker_invocation.go`.
+- `is` names the partial to render. Piko reads it at build time and does not emit it.
+- `server.*` passes a value to the matching prop on the partial's `Props` struct and is never emitted as an attribute.
+- `request.*` sets a prop as a request override, and Piko warns at build time if the partial has no prop of that name.
 
-`server.` and `request.` are not generic attribute strip rules. Piko reserves both prefixes to route values into the partial's prop system. If you need a literal `server.foo` attribute on the rendered DOM, the partial cannot expose it through this path. Emit it directly inside the partial's template instead.
+Piko reserves the `server.` and `request.` prefixes for props, so you cannot use them to put a literal `server.foo` attribute on the rendered element. If you need such an attribute, write it directly inside the partial's template instead.
 
 ## See also
 
-- [Template syntax reference](../../reference/template-syntax.md) for the broader expression and directive surface.
+These pages cover related material:
+
+- [Template syntax reference](../../reference/template-syntax.md) for expressions and directives.
 - [PK file format reference](../../reference/pk-file-format.md) for partials and props.
 - [How to scope and bridge component CSS](scoped-css.md) for the styling counterpart of attribute merging.
-- [How to passing props to partials](../partials/passing-props.md) for typed prop binding.
+- [How to pass props to partials](../partials/passing-props.md) for typed prop binding.

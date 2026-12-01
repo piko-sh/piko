@@ -103,7 +103,9 @@ func BenchmarkRequestDataWithTranslations(b *testing.B) {
 			WithDefaultLocale("en").
 			Build()
 
-		rd.SetGlobalStore(i18n_domain.NewStoreFromTranslations(translations, "en"))
+		store := i18n_domain.NewStore("en")
+		store.AddAllTranslations(b.Context(), translations)
+		rd.SetGlobalStore(store)
 
 		_ = rd.T("greeting")
 		_ = rd.T("farewell")
@@ -114,7 +116,7 @@ func BenchmarkRequestDataWithTranslations(b *testing.B) {
 }
 
 func BenchmarkParseRequestDataFromHTTP(b *testing.B) {
-	request := httptest.NewRequest("GET", "/test?foo=bar&baz=qux&page=1", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/test?foo=bar&baz=qux&page=1", nil)
 	request.Header.Set("Accept-Language", "en-GB,en;q=0.9")
 
 	b.ReportAllocs()

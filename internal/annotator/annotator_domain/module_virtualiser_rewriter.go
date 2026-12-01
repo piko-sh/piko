@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Rewrites Go AST nodes for virtual components by transforming package names, import
-// paths, and type references. Ensures virtual Go files have correct package structures
-// and import statements for successful type checking and code generation.
-
 import (
 	"context"
 	"fmt"
@@ -378,15 +374,29 @@ func (ar *astRewriter) rebuildDecls(finalImports map[string]*goast.ImportSpec, u
 // Returns err (error) when the import path cannot be resolved or the component is not
 // found in the graph.
 func (ar *astRewriter) resolvePikoImport(ctx context.Context, importPath string) (canonicalPath, hashedName string, err error) {
-	resolvedPath, err := ar.vCtx.resolver.ResolvePKPath(ctx, importPath, ar.vc.Source.SourcePath)
+	return ar.vCtx.resolvePikoImportTarget(ctx, ar.vc.Source.SourcePath, importPath)
+}
+
+// resolvePikoImportTarget resolves a .pk import of a component to the canonical Go
+// package path and hashed package name of the imported component.
+//
+// Takes importerPath (string) which is the importing component's source path.
+// Takes importPath (string) which is the .pk import path.
+//
+// Returns canonicalPath (string) which is the resolved Go package path.
+// Returns hashedName (string) which is the hashed component package name.
+// Returns err (error) when the import cannot be resolved or the component is not in the
+// graph.
+func (vc *virtualisationContext) resolvePikoImportTarget(ctx context.Context, importerPath, importPath string) (canonicalPath, hashedName string, err error) {
+	resolvedPath, err := vc.resolver.ResolvePKPath(ctx, importPath, importerPath)
 	if err != nil {
 		return "", "", fmt.Errorf("could not resolve import '%s'", importPath)
 	}
-	targetHash, ok := ar.vCtx.graph.PathToHashedName[resolvedPath]
+	targetHash, ok := vc.graph.PathToHashedName[resolvedPath]
 	if !ok {
 		return "", "", fmt.Errorf("internal error: could not find hash for resolved path '%s'", resolvedPath)
 	}
-	targetVirtualComp, ok := ar.vCtx.virtualModule.ComponentsByHash[targetHash]
+	targetVirtualComp, ok := vc.virtualModule.ComponentsByHash[targetHash]
 	if !ok {
 		return "", "", fmt.Errorf("internal error: could not find virtual component for hash '%s'", targetHash)
 	}
@@ -437,7 +447,7 @@ type templateMemberInfo struct {
 // of member names used with that alias, along with how they are used.
 func (ar *astRewriter) discoverTemplateUses() map[string]map[string]templateMemberInfo {
 	templatePackageUses := make(map[string]map[string]templateMemberInfo)
-	walkTemplateModuleUses(ar.vc.Source.Template, func(root *ast_domain.Identifier, member string, isCall bool) {
+	componentTemplateModuleUses(ar.vc.Source, func(root, member string, isCall bool) {
 		recordTemplateUse(templatePackageUses, root, member, isCall)
 	})
 	return templatePackageUses
@@ -479,7 +489,7 @@ func (ar *astRewriter) processOriginalImports(
 	useDecls *[]goast.Decl,
 ) error {
 	for _, impSpec := range ar.ast.Imports {
-		path := strings.Trim(impSpec.Path.Value, `"`)
+		path := importSpecPath(impSpec)
 		isPikoImport := strings.HasSuffix(strings.ToLower(path), ".pk")
 		alias := getAliasFromSpec(impSpec)
 
@@ -590,13 +600,7 @@ func (*astRewriter) maybeAddTemplateOnlyUseDecl(
 		return
 	}
 
-	var memberToUse string
-	for member, info := range members {
-		if !info.isCall && (memberToUse == "" || member < memberToUse) {
-			memberToUse = member
-		}
-	}
-
+	memberToUse := firstNonCallMember(members)
 	if memberToUse == "" {
 		return
 	}
@@ -644,20 +648,20 @@ func (ar *astRewriter) processCommentOnlyPikoImports(
 //
 // Takes uses (map[string]map[string]templateMemberInfo) which collects package member
 // usage.
-// Takes rootIdent (*ast_domain.Identifier) which is the package alias used.
+// Takes rootName (string) which is the package alias used.
 // Takes memberName (string) which is the member accessed, or empty.
 // Takes isCall (bool) which is true when the member is called.
-func recordTemplateUse(uses map[string]map[string]templateMemberInfo, rootIdent *ast_domain.Identifier, memberName string, isCall bool) {
-	if _, ok := uses[rootIdent.Name]; !ok {
-		uses[rootIdent.Name] = make(map[string]templateMemberInfo)
+func recordTemplateUse(uses map[string]map[string]templateMemberInfo, rootName string, memberName string, isCall bool) {
+	if _, ok := uses[rootName]; !ok {
+		uses[rootName] = make(map[string]templateMemberInfo)
 	}
 	if memberName == "" {
 		return
 	}
 
-	existing := uses[rootIdent.Name][memberName]
+	existing := uses[rootName][memberName]
 	if !existing.isCall || isCall {
-		uses[rootIdent.Name][memberName] = templateMemberInfo{isCall: isCall}
+		uses[rootName][memberName] = templateMemberInfo{isCall: isCall}
 	}
 }
 
@@ -755,7 +759,7 @@ func getAliasFromSpec(spec *goast.ImportSpec) string {
 	if spec.Name != nil {
 		return spec.Name.Name
 	}
-	path := strings.Trim(spec.Path.Value, `"`)
+	path := importSpecPath(spec)
 	if _, after, ok := strings.CutLast(path, "/"); ok {
 		return after
 	}
@@ -772,22 +776,22 @@ func walkModuleNodeExpressions(node *ast_domain.TemplateNode, visit func(ast_dom
 		return
 	}
 
-	visitDirectiveExpr(node.DirIf, visit)
-	visitDirectiveExpr(node.DirElseIf, visit)
-	visitDirectiveExpr(node.DirFor, visit)
-	visitDirectiveExpr(node.DirShow, visit)
-	visitDirectiveExpr(node.DirModel, visit)
-	visitDirectiveExpr(node.DirClass, visit)
-	visitDirectiveExpr(node.DirStyle, visit)
-	visitDirectiveExpr(node.DirText, visit)
-	visitDirectiveExpr(node.DirHTML, visit)
-	visitDirectiveExpr(node.DirKey, visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveIf), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveElseIf), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveFor), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveShow), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveModel), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveClass), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveStyle), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveText), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveHTML), visit)
+	visitDirectiveExpr(node.GetDirective(ast_domain.DirectiveKey), visit)
 
-	visitDynamicAttrExprs(node.DynamicAttributes, visit)
-	visitRichTextExprs(node.RichText, visit)
-	visitEventExprs(node.OnEvents, visit)
-	visitEventExprs(node.CustomEvents, visit)
-	visitBindExprs(node.Binds, visit)
+	visitDynamicAttrExprs(node.DynamicAttributes(), visit)
+	visitRichTextExprs(node.RichText(), visit)
+	visitEventExprs(node.OnEvents(), visit)
+	visitEventExprs(node.CustomEvents(), visit)
+	visitBindExprs(node.Binds(), visit)
 }
 
 // visitDirectiveExpr calls the visit function with the expression from a directive if

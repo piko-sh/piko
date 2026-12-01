@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,14 @@ func (r *testFSReader) ReadFile(ctx context.Context, path string) ([]byte, error
 		return nil, fmt.Errorf("file not found: %s", path)
 	}
 	return []byte(content), nil
+}
+
+func (r *testFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := r.files[filePath]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, []byte(content)), nil
 }
 
 type testResolver struct {
@@ -271,7 +280,7 @@ func TestCSSProcessor_Process(t *testing.T) {
 			}
 			processor := NewCSSProcessor(config.LoaderLocalCSS, opts, resolver)
 
-			output, diagnostics, err := processor.Process(ctx, tc.inputCSS, "test.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+			output, diagnostics, err := processor.Process(ctx, tc.inputCSS, "test.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 			require.NoError(t, err)
 
 			if tc.expectDiags {
@@ -442,7 +451,7 @@ func TestCSSProcessor_ProcessAndScope(t *testing.T) {
 				cssBlock:      &css,
 				scopeID:       scopeID,
 				sourcePath:    "test.css",
-				startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				startLocation: ast_domain.Location{Line: 1, Column: 1},
 				fsReader:      fsReader,
 			})
 			require.NoError(t, err)
@@ -475,7 +484,7 @@ func TestCSSProcessor_ProcessAndScope_WithImports(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -514,7 +523,7 @@ func TestCSSProcessor_ProcessAndScope_ExternalImport(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -587,30 +596,30 @@ func TestCSSProcessor_DiagnosticLocations(t *testing.T) {
 		{
 			name:          "should correctly offset location for missing import on first line",
 			inputCSS:      `@import "/missing.css";`,
-			startLocation: ast_domain.Location{Line: 10, Column: 5, Offset: 0},
+			startLocation: ast_domain.Location{Line: 10, Column: 5},
 			diagCheck: func(t *testing.T, diagnostics []*ast_domain.Diagnostic) {
 				require.Len(t, diagnostics, 1)
 				diagnostic := diagnostics[0]
 				assert.Equal(t, ast_domain.Error, diagnostic.Severity)
 				assert.Equal(t, "test.css", diagnostic.SourcePath)
 
-				assert.Equal(t, 10, diagnostic.Location.Line)
-				assert.Equal(t, 5, diagnostic.Location.Column)
+				assert.Equal(t, int32(10), diagnostic.Location.Line)
+				assert.Equal(t, int32(5), diagnostic.Location.Column)
 			},
 		},
 		{
 			name:          "should correctly offset location for syntax error on a subsequent line",
 			inputCSS:      "\n  .my-class { color: red; #invalid-token }",
-			startLocation: ast_domain.Location{Line: 5, Column: 3, Offset: 0},
+			startLocation: ast_domain.Location{Line: 5, Column: 3},
 			diagCheck: func(t *testing.T, diagnostics []*ast_domain.Diagnostic) {
 				require.Len(t, diagnostics, 1)
 				diagnostic := diagnostics[0]
 				assert.Equal(t, ast_domain.Warning, diagnostic.Severity)
 				assert.Equal(t, "test.css", diagnostic.SourcePath)
 
-				assert.Equal(t, 6, diagnostic.Location.Line)
+				assert.Equal(t, int32(6), diagnostic.Location.Line)
 
-				assert.Greater(t, diagnostic.Location.Column, 0)
+				assert.Greater(t, diagnostic.Location.Column, int32(0))
 			},
 		},
 	}
@@ -683,7 +692,7 @@ func TestCSSProcessor_ProcessAndScope_MultipleClassSelectorsWithMediaQuery(t *te
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -737,7 +746,7 @@ func TestCSSProcessor_ProcessAndScope_PseudoClassSelectorInMediaQuery(t *testing
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -807,7 +816,7 @@ func TestCSSProcessor_ProcessAndScope_ImportWithNestedMediaQuery(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -878,7 +887,7 @@ func TestCSSProcessor_EdgeCases_MultipleMediaQueries(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -929,7 +938,7 @@ func TestCSSProcessor_EdgeCases_NestedAtRules(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -972,7 +981,7 @@ func TestCSSProcessor_EdgeCases_ComplexSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1014,7 +1023,7 @@ func TestCSSProcessor_EdgeCases_IDSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1055,7 +1064,7 @@ func TestCSSProcessor_EdgeCases_AttributeSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1097,7 +1106,7 @@ func TestCSSProcessor_EdgeCases_PseudoClasses(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1139,7 +1148,7 @@ func TestCSSProcessor_EdgeCases_PseudoElements(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1193,7 +1202,7 @@ func TestCSSProcessor_EdgeCases_ChainedImports(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1236,7 +1245,7 @@ func TestCSSProcessor_EdgeCases_MultipleClassesOnSelector(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1274,7 +1283,7 @@ func TestCSSProcessor_EdgeCases_EmptyMediaQuery(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1327,7 +1336,7 @@ func TestCSSProcessor_EdgeCases_ManyClassSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1381,7 +1390,7 @@ func TestCSSProcessor_EdgeCases_NestedCSSNesting(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1433,7 +1442,7 @@ func TestCSSProcessor_EdgeCases_CSSVariables(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1478,7 +1487,7 @@ func TestCSSProcessor_EdgeCases_CalcExpressions(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1524,7 +1533,7 @@ func TestCSSProcessor_EdgeCases_ContainerQueries(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1573,7 +1582,7 @@ func TestCSSProcessor_EdgeCases_MediaQueryRanges(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1617,7 +1626,7 @@ func TestCSSProcessor_EdgeCases_MixedMediaTypes(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1662,7 +1671,7 @@ func TestCSSProcessor_EdgeCases_PreferenceMediaQueries(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1705,7 +1714,7 @@ func TestCSSProcessor_EdgeCases_SameClassDifferentContexts(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1746,7 +1755,7 @@ func TestCSSProcessor_EdgeCases_OrientationMediaQuery(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1801,7 +1810,7 @@ func TestCSSProcessor_EdgeCases_KeyframeNamesAfterImport(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1883,7 +1892,7 @@ func TestCSSProcessor_EdgeCases_HasAndNotPseudoClassSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1941,7 +1950,7 @@ func TestCSSProcessor_SymbolReindex_SSHash_IDSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -1990,7 +1999,7 @@ func TestCSSProcessor_SymbolReindex_SSClass_ClassSelectors(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2044,7 +2053,7 @@ func TestCSSProcessor_SymbolReindex_SSPseudoClass_Is(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2092,7 +2101,7 @@ func TestCSSProcessor_SymbolReindex_SSPseudoClass_Where(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2145,7 +2154,7 @@ func TestCSSProcessor_SymbolReindex_NestedPseudoClasses(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2193,7 +2202,7 @@ func TestCSSProcessor_SymbolReindex_URLTokens(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2252,7 +2261,7 @@ func TestCSSProcessor_SymbolReindex_ChainedImports(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2303,7 +2312,7 @@ func TestCSSProcessor_SymbolReindex_CombinedIDAndClass(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2366,7 +2375,7 @@ func TestCSSProcessor_SymbolReindex_KeyframesWithAnimationProperty(t *testing.T)
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2429,7 +2438,7 @@ func TestCSSProcessor_SymbolReindex_ComplexSelectorCombinations(t *testing.T) {
 		cssBlock:      &css,
 		scopeID:       scopeID,
 		sourcePath:    "test.css",
-		startLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		startLocation: ast_domain.Location{Line: 1, Column: 1},
 		fsReader:      fsReader,
 	})
 	require.NoError(t, err)
@@ -2579,8 +2588,8 @@ func TestConvertESBuildMessagesToDiagnostics(t *testing.T) {
 				assert.Equal(t, ast_domain.Error, diagnostics[0].Severity)
 				assert.Equal(t, "unexpected token", diagnostics[0].Message)
 				assert.Equal(t, "style.css", diagnostics[0].SourcePath)
-				assert.Equal(t, 0, diagnostics[0].Location.Line)
-				assert.Equal(t, 0, diagnostics[0].Location.Column)
+				assert.Equal(t, int32(0), diagnostics[0].Location.Line)
+				assert.Equal(t, int32(0), diagnostics[0].Location.Column)
 			},
 		},
 		{
@@ -2605,9 +2614,9 @@ func TestConvertESBuildMessagesToDiagnostics(t *testing.T) {
 				assert.Equal(t, ast_domain.Warning, diagnostics[0].Severity)
 				assert.Equal(t, "unknown property", diagnostics[0].Message)
 
-				assert.Equal(t, 10, diagnostics[0].Location.Line)
+				assert.Equal(t, int32(10), diagnostics[0].Location.Line)
 
-				assert.Equal(t, 8, diagnostics[0].Location.Column)
+				assert.Equal(t, int32(8), diagnostics[0].Location.Column)
 				assert.Equal(t, ".class { unknwn: value; }", diagnostics[0].Expression)
 			},
 		},
@@ -2632,9 +2641,9 @@ func TestConvertESBuildMessagesToDiagnostics(t *testing.T) {
 			checkDiags: func(t *testing.T, diagnostics []*ast_domain.Diagnostic) {
 				assert.Equal(t, ast_domain.Info, diagnostics[0].Severity)
 
-				assert.Equal(t, 24, diagnostics[0].Location.Line)
+				assert.Equal(t, int32(24), diagnostics[0].Location.Line)
 
-				assert.Equal(t, 3, diagnostics[0].Location.Column)
+				assert.Equal(t, int32(3), diagnostics[0].Location.Column)
 			},
 		},
 		{
@@ -3161,30 +3170,27 @@ func TestHasDynamicClasses(t *testing.T) {
 	}{
 		{
 			name: "returns true when DirClass is set",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
-				DirClass: &ast_domain.Directive{},
-			},
+			}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{}),
 			expected: true,
 		},
 		{
 			name: "returns true when dynamic attribute named class exists",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "class"},
-				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "class"},
+			}),
 			expected: true,
 		},
 		{
 			name: "returns true when dynamic attribute named CLASS exists (case-insensitive)",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "CLASS"},
-				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "CLASS"},
+			}),
 			expected: true,
 		},
 		{
@@ -3196,13 +3202,12 @@ func TestHasDynamicClasses(t *testing.T) {
 		},
 		{
 			name: "returns false when dynamic attribute is not class",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "style"},
-					{Name: "title"},
-				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "style"},
+				{Name: "title"},
+			}),
 			expected: false,
 		},
 	}

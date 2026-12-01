@@ -19,8 +19,10 @@
 package llm_provider_gemini
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -31,6 +33,8 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/llm/llm_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/logger"
 )
 
 func newTestProvider(t *testing.T) *geminiProvider {
@@ -50,7 +54,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 	t.Run("converts user message", func(t *testing.T) {
 		message := llm_dto.Message{Role: llm_dto.RoleUser, Content: "Hello"}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "user", string(result.Role))
 		require.Len(t, result.Parts, 1)
@@ -60,7 +64,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 	t.Run("converts assistant message", func(t *testing.T) {
 		message := llm_dto.Message{Role: llm_dto.RoleAssistant, Content: "Hi there"}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "model", string(result.Role))
 		require.Len(t, result.Parts, 1)
@@ -82,7 +86,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "model", string(result.Role))
 		require.Len(t, result.Parts, 1)
@@ -104,7 +108,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "model", string(result.Role))
 		require.Len(t, result.Parts, 2)
@@ -119,7 +123,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			ToolCallID: new("get_weather"),
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "user", string(result.Role))
 		require.Len(t, result.Parts, 1)
@@ -135,7 +139,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			ToolCallID: new("my_tool"),
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		require.NotNil(t, result.Parts[0].FunctionResponse)
 		assert.Equal(t, "plain text result", result.Parts[0].FunctionResponse.Response["result"])
@@ -144,7 +148,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 	t.Run("converts empty content message", func(t *testing.T) {
 		message := llm_dto.Message{Role: llm_dto.RoleUser, Content: ""}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "user", string(result.Role))
 		assert.Empty(t, result.Parts)
@@ -158,7 +162,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "user", string(result.Role))
 		require.Len(t, result.Parts, 1)
@@ -174,7 +178,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "user", string(result.Role))
 		require.Len(t, result.Parts, 2)
@@ -193,7 +197,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		assert.Equal(t, "user", string(result.Role))
 		require.Len(t, result.Parts, 2)
@@ -213,7 +217,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		require.Len(t, result.Parts, 3)
 		assert.Equal(t, "compare these", result.Parts[0].Text)
@@ -230,7 +234,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		require.Len(t, result.Parts, 1)
 		assert.Equal(t, "this should be used", result.Parts[0].Text)
@@ -245,7 +249,7 @@ func TestGeminiProvider_ConvertMessage(t *testing.T) {
 			},
 		}
 
-		result := p.convertMessage(message)
+		result := p.convertMessage(t.Context(), message)
 
 		require.Len(t, result.Parts, 1)
 		assert.Equal(t, "hello", result.Parts[0].Text)
@@ -284,7 +288,7 @@ func TestGeminiProvider_ConvertHistory(t *testing.T) {
 			{Role: llm_dto.RoleAssistant, Content: "Hi"},
 		}
 
-		result := p.convertHistory(messages)
+		result := p.convertHistory(t.Context(), messages)
 
 		assert.Len(t, result, 2)
 		assert.Equal(t, "user", string(result[0].Role))
@@ -292,7 +296,7 @@ func TestGeminiProvider_ConvertHistory(t *testing.T) {
 	})
 
 	t.Run("converts empty messages", func(t *testing.T) {
-		result := p.convertHistory([]llm_dto.Message{})
+		result := p.convertHistory(t.Context(), []llm_dto.Message{})
 		assert.Empty(t, result)
 	})
 }
@@ -776,4 +780,44 @@ func TestGeminiProvider_ReturnsPanicsAsErrors(t *testing.T) {
 	_, err = p.ListModels(t.Context())
 	require.Error(t, err, "model listing")
 	assert.Contains(t, err.Error(), "panic in llm.geminiProvider.ListModels")
+}
+
+func TestGeminiProvider_ConvertMessage_LogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		arguments   string
+		wantWarning bool
+	}{
+		{name: "malformed tool call arguments are reported to the context's logger", arguments: "{not json", wantWarning: true},
+		{name: "valid tool call arguments log nothing", arguments: `{"city":"Leeds"}`, wantWarning: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			message := llm_dto.Message{
+				Role: llm_dto.RoleAssistant,
+				ToolCalls: []llm_dto.ToolCall{{
+					ID:       "call_1",
+					Type:     "function",
+					Function: llm_dto.FunctionCall{Name: "weather", Arguments: tc.arguments},
+				}},
+			}
+
+			result := newTestProvider(t).convertMessage(ctx, message)
+
+			require.Len(t, result.Parts, 1)
+			if tc.wantWarning {
+				assert.Contains(t, buffer.String(), "failed to unmarshal tool call arguments")
+				assert.Contains(t, buffer.String(), `"function":"weather"`)
+				return
+			}
+			assert.Empty(t, buffer.String())
+		})
+	}
 }

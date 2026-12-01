@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Provides formatting and tidying utilities for serialised Go code to improve readability
-// and maintainability. Applies context-aware formatting rules, manages line breaks, and
-// maintains consistent indentation in generated struct literals.
-
 import (
 	"strings"
 	"unicode"

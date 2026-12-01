@@ -344,7 +344,7 @@ func (s *spamDetectService) Analyse(
 
 	recordAnalyseMetric(ctx, statusSuccess, result.analysisResult.IsSpam, result.analysisResult.Duration)
 
-	l.Trace("Spam detection analysis completed",
+	l.Trace(ctx, "Spam detection analysis completed",
 		logger_domain.Float64("score", result.analysisResult.Score),
 		logger_domain.Float64("threshold", result.analysisResult.Threshold),
 		logger_domain.Bool("is_spam", result.analysisResult.IsSpam),
@@ -442,7 +442,7 @@ func (s *spamDetectService) HealthCheck(ctx context.Context) error {
 	for _, info := range detectors {
 		detector, err := s.registry.GetProvider(ctx, info.Name)
 		if err != nil {
-			l.Warn("Failed to resolve detector for health check",
+			l.Warn(ctx, "Failed to resolve detector for health check",
 				logger_domain.String(attributeKeyDetector, info.Name),
 				logger_domain.Error(err),
 			)
@@ -539,7 +539,7 @@ func (*spamDetectService) prepareSubmission(ctx context.Context, submission *spa
 	if submission.ID == "" {
 		id, err := generateSubmissionID()
 		if err != nil {
-			l.Error("Failed to generate submission identifier", logger_domain.Error(err))
+			l.Error(ctx, "Failed to generate submission identifier", logger_domain.Error(err))
 			return fmt.Errorf("spamdetect.Analyse: %w", err)
 		}
 		submission.ID = id
@@ -547,7 +547,7 @@ func (*spamDetectService) prepareSubmission(ctx context.Context, submission *spa
 
 	submission.Sanitise(schema)
 	if submission.WasTruncated() {
-		l.Trace("Submission fields were truncated during sanitisation",
+		l.Trace(ctx, "Submission fields were truncated during sanitisation",
 			logger_domain.Int("truncated_field_count", len(submission.TruncatedFields())),
 		)
 	}
@@ -615,7 +615,7 @@ func (s *spamDetectService) buildFeedbackRecord(ctx context.Context, submissionI
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("No cached analysis result for feedback submission",
+	l.Trace(ctx, "No cached analysis result for feedback submission",
 		logger_domain.String("submission_id", submissionID),
 	)
 	return record
@@ -668,7 +668,7 @@ func (s *spamDetectService) notifyFeedbackDetectors(ctx context.Context, submiss
 	for _, info := range detectors {
 		detector, err := s.registry.GetProvider(ctx, info.Name)
 		if err != nil {
-			l.Warn("Failed to resolve detector for feedback dispatch",
+			l.Warn(ctx, "Failed to resolve detector for feedback dispatch",
 				logger_domain.String(attributeKeyDetector, info.Name),
 				logger_domain.Error(err),
 			)
@@ -706,7 +706,7 @@ func (s *spamDetectService) findMatchingDetectors(ctx context.Context, schema *s
 	for _, name := range matchedNames {
 		detector, err := s.registry.GetProvider(ctx, name)
 		if err != nil {
-			l.Warn("Failed to resolve matching detector",
+			l.Warn(ctx, "Failed to resolve matching detector",
 				logger_domain.String(attributeKeyDetector, name),
 				logger_domain.Error(err),
 			)

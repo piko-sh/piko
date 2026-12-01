@@ -37,7 +37,7 @@ func testGetTranslation(store *Store, locale, key string, pool *StrBufPool) *Tra
 
 func TestTranslation_SimpleKey(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello, World!",
 	})
 	pool := NewStrBufPool(64)
@@ -59,7 +59,7 @@ func TestTranslation_Fallback(t *testing.T) {
 
 func TestTranslation_FallbackToKey(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{})
+	store.AddTranslations(t.Context(), "en", map[string]string{})
 	pool := NewStrBufPool(64)
 
 	trans := testGetTranslation(store, "en", "missing.key", pool)
@@ -70,7 +70,7 @@ func TestTranslation_FallbackToKey(t *testing.T) {
 
 func TestTranslation_StringVar(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(64)
@@ -84,7 +84,7 @@ func TestTranslation_StringVar(t *testing.T) {
 
 func TestTranslation_IntVar(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"count": "You have ${n} items.",
 	})
 	pool := NewStrBufPool(64)
@@ -98,7 +98,7 @@ func TestTranslation_IntVar(t *testing.T) {
 
 func TestTranslation_FloatVar(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"price": "Total: ${amount}",
 	})
 	pool := NewStrBufPool(64)
@@ -112,7 +112,7 @@ func TestTranslation_FloatVar(t *testing.T) {
 
 func TestTranslation_Var(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"message": "Value: ${val}",
 	})
 	pool := NewStrBufPool(64)
@@ -126,7 +126,7 @@ func TestTranslation_Var(t *testing.T) {
 
 func TestTranslation_Count(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"items": "one item|${count} items",
 	})
 	pool := NewStrBufPool(64)
@@ -142,7 +142,7 @@ func TestTranslation_Count(t *testing.T) {
 
 func TestTranslation_Chaining(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"message": "${name} has ${count} items worth ${total}.",
 	})
 	pool := NewStrBufPool(64)
@@ -158,7 +158,7 @@ func TestTranslation_Chaining(t *testing.T) {
 
 func TestTranslation_MultipleVars(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"full": "${a} ${b} ${c} ${d}",
 	})
 	pool := NewStrBufPool(64)
@@ -175,7 +175,7 @@ func TestTranslation_MultipleVars(t *testing.T) {
 
 func TestTranslation_OverflowVars(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"many": "${a} ${b} ${c} ${d} ${e} ${f}",
 	})
 	pool := NewStrBufPool(64)
@@ -194,11 +194,11 @@ func TestTranslation_OverflowVars(t *testing.T) {
 
 func TestTranslation_LocaleFallback(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 		"farewell": "Goodbye",
 	})
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, mate",
 	})
 	pool := NewStrBufPool(64)
@@ -251,7 +251,7 @@ func TestTranslation_LookupVar_InOverflow(t *testing.T) {
 
 func TestTranslation_ImplementsStringer(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
 	pool := NewStrBufPool(64)
@@ -265,7 +265,7 @@ func TestTranslation_ImplementsStringer(t *testing.T) {
 
 func BenchmarkTranslation_Simple(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(b.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
@@ -281,7 +281,7 @@ func BenchmarkTranslation_Simple(b *testing.B) {
 
 func BenchmarkTranslation_MultipleVars(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(b.Context(), "en", map[string]string{
 		"message": "${a} ${b} ${c} ${d}",
 	})
 	pool := NewStrBufPool(256)
@@ -300,7 +300,7 @@ func BenchmarkTranslation_MultipleVars(b *testing.B) {
 
 func BenchmarkTranslation_WithCount(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(b.Context(), "en", map[string]string{
 		"items": "one item|${count} items",
 	})
 	pool := NewStrBufPool(256)

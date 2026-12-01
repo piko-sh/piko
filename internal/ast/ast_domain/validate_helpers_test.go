@@ -222,22 +222,19 @@ func TestGetElseDirective(t *testing.T) {
 	}{
 		{
 			name:          "node with DirElseIf returns it",
-			node:          &TemplateNode{DirElseIf: &Directive{Type: DirectiveElseIf}},
+			node:          (&TemplateNode{}).SetDirective(DirectiveElseIf, &Directive{Type: DirectiveElseIf}),
 			expectedFound: true,
 			expectedType:  DirectiveElseIf,
 		},
 		{
 			name:          "node with DirElse returns it",
-			node:          &TemplateNode{DirElse: &Directive{Type: DirectiveElse}},
+			node:          (&TemplateNode{}).SetDirective(DirectiveElse, &Directive{Type: DirectiveElse}),
 			expectedFound: true,
 			expectedType:  DirectiveElse,
 		},
 		{
-			name: "node with both DirElseIf and DirElse returns DirElseIf",
-			node: &TemplateNode{
-				DirElseIf: &Directive{Type: DirectiveElseIf},
-				DirElse:   &Directive{Type: DirectiveElse},
-			},
+			name:          "node with both DirElseIf and DirElse returns DirElseIf",
+			node:          (&TemplateNode{}).SetDirective(DirectiveElseIf, &Directive{Type: DirectiveElseIf}).SetDirective(DirectiveElse, &Directive{Type: DirectiveElse}),
 			expectedFound: true,
 			expectedType:  DirectiveElseIf,
 		},
@@ -248,7 +245,7 @@ func TestGetElseDirective(t *testing.T) {
 		},
 		{
 			name:          "node with only DirIf returns nil and false",
-			node:          &TemplateNode{DirIf: &Directive{}},
+			node:          (&TemplateNode{}).SetDirective(DirectiveIf, &Directive{}),
 			expectedFound: false,
 		},
 	}
@@ -280,22 +277,19 @@ func TestGetContentDirective(t *testing.T) {
 	}{
 		{
 			name:         "node with DirText returns it",
-			node:         &TemplateNode{DirText: &Directive{Type: DirectiveText}},
+			node:         (&TemplateNode{}).SetDirective(DirectiveText, &Directive{Type: DirectiveText}),
 			expectedNil:  false,
 			expectedType: DirectiveText,
 		},
 		{
 			name:         "node with DirHTML returns it",
-			node:         &TemplateNode{DirHTML: &Directive{Type: DirectiveHTML}},
+			node:         (&TemplateNode{}).SetDirective(DirectiveHTML, &Directive{Type: DirectiveHTML}),
 			expectedNil:  false,
 			expectedType: DirectiveHTML,
 		},
 		{
-			name: "node with both DirText and DirHTML returns DirText",
-			node: &TemplateNode{
-				DirText: &Directive{Type: DirectiveText},
-				DirHTML: &Directive{Type: DirectiveHTML},
-			},
+			name:         "node with both DirText and DirHTML returns DirText",
+			node:         (&TemplateNode{}).SetDirective(DirectiveText, &Directive{Type: DirectiveText}).SetDirective(DirectiveHTML, &Directive{Type: DirectiveHTML}),
 			expectedNil:  false,
 			expectedType: DirectiveText,
 		},
@@ -306,7 +300,7 @@ func TestGetContentDirective(t *testing.T) {
 		},
 		{
 			name:        "node with only DirIf returns nil",
-			node:        &TemplateNode{DirIf: &Directive{}},
+			node:        (&TemplateNode{}).SetDirective(DirectiveIf, &Directive{}),
 			expectedNil: true,
 		},
 	}

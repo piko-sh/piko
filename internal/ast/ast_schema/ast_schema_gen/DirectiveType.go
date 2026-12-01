@@ -26,6 +26,7 @@ const (
 	DirectiveTypeSCAFFOLD DirectiveType = 16
 	DirectiveTypeSLOT     DirectiveType = 17
 	DirectiveTypeMEMO     DirectiveType = 18
+	DirectiveTypeTIMELINE DirectiveType = 19
 )
 
 var EnumNamesDirectiveType = map[DirectiveType]string{
@@ -48,6 +49,7 @@ var EnumNamesDirectiveType = map[DirectiveType]string{
 	DirectiveTypeSCAFFOLD: "SCAFFOLD",
 	DirectiveTypeSLOT:     "SLOT",
 	DirectiveTypeMEMO:     "MEMO",
+	DirectiveTypeTIMELINE: "TIMELINE",
 }
 
 var EnumValuesDirectiveType = map[string]DirectiveType{
@@ -70,6 +72,7 @@ var EnumValuesDirectiveType = map[string]DirectiveType{
 	"SCAFFOLD": DirectiveTypeSCAFFOLD,
 	"SLOT":     DirectiveTypeSLOT,
 	"MEMO":     DirectiveTypeMEMO,
+	"TIMELINE": DirectiveTypeTIMELINE,
 }
 
 func (v DirectiveType) String() string {

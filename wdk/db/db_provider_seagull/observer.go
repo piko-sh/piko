@@ -58,6 +58,7 @@ var (
 		observe.StageCatalogueMigration: "CatalogueBuilder.ApplyMigration",
 		observe.StageMigrateUp:          "MigrationService.Up",
 		observe.StageMigrateDown:        "MigrationService.Down",
+		observe.StageMigrateTo:          "MigrationService.To",
 		observe.StageMigrateStatus:      "MigrationService.Status",
 		observe.StageMigrateValidate:    "MigrationService.Validate",
 		observe.StageMigrateForce:       "MigrationService.Force",

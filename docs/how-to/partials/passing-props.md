@@ -10,7 +10,7 @@ nav:
 
 # How to pass props to partials
 
-A partial's `Props` struct defines the typed interface the partial exposes to its caller. Struct tags control required, default, coercion, and query-binding behaviour. See the [PK file format reference](../../reference/pk-file-format.md) for the broader context.
+A partial's `Props` struct defines the typed values the partial accepts from its caller, and struct tags control whether each prop is required, its default, type conversion and query binding.
 
 ## Declare props
 
@@ -34,11 +34,11 @@ func Render(r *piko.RequestData, props Props) (Response, piko.Metadata, error) {
 }
 ```
 
-The `prop:"name"` tag maps a Go field to an HTML attribute name. If omitted, the HTML attribute defaults to the lowercase field name.
+The `prop:"name"` tag maps a Go field to an HTML attribute name. Without the tag, the attribute name is the field name in lower case.
 
 ## Pass values from the caller
 
-The leading colon `:` controls whether the attribute value is an expression or a literal string. Use the bare prop name (matching the `prop:"..."` tag) for the attribute key:
+The caller sets each prop as an attribute on `<piko:partial>`, using the prop name from the `prop:"..."` tag. A leading colon `:` makes the value an expression, and without it the value is a literal string:
 
 ```piko
 <piko:partial is="card"
@@ -48,17 +48,17 @@ The leading colon `:` controls whether the attribute value is an expression or a
   :is_active="state.IsActive" />
 ```
 
-The same call also works with the `server.` prefix - the compiler treats `server.title` and `title` as the same prop. Use the prefix when you want to be explicit that an attribute is a prop and not a passthrough HTML attribute:
+The same call also works with the `server.` prefix, because the compiler treats `server.title` and `title` as the same prop. Use the prefix when you want to be explicit that an attribute is a prop and not a passthrough HTML attribute:
 
 ```piko
 <piko:partial is="card" :server.title="state.Product.Name" />
 ```
 
-A bare attribute that does not match any prop name forwards as a plain HTML attribute on the partial's root element. The `server.` prefix instead raises a build-time "Unknown prop" diagnostic, which is useful when you want the compiler to catch typos. The `request.` prefix has the same prop semantics but additionally pulls request-scoped values into the partial.
+A bare attribute that does not match any prop name passes through as a plain HTML attribute on the partial's root element. A `server.` attribute that matches no prop instead raises a build-time "Unknown prop" warning, which is useful when you want the compiler to catch typos. The `request.` prefix sets a declared prop as a request override, and Piko warns at build time in the same way when the partial has no prop of that name.
 
 ## Coerce strings to typed values
 
-Add `coerce:"true"` to accept raw string literals and convert them to the field's type:
+A literal attribute value is always a string, so add `coerce:"true"` when you want Piko to convert it to the field's type:
 
 ```go
 type Props struct {
@@ -68,7 +68,7 @@ type Props struct {
 }
 ```
 
-With `coerce:"true"` the caller can pass a string literal (no leading colon) and Piko parses it into the field's type at compile time. Bare or `server.`-prefixed attributes both work:
+With `coerce:"true"`, the caller can pass a string literal without a leading colon, and Piko parses it into the field's type at compile time. Bare and `server.`-prefixed attributes both work:
 
 ```piko
 <piko:partial is="display" is-active="true" count="42" price="19.99" />
@@ -76,7 +76,7 @@ With `coerce:"true"` the caller can pass a string literal (no leading colon) and
 
 ## Require a prop
 
-Mark a prop as required with `validate:"required"`. A missing attribute fails the build:
+When a partial cannot work without a value, mark the prop as required with `validate:"required"`:
 
 ```go
 type Props struct {
@@ -85,7 +85,7 @@ type Props struct {
 }
 ```
 
-Build error:
+If a caller leaves out `title`, the build fails with:
 
 ```
 error: Missing required prop 'title' for component <card>
@@ -93,7 +93,7 @@ error: Missing required prop 'title' for component <card>
 
 ## Set a default value
 
-Static defaults use `default:"value"`:
+A prop that the caller leaves out takes its zero value unless you give it a default. Static defaults use `default:"value"`:
 
 ```go
 type Props struct {
@@ -114,9 +114,7 @@ type Props struct {
 }
 ```
 
-Piko calls the factory at render time when the caller omits the prop.
-
-`default` and `factory` are mutually exclusive on a single field.
+Piko calls the factory at render time when the caller omits the prop. A single field can have `default` or `factory`, but not both.
 
 ## Bind a prop to a query parameter
 
@@ -128,13 +126,13 @@ type Props struct {
 }
 ```
 
-A request to `/products?page=2` populates `Page = 2` when the caller omits an explicit `page` attribute.
+A request to `/products?page=2` sets `Page` to 2 when the caller omits an explicit `page` attribute.
 
-Query binding requires `string`, `*string`, or a type with `coerce:"true"`. Slices and maps are not supported.
+Query parameters arrive as strings, so bind them to `string` or `*string`, or add `coerce:"true"` for other types. Piko warns if you leave `coerce` off a non-string field, and rejects slices and maps.
 
 ## Optional props with pointer types
 
-Pointer types mark a prop as truly optional. The pointer is `nil` when omitted:
+A pointer type lets the partial tell an omitted prop apart from an empty one, because the pointer is `nil` when the caller leaves the prop out:
 
 ```go
 type Props struct {
@@ -144,11 +142,11 @@ type Props struct {
 }
 ```
 
-Callers pass pointer-type props the same way. Piko takes the address automatically when the caller supplies a non-pointer expression.
+Callers pass pointer-type props in the same way, and Piko takes the address automatically when the caller supplies a non-pointer expression.
 
 ## Combine tags
 
-Multiple tags coexist on a single field:
+A single field can carry several of these tags at once:
 
 ```go
 type Props struct {
@@ -173,11 +171,13 @@ func Render(r *piko.RequestData, props Props) (Response, piko.Metadata, error) {
 }
 ```
 
-`r.Locale()` returns the resolved request locale. Pair it with `r.DefaultLocale()` for the configured fallback. There is no `r.AcceptLanguage()` accessor on `RequestData`.
+`r.Locale()` returns the resolved request locale, and `r.DefaultLocale()` returns the configured fallback.
 
 ## See also
 
-- [How to layout partials](layout.md).
-- [How to nested partials and slots](nested.md).
+These pages cover the related tasks:
+
+- [How to use a layout partial](layout.md).
+- [How to nest partials](nested.md).
 - [PK file format reference](../../reference/pk-file-format.md).
 - [About PK files](../../explanation/about-pk-files.md) for typed props in the wider PK model.

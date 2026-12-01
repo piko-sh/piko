@@ -22,6 +22,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/esbuild/css_ast"
 	es_logger "piko.sh/piko/internal/esbuild/logger"
+	"piko.sh/safeconv"
 	"strings"
 )
 
@@ -105,10 +106,10 @@ func ConvertESBuildMessagesToDiagnostics(messages []es_logger.Msg, sourcePath st
 
 			if line == 1 {
 				finalLocation.Line = startLocation.Line
-				finalLocation.Column = startLocation.Column + column - 1
+				finalLocation.Column = startLocation.Column + safeconv.IntToInt32(column) - 1
 			} else {
-				finalLocation.Line = startLocation.Line + line - 1
-				finalLocation.Column = column
+				finalLocation.Line = startLocation.Line + safeconv.IntToInt32(line) - 1
+				finalLocation.Column = safeconv.IntToInt32(column)
 			}
 			expression = messageLocation.LineText
 		}
@@ -148,14 +149,12 @@ func LocationForOffset(cssContent string, offset int, startLocation ast_domain.L
 	if precedingLineBreaks == 0 {
 		return ast_domain.Location{
 			Line:   startLocation.Line,
-			Column: startLocation.Column + column - 1,
-			Offset: startLocation.Offset + offset,
+			Column: startLocation.Column + safeconv.IntToInt32(column) - 1,
 		}
 	}
 
 	return ast_domain.Location{
-		Line:   startLocation.Line + precedingLineBreaks,
-		Column: column,
-		Offset: startLocation.Offset + offset,
+		Line:   startLocation.Line + safeconv.IntToInt32(precedingLineBreaks),
+		Column: safeconv.IntToInt32(column),
 	}
 }

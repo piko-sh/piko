@@ -210,7 +210,7 @@ func TestGetSignatureHelp_GuardClauses(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			position := protocol.Position{}
-			got, err := tc.document.GetSignatureHelp(position)
+			got, err := tc.document.GetSignatureHelp(t.Context(), position)
 			if err != nil {
 				t.Fatalf("GetSignatureHelp() returned unexpected error: %v", err)
 			}

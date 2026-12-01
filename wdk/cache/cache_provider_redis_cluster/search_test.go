@@ -301,7 +301,7 @@ func TestCreateIndex_RejectsSchemaWithoutIndexableFields(t *testing.T) {
 }
 
 func TestCreateIndex_WrapsCommandFailure(t *testing.T) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())

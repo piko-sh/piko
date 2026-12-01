@@ -154,31 +154,31 @@ func (builder *scaffoldBuilder) BuildStaticScaffold(ctx context.Context, tAST *a
 	if tAST == nil {
 		err := errors.New("cannot build scaffold from a nil TemplateAST")
 		ScaffoldBuildErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to build scaffold")
+		l.ReportError(ctx, span, err, "Failed to build scaffold")
 		return "", err
 	}
 
 	if !builder.config.CSSTreeShaking {
-		l.Trace("Building static scaffold without CSS tree-shaking (disabled)")
+		l.Trace(ctx, "Building static scaffold without CSS tree-shaking (disabled)")
 
 		staticHTML, _, err := buildStaticHTML(ctx, tAST)
 		if err != nil {
 			ScaffoldBuildErrorCount.Add(ctx, 1)
-			l.ReportError(span, err, "Failed to write static nodes")
+			l.ReportError(ctx, span, err, "Failed to write static nodes")
 			return "", fmt.Errorf("building static HTML: %w", err)
 		}
 
 		scaffold := assembleFinalScaffold(staticHTML, fullCSS)
-		l.Trace("Successfully built final DSD scaffold", logger_domain.Int("totalSize", len(scaffold)))
+		l.Trace(ctx, "Successfully built final DSD scaffold", logger_domain.Int("totalSize", len(scaffold)))
 		return scaffold, nil
 	}
 
-	l.Trace("Building static scaffold with CSS tree-shaking enabled")
+	l.Trace(ctx, "Building static scaffold with CSS tree-shaking enabled")
 
 	staticHTML, selectors, err := buildStaticHTML(ctx, tAST)
 	if err != nil {
 		ScaffoldBuildErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to write static nodes")
+		l.ReportError(ctx, span, err, "Failed to write static nodes")
 		return "", fmt.Errorf("building static HTML: %w", err)
 	}
 
@@ -186,7 +186,7 @@ func (builder *scaffoldBuilder) BuildStaticScaffold(ctx context.Context, tAST *a
 		selectors.classes[cls] = true
 	}
 
-	l.Trace("Generated static HTML part of scaffold",
+	l.Trace(ctx, "Generated static HTML part of scaffold",
 		logger_domain.Int("htmlSize", len(staticHTML)),
 		logger_domain.Int("usedClasses", len(selectors.classes)),
 		logger_domain.Int("usedIDs", len(selectors.ids)),
@@ -197,7 +197,7 @@ func (builder *scaffoldBuilder) BuildStaticScaffold(ctx context.Context, tAST *a
 	treeShakenCSS := treeShakeCSSWithFallback(ctx, fullCSS, selectors)
 	scaffold := assembleFinalScaffold(staticHTML, treeShakenCSS)
 
-	l.Trace("Successfully built final DSD scaffold", logger_domain.Int("totalSize", len(scaffold)))
+	l.Trace(ctx, "Successfully built final DSD scaffold", logger_domain.Int("totalSize", len(scaffold)))
 	return scaffold, nil
 }
 
@@ -290,7 +290,7 @@ func treeShakeCSSWithFallback(ctx context.Context, fullCSS string, selectors *us
 
 	treeShakenCSS, err := shakeCSS(ctx, fullCSS, selectors)
 	if err != nil {
-		l.Warn("CSS tree-shaking failed, falling back to using full component CSS.",
+		l.Warn(ctx, "CSS tree-shaking failed, falling back to using full component CSS.",
 			logger_domain.String("error", err.Error()),
 		)
 		return fullCSS
@@ -326,7 +326,7 @@ func assembleFinalScaffold(staticHTML, treeShakenCSS string) string {
 //
 // Returns error when writing an element node fails.
 func writeStaticNodeAndCollectSelectors(builder *strings.Builder, node *ast_domain.TemplateNode, selectors *usedSelectors) error {
-	if node.DirIf != nil || node.DirFor != nil {
+	if node.GetDirective(ast_domain.DirectiveIf) != nil || node.GetDirective(ast_domain.DirectiveFor) != nil {
 		return nil
 	}
 
@@ -353,7 +353,7 @@ func writeElementNode(builder *strings.Builder, node *ast_domain.TemplateNode, s
 	builder.WriteString("<" + lowerTagName)
 
 	writeAttributesAndCollect(builder, node.Attributes, selectors)
-	for _, arg := range slices.Sorted(maps.Keys(node.TimelineDirectives)) {
+	for _, arg := range slices.Sorted(maps.Keys(node.TimelineDirectives())) {
 		builder.WriteString(` p-timeline-` + arg + `=""`)
 	}
 	builder.WriteString(">")
@@ -439,7 +439,7 @@ func shakeCSS(ctx context.Context, css string, selectors *usedSelectors) (string
 	if errs := esLog.Done(); len(errs) > 0 {
 		err := fmt.Errorf("css parsing failed: %s", errs[0].Data.Text)
 		CSSTreeShakingErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "CSS parsing failed")
+		l.ReportError(ctx, span, err, "CSS parsing failed")
 		return "", err
 	}
 

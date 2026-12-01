@@ -279,14 +279,14 @@ func handleSpamAnalyseError(ctx context.Context, err error, actionName string) e
 	}
 	if errors.Is(err, spamdetect_dto.ErrAllDetectorsFailed) {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("All spam detection detectors failed; rejecting submission as a precaution",
+		l.Error(ctx, "All spam detection detectors failed; rejecting submission as a precaution",
 			logger_domain.String(attributeKeyAction, actionName),
 		)
 		return spamdetect_dto.ErrSpamDetected
 	}
 	if errors.Is(err, spamdetect_dto.ErrNoMatchingDetectors) {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("No spam detectors match schema signals; allowing submission",
+		l.Warn(ctx, "No spam detectors match schema signals; allowing submission",
 			logger_domain.String(attributeKeyAction, actionName),
 		)
 		return nil
@@ -338,7 +338,7 @@ func extractStringArg(arguments map[string]any, key string) string {
 // Takes err (error) which is the underlying spam detection error.
 func (h *ActionHandler) writeSpamDetectError(ctx context.Context, w http.ResponseWriter, err error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Debug("Writing spam detection error response", logger_domain.Error(err))
+	l.Debug(ctx, "Writing spam detection error response", logger_domain.Error(err))
 
 	h.writeJSON(w, http.StatusForbidden, map[string]any{
 		"status":  http.StatusForbidden,

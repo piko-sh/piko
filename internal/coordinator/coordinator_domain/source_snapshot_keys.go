@@ -25,6 +25,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 	"piko.sh/piko/internal/pathutil"
+	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 // snapshotInputHash hashes each supplied path and its snapshot hash in order.
@@ -50,35 +51,37 @@ func (s *coordinatorService) snapshotInputHash(ctx context.Context, snapshot *so
 }
 
 // snapshotIntrospectionHash hashes Go sources, component scripts, template inputs to
-// introspection and the type universe fingerprint.
+// introspection and the type universe key the snapshot carries.
 //
-// Takes snapshot (*sourceSnapshot) which records hashes and contents.
+// Takes snapshot (*sourceSnapshot) which records hashes, contents and the universe key.
+// Takes resolver (resolver_domain.ResolverPort) which identifies the module.
 // Takes sortedPaths ([]string) which lists every .pk and .go file of the project.
 //
 // Returns string which is the hex-encoded key.
-// Returns map[string]string which maps .pk paths with a script to their script hashes.
 // Returns error when a file cannot be hashed, read or parsed, or the type universe cannot
 // be fingerprinted.
-func (s *coordinatorService) snapshotIntrospectionHash(ctx context.Context, snapshot *sourceSnapshot, sortedPaths []string) (string, map[string]string, error) {
+func (s *coordinatorService) snapshotIntrospectionHash(
+	ctx context.Context,
+	snapshot *sourceSnapshot,
+	resolver resolver_domain.ResolverPort,
+	sortedPaths []string,
+) (string, error) {
 	hasher := xxhash.New()
-	if s.typeUniverse != nil {
-		fingerprint, err := s.typeUniverse.TypeUniverseFingerprint(ctx)
-		if err != nil {
-			return "", nil, fmt.Errorf("fingerprinting the type universe: %w", err)
-		}
-		writeKeyFields(hasher, fingerprint)
+	universe, err := s.buildInputsKeyOf(ctx, snapshot, resolver)
+	if err != nil {
+		return "", err
 	}
+	writeKeyFields(hasher, universe)
 
 	if err := s.hashSnapshotPaths(ctx, snapshot, sortedPaths); err != nil {
-		return "", nil, err
+		return "", err
 	}
-	scriptHashes := make(map[string]string)
 	for _, path := range sortedPaths {
-		if err := s.writeIntrospectionFields(ctx, hasher, snapshot, path, scriptHashes); err != nil {
-			return "", nil, err
+		if err := s.writeIntrospectionFields(ctx, hasher, snapshot, resolver, path); err != nil {
+			return "", err
 		}
 	}
-	return hexDigest(hasher.Sum64()), scriptHashes, nil
+	return hexDigest(hasher.Sum64()), nil
 }
 
 // writeIntrospectionFields adds a Go file's content hash or a component's script and
@@ -86,27 +89,24 @@ func (s *coordinatorService) snapshotIntrospectionHash(ctx context.Context, snap
 //
 // Takes hasher (io.StringWriter) which receives the fields.
 // Takes snapshot (*sourceSnapshot) which holds the file's hash and content.
+// Takes resolver (resolver_domain.ResolverPort) which identifies the module.
 // Takes path (string) which identifies the source contributing to the key.
-// Takes scriptHashes (map[string]string) which collects .pk script hashes.
 //
 // Returns error when the file's hash is missing or its script cannot be parsed.
 func (s *coordinatorService) writeIntrospectionFields(
 	ctx context.Context,
 	hasher io.StringWriter,
 	snapshot *sourceSnapshot,
+	resolver resolver_domain.ResolverPort,
 	path string,
-	scriptHashes map[string]string,
 ) error {
 	switch {
 	case pathutil.HasSuffixFold(path, ".pk"):
-		facts, err := s.scriptFactsOf(ctx, snapshot, path)
+		facts, err := s.scriptFactsOf(ctx, snapshot, resolver, path)
 		if err != nil {
 			return fmt.Errorf("failed to extract script from '%s': %w", path, err)
 		}
-		if facts.scriptHash != "" {
-			scriptHashes[path] = facts.scriptHash
-		}
-		writeKeyFields(hasher, path, facts.scriptHash, facts.phase1Digest)
+		writeKeyFields(hasher, path, introspectionScriptKey(facts), facts.phase1Digest)
 	case pathutil.HasSuffixFold(path, ".go"):
 		fileHash, err := recordedHash(snapshot, path)
 		if err != nil {
@@ -142,4 +142,17 @@ func writeKeyFields(hasher io.StringWriter, fields ...string) {
 		_, _ = hasher.WriteString(field)
 		_, _ = hasher.WriteString(fingerprintFieldSeparator)
 	}
+}
+
+// introspectionScriptKey returns a script's interface digest, falling back to its content
+// hash when no digest is available.
+//
+// Takes facts (scriptFacts) which are the component's facts.
+//
+// Returns string which is the key field.
+func introspectionScriptKey(facts scriptFacts) string {
+	if facts.interfaceDigest != "" {
+		return "interface:" + facts.interfaceDigest
+	}
+	return facts.scriptHash
 }

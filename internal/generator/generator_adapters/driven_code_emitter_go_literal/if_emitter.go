@@ -22,10 +22,10 @@ import (
 	"context"
 	goast "go/ast"
 	"go/token"
-	"slices"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
 // ifEmitter generates Go code for conditional directive chains such as p-if, p-else-if,
@@ -95,7 +95,7 @@ func (ie *ifEmitter) emitChain(
 	for scanIndex := currentNodeIndex + nodesInChain; scanIndex < len(siblings); scanIndex++ {
 		sibling := siblings[scanIndex]
 
-		if sibling.NodeType != ast_domain.NodeElement {
+		if sibling.NodeType != ast_domain.NodeElement && sibling.NodeType != ast_domain.NodeFragment {
 			if !isWhitespaceOrComment(sibling) {
 				break
 			}
@@ -123,7 +123,7 @@ func (ie *ifEmitter) emitChain(
 		break
 	}
 
-	prereqStmts = append(prereqStmts, ie.emitter.directiveMappingStmt(startNode, startNode.DirIf), ifStmt)
+	prereqStmts = append(prereqStmts, ie.emitter.directiveMappingStmt(startNode, startNode.GetDirective(ast_domain.DirectiveIf)), ifStmt)
 	return prereqStmts, nodesConsumed, allDiags
 }
 
@@ -143,10 +143,13 @@ func (ie *ifEmitter) buildIfBlock(
 	node *ast_domain.TemplateNode,
 	parentSliceExpr goast.Expr,
 ) (*goast.IfStmt, []goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if node.DirIf == nil {
+	directive := node.GetDirective(ast_domain.DirectiveIf)
+	if directive == nil {
 		return nil, nil, 0, nil
 	}
-	return ie.buildConditionalIfStatement(ctx, node, parentSliceExpr, node.DirIf.Expression, func(n *ast_domain.TemplateNode) { n.DirIf = nil })
+	return ie.buildConditionalIfStatement(ctx, node, parentSliceExpr, directive.Expression, func(n *ast_domain.TemplateNode) {
+		n.SetDirective(ast_domain.DirectiveIf, nil)
+	})
 }
 
 // buildElseIfBlock builds an if statement for use in an else branch.
@@ -164,10 +167,13 @@ func (ie *ifEmitter) buildElseIfBlock(
 	node *ast_domain.TemplateNode,
 	parentSliceExpr goast.Expr,
 ) (*goast.IfStmt, []goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if node.DirElseIf == nil {
+	directive := node.GetDirective(ast_domain.DirectiveElseIf)
+	if directive == nil {
 		return nil, nil, 0, nil
 	}
-	return ie.buildConditionalIfStatement(ctx, node, parentSliceExpr, node.DirElseIf.Expression, func(n *ast_domain.TemplateNode) { n.DirElseIf = nil })
+	return ie.buildConditionalIfStatement(ctx, node, parentSliceExpr, directive.Expression, func(n *ast_domain.TemplateNode) {
+		n.SetDirective(ast_domain.DirectiveElseIf, nil)
+	})
 }
 
 // buildConditionalIfStatement builds the if statement structure used by both p-if and
@@ -221,20 +227,24 @@ func (ie *ifEmitter) buildElseBlock(
 	node *ast_domain.TemplateNode,
 	parentSliceExpr goast.Expr,
 ) (*goast.BlockStmt, []goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if node.DirElse == nil {
+	if node.GetDirective(ast_domain.DirectiveElse) == nil {
 		return nil, nil, 0, nil
 	}
 
-	partialStmts, bodyStmts, bodyDiags := ie.buildConditionalBody(ctx, node, parentSliceExpr, func(n *ast_domain.TemplateNode) { n.DirElse = nil })
+	partialStmts, bodyStmts, bodyDiags := ie.buildConditionalBody(ctx, node, parentSliceExpr, func(n *ast_domain.TemplateNode) { n.SetDirective(ast_domain.DirectiveElse, nil) })
 	return &goast.BlockStmt{List: append(partialStmts, bodyStmts...)}, nil, 1, bodyDiags
 }
 
 // buildConditionalBody creates the body statements for a conditional block. It uses the
 // clone and modify pattern to avoid side effects on the original AST.
 //
+// A body the optimisation stage hoisted arrives as a wrapper fragment holding the marked
+// body, which lowers like any fragment, so the branch appends the shared static node.
+//
 // Takes originalNode (*ast_domain.TemplateNode) which is the node to process.
 // Takes parentSliceExpr (goast.Expr) which is the slice to append results to.
-// Takes clearDirective (func(...)) which clears the directive from the node.
+// Takes clearDirective (func(*ast_domain.TemplateNode)) which clears the directive from
+// the node.
 //
 // Returns []goast.Stmt which contains the render-call statements for the partials
 // governed by this branch (the caller decides whether these are hoisted above the if or
@@ -249,40 +259,20 @@ func (ie *ifEmitter) buildConditionalBody(
 ) (partialStmts []goast.Stmt, bodyStmts []goast.Stmt, bodyDiags []*ast_domain.Diagnostic) {
 	partialStmts, bodyDiags = ie.generateConditionalPartialCalls(originalNode)
 
-	canBeStatic := originalNode.GoAnnotations != nil &&
-		originalNode.GoAnnotations.IsStructurallyStatic &&
-		!ie.nodeContainsForLoops(originalNode) &&
-		!ie.nodeContainsDynamicContent(originalNode)
+	tempNode := originalNode.Clone()
+	clearDirective(tempNode)
+	tempNode.Children = originalNode.Children
 
-	if canBeStatic {
-		tempNode := originalNode.DeepClone()
-		clearDirective(tempNode)
-		staticVarIdent, staticDiags := ie.emitter.staticEmitter.registerStaticNode(ctx, tempNode, ie.currentPartialScopeID)
-		bodyDiags = append(bodyDiags, staticDiags...)
-		bodyStmts = []goast.Stmt{
-			appendToSlice(parentSliceExpr, staticVarIdent),
-		}
-	} else {
-		tempNode := originalNode.Clone()
-		clearDirective(tempNode)
-
-		tempNode.Children = originalNode.Children
-
-		emitCtx := newNodeEmissionContext(nodeEmissionParams{
-			Node:                  tempNode,
-			ParentSliceExpression: parentSliceExpr,
-			Index:                 0,
-			Siblings:              []*ast_domain.TemplateNode{tempNode},
-			IsRootNode:            false,
-			PartialScopeID:        ie.currentPartialScopeID,
-			MainComponentScope:    ie.currentMainComponentScope,
-		})
-		emittedStmts, _, emitDiags := ie.astBuilder.emitNode(ctx, emitCtx)
-		bodyStmts = emittedStmts
-		bodyDiags = append(bodyDiags, emitDiags...)
-	}
-
-	return partialStmts, bodyStmts, bodyDiags
+	emitCtx := newNodeEmissionContext(nodeEmissionParams{
+		Node:                  tempNode,
+		ParentSliceExpression: parentSliceExpr,
+		Index:                 0,
+		Siblings:              []*ast_domain.TemplateNode{tempNode},
+		PartialScopeID:        ie.currentPartialScopeID,
+		MainComponentScope:    ie.currentMainComponentScope,
+	})
+	bodyStmts, _, emitDiags := ie.astBuilder.emitNode(ctx, emitCtx)
+	return partialStmts, bodyStmts, append(bodyDiags, emitDiags...)
 }
 
 // generateConditionalPartialCalls renders the partials governed by a conditional branch.
@@ -333,51 +323,6 @@ func (ie *ifEmitter) generateConditionalPartialCalls(node *ast_domain.TemplateNo
 	return statements, diagnostics
 }
 
-// nodeContainsForLoops checks if a node or any of its descendants contain a p-for
-// directive.
-//
-// Used to prevent treating nodes with internal loops as static, which would cause issues
-// with dynamic key expressions.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to check.
-//
-// Returns bool which is true if the node or any descendant has a p-for directive.
-func (ie *ifEmitter) nodeContainsForLoops(node *ast_domain.TemplateNode) bool {
-	if node == nil {
-		return false
-	}
-	if node.DirFor != nil {
-		return true
-	}
-	return slices.ContainsFunc(node.Children, ie.nodeContainsForLoops)
-}
-
-// nodeContainsDynamicContent checks if a node or any of its children contain dynamic
-// content that requires runtime evaluation. This includes RichText, p-text directives,
-// p-html directives, and dynamic attribute bindings.
-//
-// Takes node (*ast_domain.TemplateNode) which is the root node to check.
-//
-// Returns bool which is true when the node or any child has dynamic content.
-func (ie *ifEmitter) nodeContainsDynamicContent(node *ast_domain.TemplateNode) bool {
-	if node == nil {
-		return false
-	}
-	if len(node.RichText) > 0 {
-		return true
-	}
-	if node.DirText != nil {
-		return true
-	}
-	if node.DirHTML != nil {
-		return true
-	}
-	if len(node.DynamicAttributes) > 0 {
-		return true
-	}
-	return slices.ContainsFunc(node.Children, ie.nodeContainsDynamicContent)
-}
-
 // newIfEmitter creates a new emitter for if statements.
 //
 // Takes emitter (*emitter) which provides the base output methods.
@@ -404,9 +349,9 @@ func newIfEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, astBuil
 //
 // Returns bool which is true if the node is a chained else-if with a matching chain key.
 func isChainedElseIf(node, startNode *ast_domain.TemplateNode) bool {
-	return node.DirElseIf != nil &&
-		node.DirElseIf.ChainKey != nil &&
-		node.DirElseIf.ChainKey.String() == startNode.Key.String()
+	return node.GetDirective(ast_domain.DirectiveElseIf) != nil &&
+		node.GetDirective(ast_domain.DirectiveElseIf).ChainKey != nil &&
+		node.GetDirective(ast_domain.DirectiveElseIf).ChainKey.String() == startNode.Key.String()
 }
 
 // isChainedElse checks whether a node is a chained else linked to startNode.
@@ -417,9 +362,9 @@ func isChainedElseIf(node, startNode *ast_domain.TemplateNode) bool {
 // Returns bool which is true when the node has an else directive with a chain key that
 // matches the start node's key.
 func isChainedElse(node, startNode *ast_domain.TemplateNode) bool {
-	return node.DirElse != nil &&
-		node.DirElse.ChainKey != nil &&
-		node.DirElse.ChainKey.String() == startNode.Key.String()
+	return node.GetDirective(ast_domain.DirectiveElse) != nil &&
+		node.GetDirective(ast_domain.DirectiveElse).ChainKey != nil &&
+		node.GetDirective(ast_domain.DirectiveElse).ChainKey.String() == startNode.Key.String()
 }
 
 // isWhitespaceOrComment checks whether a template node contains only whitespace or is a
@@ -440,8 +385,7 @@ func isWhitespaceOrComment(node *ast_domain.TemplateNode) bool {
 //
 // Returns goast.Expr which is a boolean expression for use in if conditions.
 func wrapInTruthinessCallIfNeeded(condGoExpr goast.Expr, directiveExpr ast_domain.Expression) goast.Expr {
-	ann := getAnnotationFromExpression(directiveExpr)
-	return emitTruthinessCheck(condGoExpr, ann)
+	return emitTruthinessCheck(condGoExpr, optimisation.AnnotationFromExpression(directiveExpr))
 }
 
 // emitTruthinessCheck converts a Go expression to a boolean condition.
@@ -465,7 +409,7 @@ func emitTruthinessCheck(goExpr goast.Expr, ann *ast_domain.GoGeneratorAnnotatio
 
 	typeExpr := ann.ResolvedType.TypeExpression
 
-	if isBoolType(typeExpr) {
+	if optimisation.IsBoolType(typeExpr) {
 		return goExpr
 	}
 	if isNumeric(ann.ResolvedType) {

@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Converts AST structures into human-readable string representations for debugging and
-// inspection purposes. Formats nodes, attributes, directives, and content with
-// indentation to visualise the template tree structure clearly.
-
 import (
 	"fmt"
 	"strings"
@@ -111,8 +107,8 @@ func printNodeContent(builder *strings.Builder, node *TemplateNode, indent strin
 	if node.TextContent != "" {
 		_, _ = fmt.Fprintf(builder, "%sContent: %q\n", indent, node.TextContent)
 	}
-	if node.RichText != nil {
-		printRichText(builder, node.RichText, indent)
+	if node.RichText() != nil {
+		printRichText(builder, node.RichText(), indent)
 	}
 }
 
@@ -160,13 +156,13 @@ func printNodeAttributes(builder *strings.Builder, node *TemplateNode, indent st
 // Takes node (*TemplateNode) which contains the attributes to print.
 // Takes indent (string) which sets the prefix for each line.
 func printNodeDynamicAttributes(builder *strings.Builder, node *TemplateNode, indent string) {
-	if len(node.DynamicAttributes) == 0 {
+	if len(node.DynamicAttributes()) == 0 {
 		return
 	}
 
 	_, _ = fmt.Fprintf(builder, "%sDynamic Attributes:\n", indent)
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		expressionString := "nil"
 		if attr.Expression != nil {
 			expressionString = attr.Expression.String()
@@ -216,38 +212,38 @@ func printDistributedDirectives(builder *strings.Builder, node *TemplateNode, in
 // Takes node (*TemplateNode) which contains the directives to print.
 // Takes indent (string) which sets the prefix for each line.
 func printBasicDirectives(builder *strings.Builder, node *TemplateNode, indent string) {
-	if node.DirIf != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-if: %s (L%d:C%d)\n", indent, node.DirIf.Expression.String(), node.DirIf.Location.Line, node.DirIf.Location.Column)
+	if ifDirective := node.GetDirective(DirectiveIf); ifDirective != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-if: %s (L%d:C%d)\n", indent, ifDirective.Expression.String(), ifDirective.Location.Line, ifDirective.Location.Column)
 	}
-	if node.DirFor != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-for: %s\n", indent, node.DirFor.Expression.String())
+	if node.GetDirective(DirectiveFor) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-for: %s\n", indent, node.GetDirective(DirectiveFor).Expression.String())
 	}
-	if node.DirShow != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-show: %s\n", indent, node.DirShow.Expression.String())
+	if node.GetDirective(DirectiveShow) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-show: %s\n", indent, node.GetDirective(DirectiveShow).Expression.String())
 	}
-	if node.DirModel != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-model: %s\n", indent, node.DirModel.Expression.String())
+	if node.GetDirective(DirectiveModel) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-model: %s\n", indent, node.GetDirective(DirectiveModel).Expression.String())
 	}
-	if node.DirText != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-text: %s\n", indent, node.DirText.Expression.String())
+	if node.GetDirective(DirectiveText) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-text: %s\n", indent, node.GetDirective(DirectiveText).Expression.String())
 	}
-	if node.DirHTML != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-html: %s\n", indent, node.DirHTML.Expression.String())
+	if node.GetDirective(DirectiveHTML) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-html: %s\n", indent, node.GetDirective(DirectiveHTML).Expression.String())
 	}
-	if node.DirClass != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-class: %s\n", indent, node.DirClass.Expression.String())
+	if node.GetDirective(DirectiveClass) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-class: %s\n", indent, node.GetDirective(DirectiveClass).Expression.String())
 	}
-	if node.DirStyle != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-style: %s\n", indent, node.DirStyle.Expression.String())
+	if node.GetDirective(DirectiveStyle) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-style: %s\n", indent, node.GetDirective(DirectiveStyle).Expression.String())
 	}
-	if node.DirRef != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-ref: %s\n", indent, node.DirRef.RawExpression)
+	if node.GetDirective(DirectiveRef) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-ref: %s\n", indent, node.GetDirective(DirectiveRef).RawExpression)
 	}
-	if node.DirMemo != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-memo: %s\n", indent, node.DirMemo.Expression.String())
+	if node.GetDirective(DirectiveMemo) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-memo: %s\n", indent, node.GetDirective(DirectiveMemo).Expression.String())
 	}
-	if node.DirSlot != nil {
-		_, _ = fmt.Fprintf(builder, "%s  - p-slot: %s\n", indent, node.DirSlot.RawExpression)
+	if node.GetDirective(DirectiveSlot) != nil {
+		_, _ = fmt.Fprintf(builder, "%s  - p-slot: %s\n", indent, node.GetDirective(DirectiveSlot).RawExpression)
 	}
 }
 
@@ -257,11 +253,11 @@ func printBasicDirectives(builder *strings.Builder, node *TemplateNode, indent s
 // Takes node (*TemplateNode) which holds the bind directives to print.
 // Takes indent (string) which sets the prefix for each output line.
 func printBindDirectives(builder *strings.Builder, node *TemplateNode, indent string) {
-	if len(node.Binds) == 0 {
+	if len(node.Binds()) == 0 {
 		return
 	}
 
-	for key, bind := range node.Binds {
+	for key, bind := range node.Binds() {
 		_, _ = fmt.Fprintf(builder, "%s  - p-bind:%s: %s\n", indent, key, bind.Expression.String())
 	}
 }
@@ -282,11 +278,11 @@ func printEventDirectives(builder *strings.Builder, node *TemplateNode, indent s
 // Takes node (*TemplateNode) which contains the event directives to print.
 // Takes indent (string) which specifies the indentation prefix for each line.
 func printOnEventDirectives(builder *strings.Builder, node *TemplateNode, indent string) {
-	if len(node.OnEvents) == 0 {
+	if len(node.OnEvents()) == 0 {
 		return
 	}
 
-	for event, handlers := range node.OnEvents {
+	for event, handlers := range node.OnEvents() {
 		for i := range handlers {
 			handler := &handlers[i]
 			mod := buildModifierString(handler.Modifier)
@@ -301,11 +297,11 @@ func printOnEventDirectives(builder *strings.Builder, node *TemplateNode, indent
 // Takes node (*TemplateNode) which contains the custom events to write.
 // Takes indent (string) which sets the indentation prefix for each line.
 func printCustomEventDirectives(builder *strings.Builder, node *TemplateNode, indent string) {
-	if len(node.CustomEvents) == 0 {
+	if len(node.CustomEvents()) == 0 {
 		return
 	}
 
-	for event, handlers := range node.CustomEvents {
+	for event, handlers := range node.CustomEvents() {
 		for i := range handlers {
 			handler := &handlers[i]
 			mod := buildModifierString(handler.Modifier)

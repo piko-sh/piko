@@ -108,7 +108,7 @@ func runFakeOllama(mode string) int {
 	if err != nil {
 		return 1
 	}
-	listener, err := net.Listen("tcp", host.Host)
+	listener, err := new(net.ListenConfig).Listen(context.Background(), "tcp", host.Host)
 	if err != nil {
 		return 1
 	}
@@ -145,7 +145,7 @@ func newCaptureContext(t *testing.T) (context.Context, *captureHandler) {
 func freeLoopbackHost(t *testing.T) string {
 	t.Helper()
 
-	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp4", "127.0.0.1:0")
 	require.NoError(t, err)
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())

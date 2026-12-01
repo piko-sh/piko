@@ -67,7 +67,7 @@ func processStream(ctx context.Context, inputData io.Reader, factory writerFacto
 
 		streamingWriter, err := factory(pw)
 		if err != nil {
-			l.Error("Failed to create streaming writer for pipe", logger_domain.Error(err))
+			l.Error(ctx, "Failed to create streaming writer for pipe", logger_domain.Error(err))
 			_ = pw.CloseWithError(err)
 			return
 		}
@@ -75,7 +75,7 @@ func processStream(ctx context.Context, inputData io.Reader, factory writerFacto
 		bufferPointer, ok := bufferPool.Get().(*[]byte)
 		if !ok {
 			err := errors.New("invalid type in buffer pool")
-			l.Error("Buffer pool corruption detected", logger_domain.Error(err))
+			l.Error(ctx, "Buffer pool corruption detected", logger_domain.Error(err))
 			_ = pw.CloseWithError(err)
 			return
 		}
@@ -89,13 +89,13 @@ func processStream(ctx context.Context, inputData io.Reader, factory writerFacto
 			_ = pw.CloseWithError(copyErr)
 
 			if !errors.Is(copyErr, context.Canceled) && !errors.Is(copyErr, context.DeadlineExceeded) {
-				l.Error("Failed during streaming data copy", logger_domain.Error(copyErr))
+				l.Error(ctx, "Failed during streaming data copy", logger_domain.Error(copyErr))
 			}
 			return
 		}
 
 		if closeErr != nil {
-			l.Error("Failed closing streaming writer", logger_domain.Error(closeErr))
+			l.Error(ctx, "Failed closing streaming writer", logger_domain.Error(closeErr))
 			_ = pw.CloseWithError(closeErr)
 			return
 		}

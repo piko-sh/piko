@@ -11,6 +11,8 @@
           "defined_in_file_path": "31_variadic_functions/src/main.go",
           "type_string": "main.Logger",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_31_variadic_functions.Logger",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -29,7 +31,11 @@
                   "format",
                   "arguments"
                 ],
-                "results": null
+                "results": null,
+                "canonical_params": [
+                  "string",
+                  "...any"
+                ]
               },
               "definition_line": 31,
               "definition_column": 17,
@@ -57,6 +63,12 @@
               "numbers"
             ],
             "results": [
+              "int"
+            ],
+            "canonical_params": [
+              "...int"
+            ],
+            "canonical_results": [
               "int"
             ]
           },

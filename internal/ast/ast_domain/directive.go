@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Defines directive types and structures for Piko template directives like p-if, p-for,
-// p-bind, and p-on. Provides type constants, parsing utilities, and metadata for all
-// supported directives including conditionals, loops, bindings, and event handlers.
-
 import (
 	"fmt"
 	"strings"

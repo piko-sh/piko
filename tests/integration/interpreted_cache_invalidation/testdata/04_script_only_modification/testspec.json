@@ -1,5 +1,5 @@
 {
-  "description": "Script-only modification triggers full rebuild",
+  "description": "Script-only edits that leave the script interface unchanged keep cached introspection",
   "requestURL": "/main",
   "isFragment": false,
   "stages": [
@@ -14,23 +14,23 @@
     },
     {
       "stage": 1,
-      "description": "Script block changed (new field added), template unchanged - should trigger full rebuild",
+      "description": "Script comment added, template unchanged - interface unchanged, so Tier 1 hits and the fast path refreshes the script",
       "expectedGolden": "stage_1.html",
-      "expectTier1Miss": true,
       "expectTier2Miss": true,
-      "expectFullBuild": true,
-      "expectFastPath": false,
-      "expectChange": false
+      "expectFullBuild": false,
+      "expectFastPath": true,
+      "expectChange": false,
+      "expectTier1Hit": true
     },
     {
       "stage": 2,
-      "description": "Script block changed again (field renamed), template unchanged - should trigger full rebuild again",
+      "description": "Script comment changed again - interface unchanged, so Tier 1 hits again",
       "expectedGolden": "stage_2.html",
-      "expectTier1Miss": true,
       "expectTier2Miss": true,
-      "expectFullBuild": true,
-      "expectFastPath": false,
-      "expectChange": false
+      "expectFullBuild": false,
+      "expectFastPath": true,
+      "expectChange": false,
+      "expectTier1Hit": true
     }
   ]
 }

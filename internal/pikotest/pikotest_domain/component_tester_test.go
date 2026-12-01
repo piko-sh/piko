@@ -19,7 +19,6 @@
 package pikotest_domain_test
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -62,11 +61,32 @@ func TestRender_ReturnsTestView(t *testing.T) {
 	}
 
 	tester := pikotest_domain.NewComponentTester(t, buildAST)
-	request := pikotest_domain.NewRequest("GET", "/").Build(context.Background())
+	request := pikotest_domain.NewRequest("GET", "/").Build(t.Context())
 	view := tester.Render(request, nil)
 
 	require.NotNil(t, view)
 	view.AssertTitle("Test Page")
+}
+
+func TestRender_HTMLUsesDefaultRenderer(t *testing.T) {
+	h1 := makeElementWithChildren("h1", makeTextNode("Rendered Heading"))
+
+	buildAST := func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pikotest_dto.RuntimeDiagnostic) {
+		return &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{h1},
+		}, templater_dto.InternalMetadata{
+			Title: "Rendered Page",
+		}, nil
+	}
+
+	tester := pikotest_domain.NewComponentTester(t, buildAST)
+	request := pikotest_domain.NewRequest("GET", "/").Build(t.Context())
+	view := tester.Render(request, nil)
+
+	html := view.HTMLString()
+	assert.Contains(t, html, "<h1")
+	assert.Contains(t, html, "Rendered Heading")
+	assert.Contains(t, html, "<title>Rendered Page</title>")
 }
 
 func TestRender_EmptyAST(t *testing.T) {
@@ -75,7 +95,7 @@ func TestRender_EmptyAST(t *testing.T) {
 	}
 
 	tester := pikotest_domain.NewComponentTester(t, buildAST)
-	request := pikotest_domain.NewRequest("GET", "/").Build(context.Background())
+	request := pikotest_domain.NewRequest("GET", "/").Build(t.Context())
 	view := tester.Render(request, nil)
 
 	require.NotNil(t, view)
@@ -95,7 +115,7 @@ func TestRender_PropsPassedThrough(t *testing.T) {
 	}
 
 	tester := pikotest_domain.NewComponentTester(t, buildAST)
-	request := pikotest_domain.NewRequest("GET", "/").Build(context.Background())
+	request := pikotest_domain.NewRequest("GET", "/").Build(t.Context())
 	tester.Render(request, TestProps{Title: "Hello"})
 
 	require.NotNil(t, receivedProps)
@@ -113,7 +133,7 @@ func TestRender_RequestDataPassedThrough(t *testing.T) {
 	tester := pikotest_domain.NewComponentTester(t, buildAST)
 	request := pikotest_domain.NewRequest("GET", "/customers").
 		WithQueryParam("sort", "desc").
-		Build(context.Background())
+		Build(t.Context())
 	tester.Render(request, nil)
 
 	require.NotNil(t, receivedReq)

@@ -194,7 +194,7 @@ func TestProvider_ChallengeHandler(t *testing.T) {
 	p := newTestProvider(t)
 	handler := p.ChallengeHandler()
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/captcha/challenge?action=submit", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/captcha/challenge?action=submit", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -207,7 +207,7 @@ func TestProvider_ChallengeHandler_PostNotAllowed(t *testing.T) {
 	p := newTestProvider(t)
 	handler := p.ChallengeHandler()
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/captcha/challenge", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/captcha/challenge", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -218,7 +218,7 @@ func TestProvider_ChallengeHandler_DefaultAction(t *testing.T) {
 	p := newTestProvider(t)
 	handler := p.ChallengeHandler()
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/captcha/challenge", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/captcha/challenge", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -233,7 +233,7 @@ func TestProvider_ChallengeHandler_NoCacheHeaders(t *testing.T) {
 	p := newTestProvider(t)
 	handler := p.ChallengeHandler()
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/captcha/challenge?action=test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/captcha/challenge?action=test", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -385,7 +385,7 @@ func TestProvider_ChallengeHandler_ActionTooLong(t *testing.T) {
 	handler := p.ChallengeHandler()
 
 	longAction := strings.Repeat("a", maxActionLength+1)
-	request := httptest.NewRequest(http.MethodGet, "/_piko/captcha/challenge?action="+longAction, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/captcha/challenge?action="+longAction, nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 

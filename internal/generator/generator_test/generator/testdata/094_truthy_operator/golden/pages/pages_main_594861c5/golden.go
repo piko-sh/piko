@@ -132,7 +132,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	if tempVar6 != nil {
 		tempVar7 := arena.GetDirectWriter()
 		tempVar7.SetName("class")
-		tempVar7.AppendPooledBytes(tempVar6)
+		tempVar7.AppendEscapePooledBytes(tempVar6)
 		tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar7)
 	}
 	tempVar3.Children = append(tempVar3.Children, staticNode_9)
@@ -191,7 +191,6 @@ var (
 	staticNode_15_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 77
 	staticNode_16         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 81
 	staticNode_16_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 81
-	staticNode_1_child_0  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
 	staticNode_2          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
 	staticNode_2_child_0  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
 	staticNode_3          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 29
@@ -213,15 +212,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Truthy Operator (~) Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Truthy Operator (~) Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
 	staticNode_2.TagName = "p"
@@ -309,7 +300,7 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:8"}, pikoruntime.HTMLAttribute{Name: "id", Value: "ternary-truthy"}}
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeText
-	staticNode_9.TextContent = " Truthy in ternary "
+	staticNode_9.PrerenderedHTML = []byte(" Truthy in ternary ")
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeElement
 	staticNode_10.TagName = "p"

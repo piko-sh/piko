@@ -26,8 +26,10 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 
+	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safedisk"
@@ -90,6 +92,10 @@ type DrivenEmbedEmitter struct {
 
 	// snapshotSource, when set, supplies the registry snapshot in place of source.
 	snapshotSource safedisk.Sandbox
+
+	// moduleName is the project's Go module path, recorded in the generated file so the
+	// embedded binary resolves "@/" aliases against it. Empty records nothing.
+	moduleName string
 }
 
 // NewDrivenEmbedEmitter creates an embed emitter over the given sandboxes.
@@ -100,7 +106,7 @@ type DrivenEmbedEmitter struct {
 //
 // Returns *DrivenEmbedEmitter ready to emit.
 func NewDrivenEmbedEmitter(source, destination safedisk.Sandbox, opts ...EmbedEmitterOption) *DrivenEmbedEmitter {
-	emitter := &DrivenEmbedEmitter{source: source, destination: destination, snapshotSource: nil}
+	emitter := &DrivenEmbedEmitter{source: source, destination: destination, snapshotSource: nil, moduleName: ""}
 	for _, opt := range opts {
 		opt(emitter)
 	}
@@ -118,6 +124,19 @@ type EmbedEmitterOption func(*DrivenEmbedEmitter)
 func WithSnapshotSource(source safedisk.Sandbox) EmbedEmitterOption {
 	return func(e *DrivenEmbedEmitter) {
 		e.snapshotSource = source
+	}
+}
+
+// WithEmbedModuleName records the project's Go module path in the generated
+// dist/embed_gen.go, so the embedded binary resolves "@/" aliases against the module it
+// was built from rather than any go.mod found at runtime.
+//
+// Takes moduleName (string) which is the project's Go module path.
+//
+// Returns EmbedEmitterOption which applies the setting.
+func WithEmbedModuleName(moduleName string) EmbedEmitterOption {
+	return func(e *DrivenEmbedEmitter) {
+		e.moduleName = moduleName
 	}
 }
 
@@ -140,7 +159,7 @@ func (e *DrivenEmbedEmitter) Emit(ctx context.Context) error {
 		return err
 	}
 
-	l.Internal("Emitted embedded runtime payload",
+	l.Internal(ctx, "Emitted embedded runtime payload",
 		logger_domain.Int("files", copied))
 	return nil
 }
@@ -192,8 +211,7 @@ func (e *DrivenEmbedEmitter) writePayload(ctx context.Context) (int, error) {
 		return copied, fmt.Errorf("writing embed marker: %w", err)
 	}
 
-	writer := NewFSWriter(e.destination)
-	if err := writer.WriteFile(ctx, embedGenFileName, []byte(GenerateEmbedGenFile())); err != nil {
+	if err := generator_domain.AtomicWriteFile(ctx, e.destination, embedGenFileName, []byte(GenerateEmbedGenFile(e.moduleName)), generator_domain.FilePermission); err != nil {
 		return copied, fmt.Errorf("writing %s: %w", embedGenFileName, err)
 	}
 
@@ -209,11 +227,11 @@ func (e *DrivenEmbedEmitter) writePayload(ctx context.Context) (int, error) {
 func (e *DrivenEmbedEmitter) cleanupPartialPayload(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
 	if err := e.destination.RemoveAll(embedDirName); err != nil {
-		l.Warn("Failed to remove the partial embed payload after an emit error",
+		l.Warn(ctx, "Failed to remove the partial embed payload after an emit error",
 			logger_domain.Error(err))
 	}
 	if err := e.destination.RemoveAll(embedGenFileName); err != nil {
-		l.Warn("Failed to remove the stale generated embed file after an emit error",
+		l.Warn(ctx, "Failed to remove the stale generated embed file after an emit error",
 			logger_domain.Error(err))
 	}
 }
@@ -229,7 +247,7 @@ func (e *DrivenEmbedEmitter) copyTree(ctx context.Context, tree string) (int, []
 	ctx, l := logger_domain.From(ctx, log)
 	if _, err := e.source.Stat(tree); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			l.Internal("Embed payload subtree absent, skipping", logger_domain.String("tree", tree))
+			l.Internal(ctx, "Embed payload subtree absent, skipping", logger_domain.String("tree", tree))
 			return 0, nil, nil
 		}
 		return 0, nil, fmt.Errorf("inspecting .piko/%s for the embed payload: %w", tree, err)
@@ -368,13 +386,16 @@ func isGoSourcePath(relativePath string) bool {
 	return path.Ext(relativePath) == goSourceExtension
 }
 
-// GenerateEmbedGenFile returns the source of dist/embed_gen.go: a piko_embed-tagged file
-// that embeds the compiled manifest and the copied payload, and registers both with the
-// runtime in init(). The embed directives are slash-separated literals, never
-// filepath-joined, since an embed pattern is always forward-slash regardless of platform.
+// GenerateEmbedGenFile generates dist/embed_gen.go for builds with the piko_embed tag.
+//
+// The generated file registers the embedded manifest and runtime payload during package
+// initialisation.
+//
+// Takes moduleName (string) which is the project's Go module path, registered alongside
+// the payload when non-empty.
 //
 // Returns string which is the complete Go source of the generated file.
-func GenerateEmbedGenFile() string {
+func GenerateEmbedGenFile(moduleName string) string {
 	var builder strings.Builder
 	builder.WriteString(generator_dto.EmbedBuildConstraint)
 	builder.WriteString(`// Code generated by Piko. DO NOT EDIT.
@@ -404,8 +425,13 @@ func init() {
 		panic("piko: embedded runtime payload is malformed: " + err.Error())
 	}
 	pikoruntime.RegisterEmbeddedRuntime(context.Background(), sub, embeddedManifest)
-}
 `)
+	if moduleName != "" {
+		builder.WriteString("\tpikoruntime.RegisterEmbeddedModuleName(")
+		builder.WriteString(strconv.Quote(moduleName))
+		builder.WriteString(")\n")
+	}
+	builder.WriteString("}\n")
 	return builder.String()
 }
 

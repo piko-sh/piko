@@ -21,6 +21,7 @@ package driven_code_emitter_go_literal
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	goast "go/ast"
@@ -63,7 +64,7 @@ func TestEmit_TextNode_StaticContent(t *testing.T) {
 		{
 			name:         "text with quotes",
 			textContent:  `He said "Hello"`,
-			wantEscaped:  "He said &#34;Hello&#34;",
+			wantEscaped:  "He said &quot;Hello&quot;",
 			shouldEscape: true,
 		},
 	}
@@ -83,7 +84,7 @@ func TestEmit_TextNode_StaticContent(t *testing.T) {
 				TextContent: tc.textContent,
 			}
 
-			_, statements, diagnostics := ne.emit(context.Background(), node, "")
+			_, statements, diagnostics := ne.emit(context.Background(), materialisedFor(t, mockEmitter, node), "")
 
 			require.NotEmpty(t, statements, "Text node should generate statements")
 			assert.Empty(t, diagnostics, "Static text should have no diagnostics")
@@ -190,10 +191,9 @@ func TestEmit_TextNode_RichText_Escaping(t *testing.T) {
 			mockAstBld := &mockAstBuilder{}
 			ne := newNodeEmitter(mockEmitter, expressionEmitter, mockAttrEmitter, mockAstBld)
 
-			node := &ast_domain.TemplateNode{
+			node := (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: tc.richText,
-			}
+			}).SetRichText(tc.richText)
 
 			_, statements, diagnostics := ne.emit(context.Background(), node, "")
 
@@ -205,6 +205,44 @@ func TestEmit_TextNode_RichText_Escaping(t *testing.T) {
 			if tc.wantEscapeCall {
 				assert.True(t, foundEscapeCall, "SECURITY: %s", tc.description)
 			}
+		})
+	}
+}
+
+func TestEmit_TextNode_RichText_MarkupFreeValuesAreWrittenTyped(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		typeName string
+		want     string
+	}{
+		{name: "an int is appended as an integer", typeName: "int", want: ".AppendInt(int64(value))"},
+		{name: "a uint64 is appended as an unsigned integer", typeName: "uint64", want: ".AppendUint(value)"},
+		{name: "a float64 is appended as a float", typeName: "float64", want: ".AppendFloat(value)"},
+		{name: "a bool is appended as a boolean", typeName: "bool", want: ".AppendBool(value)"},
+		{name: "a float32 keeps its 32-bit string", typeName: "float32", want: ".AppendString(strconv.FormatFloat(float64(value), 'f', -1, 32))"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			mockEmitter := &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}
+			stringConv := newStringConverter()
+			expressionEmitter := newExpressionEmitter(mockEmitter, newBinaryOpEmitter(mockEmitter, nil), stringConv)
+			ne := newNodeEmitter(mockEmitter, expressionEmitter, &mockAttributeEmitter{}, &mockAstBuilder{})
+			annotation := createMockAnnotation(tc.typeName, inspector_dto.StringablePrimitive)
+			annotation.BaseCodeGenVarName = new("value")
+			node := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeText}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: true, Literal: "Value: "},
+				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "value", GoAnnotations: annotation}, GoAnnotations: annotation},
+			})
+
+			_, statements, diagnostics := ne.emit(context.Background(), node, "")
+
+			require.Empty(t, diagnostics)
+			assert.Contains(t, printStatements(t, statements), tc.want)
 		})
 	}
 }
@@ -261,16 +299,15 @@ func TestEmitContentDirectives_PText_AlwaysEscapes(t *testing.T) {
 			mockAstBld := &mockAstBuilder{}
 			ne := newNodeEmitter(mockEmitter, expressionEmitter, mockAttrEmitter, mockAstBld)
 
-			node := &ast_domain.TemplateNode{
+			node := (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DirText: &ast_domain.Directive{
-					Expression: tc.expression,
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: tc.expression.GetGoAnnotation().ResolvedType,
-					},
+			}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+				Expression: tc.expression,
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					ResolvedType: tc.expression.GetGoAnnotation().ResolvedType,
 				},
-			}
+			})
 
 			_, statements, diagnostics := ne.emit(context.Background(), node, "")
 
@@ -296,26 +333,25 @@ func TestEmitContentDirectives_PHTML_NeverEscapes(t *testing.T) {
 	ne := newNodeEmitter(mockEmitter, expressionEmitter, mockAttrEmitter, mockAstBld)
 
 	userInput := "userHTML"
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirHTML: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "html",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &userInput,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("string"),
-					},
-				},
-			},
+	}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "html",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &userInput,
 				ResolvedType: &ast_domain.ResolvedTypeInfo{
 					TypeExpression: cachedIdent("string"),
 				},
 			},
 		},
-	}
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			ResolvedType: &ast_domain.ResolvedTypeInfo{
+				TypeExpression: cachedIdent("string"),
+			},
+		},
+	})
 
 	_, statements, diagnostics := ne.emit(context.Background(), node, "")
 
@@ -554,14 +590,14 @@ func TestEmitMiscDirectives(t *testing.T) {
 			dirField: "DirModel",
 			setupNode: func(node *ast_domain.TemplateNode) {
 				formData := "formData"
-				node.DirModel = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name: "model",
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							BaseCodeGenVarName: &formData,
 						},
 					},
-				}
+				})
 			},
 			wantFieldName: "DirModel",
 		},
@@ -569,9 +605,9 @@ func TestEmitMiscDirectives(t *testing.T) {
 			name:     "p-scaffold directive",
 			dirField: "DirScaffold",
 			setupNode: func(node *ast_domain.TemplateNode) {
-				node.DirScaffold = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveScaffold, &ast_domain.Directive{
 					Expression: &ast_domain.BooleanLiteral{Value: true},
-				}
+				})
 			},
 			wantFieldName: "DirScaffold",
 		},
@@ -683,273 +719,55 @@ func BenchmarkEmit_ElementNode_Simple(b *testing.B) {
 	}
 }
 
-func TestNodeHasPartialAttribute(t *testing.T) {
+func TestExtractLoopIterables_NillabilityReadsTypefacts(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
-		name       string
-		attributes []ast_domain.HTMLAttribute
-		want       bool
-	}{
-		{
-			name:       "no attributes",
-			attributes: nil,
-			want:       false,
-		},
-		{
-			name: "attribute named partial",
-			attributes: []ast_domain.HTMLAttribute{
-				{Name: "partial", Value: "my-partial"},
-			},
-			want: true,
-		},
-		{
-			name: "attribute named class only",
-			attributes: []ast_domain.HTMLAttribute{
-				{Name: "class", Value: "container"},
-			},
-			want: false,
-		},
-		{
-			name: "multiple attributes including partial",
-			attributes: []ast_domain.HTMLAttribute{
-				{Name: "id", Value: "main"},
-				{Name: "partial", Value: "header"},
-				{Name: "class", Value: "wrapper"},
-			},
-			want: true,
-		},
+	typed := func(typeExpression goast.Expr, underlying string) *ast_domain.GoGeneratorAnnotation {
+		return &ast_domain.GoGeneratorAnnotation{
+			ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: typeExpression, UnderlyingTypeString: underlying},
+		}
 	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			node := &ast_domain.TemplateNode{
-				Attributes: tc.attributes,
-			}
-
-			got := nodeHasPartialAttribute(node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestIsDynamicAttributeBoolean(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		da   *ast_domain.DynamicAttribute
-		name string
-		want bool
-	}{
-		{
-			name: "nil GoAnnotations nil Expression",
-			da: &ast_domain.DynamicAttribute{
-				Name:          "disabled",
-				GoAnnotations: nil,
-				Expression:    nil,
-			},
-			want: false,
-		},
-		{
-			name: "GoAnnotations with bool type",
-			da: &ast_domain.DynamicAttribute{
-				Name: "disabled",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "GoAnnotations with string type",
-			da: &ast_domain.DynamicAttribute{
-				Name: "title",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("string"),
-					},
-				},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := isDynamicAttributeBoolean(tc.da)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestIsBindDirectiveBoolean(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		directive *ast_domain.Directive
-		name      string
-		want      bool
-	}{
-		{
-			name:      "nil directive",
-			directive: nil,
-			want:      false,
-		},
-		{
-			name: "directive with bool type GoAnnotations",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "directive with string type GoAnnotations",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("string"),
-					},
-				},
-			},
-			want: false,
-		},
-		{
-			name:      "directive with nil GoAnnotations",
-			directive: &ast_domain.Directive{},
-			want:      false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := isBindDirectiveBoolean(tc.directive)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestIsCollectionNillable(t *testing.T) {
-	t.Parallel()
-
-	ne := requireNodeEmitter(t, requireEmitter(t))
-
 	testCases := []struct {
 		ann  *ast_domain.GoGeneratorAnnotation
 		name string
 		want bool
 	}{
-		{
-			name: "nil annotation",
-			ann:  nil,
-			want: true,
-		},
-		{
-			name: "nil ResolvedType",
-			ann:  &ast_domain.GoGeneratorAnnotation{},
-			want: true,
-		},
-		{
-			name: "ArrayType",
-			ann: &ast_domain.GoGeneratorAnnotation{
-				ResolvedType: &ast_domain.ResolvedTypeInfo{
-					TypeExpression: &goast.ArrayType{Elt: cachedIdent("string")},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "MapType",
-			ann: &ast_domain.GoGeneratorAnnotation{
-				ResolvedType: &ast_domain.ResolvedTypeInfo{
-					TypeExpression: &goast.MapType{
-						Key:   cachedIdent("string"),
-						Value: cachedIdent("int"),
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "Ident string",
-			ann: &ast_domain.GoGeneratorAnnotation{
-				ResolvedType: &ast_domain.ResolvedTypeInfo{
-					TypeExpression: cachedIdent("string"),
-				},
-			},
-			want: false,
-		},
-		{
-			name: "Ident MyType",
-			ann: &ast_domain.GoGeneratorAnnotation{
-				ResolvedType: &ast_domain.ResolvedTypeInfo{
-					TypeExpression: cachedIdent("MyType"),
-				},
-			},
-			want: true,
-		},
+		{name: "nil annotation", ann: nil, want: true},
+		{name: "nil resolved type", ann: &ast_domain.GoGeneratorAnnotation{}, want: true},
+		{name: "slice", ann: typed(&goast.ArrayType{Elt: cachedIdent("string")}, ""), want: true},
+		{name: "fixed-length array", ann: typed(&goast.ArrayType{Len: intLit(3), Elt: cachedIdent("string")}, ""), want: false},
+		{name: "map", ann: typed(&goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("int")}, ""), want: true},
+		{name: "int range", ann: typed(cachedIdent("int"), ""), want: false},
+		{name: "string", ann: typed(cachedIdent("string"), ""), want: false},
+		{name: "named slice", ann: typed(cachedIdent("Items"), "[]string"), want: true},
+		{name: "named array", ann: typed(cachedIdent("Grid"), "[4]int"), want: false},
+		{name: "pointer", ann: typed(&goast.StarExpr{X: cachedIdent("Items")}, ""), want: true},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := ne.isCollectionNillable(tc.ann)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
+			em := requireEmitter(t)
+			em.ctx = NewEmitterContext()
+			ne := newNodeEmitter(em, &mockExpressionEmitter{
+				emitFunc: func(ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
+					return cachedIdent("items"), nil, nil
+				},
+			}, &mockAttributeEmitter{}, &mockAstBuilder{})
+			child := (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "li",
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Expression: &ast_domain.ForInExpression{
+				ItemVariable: &ast_domain.Identifier{Name: "item"},
+				Collection:   &ast_domain.Identifier{Name: "items", GoAnnotations: tc.ann},
+			}})
 
-func TestHasWidthDescriptors(t *testing.T) {
-	t.Parallel()
+			_, loopInfoByIndex, diagnostics := ne.extractLoopIterables([]*ast_domain.TemplateNode{child})
 
-	testCases := []struct {
-		name   string
-		srcset []ast_domain.ResponsiveVariantMetadata
-		want   bool
-	}{
-		{
-			name:   "empty list",
-			srcset: []ast_domain.ResponsiveVariantMetadata{},
-			want:   true,
-		},
-		{
-			name: "all have width greater than zero",
-			srcset: []ast_domain.ResponsiveVariantMetadata{
-				{Width: 320},
-				{Width: 640},
-				{Width: 1024},
-			},
-			want: true,
-		},
-		{
-			name: "one has width zero",
-			srcset: []ast_domain.ResponsiveVariantMetadata{
-				{Width: 320},
-				{Width: 0},
-				{Width: 1024},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := hasWidthDescriptors(tc.srcset)
-			assert.Equal(t, tc.want, got)
+			assert.Empty(t, diagnostics)
+			require.Contains(t, loopInfoByIndex, 0)
+			assert.Equal(t, tc.want, loopInfoByIndex[0].IsNillable)
 		})
 	}
 }
@@ -1015,416 +833,6 @@ func TestFindAttributeValue(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
-}
-
-func TestEmitPartialScopeAttribute(t *testing.T) {
-	t.Parallel()
-
-	em := requireEmitter(t)
-	ne := requireNodeEmitter(t, em)
-
-	t.Run("empty partialScopeID returns nil", func(t *testing.T) {
-		t.Parallel()
-
-		result := ne.emitPartialScopeAttribute(cachedIdent("node"), "")
-		assert.Nil(t, result, "Empty partialScopeID should return nil")
-	})
-
-	t.Run("valid partialScopeID returns non-nil statement", func(t *testing.T) {
-		t.Parallel()
-
-		result := ne.emitPartialScopeAttribute(cachedIdent("node"), "abc123")
-		require.NotNil(t, result, "Valid partialScopeID should return a statement")
-
-		expressionStatement, ok := result.(*goast.AssignStmt)
-		require.True(t, ok, "Expected *goast.AssignStmt, got %T", result)
-
-		require.Len(t, expressionStatement.Rhs, 1)
-		callExpr, ok := expressionStatement.Rhs[0].(*goast.CallExpr)
-		require.True(t, ok, "Expected RHS to contain *goast.CallExpr, got %T", expressionStatement.Rhs[0])
-
-		funIdent, ok := callExpr.Fun.(*goast.Ident)
-		require.True(t, ok, "Expected Fun to be *goast.Ident, got %T", callExpr.Fun)
-		assert.Equal(t, "append", funIdent.Name)
-	})
-}
-
-func TestShouldUseWidthDescriptors(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name   string
-		srcset []ast_domain.ResponsiveVariantMetadata
-		want   bool
-	}{
-		{
-			name:   "all variants have width returns true",
-			srcset: []ast_domain.ResponsiveVariantMetadata{{Width: 100}, {Width: 200}},
-			want:   true,
-		},
-		{
-			name:   "one variant missing width returns false",
-			srcset: []ast_domain.ResponsiveVariantMetadata{{Width: 100}, {Width: 0}},
-			want:   false,
-		},
-		{
-			name:   "empty slice returns true",
-			srcset: []ast_domain.ResponsiveVariantMetadata{},
-			want:   true,
-		},
-		{
-			name:   "single variant with width returns true",
-			srcset: []ast_domain.ResponsiveVariantMetadata{{Width: 320}},
-			want:   true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := shouldUseWidthDescriptors(tc.srcset)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestBuildSrcsetValue(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name                string
-		want                string
-		srcset              []ast_domain.ResponsiveVariantMetadata
-		useWidthDescriptors bool
-	}{
-		{
-			name: "width descriptors",
-			srcset: []ast_domain.ResponsiveVariantMetadata{
-				{URL: "/img/sm.jpg", Width: 320, Density: "1x"},
-				{URL: "/img/lg.jpg", Width: 640, Density: "2x"},
-			},
-			useWidthDescriptors: true,
-			want:                "/img/sm.jpg 320w, /img/lg.jpg 640w",
-		},
-		{
-			name: "density descriptors",
-			srcset: []ast_domain.ResponsiveVariantMetadata{
-				{URL: "/img/sm.jpg", Width: 0, Density: "1x"},
-				{URL: "/img/lg.jpg", Width: 0, Density: "2x"},
-			},
-			useWidthDescriptors: false,
-			want:                "/img/sm.jpg 1x, /img/lg.jpg 2x",
-		},
-		{
-			name:                "empty srcset",
-			srcset:              []ast_domain.ResponsiveVariantMetadata{},
-			useWidthDescriptors: true,
-			want:                "",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := buildSrcsetValue(tc.srcset, tc.useWidthDescriptors)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestBuildSizesAttributeIfNeeded(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil when not using width descriptors", func(t *testing.T) {
-		t.Parallel()
-		node := &ast_domain.TemplateNode{}
-		result := buildSizesAttributeIfNeeded(node, cachedIdent("attrs"), false)
-		assert.Nil(t, result)
-	})
-
-	t.Run("returns nil when no sizes attribute present", func(t *testing.T) {
-		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			Attributes: []ast_domain.HTMLAttribute{
-				{Name: "class", Value: "foo"},
-			},
-		}
-		result := buildSizesAttributeIfNeeded(node, cachedIdent("attrs"), true)
-		assert.Nil(t, result)
-	})
-
-	t.Run("returns append statement when sizes attribute present", func(t *testing.T) {
-		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			Attributes: []ast_domain.HTMLAttribute{
-				{Name: "sizes", Value: "(max-width: 600px) 100vw, 50vw"},
-			},
-		}
-		result := buildSizesAttributeIfNeeded(node, cachedIdent("attrs"), true)
-		require.NotNil(t, result)
-
-		assignStmt, ok := result.(*goast.AssignStmt)
-		require.True(t, ok, "Expected *goast.AssignStmt, got %T", result)
-		require.Len(t, assignStmt.Rhs, 1)
-	})
-}
-
-func TestNodeEmitter_DirectiveHasClientScript(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		sourcePathHasClientScript map[string]bool
-		directive                 *ast_domain.Directive
-		node                      *ast_domain.TemplateNode
-		name                      string
-		want                      bool
-	}{
-		{
-			name:                      "nil map returns false",
-			sourcePathHasClientScript: nil,
-			directive:                 &ast_domain.Directive{},
-			node:                      &ast_domain.TemplateNode{},
-			want:                      false,
-		},
-		{
-			name:                      "directive source path in map returns map value",
-			sourcePathHasClientScript: map[string]bool{"comp.pk": true},
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("comp.pk"),
-				},
-			},
-			node: &ast_domain.TemplateNode{},
-			want: true,
-		},
-		{
-			name:                      "node source path in map returns map value",
-			sourcePathHasClientScript: map[string]bool{"node.pk": true},
-			directive:                 &ast_domain.Directive{},
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("node.pk"),
-				},
-			},
-			want: true,
-		},
-		{
-			name:                      "neither path in map returns false",
-			sourcePathHasClientScript: map[string]bool{"other.pk": true},
-			directive:                 &ast_domain.Directive{},
-			node:                      &ast_domain.TemplateNode{},
-			want:                      false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			em := requireEmitter(t)
-			em.config.SourcePathHasClientScript = tc.sourcePathHasClientScript
-			ne := requireNodeEmitter(t, em)
-			got := ne.directiveHasClientScript(tc.directive, tc.node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestHasDynamicClassContent(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node *ast_domain.TemplateNode
-		name string
-		want bool
-	}{
-		{
-			name: "node with DirClass returns true",
-			node: &ast_domain.TemplateNode{
-				DirClass: &ast_domain.Directive{},
-			},
-			want: true,
-		},
-		{
-			name: "node with dynamic class attribute returns true",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "class"},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "node with other dynamic attribute returns false",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "id"},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "empty node returns false",
-			node: &ast_domain.TemplateNode{},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := hasDynamicClassContent(tc.node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestHasDynamicStyleContent(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node *ast_domain.TemplateNode
-		name string
-		want bool
-	}{
-		{
-			name: "node with DirStyle returns true",
-			node: &ast_domain.TemplateNode{
-				DirStyle: &ast_domain.Directive{},
-			},
-			want: true,
-		},
-		{
-			name: "node with dynamic style attribute returns true",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "style"},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "node with other dynamic attribute returns false",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "title"},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "empty node returns false",
-			node: &ast_domain.TemplateNode{},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := hasDynamicStyleContent(tc.node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestCountNonBooleanDynamicAttributes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name     string
-		dynAttrs []ast_domain.DynamicAttribute
-		want     int
-	}{
-		{
-			name:     "empty list returns zero",
-			dynAttrs: nil,
-			want:     0,
-		},
-		{
-			name: "class and style are skipped",
-			dynAttrs: []ast_domain.DynamicAttribute{
-				{Name: "class", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-				{Name: "style", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-			},
-			want: 0,
-		},
-		{
-			name: "non-boolean non-class attribute is counted",
-			dynAttrs: []ast_domain.DynamicAttribute{
-				{Name: "title", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-			},
-			want: 1,
-		},
-		{
-			name: "boolean attribute is not counted",
-			dynAttrs: []ast_domain.DynamicAttribute{
-				{Name: "disabled", GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive)},
-			},
-			want: 0,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := countNonBooleanDynamicAttributes(tc.dynAttrs, "")
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestEmitSrcsetAttributes(t *testing.T) {
-	t.Parallel()
-
-	t.Run("width descriptors with sizes attribute produces 2 statements", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		ne := requireNodeEmitter(t, em)
-
-		node := &ast_domain.TemplateNode{
-			NodeType: ast_domain.NodeElement,
-			TagName:  "piko:img",
-			Attributes: []ast_domain.HTMLAttribute{
-				{Name: "sizes", Value: "(max-width: 600px) 100vw, 50vw"},
-			},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				Srcset: []ast_domain.ResponsiveVariantMetadata{
-					{URL: "/img/sm.jpg", Width: 320, Density: "1x"},
-					{URL: "/img/lg.jpg", Width: 640, Density: "2x"},
-				},
-			},
-		}
-
-		nodeVar := cachedIdent("node")
-		statements := ne.emitSrcsetAttributes(nodeVar, node)
-
-		assert.Len(t, statements, 2, "Width descriptors with sizes should produce srcset + sizes statements")
-	})
-
-	t.Run("density descriptors without sizes produces 1 statement", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		ne := requireNodeEmitter(t, em)
-
-		node := &ast_domain.TemplateNode{
-			NodeType:   ast_domain.NodeElement,
-			TagName:    "piko:img",
-			Attributes: []ast_domain.HTMLAttribute{},
-			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-				Srcset: []ast_domain.ResponsiveVariantMetadata{
-					{URL: "/img/sm.jpg", Width: 0, Density: "1x"},
-					{URL: "/img/lg.jpg", Width: 0, Density: "2x"},
-				},
-			},
-		}
-
-		nodeVar := cachedIdent("node")
-		statements := ne.emitSrcsetAttributes(nodeVar, node)
-
-		assert.Len(t, statements, 1, "Density descriptors without sizes should produce only srcset statement")
-	})
 }
 
 func TestCalculateChildCapacityExpr(t *testing.T) {
@@ -1567,1173 +975,6 @@ func TestCalculateChildCapacityExpr(t *testing.T) {
 		rightLenIdent, ok := rightCall.Fun.(*goast.Ident)
 		require.True(t, ok)
 		assert.Equal(t, "len", rightLenIdent.Name)
-	})
-}
-
-func TestCountEmittedEventAttributes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		events                    map[string][]ast_domain.Directive
-		sourcePathHasClientScript map[string]bool
-		name                      string
-		want                      int
-	}{
-		{
-			name:   "empty map returns zero",
-			events: map[string][]ast_domain.Directive{},
-			want:   0,
-		},
-		{
-			name: "action modifier is counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{Modifier: "action"},
-				},
-			},
-			want: 1,
-		},
-		{
-			name: "helper modifier is counted",
-			events: map[string][]ast_domain.Directive{
-				"submit": {
-					{Modifier: "helper"},
-				},
-			},
-			want: 1,
-		},
-		{
-			name: "empty modifier with client script is counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						Modifier: "",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							OriginalSourcePath: new("comp.pk"),
-						},
-					},
-				},
-			},
-			sourcePathHasClientScript: map[string]bool{
-				"comp.pk": true,
-			},
-			want: 1,
-		},
-		{
-			name: "empty modifier without client script is not counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{
-						Modifier: "",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							OriginalSourcePath: new("no-script.pk"),
-						},
-					},
-				},
-			},
-			sourcePathHasClientScript: map[string]bool{
-				"no-script.pk": false,
-			},
-			want: 0,
-		},
-		{
-			name: "unknown modifier is not counted",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{Modifier: "prevent"},
-				},
-			},
-			want: 0,
-		},
-		{
-			name: "multiple directives across events",
-			events: map[string][]ast_domain.Directive{
-				"click": {
-					{Modifier: "action"},
-					{Modifier: "helper"},
-				},
-				"submit": {
-					{Modifier: "action"},
-				},
-			},
-			want: 3,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			em.config.SourcePathHasClientScript = tc.sourcePathHasClientScript
-			ne := requireNodeEmitter(t, em)
-
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			got := ne.countEmittedEventAttributes(tc.events, node)
-
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestWillEmitPartialInfoAttributes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node             *ast_domain.TemplateNode
-		annotationResult *annotator_dto.AnnotationResult
-		name             string
-		want             bool
-	}{
-		{
-			name: "nil GoAnnotations returns false",
-			node: &ast_domain.TemplateNode{},
-			annotationResult: &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "nil PartialInfo returns false",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-			},
-			annotationResult: &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "existing partial attribute returns false",
-			node: &ast_domain.TemplateNode{
-				Attributes: []ast_domain.HTMLAttribute{
-					{Name: "partial", Value: "existing"},
-				},
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "pub_hash",
-					},
-				},
-			},
-			annotationResult: &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-						"pub_hash": {IsPublic: true},
-					},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "nil AnnotationResult returns false",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "pub_hash",
-					},
-				},
-			},
-			annotationResult: nil,
-			want:             false,
-		},
-		{
-			name: "nil VirtualModule returns false",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "pub_hash",
-					},
-				},
-			},
-			annotationResult: &annotator_dto.AnnotationResult{},
-			want:             false,
-		},
-		{
-			name: "public partial returns true",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "pub_hash",
-					},
-				},
-			},
-			annotationResult: &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-						"pub_hash": {IsPublic: true},
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "private partial returns true",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "priv_hash",
-					},
-				},
-			},
-			annotationResult: &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-						"priv_hash": {IsPublic: false},
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "component not found returns false",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "nonexistent",
-					},
-				},
-			},
-			annotationResult: &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
-				},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			em.AnnotationResult = tc.annotationResult
-			ne := requireNodeEmitter(t, em)
-
-			got := ne.willEmitPartialInfoAttributes(tc.node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestCountBooleanDynamicAttributes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name     string
-		dynAttrs []ast_domain.DynamicAttribute
-		want     int
-	}{
-		{
-			name:     "empty slice returns zero",
-			dynAttrs: []ast_domain.DynamicAttribute{},
-			want:     0,
-		},
-		{
-			name: "all non-boolean returns zero",
-			dynAttrs: []ast_domain.DynamicAttribute{
-				{Name: "title", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-				{Name: "href", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-			},
-			want: 0,
-		},
-		{
-			name: "all boolean returns count",
-			dynAttrs: []ast_domain.DynamicAttribute{
-				{Name: "disabled", GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive)},
-				{Name: "readonly", GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive)},
-				{Name: "checked", GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive)},
-			},
-			want: 3,
-		},
-		{
-			name: "mixed boolean and non-boolean returns correct count",
-			dynAttrs: []ast_domain.DynamicAttribute{
-				{Name: "disabled", GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive)},
-				{Name: "title", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-				{Name: "checked", GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive)},
-				{Name: "href", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-			},
-			want: 2,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := countBooleanDynamicAttributes(tc.dynAttrs)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestCountBooleanBinds(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		binds map[string]*ast_domain.Directive
-		name  string
-		want  int
-	}{
-		{
-			name:  "empty map returns zero",
-			binds: map[string]*ast_domain.Directive{},
-			want:  0,
-		},
-		{
-			name: "all non-boolean returns zero",
-			binds: map[string]*ast_domain.Directive{
-				"title": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("string"),
-						},
-					},
-				},
-				"href": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("string"),
-						},
-					},
-				},
-			},
-			want: 0,
-		},
-		{
-			name: "mixed returns correct count",
-			binds: map[string]*ast_domain.Directive{
-				"disabled": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-				"title": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("string"),
-						},
-					},
-				},
-				"checked": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-			},
-			want: 2,
-		},
-		{
-			name: "nil directive in map returns zero for that entry",
-			binds: map[string]*ast_domain.Directive{
-				"disabled": nil,
-				"checked": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-			},
-			want: 1,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := countBooleanBinds(tc.binds)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestCountNonBooleanBinds(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		binds map[string]*ast_domain.Directive
-		name  string
-		want  int
-	}{
-		{
-			name:  "empty map returns zero",
-			binds: map[string]*ast_domain.Directive{},
-			want:  0,
-		},
-		{
-			name: "all boolean returns zero",
-			binds: map[string]*ast_domain.Directive{
-				"disabled": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-				"checked": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-			},
-			want: 0,
-		},
-		{
-			name: "mixed returns correct count of non-boolean",
-			binds: map[string]*ast_domain.Directive{
-				"disabled": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-				"title": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("string"),
-						},
-					},
-				},
-				"value": {
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("int"),
-						},
-					},
-				},
-			},
-			want: 2,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := countNonBooleanBinds(tc.binds)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestHasAllStaticAttributes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node *ast_domain.TemplateNode
-		name string
-		want bool
-	}{
-		{
-			name: "no dynamic attrs no binds no events no key no ref returns true",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				Attributes:        []ast_domain.HTMLAttribute{{Name: "class", Value: "container"}},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-			},
-			want: true,
-		},
-		{
-			name: "has boolean dynamic attributes returns false",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "input",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name: "disabled",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent("bool"),
-							},
-						},
-					},
-				},
-				Binds:        map[string]*ast_domain.Directive{},
-				OnEvents:     map[string][]ast_domain.Directive{},
-				CustomEvents: map[string][]ast_domain.Directive{},
-			},
-			want: false,
-		},
-		{
-			name: "has boolean bind directives returns false",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "input",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds: map[string]*ast_domain.Directive{
-					"disabled": {
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent("bool"),
-							},
-						},
-					},
-				},
-				OnEvents:     map[string][]ast_domain.Directive{},
-				CustomEvents: map[string][]ast_domain.Directive{},
-			},
-			want: false,
-		},
-		{
-			name: "has events with client script returns false",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "button",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{
-							Modifier: "action",
-						},
-					},
-				},
-				CustomEvents: map[string][]ast_domain.Directive{},
-			},
-			want: false,
-		},
-		{
-			name: "has non-literal DirKey returns false",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				Key:               &ast_domain.Identifier{Name: "dynamicKey"},
-			},
-			want: false,
-		},
-		{
-			name: "has string literal DirKey returns true",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				Key:               &ast_domain.StringLiteral{Value: "static-key"},
-			},
-			want: true,
-		},
-		{
-			name: "text node returns false",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeText,
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-			},
-			want: false,
-		},
-		{
-			name: "piko:img with srcset returns false",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "piko:img",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					Srcset: []ast_domain.ResponsiveVariantMetadata{
-						{URL: "/img/sm.jpg", Width: 320, Density: "1x"},
-					},
-				},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			ne := requireNodeEmitter(t, em)
-
-			got := ne.hasAllStaticAttributes(tc.node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestNodeEmitter_CalculateAttributeCapacity(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node           *ast_domain.TemplateNode
-		setupEmitter   func(*emitter)
-		name           string
-		partialScopeID string
-		want           int
-	}{
-		{
-			name: "no attributes returns zero",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "br",
-				Attributes:        []ast_domain.HTMLAttribute{},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-			},
-			partialScopeID: "",
-			want:           0,
-		},
-		{
-			name: "static attrs only counts them",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				Attributes: []ast_domain.HTMLAttribute{
-					{Name: "class", Value: "container"},
-					{Name: "id", Value: "main"},
-				},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-			},
-			partialScopeID: "",
-			want:           2,
-		},
-		{
-			name: "with string literal Key adds one",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				Attributes:        []ast_domain.HTMLAttribute{{Name: "class", Value: "container"}},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				Key:               &ast_domain.StringLiteral{Value: "key-1"},
-			},
-			partialScopeID: "",
-			want:           2,
-		},
-		{
-			name: "with DirRef adds one",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				Attributes:        []ast_domain.HTMLAttribute{},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				DirRef:            &ast_domain.Directive{RawExpression: "myRef"},
-			},
-			partialScopeID: "",
-			want:           1,
-		},
-		{
-			name: "piko:img with srcset adds extra capacity",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "piko:img",
-				Attributes:        []ast_domain.HTMLAttribute{},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					Srcset: []ast_domain.ResponsiveVariantMetadata{
-						{URL: "/img/sm.jpg", Width: 320, Density: "1x"},
-					},
-				},
-			},
-			partialScopeID: "",
-			want:           PikoImgSrcsetAttrCount,
-		},
-		{
-			name: "piko:img with srcset and sizes attr adds srcset plus sizes",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "piko:img",
-				Attributes: []ast_domain.HTMLAttribute{
-					{Name: "sizes", Value: "(max-width: 600px) 100vw, 50vw"},
-				},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					Srcset: []ast_domain.ResponsiveVariantMetadata{
-						{URL: "/img/sm.jpg", Width: 320, Density: "1x"},
-						{URL: "/img/lg.jpg", Width: 640, Density: "2x"},
-					},
-				},
-			},
-			partialScopeID: "",
-			want:           1 + PikoImgSrcsetAttrCount + PikoImgSizesAttrCount,
-		},
-		{
-			name: "with events adds event count",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "button",
-				Attributes:        []ast_domain.HTMLAttribute{},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{Modifier: "action"},
-						{Modifier: "helper"},
-					},
-				},
-				CustomEvents: map[string][]ast_domain.Directive{},
-			},
-			partialScopeID: "",
-			want:           2,
-		},
-		{
-			name: "with partialScopeID on element adds one",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				Attributes:        []ast_domain.HTMLAttribute{},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-			},
-			partialScopeID: "scope123",
-			want:           SingleDirectiveAttrCount,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			if tc.setupEmitter != nil {
-				tc.setupEmitter(em)
-			}
-			ne := requireNodeEmitter(t, em)
-
-			got := ne.calculateAttributeCapacity(tc.node, tc.partialScopeID)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestCalculateAttributeWriterCapacity(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		node *ast_domain.TemplateNode
-		name string
-		want int
-	}{
-		{
-			name: "no dynamic content returns zero",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				Attributes:        []ast_domain.HTMLAttribute{{Name: "class", Value: "container"}},
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-			},
-			want: 0,
-		},
-		{
-			name: "non-boolean dynamic attrs are counted",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "title", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-					{Name: "href", GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive)},
-				},
-				Binds:        map[string]*ast_domain.Directive{},
-				OnEvents:     map[string][]ast_domain.Directive{},
-				CustomEvents: map[string][]ast_domain.Directive{},
-			},
-			want: 2,
-		},
-		{
-			name: "non-boolean binds are counted",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds: map[string]*ast_domain.Directive{
-					"title": {
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent("string"),
-							},
-						},
-					},
-				},
-				OnEvents:     map[string][]ast_domain.Directive{},
-				CustomEvents: map[string][]ast_domain.Directive{},
-			},
-			want: 1,
-		},
-		{
-			name: "with non-literal DirKey adds one",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				Key:               &ast_domain.Identifier{Name: "dynamicKey"},
-			},
-			want: 1,
-		},
-		{
-			name: "with literal DirKey does not add writer",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				Key:               &ast_domain.StringLiteral{Value: "static-key"},
-			},
-			want: 0,
-		},
-		{
-			name: "with DirClass adds one",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				DirClass:          &ast_domain.Directive{},
-			},
-			want: 1,
-		},
-		{
-			name: "with DirStyle adds one",
-			node: &ast_domain.TemplateNode{
-				NodeType:          ast_domain.NodeElement,
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-				Binds:             map[string]*ast_domain.Directive{},
-				OnEvents:          map[string][]ast_domain.Directive{},
-				CustomEvents:      map[string][]ast_domain.Directive{},
-				DirStyle:          &ast_domain.Directive{},
-			},
-			want: 1,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			ne := requireNodeEmitter(t, em)
-
-			got := ne.calculateAttributeWriterCapacity(tc.node)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestGetChildScopeID(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name          string
-		node          *ast_domain.TemplateNode
-		parentScopeID string
-		componentHash map[string]*annotator_dto.VirtualComponent
-		want          string
-	}{
-		{
-			name:          "nil GoAnnotations returns parentScopeID",
-			node:          &ast_domain.TemplateNode{},
-			parentScopeID: "parent",
-			componentHash: map[string]*annotator_dto.VirtualComponent{},
-			want:          "parent",
-		},
-		{
-			name: "nil PartialInfo returns parentScopeID",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
-			},
-			parentScopeID: "parent",
-			componentHash: map[string]*annotator_dto.VirtualComponent{},
-			want:          "parent",
-		},
-		{
-			name: "component not found returns parentScopeID",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "nonexistent",
-					},
-				},
-			},
-			parentScopeID: "parent",
-			componentHash: map[string]*annotator_dto.VirtualComponent{},
-			want:          "parent",
-		},
-		{
-			name: "found component with different scope combines child and parent",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "child_hash",
-					},
-				},
-			},
-			parentScopeID: "parent_scope",
-			componentHash: map[string]*annotator_dto.VirtualComponent{
-				"child_hash": {HashedName: "child_scope"},
-			},
-			want: "child_scope parent_scope",
-		},
-		{
-			name: "found component with same scope as parent returns child scope only",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "same_hash",
-					},
-				},
-			},
-			parentScopeID: "same_scope",
-			componentHash: map[string]*annotator_dto.VirtualComponent{
-				"same_hash": {HashedName: "same_scope"},
-			},
-			want: "same_scope",
-		},
-		{
-			name: "empty parentScopeID returns child scope only",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "child_hash",
-					},
-				},
-			},
-			parentScopeID: "",
-			componentHash: map[string]*annotator_dto.VirtualComponent{
-				"child_hash": {HashedName: "child_scope"},
-			},
-			want: "child_scope",
-		},
-		{
-			name: "parent already contains child scope returns child scope only",
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{
-						PartialPackageName: "child_hash",
-					},
-				},
-			},
-			parentScopeID: "child_scope other_scope",
-			componentHash: map[string]*annotator_dto.VirtualComponent{
-				"child_hash": {HashedName: "child_scope"},
-			},
-			want: "child_scope",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			em.AnnotationResult = &annotator_dto.AnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					ComponentsByHash: tc.componentHash,
-				},
-			}
-			ne := requireNodeEmitter(t, em)
-
-			got := ne.getChildScopeID(tc.node, tc.parentScopeID)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestEmitPartialInfoAttributes(t *testing.T) {
-	t.Parallel()
-
-	t.Run("nil GoAnnotations returns nil", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.AnnotationResult = &annotator_dto.AnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
-			},
-		}
-		ne := requireNodeEmitter(t, em)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.GoAnnotations = nil
-
-		statements := ne.emitPartialInfoAttributes(cachedIdent("tmpNode"), node)
-		assert.Nil(t, statements)
-	})
-
-	t.Run("nil PartialInfo returns nil", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.AnnotationResult = &annotator_dto.AnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
-			},
-		}
-		ne := requireNodeEmitter(t, em)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
-
-		statements := ne.emitPartialInfoAttributes(cachedIdent("tmpNode"), node)
-		assert.Nil(t, statements)
-	})
-
-	t.Run("existing partial attribute returns nil", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.AnnotationResult = &annotator_dto.AnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-					"pub_hash": {
-						IsPublic:    true,
-						HashedName:  "pub_hash",
-						PartialName: "my-partial",
-						PartialSrc:  "/_piko/partial/my-partial",
-					},
-				},
-			},
-		}
-		ne := requireNodeEmitter(t, em)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
-			PartialInfo: &ast_domain.PartialInvocationInfo{
-				PartialPackageName: "pub_hash",
-			},
-		}
-		node.Attributes = []ast_domain.HTMLAttribute{
-			{Name: "partial", Value: "already-set"},
-		}
-
-		statements := ne.emitPartialInfoAttributes(cachedIdent("tmpNode"), node)
-		assert.Nil(t, statements)
-	})
-
-	t.Run("private partial produces partial and partial_name statements", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.AnnotationResult = &annotator_dto.AnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-					"priv_hash": {
-						IsPublic:    false,
-						HashedName:  "priv_hash",
-						PartialName: "my-private-partial",
-					},
-				},
-			},
-		}
-		ne := requireNodeEmitter(t, em)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
-			PartialInfo: &ast_domain.PartialInvocationInfo{
-				PartialPackageName: "priv_hash",
-			},
-		}
-
-		statements := ne.emitPartialInfoAttributes(cachedIdent("tmpNode"), node)
-		require.NotNil(t, statements, "Expected non-nil statements for private partial")
-		assert.Len(t, statements, 2, "Expected 2 statements: partial, partial_name (no partial_src)")
-	})
-
-	t.Run("component not found returns nil", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.AnnotationResult = &annotator_dto.AnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
-			},
-		}
-		ne := requireNodeEmitter(t, em)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
-			PartialInfo: &ast_domain.PartialInvocationInfo{
-				PartialPackageName: "nonexistent",
-			},
-		}
-
-		statements := ne.emitPartialInfoAttributes(cachedIdent("tmpNode"), node)
-		assert.Nil(t, statements)
-	})
-
-	t.Run("public partial produces partial and partial_name and partial_src statements", func(t *testing.T) {
-		t.Parallel()
-
-		em := requireEmitter(t)
-		em.AnnotationResult = &annotator_dto.AnnotationResult{
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-					"pub_hash": {
-						IsPublic:    true,
-						HashedName:  "pub_hash",
-						PartialName: "my-partial",
-						PartialSrc:  "/_piko/partial/my-partial",
-					},
-				},
-			},
-		}
-		ne := requireNodeEmitter(t, em)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
-			PartialInfo: &ast_domain.PartialInvocationInfo{
-				PartialPackageName: "pub_hash",
-			},
-		}
-
-		statements := ne.emitPartialInfoAttributes(cachedIdent("tmpNode"), node)
-		require.NotNil(t, statements, "Expected non-nil statements for public partial")
-		assert.Len(t, statements, 3, "Expected 3 statements: partial, partial_name, partial_src")
 	})
 }
 
@@ -2946,7 +1187,7 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 		}
 
 		nodeVar := cachedIdent("tmpNode")
-		statements, usedStaticAttrs := ne.emitCollectionInitialisers(nodeVar, node, nil, "")
+		statements, usedStaticAttrs := initialiseCollections(t, ne, nodeVar, node, "")
 
 		assert.Empty(t, statements, "Empty node should produce no collection init statements")
 		assert.False(t, usedStaticAttrs, "Empty node should not use static attrs")
@@ -2974,7 +1215,7 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 		}
 
 		nodeVar := cachedIdent("tmpNode")
-		statements, usedStaticAttrs := ne.emitCollectionInitialisers(nodeVar, node, nil, "")
+		statements, usedStaticAttrs := initialiseCollections(t, ne, nodeVar, node, "")
 
 		require.NotEmpty(t, statements, "Should produce statements for attribute allocation")
 
@@ -3007,24 +1248,23 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 		}
 		ne := requireNodeEmitter(t, em)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "title",
-					Expression: &ast_domain.Identifier{Name: "titleVal"},
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("string"),
-						},
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "title",
+				Expression: &ast_domain.Identifier{Name: "titleVal"},
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: cachedIdent("string"),
 					},
 				},
 			},
-		}
+		})
 
 		nodeVar := cachedIdent("tmpNode")
-		statements, _ := ne.emitCollectionInitialisers(nodeVar, node, nil, "")
+		statements, _ := initialiseCollections(t, ne, nodeVar, node, "")
 
 		require.NotEmpty(t, statements, "Should produce statements for attribute writer allocation")
 
@@ -3067,7 +1307,7 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 		}
 
 		nodeVar := cachedIdent("tmpNode")
-		statements, _ := ne.emitCollectionInitialisers(nodeVar, node, nil, "")
+		statements, _ := initialiseCollections(t, ne, nodeVar, node, "")
 
 		require.NotEmpty(t, statements, "Should produce statements for children allocation")
 
@@ -3099,7 +1339,7 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 			},
 		}
 
-		se := newStaticEmitter(em, "scope1")
+		se := newStaticEmitter(em)
 		em.staticEmitter = se
 		ne := requireNodeEmitter(t, em)
 
@@ -3112,7 +1352,7 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 		}
 
 		nodeVar := cachedIdent("tmpNode")
-		statements, usedStaticAttrs := ne.emitCollectionInitialisers(nodeVar, node, nil, "scope1")
+		statements, usedStaticAttrs := initialiseCollections(t, ne, nodeVar, node, "scope1")
 
 		assert.True(t, usedStaticAttrs, "Should flag that static attrs were used")
 		require.NotEmpty(t, statements, "Should produce static assignment statements")
@@ -3121,6 +1361,23 @@ func TestEmitCollectionInitialisers(t *testing.T) {
 		require.True(t, ok, "First statement should be AssignStmt")
 		assert.Equal(t, token.ASSIGN, assignStmt.Tok)
 	})
+}
+
+func initialiseCollections(t *testing.T, ne *nodeEmitter, nodeVar *goast.Ident, node *ast_domain.TemplateNode, scopeID string) ([]goast.Stmt, bool) {
+	t.Helper()
+	node = materialisedInScope(t, node, scopeID, ne.emitter.config.HashedName)
+	plan := ne.emitter.planner().PlanMaterialised(node, scopeID)
+	statements, _ := ne.emitCollectionInitialisers(nodeVar, node, nil, &plan)
+	for _, statement := range statements {
+		assignment, ok := statement.(*goast.AssignStmt)
+		if !ok || len(assignment.Rhs) != 1 {
+			continue
+		}
+		if identifier, ok := assignment.Rhs[0].(*goast.Ident); ok && strings.HasPrefix(identifier.Name, staticAttrsNamePrefix) {
+			return statements, true
+		}
+	}
+	return statements, false
 }
 
 func TestExtractLoopIterables(t *testing.T) {
@@ -3161,13 +1418,12 @@ func TestExtractLoopIterables(t *testing.T) {
 		ne := requireNodeEmitter(t, em)
 
 		children := []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DirFor: &ast_domain.Directive{
-					Expression: &ast_domain.Identifier{Name: "notAForInExpr"},
-				},
-			},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+				Expression: &ast_domain.Identifier{Name: "notAForInExpr"},
+			}),
 		}
 
 		extractStmts, loopInfoByIndex, diagnostics := ne.extractLoopIterables(children)
@@ -3204,20 +1460,19 @@ func TestExtractLoopIterables(t *testing.T) {
 
 		children := []*ast_domain.TemplateNode{
 			{NodeType: ast_domain.NodeText, TextContent: "before"},
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "li",
-				DirFor: &ast_domain.Directive{
-					Expression: &ast_domain.ForInExpression{
-						IndexVariable: &ast_domain.Identifier{Name: "i"},
-						ItemVariable:  &ast_domain.Identifier{Name: "item"},
-						Collection: &ast_domain.Identifier{
-							Name:          "items",
-							GoAnnotations: collectionAnn,
-						},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+				Expression: &ast_domain.ForInExpression{
+					IndexVariable: &ast_domain.Identifier{Name: "i"},
+					ItemVariable:  &ast_domain.Identifier{Name: "item"},
+					Collection: &ast_domain.Identifier{
+						Name:          "items",
+						GoAnnotations: collectionAnn,
 					},
 				},
-			},
+			}),
 		}
 
 		extractStmts, loopInfoByIndex, diagnostics := ne.extractLoopIterables(children)
@@ -3254,23 +1509,22 @@ func TestExtractLoopIterables(t *testing.T) {
 		ne := newNodeEmitter(em, mockExprEmitter, &mockAttributeEmitter{}, &mockAstBuilder{})
 
 		makeForChild := func(collectionName string) *ast_domain.TemplateNode {
-			return &ast_domain.TemplateNode{
+			return (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "li",
-				DirFor: &ast_domain.Directive{
-					Expression: &ast_domain.ForInExpression{
-						ItemVariable: &ast_domain.Identifier{Name: "item"},
-						Collection: &ast_domain.Identifier{
-							Name: collectionName,
-							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-								ResolvedType: &ast_domain.ResolvedTypeInfo{
-									TypeExpression: &goast.ArrayType{Elt: cachedIdent("int")},
-								},
+			}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+				Expression: &ast_domain.ForInExpression{
+					ItemVariable: &ast_domain.Identifier{Name: "item"},
+					Collection: &ast_domain.Identifier{
+						Name: collectionName,
+						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+							ResolvedType: &ast_domain.ResolvedTypeInfo{
+								TypeExpression: &goast.ArrayType{Elt: cachedIdent("int")},
 							},
 						},
 					},
 				},
-			}
+			})
 		}
 
 		children := []*ast_domain.TemplateNode{

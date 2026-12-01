@@ -21,6 +21,7 @@
 package orchestrator_dal_test
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"io/fs"
@@ -77,7 +78,7 @@ func runSchemaUpgrade(t *testing.T, c schemaUpgradeCase) {
 attempt, created_at, updated_at, deduplication_key) VALUES (%s)`, c.table, placeholders(c.placeholder, 12))
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
 	for _, row := range []struct{ id, status string }{{"old-scheduled", "SCHEDULED"}, {"old-pending", "PENDING"}} {
-		_, err := database.Exec(insert, row.id, row.id, "legacy", 1, `{"k":"v"}`, `{}`, row.status, at+3600, 0, at, at, "dedup:"+row.id)
+		_, err := database.ExecContext(t.Context(), insert, row.id, row.id, "legacy", 1, `{"k":"v"}`, `{}`, row.status, at+3600, 0, at, at, "dedup:"+row.id)
 		require.NoError(t, err)
 	}
 
@@ -137,10 +138,10 @@ func TestSchemaUpgrade_Postgres(t *testing.T) {
 			schema := fmt.Sprintf("orch_upgrade_%d_%d", os.Getpid(), postgresSchemaCounter.Add(1))
 			admin, err := sql.Open("pgx", postgresConnectionString)
 			require.NoError(t, err)
-			_, err = admin.Exec("CREATE SCHEMA " + schema)
+			_, err = admin.ExecContext(t.Context(), "CREATE SCHEMA "+schema)
 			require.NoError(t, err)
 			t.Cleanup(func() {
-				_, _ = admin.Exec("DROP SCHEMA " + schema + " CASCADE")
+				_, _ = admin.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 				_ = admin.Close()
 			})
 			return openPostgres(t, schema)

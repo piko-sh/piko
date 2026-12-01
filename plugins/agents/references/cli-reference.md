@@ -143,9 +143,14 @@ pikopls --gopls-bridge --gopls-path="$(command -v gopls)"
 | `--gopls-disable` | Hard-disable the gopls bridge, even when a client asks for it | `false` |
 | `--gopls-max-children` | Maximum concurrent gopls child processes (0 uses the default) | `8` |
 | `--gopls-max-overlays` | Maximum open Go-block overlays per gopls child (0 uses the default) | `1024` |
+| `--memory-limit` | Use a workspace-based soft limit (`auto`), leave it to Go (`off`), or specify a size such as `1GiB`. | `auto` |
+| `--idle-release` | Release cached types after this idle interval. Return free memory then and after full analysis. Use `0` to disable both releases. | `30s` |
+| `--max-type-sessions` | Maximum modules with cached Go type information between edits. | `1` |
 
-Clients can also turn the bridge on per connection with the initialisation option
-`{"goBridge": true}`; the Claude Code plugin sends it.
+Clients can enable the bridge per connection with `{"goBridge": true}`, as the
+Claude Code plugin does. Stdio clients can set `memoryLimit` to `"auto"`, `"off"`,
+a size such as `"1GiB"`, or a number of mebibytes. An explicit `--memory-limit`
+overrides the client setting. `GOMEMLIMIT` takes precedence over both.
 
 ### LSP capabilities
 

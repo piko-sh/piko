@@ -264,7 +264,7 @@ func TestDiskError_SnapshotReadFails(t *testing.T) {
 	}
 
 	cache1.checkpointMu.Lock()
-	cache1.performCheckpointLocked()
+	cache1.performCheckpointLocked(t.Context())
 	cache1.checkpointMu.Unlock()
 	_ = cache1.Close(ctx)
 
@@ -314,7 +314,7 @@ func TestDiskError_MissingSnapshotWithWAL(t *testing.T) {
 	}
 
 	if cache1.wal != nil {
-		_ = cache1.wal.Close()
+		_ = cache1.wal.Close(t.Context())
 	}
 	cache1.client.CleanUp()
 
@@ -407,7 +407,7 @@ func TestDiskError_RecoveryAfterCrash(t *testing.T) {
 	}
 
 	if cache1.wal != nil {
-		_ = cache1.wal.Close()
+		_ = cache1.wal.Close(t.Context())
 	}
 
 	adapter2, err := OtterProviderFactory(opts)

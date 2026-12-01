@@ -46,7 +46,7 @@ func TestCallGopls(t *testing.T) {
 		t.Parallel()
 
 		child := &fakeGoplsChild{done: make(chan struct{})}
-		value, ok := callGopls(context.Background(), child, func(context.Context) (int, error) {
+		value, ok := callGopls(t.Context(), child, func(context.Context) (int, error) {
 			return 42, nil
 		})
 		assert.True(t, ok)
@@ -57,7 +57,7 @@ func TestCallGopls(t *testing.T) {
 		t.Parallel()
 
 		child := &fakeGoplsChild{done: make(chan struct{})}
-		_, ok := callGopls(context.Background(), child, func(context.Context) (int, error) {
+		_, ok := callGopls(t.Context(), child, func(context.Context) (int, error) {
 			return 0, errors.New("gopls rpc failed")
 		})
 		assert.False(t, ok)
@@ -68,7 +68,7 @@ func TestCallGopls(t *testing.T) {
 
 		child := &fakeGoplsChild{done: make(chan struct{})}
 		close(child.done)
-		_, ok := callGopls(context.Background(), child, func(callCtx context.Context) (int, error) {
+		_, ok := callGopls(t.Context(), child, func(callCtx context.Context) (int, error) {
 			<-callCtx.Done()
 			return 0, callCtx.Err()
 		})
@@ -80,7 +80,7 @@ func TestCallGopls(t *testing.T) {
 
 		child := &fakeGoplsChild{done: make(chan struct{})}
 		assert.NotPanics(t, func() {
-			_, ok := callGopls(context.Background(), child, func(context.Context) (int, error) {
+			_, ok := callGopls(t.Context(), child, func(context.Context) (int, error) {
 				panic("gopls blew up")
 			})
 			assert.False(t, ok)
@@ -375,14 +375,14 @@ func TestDocumentVirtualModule(t *testing.T) {
 	t.Run("prefers the annotation result", func(t *testing.T) {
 		t.Parallel()
 
-		doc := &document{AnnotationResult: &annotator_dto.AnnotationResult{VirtualModule: module}}
+		doc := &document{component: testComponent(&annotator_dto.AnnotationResult{VirtualModule: module}, nil)}
 		assert.Same(t, module, documentVirtualModule(doc))
 	})
 
 	t.Run("falls back to the project result", func(t *testing.T) {
 		t.Parallel()
 
-		doc := &document{ProjectResult: &annotator_dto.ProjectAnnotationResult{VirtualModule: module}}
+		doc := &document{module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{VirtualModule: module})}
 		assert.Same(t, module, documentVirtualModule(doc))
 	})
 
@@ -506,7 +506,7 @@ func TestMergeTemplateRenameEditsKeepsGoplsEdit(t *testing.T) {
 				},
 			}
 
-			merged := server.mergeTemplateRenameEdits(context.Background(), openDocument, testCase.position, "total", goplsEdit)
+			merged := server.mergeTemplateRenameEdits(t.Context(), openDocument, testCase.position, "total", goplsEdit)
 
 			assert.Same(t, goplsEdit, merged)
 			assert.Len(t, merged.Changes[testRealURI], 1, "only the gopls edit remains")
@@ -520,5 +520,5 @@ func TestMergeTemplateRenameEditsWithoutGoplsEdit(t *testing.T) {
 	server := &Server{workspace: createTestWorkspace()}
 	openDocument := newTestDocumentBuilder().WithURI(testRealURI).Build()
 
-	assert.Nil(t, server.mergeTemplateRenameEdits(context.Background(), openDocument, protocol.Position{}, "total", nil))
+	assert.Nil(t, server.mergeTemplateRenameEdits(t.Context(), openDocument, protocol.Position{}, "total", nil))
 }

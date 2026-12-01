@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -34,7 +34,7 @@ func TestGlobalRegisterASTFunc(t *testing.T) {
 	packagePath := "global_test/ast_func"
 	defer templater_domain.Unregister(packagePath)
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -136,7 +136,7 @@ func TestGlobalGetSupportedLocalesFunc_Default(t *testing.T) {
 func TestGlobalUnregister(t *testing.T) {
 	packagePath := "global_test/unregister"
 
-	testASTFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testASTFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 	testCacheFunc := func(r *templater_dto.RequestData) templater_dto.CachePolicy {
@@ -165,7 +165,7 @@ func TestGlobalClear(t *testing.T) {
 	pkgPath1 := "global_test/clear_1"
 	pkgPath2 := "global_test/clear_2"
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -191,7 +191,7 @@ func TestGlobalList(t *testing.T) {
 	pkgPath2 := "global_test/list_2"
 	defer templater_domain.Clear()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -248,7 +248,7 @@ func TestIsolatedRegistry_List_AllFunctionTypes(t *testing.T) {
 
 	registry := templater_domain.NewIsolatedRegistry()
 
-	astFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	astFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return nil, templater_dto.InternalMetadata{}, nil
 	}
 	cacheFunc := func(r *templater_dto.RequestData) templater_dto.CachePolicy {
@@ -287,7 +287,7 @@ func TestIsolatedRegistry_Unregister_RemovesAllFunctionTypes(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "test/full_component"
 
-	astFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	astFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return nil, templater_dto.InternalMetadata{}, nil
 	}
 	cacheFunc := func(r *templater_dto.RequestData) templater_dto.CachePolicy {
@@ -348,13 +348,13 @@ func TestIsolatedRegistry_OverwriteRegistration(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "test/overwrite"
 
-	firstFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	firstFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{{TextContent: "first"}},
 		}, templater_dto.InternalMetadata{}, nil
 	}
 
-	secondFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	secondFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{{TextContent: "second"}},
 		}, templater_dto.InternalMetadata{}, nil

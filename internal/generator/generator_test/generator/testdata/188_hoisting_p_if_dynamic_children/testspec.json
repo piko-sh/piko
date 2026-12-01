@@ -1,0 +1,5 @@
+{
+  "description": "A p-if body hoists only when every child is static: children with p-show, p-class, a nested p-if/p-else, p-bind, a non-static p-on or piko:img keep the body dynamic, while a fully static body is still hoisted.",
+  "packageName": "testcase_188_hoisting_p_if_dynamic_children",
+  "isPage": true
+}

@@ -8,14 +8,14 @@ import (
 	"errors"
 )
 
-const deleteartefact = `DELETE FROM registry_artefact WHERE id = $1 AND release_id = '';`
+const deleteArtefact = `DELETE FROM registry_artefact WHERE id = $1 AND release_id = '';`
 
 func (queries *Queries) DeleteArtefact(ctx context.Context, id string) error {
-	_, err := queries.writer.ExecContext(ctx, deleteartefact, id)
+	_, err := queries.writer.ExecContext(ctx, deleteArtefact, id)
 	return err
 }
 
-const deleteartefactlayer = `DELETE FROM registry_artefact WHERE id = $1 AND release_id = $2;`
+const deleteArtefactLayer = `DELETE FROM registry_artefact WHERE id = $1 AND release_id = $2;`
 
 type DeleteArtefactLayerParams struct {
 	ID        string
@@ -23,18 +23,18 @@ type DeleteArtefactLayerParams struct {
 }
 
 func (queries *Queries) DeleteArtefactLayer(ctx context.Context, params DeleteArtefactLayerParams) error {
-	_, err := queries.writer.ExecContext(ctx, deleteartefactlayer, params.ID, params.ReleaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteArtefactLayer, params.ID, params.ReleaseID)
 	return err
 }
 
-const deleteartefactlayersforrelease = `DELETE FROM registry_artefact WHERE release_id = $1;`
+const deleteArtefactLayersForRelease = `DELETE FROM registry_artefact WHERE release_id = $1;`
 
 func (queries *Queries) DeleteArtefactLayersForRelease(ctx context.Context, releaseID string) error {
-	_, err := queries.writer.ExecContext(ctx, deleteartefactlayersforrelease, releaseID)
+	_, err := queries.writer.ExecContext(ctx, deleteArtefactLayersForRelease, releaseID)
 	return err
 }
 
-const getartefact = `SELECT release_id, source_path, created_at, updated_at, data_fbs
+const getArtefact = `SELECT release_id, source_path, created_at, updated_at, data_fbs
 FROM registry_artefact
 WHERE id = $1
 ORDER BY release_id;`
@@ -48,7 +48,7 @@ type GetArtefactRow struct {
 }
 
 func (queries *Queries) GetArtefact(ctx context.Context, id string) ([]GetArtefactRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getartefact, id)
+	rows, err := queries.reader.QueryContext(ctx, getArtefact, id)
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +67,7 @@ func (queries *Queries) GetArtefact(ctx context.Context, id string) ([]GetArtefa
 	return results, nil
 }
 
-const getartefactforupdate = `SELECT release_id, source_path, created_at, updated_at, data_fbs
+const getArtefactForUpdate = `SELECT release_id, source_path, created_at, updated_at, data_fbs
 FROM registry_artefact
 WHERE id = $1
 ORDER BY release_id
@@ -82,7 +82,7 @@ type GetArtefactForUpdateRow struct {
 }
 
 func (queries *Queries) GetArtefactForUpdate(ctx context.Context, id string) ([]GetArtefactForUpdateRow, error) {
-	rows, err := queries.writer.QueryContext(ctx, getartefactforupdate, id)
+	rows, err := queries.writer.QueryContext(ctx, getArtefactForUpdate, id)
 	if err != nil {
 		return nil, err
 	}
@@ -101,7 +101,7 @@ func (queries *Queries) GetArtefactForUpdate(ctx context.Context, id string) ([]
 	return results, nil
 }
 
-const getmultipleartefacts = `SELECT id, release_id, source_path, created_at, updated_at, data_fbs
+const getMultipleArtefacts = `SELECT id, release_id, source_path, created_at, updated_at, data_fbs
 FROM registry_artefact
 WHERE id = ANY($1)
 ORDER BY id, release_id;`
@@ -119,7 +119,7 @@ type GetMultipleArtefactsRow struct {
 }
 
 func (queries *Queries) GetMultipleArtefacts(ctx context.Context, params GetMultipleArtefactsParams) ([]GetMultipleArtefactsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getmultipleartefacts, pikoArrayLiteral(params.IDs))
+	rows, err := queries.reader.QueryContext(ctx, getMultipleArtefacts, pikoArrayLiteral(params.IDs))
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +138,7 @@ func (queries *Queries) GetMultipleArtefacts(ctx context.Context, params GetMult
 	return results, nil
 }
 
-const insertartefactlayerifabsent = `INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_fbs)
+const insertArtefactLayerIfAbsent = `INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_fbs)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT(id, release_id) DO NOTHING
 RETURNING id;`
@@ -157,7 +157,7 @@ type InsertArtefactLayerIfAbsentRow struct {
 
 func (queries *Queries) InsertArtefactLayerIfAbsent(ctx context.Context, params InsertArtefactLayerIfAbsentParams) (InsertArtefactLayerIfAbsentRow, bool, error) {
 	var row InsertArtefactLayerIfAbsentRow
-	err := queries.writer.QueryRowContext(ctx, insertartefactlayerifabsent, params.ID, params.ReleaseID, params.SourcePath, params.CreatedAt, params.UpdatedAt, pikoNonNil(params.DataFbs)).Scan(&row.ID)
+	err := queries.writer.QueryRowContext(ctx, insertArtefactLayerIfAbsent, params.ID, params.ReleaseID, params.SourcePath, params.CreatedAt, params.UpdatedAt, pikoNonNil(params.DataFbs)).Scan(&row.ID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return InsertArtefactLayerIfAbsentRow{}, false, nil
 	}
@@ -167,14 +167,14 @@ func (queries *Queries) InsertArtefactLayerIfAbsent(ctx context.Context, params 
 	return row, true, nil
 }
 
-const listallartefactids = `SELECT DISTINCT id FROM registry_artefact;`
+const listAllArtefactIDs = `SELECT DISTINCT id FROM registry_artefact;`
 
 type ListAllArtefactIDsRow struct {
 	ID string `json:"id"`
 }
 
 func (queries *Queries) ListAllArtefactIDs(ctx context.Context) ([]ListAllArtefactIDsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listallartefactids)
+	rows, err := queries.reader.QueryContext(ctx, listAllArtefactIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +197,7 @@ func (queries *Queries) ListAllArtefactIDs(ctx context.Context) ([]ListAllArtefa
 	return results, nil
 }
 
-const reclaimartefactlayersforrelease = `DELETE FROM registry_artefact
+const reclaimArtefactLayersForRelease = `DELETE FROM registry_artefact
 WHERE release_id = $1
 RETURNING id, release_id, data_fbs;`
 
@@ -208,7 +208,7 @@ type ReclaimArtefactLayersForReleaseRow struct {
 }
 
 func (queries *Queries) ReclaimArtefactLayersForRelease(ctx context.Context, releaseID string) ([]ReclaimArtefactLayersForReleaseRow, error) {
-	rows, err := queries.writer.QueryContext(ctx, reclaimartefactlayersforrelease, releaseID)
+	rows, err := queries.writer.QueryContext(ctx, reclaimArtefactLayersForRelease, releaseID)
 	if err != nil {
 		return nil, err
 	}
@@ -227,7 +227,7 @@ func (queries *Queries) ReclaimArtefactLayersForRelease(ctx context.Context, rel
 	return results, nil
 }
 
-const upsertartefact = `INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_fbs)
+const upsertArtefact = `INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_fbs)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT(id, release_id) DO UPDATE SET
   source_path = EXCLUDED.source_path,
@@ -244,6 +244,6 @@ type UpsertArtefactParams struct {
 }
 
 func (queries *Queries) UpsertArtefact(ctx context.Context, params UpsertArtefactParams) error {
-	_, err := queries.writer.ExecContext(ctx, upsertartefact, params.ID, params.ReleaseID, params.SourcePath, params.CreatedAt, params.UpdatedAt, pikoNonNil(params.DataFbs))
+	_, err := queries.writer.ExecContext(ctx, upsertArtefact, params.ID, params.ReleaseID, params.SourcePath, params.CreatedAt, params.UpdatedAt, pikoNonNil(params.DataFbs))
 	return err
 }

@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -39,7 +38,7 @@ func TestFindGoModRoot(t *testing.T) {
 			t.Fatalf("failed to get working directory: %v", err)
 		}
 
-		root, err := FindGoModRoot(context.Background(), cwd, nil)
+		root, err := FindGoModRoot(t.Context(), cwd, nil)
 		if err != nil {
 			t.Fatalf("FindGoModRoot failed: %v", err)
 		}
@@ -50,10 +49,10 @@ func TestFindGoModRoot(t *testing.T) {
 		}
 	})
 
-	t.Run("returns ErrNoModuleFound for root directory", func(t *testing.T) {
-		_, err := FindGoModRoot(context.Background(), "/", nil)
-		if !errors.Is(err, ErrNoModuleFound) {
-			t.Errorf("expected ErrNoModuleFound, got %v", err)
+	t.Run("returns errNoModuleFound for root directory", func(t *testing.T) {
+		_, err := FindGoModRoot(t.Context(), "/", nil)
+		if !errors.Is(err, errNoModuleFound) {
+			t.Errorf("expected errNoModuleFound, got %v", err)
 		}
 	})
 }
@@ -74,7 +73,7 @@ func TestModuleContextManager(t *testing.T) {
 	t.Run("caches module contexts", func(t *testing.T) {
 		manager := NewModuleContextManager(baseConfig, cwd, nil)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		mc1, err := manager.GetContextForFile(ctx, cwd)
 		if err != nil {
 			t.Fatalf("GetContextForFile failed: %v", err)
@@ -97,7 +96,7 @@ func TestModuleContextManager(t *testing.T) {
 	t.Run("invalidate clears cache", func(t *testing.T) {
 		manager := NewModuleContextManager(baseConfig, cwd, nil)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		_, err := manager.GetContextForFile(ctx, cwd)
 		if err != nil {
 			t.Fatalf("GetContextForFile failed: %v", err)
@@ -107,7 +106,7 @@ func TestModuleContextManager(t *testing.T) {
 			t.Errorf("expected 1 cached context, got %d", manager.GetCachedContextCount())
 		}
 
-		manager.InvalidateAll(context.Background())
+		manager.InvalidateAll(t.Context())
 
 		if manager.GetCachedContextCount() != 0 {
 			t.Errorf("expected 0 cached contexts after invalidation, got %d", manager.GetCachedContextCount())
@@ -117,7 +116,7 @@ func TestModuleContextManager(t *testing.T) {
 	t.Run("uses fallback when no go.mod found", func(t *testing.T) {
 		manager := NewModuleContextManager(baseConfig, cwd, nil)
 
-		ctx := context.Background()
+		ctx := t.Context()
 		mc, err := manager.GetContextForFile(ctx, "/tmp")
 		if err != nil {
 			t.Fatalf("GetContextForFile failed: %v", err)
@@ -142,13 +141,13 @@ func TestModuleContext(t *testing.T) {
 		t.Fatalf("failed to get working directory: %v", err)
 	}
 
-	moduleRoot, err := FindGoModRoot(context.Background(), cwd, nil)
+	moduleRoot, err := FindGoModRoot(t.Context(), cwd, nil)
 	if err != nil {
 		t.Fatalf("FindGoModRoot failed: %v", err)
 	}
 
 	t.Run("creates module context with resolver", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		mc, err := NewModuleContext(ctx, moduleRoot, baseConfig)
 		if err != nil {
 			t.Fatalf("NewModuleContext failed: %v", err)
@@ -168,7 +167,7 @@ func TestModuleContext(t *testing.T) {
 	})
 
 	t.Run("invalidates entry points", func(t *testing.T) {
-		ctx := context.Background()
+		ctx := t.Context()
 		mc, err := NewModuleContext(ctx, moduleRoot, baseConfig)
 		if err != nil {
 			t.Fatalf("NewModuleContext failed: %v", err)
@@ -200,7 +199,7 @@ func TestModuleContext(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		mc, err := NewModuleContext(context.Background(), moduleRoot, baseConfig, WithModuleSandboxFactory(factory))
+		mc, err := NewModuleContext(t.Context(), moduleRoot, baseConfig, WithModuleSandboxFactory(factory))
 
 		require.NoError(t, err)
 		assert.NotEmpty(t, mc.ModuleName)

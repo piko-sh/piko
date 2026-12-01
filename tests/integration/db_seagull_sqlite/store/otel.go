@@ -2,7 +2,7 @@
 
 package store
 
-var queryNameMap = map[string]string{countbooksbyauthor: "CountBooksByAuthor", createbook: "CreateBook", deletebook: "DeleteBook", getauthor: "GetAuthor", listauthors: "ListAuthors", listauthorswithbooks: "ListAuthorsWithBooks"}
+var queryNameMap = map[string]string{countBooksByAuthor: "CountBooksByAuthor", createBook: "CreateBook", deleteBook: "DeleteBook", getAuthor: "GetAuthor", listAuthors: "ListAuthors", listAuthorsWithBooks: "ListAuthorsWithBooks"}
 
 func QueryNameResolver(query string) string {
 	return queryNameMap[query]

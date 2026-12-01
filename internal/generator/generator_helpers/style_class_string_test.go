@@ -274,7 +274,7 @@ func TestBuildClassBytes2(t *testing.T) {
 	t.Parallel()
 
 	warmupStylePool()
-	result := BuildClassBytes2("btn", "btn-primary")
+	result := BuildClassBytes2("btn", " btn-primary")
 	require.NotNil(t, result)
 	defer ast_domain.PutByteBuf(result)
 	assert.Equal(t, "btn btn-primary", string(*result))
@@ -284,7 +284,7 @@ func TestBuildClassBytes4(t *testing.T) {
 	t.Parallel()
 
 	warmupStylePool()
-	result := BuildClassBytes4("a", "b", "c", "d")
+	result := BuildClassBytes4("a", " b", " c", " d")
 	require.NotNil(t, result)
 	defer ast_domain.PutByteBuf(result)
 	assert.Equal(t, "a b c d", string(*result))
@@ -294,7 +294,7 @@ func TestBuildClassBytes6(t *testing.T) {
 	t.Parallel()
 
 	warmupStylePool()
-	result := BuildClassBytes6("a", "b", "c", "d", "e", "f")
+	result := BuildClassBytes6("a", " b", " c", " d", " e", " f")
 	require.NotNil(t, result)
 	defer ast_domain.PutByteBuf(result)
 	assert.Equal(t, "a b c d e f", string(*result))
@@ -304,7 +304,7 @@ func TestBuildClassBytes8(t *testing.T) {
 	t.Parallel()
 
 	warmupStylePool()
-	result := BuildClassBytes8("a", "b", "c", "d", "e", "f", "g", "h")
+	result := BuildClassBytes8("a", " b", " c", " d", " e", " f", " g", " h")
 	require.NotNil(t, result)
 	defer ast_domain.PutByteBuf(result)
 	assert.Equal(t, "a b c d e f g h", string(*result))
@@ -314,7 +314,7 @@ func TestBuildClassBytes2Deduplication(t *testing.T) {
 	t.Parallel()
 
 	warmupStylePool()
-	result := BuildClassBytes2("a b", "b c")
+	result := BuildClassBytes2("a b", " b c")
 	require.NotNil(t, result)
 	defer ast_domain.PutByteBuf(result)
 	assert.Equal(t, "a b c", string(*result))

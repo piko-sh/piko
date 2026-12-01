@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	profile "testcase_02_stateful_response/pages/pages_profile_4331497b"
+	profile "testcase_02_stateful_response/dist/pages/pages_profile_bf01f4b0"
 )
 
 func TestStatefulResponse_Title(t *testing.T) {

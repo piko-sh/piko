@@ -51,3 +51,14 @@ const (
 	// EventCustom is a user-defined event fired manually from action handlers.
 	EventCustom = analytics_dto.EventCustom
 )
+
+var (
+	// ErrNonPositiveBatchSize reports a zero or negative batch size.
+	ErrNonPositiveBatchSize = analytics_domain.ErrNonPositiveBatchSize
+
+	// ErrNonPositiveFlushInterval reports a zero or negative flush interval.
+	ErrNonPositiveFlushInterval = analytics_domain.ErrNonPositiveFlushInterval
+
+	// ErrNonPositiveTimeout reports a zero or negative HTTP timeout.
+	ErrNonPositiveTimeout = analytics_domain.ErrNonPositiveTimeout
+)

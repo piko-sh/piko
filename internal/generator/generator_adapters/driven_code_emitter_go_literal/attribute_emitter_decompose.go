@@ -23,28 +23,32 @@ import (
 	"go/token"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
-// strconvHandler defines how to emit a typed append call for a strconv function.
+// strconvHandler defines the typed DirectWriter append that writes what a strconv
+// function returns, without building the string.
 type strconvHandler struct {
-	// emitter builds an AST statement for the strconv optimisation.
-	emitter func(ae *attributeEmitter, dwVar *goast.Ident, argument goast.Expr) goast.Stmt
+	// appendMethod is the DirectWriter method that writes the value.
+	appendMethod string
+
+	// formatArguments are the literal arguments after the value with which the strconv call
+	// returns exactly what appendMethod writes. A call with other arguments keeps its
+	// string.
+	formatArguments []string
 
 	// convertToInt indicates whether to wrap the argument with int64() for Itoa.
 	convertToInt bool
-
-	// isFloat indicates a FormatFloat call that needs special handling in p-key context.
-	isFloat bool
 }
 
 var (
-	// strconvHandlers maps strconv function names to their optimised handlers.
+	// strconvHandlers maps strconv function names to their typed appends.
 	strconvHandlers = map[string]strconvHandler{
-		"FormatInt":   {emitter: (*attributeEmitter).emitAppendInt, convertToInt: false, isFloat: false},
-		"Itoa":        {emitter: (*attributeEmitter).emitAppendInt, convertToInt: true, isFloat: false},
-		"FormatUint":  {emitter: (*attributeEmitter).emitAppendUint, convertToInt: false, isFloat: false},
-		"FormatFloat": {emitter: (*attributeEmitter).emitAppendFloat, convertToInt: false, isFloat: true},
-		"FormatBool":  {emitter: (*attributeEmitter).emitAppendBool, convertToInt: false, isFloat: false},
+		strconvFormatInt:   {appendMethod: "AppendInt", formatArguments: []string{"10"}, convertToInt: false},
+		strconvItoa:        {appendMethod: "AppendInt", formatArguments: nil, convertToInt: true},
+		strconvFormatUint:  {appendMethod: "AppendUint", formatArguments: []string{"10"}, convertToInt: false},
+		strconvFormatFloat: {appendMethod: "AppendFloat", formatArguments: []string{"'f'", "-1", "64"}, convertToInt: false},
+		strconvFormatBool:  {appendMethod: "AppendBool", formatArguments: nil, convertToInt: false},
 	}
 )
 
@@ -77,7 +81,7 @@ func (ae *attributeEmitter) emitKeyWriterParts(
 		}),
 		&goast.ExprStmt{X: &goast.CallExpr{
 			Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent(directWriterMethodSetName)},
-			Args: []goast.Expr{strLit(pkeyAttributeName)},
+			Args: []goast.Expr{strLit(optimisation.AttributeNameKey)},
 		}},
 	)
 
@@ -85,8 +89,7 @@ func (ae *attributeEmitter) emitKeyWriterParts(
 	statements = append(statements, prereqs...)
 	diagnostics = append(diagnostics, expressionDiagnostics...)
 
-	ann := getAnnotationFromExpression(keyExpr)
-	goExpr = ae.expressionEmitter.valueToString(goExpr, ann)
+	goExpr = ae.expressionEmitter.valueToString(goExpr, optimisation.AnnotationFromExpression(keyExpr))
 
 	statements = append(statements, ae.decomposeGoExpr(dwIdent, goExpr, decomposeContextPKey)...)
 
@@ -193,32 +196,20 @@ func (ae *attributeEmitter) decomposeCallExpr(dwVar *goast.Ident, e *goast.CallE
 // tryEmitStrconvOptimisation checks if a call is a strconv function and emits an
 // optimised append statement.
 //
+// In p-key context, floats are FNV-hashed to avoid precision issues in the string
+// representation.
+//
 // Takes dwVar (*goast.Ident) which is the variable to append to.
 // Takes call (*goast.CallExpr) which is the strconv call to optimise.
 // Takes ctx (decomposeContext) which is the decomposition context.
 //
-// Returns goast.Stmt which is the optimised append statement, or nil if not a strconv
-// call or if the call has too few arguments.
-//
-// In p-key context, floats are FNV-hashed to avoid precision issues in the string
-// representation.
+// Returns goast.Stmt which is the optimised append statement, or nil if the call is not a
+// strconv conversion a typed append reproduces.
 func (ae *attributeEmitter) tryEmitStrconvOptimisation(dwVar *goast.Ident, call *goast.CallExpr, ctx decomposeContext) goast.Stmt {
-	functionName := ae.getStrconvFuncName(call)
-	handler, ok := strconvHandlers[functionName]
-	if !ok || len(call.Args) < 1 {
-		return nil
+	if ctx == decomposeContextPKey && strconvFunctionName(call) == strconvFormatFloat && len(call.Args) > 0 {
+		return ae.emitAppendFNVFloat(dwVar, call.Args[0])
 	}
-
-	argument := call.Args[0]
-	if handler.convertToInt {
-		argument = &goast.CallExpr{Fun: cachedIdent("int64"), Args: []goast.Expr{argument}}
-	}
-
-	if handler.isFloat && ctx == decomposeContextPKey {
-		return ae.emitAppendFNVFloat(dwVar, argument)
-	}
-
-	return handler.emitter(ae, dwVar, argument)
+	return typedAppend(dwVar, call)
 }
 
 // emitDynamicExpr creates the correct append call based on the context.
@@ -238,25 +229,6 @@ func (ae *attributeEmitter) emitDynamicExpr(dwVar *goast.Ident, expression goast
 	return ae.emitAppendEscapeString(dwVar, expression)
 }
 
-// getStrconvFuncName checks if a call expression is a strconv function and returns its
-// name.
-//
-// Takes call (*goast.CallExpr) which is the call expression to check.
-//
-// Returns string which is the strconv function name, or an empty string if the call is
-// not a strconv function.
-func (*attributeEmitter) getStrconvFuncName(call *goast.CallExpr) string {
-	selectorExpression, ok := call.Fun.(*goast.SelectorExpr)
-	if !ok {
-		return ""
-	}
-	id, ok := selectorExpression.X.(*goast.Ident)
-	if !ok || id.Name != "strconv" {
-		return ""
-	}
-	return selectorExpression.Sel.Name
-}
-
 // emitAppendInt generates a statement that appends an integer to a writer.
 //
 // Takes dwVar (*goast.Ident) which is the data writer variable identifier.
@@ -270,19 +242,6 @@ func (*attributeEmitter) emitAppendInt(dwVar *goast.Ident, intExpr goast.Expr) g
 	}}
 }
 
-// emitAppendUint generates a statement that appends an unsigned integer.
-//
-// Takes dwVar (*goast.Ident) which identifies the data writer variable.
-// Takes uintExpr (goast.Expr) which provides the unsigned integer expression.
-//
-// Returns goast.Stmt which is the generated dw.AppendUint(expr) statement.
-func (*attributeEmitter) emitAppendUint(dwVar *goast.Ident, uintExpr goast.Expr) goast.Stmt {
-	return &goast.ExprStmt{X: &goast.CallExpr{
-		Fun:  &goast.SelectorExpr{X: dwVar, Sel: cachedIdent("AppendUint")},
-		Args: []goast.Expr{uintExpr},
-	}}
-}
-
 // emitAppendFloat generates a statement that appends a float value.
 //
 // Takes dwVar (*goast.Ident) which identifies the data writer variable.
@@ -293,19 +252,6 @@ func (*attributeEmitter) emitAppendFloat(dwVar *goast.Ident, floatExpr goast.Exp
 	return &goast.ExprStmt{X: &goast.CallExpr{
 		Fun:  &goast.SelectorExpr{X: dwVar, Sel: cachedIdent("AppendFloat")},
 		Args: []goast.Expr{floatExpr},
-	}}
-}
-
-// emitAppendBool generates a statement that appends a boolean to the writer.
-//
-// Takes dwVar (*goast.Ident) which identifies the DocWriter variable.
-// Takes boolExpr (goast.Expr) which is the boolean expression to append.
-//
-// Returns goast.Stmt which is the generated dw.AppendBool(expr) call.
-func (*attributeEmitter) emitAppendBool(dwVar *goast.Ident, boolExpr goast.Expr) goast.Stmt {
-	return &goast.ExprStmt{X: &goast.CallExpr{
-		Fun:  &goast.SelectorExpr{X: dwVar, Sel: cachedIdent("AppendBool")},
-		Args: []goast.Expr{boolExpr},
 	}}
 }
 
@@ -412,4 +358,69 @@ func (ae *attributeEmitter) emitDynamicAttributeWriter(
 	statements = append(statements, appendToSlice(&goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldAttributeWriters)}, dwIdent))
 
 	return statements, diagnostics
+}
+
+// typedAppend substitutes a DirectWriter append when it reproduces strconv's output byte
+// for byte.
+//
+// It accepts base-10 integers, booleans and float64 values in the shortest 'f' format.
+// Float32 retains 32-bit formatting because converting to float64 can print extra digits.
+//
+// Takes dwVar (*goast.Ident) which is the DirectWriter variable.
+// Takes call (*goast.CallExpr) which is the candidate conversion.
+//
+// Returns goast.Stmt which is the typed append, or nil when the call is not such a
+// conversion.
+func typedAppend(dwVar *goast.Ident, call *goast.CallExpr) goast.Stmt {
+	handler, ok := strconvHandlers[strconvFunctionName(call)]
+	if !ok || !hasFormatArguments(call.Args, handler.formatArguments) {
+		return nil
+	}
+	argument := call.Args[0]
+	if handler.convertToInt {
+		argument = &goast.CallExpr{Fun: cachedIdent(Int64TypeName), Args: []goast.Expr{argument}}
+	}
+	return &goast.ExprStmt{X: &goast.CallExpr{
+		Fun:  &goast.SelectorExpr{X: dwVar, Sel: cachedIdent(handler.appendMethod)},
+		Args: []goast.Expr{argument},
+	}}
+}
+
+// hasFormatArguments reports whether a conversion's arguments are its value followed by
+// exactly the given literals.
+//
+// Takes arguments ([]goast.Expr) which are the call's arguments.
+// Takes formatArguments ([]string) which are the literals expected after the value.
+//
+// Returns bool which is true when the arguments match.
+func hasFormatArguments(arguments []goast.Expr, formatArguments []string) bool {
+	if len(arguments) != len(formatArguments)+1 {
+		return false
+	}
+	for index, want := range formatArguments {
+		literal, ok := arguments[index+1].(*goast.BasicLit)
+		if !ok || literal.Value != want {
+			return false
+		}
+	}
+	return true
+}
+
+// strconvFunctionName checks if a call expression is a strconv function and returns its
+// name.
+//
+// Takes call (*goast.CallExpr) which is the call expression to check.
+//
+// Returns string which is the strconv function name, or an empty string if the call is
+// not a strconv function.
+func strconvFunctionName(call *goast.CallExpr) string {
+	selectorExpression, ok := call.Fun.(*goast.SelectorExpr)
+	if !ok {
+		return ""
+	}
+	id, ok := selectorExpression.X.(*goast.Ident)
+	if !ok || id.Name != "strconv" {
+		return ""
+	}
+	return selectorExpression.Sel.Name
 }

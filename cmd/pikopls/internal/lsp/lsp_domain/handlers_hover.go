@@ -35,7 +35,7 @@ import (
 func (s *Server) Hover(ctx context.Context, params *protocol.HoverParams) (*protocol.Hover, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Hover request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "Hover request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
 
 	document := s.documentWithLastKnownFallback(ctx, "Hover", params.TextDocument.URI)
 	if document == nil {

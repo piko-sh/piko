@@ -11,6 +11,8 @@
           "defined_in_file_path": "41_blank_identifier_fields/src/main.go",
           "type_string": "main.Aligned",
           "underlying_type_string": "struct{A int64; _ [0]byte; B int32; _ [4]byte}",
+          "canonical_type_string": "testcase_41_blank_identifier_fields.Aligned",
+          "canonical_underlying_type_string": "struct{A int64; _ [0]byte; B int32; _ [4]byte}",
           "fields": [
             {
               "definition_file_path": "41_blank_identifier_fields/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "Aligned",
               "name": "A",
               "type_string": "int64",
+              "canonical_type_string": "int64",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -36,6 +39,7 @@
               "declaring_type_name": "Aligned",
               "name": "B",
               "type_string": "int32",
+              "canonical_type_string": "int32",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,

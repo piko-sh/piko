@@ -19,7 +19,6 @@
 package templater_adapters
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"iter"
@@ -27,7 +26,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -153,7 +151,7 @@ func (r *InterpretedManifestRunner) RunPartialWithProps(
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("preparing request data for %q: %w", pageDef.NormalisedPath, err)
 	}
 
-	l.Trace("Executing interpreted BuildAST function with props",
+	l.Trace(ctx, "Executing interpreted BuildAST function with props",
 		logger_domain.String("path", pageDef.OriginalPath))
 	astRoot, internalMeta := pageEntry.GetASTRootWithProps(reqData, props)
 
@@ -371,7 +369,7 @@ func (r *InterpretedManifestRunner) runPageWithRedirectLoop(
 	}
 	defer reqData.Release()
 
-	l.Trace("Executing interpreted BuildAST function",
+	l.Trace(ctx, "Executing interpreted BuildAST function",
 		logger_domain.String("path", pageDef.OriginalPath))
 	astRoot, internalMeta := pageEntry.GetASTRoot(reqData)
 	internalMeta.JSScriptMetas = pageEntry.GetJSScriptMetas()
@@ -402,7 +400,7 @@ func (*InterpretedManifestRunner) handleRedirectLoopError(
 	ctx, l := logger_domain.From(ctx, log)
 
 	err := fmt.Errorf("maximum server redirect hops (%d) exceeded for %s", maxServerRedirectHops, originalPath)
-	l.Error("Server redirect loop detected",
+	l.Error(ctx, "Server redirect loop detected",
 		logger_domain.Error(err),
 		logger_domain.String("path", originalPath))
 	InterpretedManifestRunnerRunPageErrorCount.Add(ctx, 1)
@@ -418,7 +416,7 @@ func (r *InterpretedManifestRunner) triggerJITCompilation(ctx context.Context, p
 	}
 	ctx, l := logger_domain.From(ctx, log)
 	if err := r.orchestrator.JITCompile(ctx, path); err != nil {
-		l.Error("Failed to JIT compile component",
+		l.Error(ctx, "Failed to JIT compile component",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldPath, path))
 	}
@@ -488,20 +486,7 @@ func (r *InterpretedManifestRunner) handleServerRedirect(
 	request *http.Request,
 	hopCount int,
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Trace("ServerRedirect detected, fetching alternate page",
-		logger_domain.String("targetURL", redirectURL),
-		logger_domain.Int("currentHop", hopCount))
-
-	redirectPath := normaliseServerRedirectPathInterpreted(redirectURL)
-	newPageDef := templater_dto.PageDefinition{
-		OriginalPath:   redirectPath,
-		NormalisedPath: redirectURL,
-		TemplateHTML:   "",
-	}
-
-	return r.runPageWithRedirectLoop(ctx, newPageDef, request, hopCount+1)
+	return r.runPageWithRedirectLoop(ctx, serverRedirectPage(ctx, redirectURL, hopCount), request, hopCount+1)
 }
 
 // NewInterpretedManifestRunner creates a runner with a shared cache and JIT compiler for
@@ -527,15 +512,4 @@ func NewInterpretedManifestRunner(
 		defaultLocale: defaultLocale,
 		cacheLock:     sync.RWMutex{},
 	}
-}
-
-// normaliseServerRedirectPathInterpreted converts a URL path to a manifest key.
-//
-// Takes urlPath (string) which is the URL path to convert.
-//
-// Returns string which is the manifest key for the given path.
-func normaliseServerRedirectPathInterpreted(urlPath string) string {
-	path := cmp.Or(strings.TrimPrefix(urlPath, "/"), "index")
-
-	return "pages/" + path + ".pk"
 }

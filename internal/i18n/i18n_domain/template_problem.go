@@ -83,7 +83,7 @@ func ReportTemplateProblems(ctx context.Context, source string, problems []Templ
 		return cmp.Or(cmp.Compare(a.Locale, b.Locale), cmp.Compare(a.Key, b.Key), cmp.Compare(a.FormIndex, b.FormIndex))
 	})
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Some i18n translation templates could not be parsed and render as literal text",
+	l.Warn(ctx, "Some i18n translation templates could not be parsed and render as literal text",
 		logger_domain.String("source", source),
 		logger_domain.Int("problem_count", len(problems)),
 		logger_domain.Strings("problems", DescribeTemplateProblems(problems, maxReportedTemplateProblems)))

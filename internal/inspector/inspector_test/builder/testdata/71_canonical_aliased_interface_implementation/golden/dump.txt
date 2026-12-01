@@ -1,0 +1,80 @@
+--- PACKAGE: testcase_71_canonical_aliased_interface_implementation ---
+[Package Info]
+  - Name:    main
+
+[File-Scoped Imports]
+  > File: 71_canonical_aliased_interface_implementation/src/main.go
+    - import "impl"               -> testcase_71_canonical_aliased_interface_implementation/impl
+    - import "store"              -> testcase_71_canonical_aliased_interface_implementation/store
+
+[Named Types]
+  (none)
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_71_canonical_aliased_interface_implementation/impl ---
+[Package Info]
+  - Name:    impl
+
+[File-Scoped Imports]
+  > File: 71_canonical_aliased_interface_implementation/src/impl/impl.go
+    - import "m"                  -> testcase_71_canonical_aliased_interface_implementation/models
+
+[Named Types]
+  > type Memory
+    - Defined In:      71_canonical_aliased_interface_implementation/src/impl/impl.go
+    - TypeString:      impl.Memory
+    - Underlying:      struct{}
+    - Stringability:   0
+    - Methods:
+      - func (*T) Get             func(m.Key) m.Value
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_71_canonical_aliased_interface_implementation/models ---
+[Package Info]
+  - Name:    models
+
+[File-Scoped Imports]
+  > File: 71_canonical_aliased_interface_implementation/src/models/models.go
+    (no imports in this file)
+
+[Named Types]
+  > type Key
+    - Defined In:      71_canonical_aliased_interface_implementation/src/models/models.go
+    - TypeString:      models.Key
+    - Underlying:      string
+    - Stringability:   0
+
+  > type Value
+    - Defined In:      71_canonical_aliased_interface_implementation/src/models/models.go
+    - TypeString:      models.Value
+    - Underlying:      struct{Count int}
+    - Stringability:   0
+    - Fields:
+      - Count                int
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_71_canonical_aliased_interface_implementation/store ---
+[Package Info]
+  - Name:    store
+
+[File-Scoped Imports]
+  > File: 71_canonical_aliased_interface_implementation/src/store/store.go
+    - import "models"             -> testcase_71_canonical_aliased_interface_implementation/models
+
+[Named Types]
+  > type Store
+    - Defined In:      71_canonical_aliased_interface_implementation/src/store/store.go
+    - TypeString:      store.Store
+    - Underlying:      interface{Get(key models.Key) models.Value}
+    - Stringability:   0
+    - Methods:
+      - func (T) Get             func(models.Key) models.Value
+
+[Package-Level Functions]
+  (none)

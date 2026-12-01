@@ -88,19 +88,19 @@ func checkHostConfiguration(ctx context.Context) {
 	defer span.End()
 
 	if os.Getenv("PIKO_ENV") != "production" {
-		l.Internal("Development environment detected, production advisories silenced.", logger_domain.String("env", os.Getenv("PIKO_ENV")))
+		l.Internal(ctx, "Development environment detected, production advisories silenced.", logger_domain.String("env", os.Getenv("PIKO_ENV")))
 		return
 	}
 
 	if runtime.GOOS != "linux" {
-		l.Internal("Skipping host configuration checks on non-Linux OS.", logger_domain.String("os", runtime.GOOS))
+		l.Internal(ctx, "Skipping host configuration checks on non-Linux OS.", logger_domain.String("os", runtime.GOOS))
 		return
 	}
 
-	l.Internal("Checking host configuration for optimal performance...")
+	l.Internal(ctx, "Checking host configuration for optimal performance...")
 	checkAllSysctls(ctx)
 	checkAllRlimits(ctx)
-	l.Internal("Host configuration check is complete.")
+	l.Internal(ctx, "Host configuration check is complete.")
 }
 
 // checkAllSysctls checks all sysctl settings against their expected values.
@@ -131,7 +131,7 @@ func checkIntSysctl(ctx context.Context, key string, expectedValue int) {
 	ctx, l := logger_domain.From(ctx, log)
 	root, err := os.OpenRoot("/proc/sys")
 	if err != nil {
-		l.Warn("Could not open /proc/sys for sysctl access.", logger_domain.Error(err))
+		l.Warn(ctx, "Could not open /proc/sys for sysctl access.", logger_domain.Error(err))
 		return
 	}
 	defer func() { _ = root.Close() }()
@@ -139,7 +139,7 @@ func checkIntSysctl(ctx context.Context, key string, expectedValue int) {
 	relPath := strings.ReplaceAll(key, ".", "/")
 	file, err := root.Open(relPath)
 	if err != nil {
-		l.Warn(msgCouldNotReadSysctl,
+		l.Warn(ctx, msgCouldNotReadSysctl,
 			logger_domain.String(keyKey, key),
 			logger_domain.String("path", "/proc/sys/"+relPath),
 			logger_domain.Error(err))
@@ -149,7 +149,7 @@ func checkIntSysctl(ctx context.Context, key string, expectedValue int) {
 	content, err := io.ReadAll(file)
 	_ = file.Close()
 	if err != nil {
-		l.Warn(msgCouldNotReadSysctl,
+		l.Warn(ctx, msgCouldNotReadSysctl,
 			logger_domain.String(keyKey, key),
 			logger_domain.Error(err))
 		return
@@ -158,20 +158,20 @@ func checkIntSysctl(ctx context.Context, key string, expectedValue int) {
 	valueString := strings.TrimSpace(string(content))
 	currentValue, err := strconv.Atoi(valueString)
 	if err != nil {
-		l.Warn("Could not parse sysctl value.",
+		l.Warn(ctx, "Could not parse sysctl value.",
 			logger_domain.String(keyKey, key),
 			logger_domain.String("value", valueString))
 		return
 	}
 
 	if currentValue < expectedValue {
-		l.Warn("[PERFORMANCE WARNING] Suboptimal kernel setting detected. Consider increasing this value for production workloads.",
+		l.Warn(ctx, "[PERFORMANCE WARNING] Suboptimal kernel setting detected. Consider increasing this value for production workloads.",
 			logger_domain.String(keySysctl, key),
 			logger_domain.Int("current_value", currentValue),
 			logger_domain.Int("recommended_minimum", expectedValue),
 			logger_domain.String("command", fmt.Sprintf("sudo sysctl -w %s=%d", key, expectedValue)))
 	} else {
-		l.Internal("[OK] Kernel setting meets recommendation.",
+		l.Internal(ctx, "[OK] Kernel setting meets recommendation.",
 			logger_domain.String(keySysctl, key),
 			logger_domain.Int("current_value", currentValue))
 	}
@@ -185,7 +185,7 @@ func checkRangeSysctl(ctx context.Context, key string, expectedRange [2]int) {
 	ctx, l := logger_domain.From(ctx, log)
 	root, err := os.OpenRoot("/proc/sys")
 	if err != nil {
-		l.Warn("Could not open /proc/sys for sysctl access.", logger_domain.Error(err))
+		l.Warn(ctx, "Could not open /proc/sys for sysctl access.", logger_domain.Error(err))
 		return
 	}
 	defer func() { _ = root.Close() }()
@@ -193,27 +193,27 @@ func checkRangeSysctl(ctx context.Context, key string, expectedRange [2]int) {
 	relPath := strings.ReplaceAll(key, ".", "/")
 	file, err := root.Open(relPath)
 	if err != nil {
-		l.Warn(msgCouldNotReadSysctl, logger_domain.String(keyKey, key), logger_domain.Error(err))
+		l.Warn(ctx, msgCouldNotReadSysctl, logger_domain.String(keyKey, key), logger_domain.Error(err))
 		return
 	}
 
 	content, err := io.ReadAll(file)
 	_ = file.Close()
 	if err != nil {
-		l.Warn(msgCouldNotReadSysctl, logger_domain.String(keyKey, key), logger_domain.Error(err))
+		l.Warn(ctx, msgCouldNotReadSysctl, logger_domain.String(keyKey, key), logger_domain.Error(err))
 		return
 	}
 
 	parts := strings.Fields(string(content))
 	if len(parts) != 2 {
-		l.Warn("Could not parse sysctl range value.", logger_domain.String(keyKey, key), logger_domain.String("value", string(content)))
+		l.Warn(ctx, "Could not parse sysctl range value.", logger_domain.String(keyKey, key), logger_domain.String("value", string(content)))
 		return
 	}
 
 	minVal, errMin := strconv.Atoi(parts[0])
 	maxVal, errMax := strconv.Atoi(parts[1])
 	if errMin != nil || errMax != nil {
-		l.Warn("Could not parse sysctl range components.", logger_domain.String(keyKey, key), logger_domain.String("value", string(content)))
+		l.Warn(ctx, "Could not parse sysctl range components.", logger_domain.String(keyKey, key), logger_domain.String("value", string(content)))
 		return
 	}
 
@@ -221,13 +221,13 @@ func checkRangeSysctl(ctx context.Context, key string, expectedRange [2]int) {
 	expectedPorts := expectedRange[1] - expectedRange[0]
 
 	if availablePorts < expectedPorts {
-		l.Warn("[PERFORMANCE WARNING] Ephemeral port range is narrow. This can lead to port exhaustion under a high load.",
+		l.Warn(ctx, "[PERFORMANCE WARNING] Ephemeral port range is narrow. This can lead to port exhaustion under a high load.",
 			logger_domain.String(keySysctl, key),
 			logger_domain.String("current_range", fmt.Sprintf("%d-%d (%d ports)", minVal, maxVal, availablePorts)),
 			logger_domain.String("recommended_range", fmt.Sprintf("%d-%d (%d ports)", expectedRange[0], expectedRange[1], expectedPorts)),
 			logger_domain.String("command", fmt.Sprintf("sudo sysctl -w %s='%d %d'", key, expectedRange[0], expectedRange[1])))
 	} else {
-		l.Internal("[OK] Kernel setting meets recommendation.",
+		l.Internal(ctx, "[OK] Kernel setting meets recommendation.",
 			logger_domain.String(keySysctl, key),
 			logger_domain.String("current_range", fmt.Sprintf("%d-%d", minVal, maxVal)))
 	}
@@ -241,18 +241,18 @@ func checkRlimitNofile(ctx context.Context, expectedValue uint64) {
 	var rlimit syscall.Rlimit
 	err := syscall.Getrlimit(syscall.RLIMIT_NOFILE, &rlimit)
 	if err != nil {
-		l.Warn("Could not read resource limit for open files (ulimit -n).", logger_domain.Error(err))
+		l.Warn(ctx, "Could not read resource limit for open files (ulimit -n).", logger_domain.Error(err))
 		return
 	}
 
 	currentLimit := rlimit.Cur
 	if currentLimit < expectedValue {
-		l.Warn("[PERFORMANCE WARNING] The open file descriptor limit (ulimit -n) is low. This can cause 'too many open files' errors under high connection load.",
+		l.Warn(ctx, "[PERFORMANCE WARNING] The open file descriptor limit (ulimit -n) is low. This can cause 'too many open files' errors under high connection load.",
 			logger_domain.Uint64("current_limit", currentLimit),
 			logger_domain.Uint64("recommended_minimum", expectedValue),
 			logger_domain.String("command", fmt.Sprintf("ulimit -n %d", expectedValue)))
 	} else {
-		l.Internal("[OK] Resource limit for open files meets recommendation.",
+		l.Internal(ctx, "[OK] Resource limit for open files meets recommendation.",
 			logger_domain.Uint64("current_limit", currentLimit))
 	}
 }

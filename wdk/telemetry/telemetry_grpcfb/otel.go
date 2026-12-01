@@ -19,10 +19,13 @@
 package telemetry_grpcfb
 
 import (
+	"context"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/safeconv"
 )
 
 var (
@@ -31,17 +34,16 @@ var (
 
 	// meter provides OpenTelemetry metrics for the telemetry_grpcfb package.
 	meter = otel.Meter("piko/wdk/telemetry/telemetry_grpcfb")
-
-	// stringsTruncatedCount tracks values shortened to fit their cap.
-	stringsTruncatedCount metric.Int64Counter
 )
 
 func init() {
-	var err error
-
-	stringsTruncatedCount, err = meter.Int64Counter(
+	_, err := meter.Int64ObservableCounter(
 		"telemetry.strings_truncated_count",
 		metric.WithDescription("Number of telemetry values shortened to fit their cap"),
+		metric.WithInt64Callback(func(_ context.Context, observer metric.Int64Observer) error {
+			observer.Observe(safeconv.Uint64ToInt64(TruncatedStrings()))
+			return nil
+		}),
 	)
 	if err != nil {
 		otel.Handle(err)

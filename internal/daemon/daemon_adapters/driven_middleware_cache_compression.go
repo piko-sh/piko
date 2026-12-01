@@ -148,7 +148,7 @@ func setupBrotliCompressor(ctx context.Context, w http.ResponseWriter) io.WriteC
 	bw, ok := brotliWriterPool.Get().(*brotli.Writer)
 	if !ok {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Failed to get brotli writer from pool")
+		l.Error(ctx, "Failed to get brotli writer from pool")
 		return nil
 	}
 	bw.Reset(w)
@@ -167,7 +167,7 @@ func setupGzipCompressor(ctx context.Context, w http.ResponseWriter) io.WriteClo
 	gw, ok := gzipWriterPool.Get().(*gzip.Writer)
 	if !ok {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Failed to get gzip writer from pool")
+		l.Error(ctx, "Failed to get gzip writer from pool")
 		return nil
 	}
 	gw.Reset(w)

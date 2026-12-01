@@ -41,7 +41,6 @@ func TestPikoPresetKeepsPikoConstantNamesAndStringEnums(t *testing.T) {
 	preset := pikoPreset()
 
 	require.Empty(t, preset.SQLConstantSuffix)
-	require.True(t, preset.SQLConstantLowerCase)
 	require.True(t, preset.NonNullElements)
 	require.True(t, preset.KeepStars)
 	require.Equal(t, "string", preset.Types.Enum.NotNull.Name)
@@ -142,7 +141,7 @@ func TestGenerateReadsSQLiteIntegersAsInt32UnlessTheRequestOverrides(t *testing.
 
 			queries := generatedFile(t, result, "counters.sql.go")
 			require.Contains(t, strings.Join(strings.Fields(queries), " "), testCase.expected)
-			require.Contains(t, queries, "const getcounter = ")
+			require.Contains(t, queries, "const getCounter = ")
 		})
 	}
 }

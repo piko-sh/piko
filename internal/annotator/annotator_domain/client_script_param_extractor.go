@@ -18,11 +18,6 @@
 
 package annotator_domain
 
-// Extracts TypeScript function parameter type annotations from client scripts using
-// esbuild's lexer directly. This runs BEFORE the parser (which discards all type
-// information) so that parameter types can be used for compile-time validation of event
-// handler calls.
-
 import (
 	"strings"
 
@@ -219,18 +214,11 @@ func newParamScanner(source string) *paramScanner {
 	return scanner
 }
 
-// ExtractFunctionParams uses esbuild's lexer to find function declarations and arrow
-// function assignments in TypeScript source code. For each function it extracts parameter
-// names, type annotations, and optional/rest markers.
+// ExtractFunctionParams reads parameter names, type annotations and optional or rest
+// markers from TypeScript functions.
 //
-// This must run BEFORE esbuild parsing because esbuild removes all type information
-// during parsing.
-//
-// Supported patterns:
-//   - [export] function NAME(params) { ... }
-//   - [export] async function NAME(params) { ... }
-//   - [export] const NAME = (params) => { ... }
-//   - [export] const NAME = async (params) => { ... }
+// It recognises function declarations and arrow function assignments, including async and
+// exported forms. Call it before transpilation removes the type annotations.
 //
 // Takes source (string) which is the TypeScript source code to scan.
 //

@@ -65,7 +65,7 @@ func (a *adapter) ResolveAsset(ctx context.Context, request *email_dto.EmailAsse
 
 	matchingVariant, fallbackUsed, err := a.selectVariant(artefact.ActualVariants, request)
 	if err != nil {
-		l.ReportError(span, err, "No variants available")
+		l.ReportError(ctx, span, err, "No variants available")
 		return nil, fmt.Errorf("selecting variant for email asset: %w", err)
 	}
 
@@ -78,7 +78,7 @@ func (a *adapter) ResolveAsset(ctx context.Context, request *email_dto.EmailAsse
 
 	attachment := buildAttachment(request.SourcePath, matchingVariant, content, request.CID)
 
-	l.Trace("Successfully resolved email asset",
+	l.Trace(ctx, "Successfully resolved email asset",
 		logger_domain.String("filename", attachment.Filename),
 		logger_domain.String("cid", request.CID),
 		logger_domain.Int("size_bytes", len(content)),
@@ -107,7 +107,7 @@ func (a *adapter) ResolveAssets(ctx context.Context, requests []*email_dto.Email
 		attachment, err := a.ResolveAsset(ctx, request)
 		if err != nil {
 			errors[i] = err
-			l.Warn("Failed to resolve asset in batch",
+			l.Warn(ctx, "Failed to resolve asset in batch",
 				logger_domain.String("source_path", request.SourcePath),
 				logger_domain.String("profile", request.Profile),
 				logger_domain.Error(err),
@@ -121,7 +121,7 @@ func (a *adapter) ResolveAssets(ctx context.Context, requests []*email_dto.Email
 	successCount := len(attachments)
 	failureCount := len(requests) - successCount
 
-	l.Trace("Batch asset resolution completed",
+	l.Trace(ctx, "Batch asset resolution completed",
 		logger_domain.Int("success_count", successCount),
 		logger_domain.Int("failure_count", failureCount),
 	)
@@ -144,13 +144,13 @@ func (a *adapter) fetchArtefact(
 	ctx, l := logger_domain.From(ctx, log)
 	artefact, err := a.registryService.GetArtefact(ctx, sourcePath)
 	if err != nil {
-		l.ReportError(span, err, "Failed to fetch artefact from registry")
+		l.ReportError(ctx, span, err, "Failed to fetch artefact from registry")
 		return nil, fmt.Errorf("fetching artefact '%s': %w", sourcePath, err)
 	}
 
 	if artefact == nil {
 		err := fmt.Errorf("fetching artefact for email asset: artefact not found at %q", sourcePath)
-		l.ReportError(span, err, "Artefact not found in registry")
+		l.ReportError(ctx, span, err, "Artefact not found in registry")
 		return nil, err
 	}
 
@@ -198,18 +198,18 @@ func (a *adapter) fetchVariantContent(
 	ctx, l := logger_domain.From(ctx, log)
 	dataReader, err := a.registryService.GetVariantData(ctx, variant)
 	if err != nil {
-		l.ReportError(span, err, "Failed to fetch variant data from blob store")
+		l.ReportError(ctx, span, err, "Failed to fetch variant data from blob store")
 		return nil, fmt.Errorf("fetching variant data for '%s' (profile '%s'): %w", request.SourcePath, request.Profile, err)
 	}
 	defer func() { _ = dataReader.Close() }()
 
 	content, err := io.ReadAll(dataReader)
 	if err != nil {
-		l.ReportError(span, err, "Failed to read variant data")
+		l.ReportError(ctx, span, err, "Failed to read variant data")
 		return nil, fmt.Errorf("reading variant data for '%s': %w", request.SourcePath, err)
 	}
 
-	l.Trace("Successfully fetched asset data", logger_domain.Int("content_size_bytes", len(content)))
+	l.Trace(ctx, "Successfully fetched asset data", logger_domain.Int("content_size_bytes", len(content)))
 
 	return content, nil
 }
@@ -312,14 +312,14 @@ func logVariantSelection(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 	if fallbackUsed != "" {
-		l.Warn("Using fallback variant for email asset",
+		l.Warn(ctx, "Using fallback variant for email asset",
 			logger_domain.String("fallback_reason", fallbackUsed),
 			logger_domain.String("requested_profile", requestedProfile),
 			logger_domain.String("selected_variant", variant.VariantID),
 		)
 	}
 
-	l.Trace("Found matching variant",
+	l.Trace(ctx, "Found matching variant",
 		logger_domain.String("storage_key", variant.StorageKey),
 		logger_domain.String("mime_type", variant.MimeType),
 		logger_domain.Int64("size_bytes", variant.SizeBytes),

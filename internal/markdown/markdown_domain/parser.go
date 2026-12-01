@@ -58,38 +58,38 @@ func (s *markdownService) Process(ctx context.Context, content []byte, sourcePat
 	)
 	defer span.End()
 
-	l.Internal("Parsing raw markdown content and frontmatter...")
+	l.Internal(ctx, "Parsing raw markdown content and frontmatter...")
 	doc, rawFrontmatter, err := s.parser.Parse(ctx, content)
 	if err != nil {
 		return nil, fmt.Errorf("markdown parsing failed for %s: %w", sourcePath, err)
 	}
-	l.Internal("Raw parsing successful.", logger_domain.Int("frontmatter_keys", len(rawFrontmatter)))
+	l.Internal(ctx, "Raw parsing successful.", logger_domain.Int("frontmatter_keys", len(rawFrontmatter)))
 
-	l.Internal("Processing and validating frontmatter...")
+	l.Internal(ctx, "Processing and validating frontmatter...")
 	frontmatter, err := ParseFrontmatter(rawFrontmatter)
 	if err != nil {
 		return nil, fmt.Errorf("frontmatter processing failed for %s: %w", sourcePath, err)
 	}
-	l.Internal("Frontmatter processed successfully.")
+	l.Internal(ctx, "Frontmatter processed successfully.")
 
-	l.Internal("Walking markdown AST to transform into Piko build artefacts...")
+	l.Internal(ctx, "Walking markdown AST to transform into Piko build artefacts...")
 	processedData, err := transformMarkdownAST(ctx, doc, content, sourcePath, s.highlighter)
 	if err != nil {
 		return nil, fmt.Errorf("markdown AST transformation failed for %s: %w", sourcePath, err)
 	}
-	l.Internal("AST transformation successful.",
+	l.Internal(ctx, "AST transformation successful.",
 		logger_domain.Int("sections", len(processedData.Metadata.Sections)),
 		logger_domain.Int("word_count", processedData.Metadata.WordCount),
 		logger_domain.Int("diagnostics", len(processedData.Diagnostics)),
 	)
 
-	l.Internal("Performing final analysis (e.g., calculating reading time)...")
+	l.Internal(ctx, "Performing final analysis (e.g., calculating reading time)...")
 	readingTime := calculateReadingTime(processedData.Metadata.WordCount)
-	l.Internal("Analysis complete.", logger_domain.Int("reading_time_minutes", readingTime))
+	l.Internal(ctx, "Analysis complete.", logger_domain.Int("reading_time_minutes", readingTime))
 
-	l.Internal("Assembling final ProcessedMarkdown DTO...")
+	l.Internal(ctx, "Assembling final ProcessedMarkdown DTO...")
 	result := assembleFinalResult(processedData, frontmatter, readingTime)
-	l.Internal("Markdown processing complete.", logger_domain.String("title", result.Metadata.Title))
+	l.Internal(ctx, "Markdown processing complete.", logger_domain.String("title", result.Metadata.Title))
 	return result, nil
 }
 

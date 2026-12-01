@@ -85,7 +85,7 @@ func TestIsBenignCloseError(t *testing.T) {
 func TestDialChildHandshake(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientEnd, serverEnd := net.Pipe()
 
 	fake := &fakeGopls{
@@ -118,7 +118,7 @@ func TestDialChildHandshake(t *testing.T) {
 func TestDialChildReadLoopOutlivesSpawningContext(t *testing.T) {
 	t.Parallel()
 
-	spawnCtx, cancelSpawn := context.WithCancel(context.Background())
+	spawnCtx, cancelSpawn := context.WithCancelCause(t.Context())
 	clientEnd, serverEnd := net.Pipe()
 
 	fake := &fakeGopls{
@@ -126,17 +126,17 @@ func TestDialChildReadLoopOutlivesSpawningContext(t *testing.T) {
 		capabilities: protocol.ServerCapabilities{HoverProvider: true},
 		hover:        &protocol.Hover{Contents: protocol.MarkupContent{Value: "alive"}},
 	}
-	_, serverConn, _ := protocol.NewServer(context.Background(), fake, jsonrpc2.NewStream(serverEnd), quietLogger())
+	_, serverConn, _ := protocol.NewServer(t.Context(), fake, jsonrpc2.NewStream(serverEnd), quietLogger())
 	defer func() { _ = serverConn.Close() }()
 
 	child, err := dialChild(spawnCtx, clientEnd, nil, t.TempDir(), nil, nil)
 	require.NoError(t, err)
 	defer func() { _ = child.Close(context.Background()) }()
 
-	cancelSpawn()
+	cancelSpawn(errors.New("the spawning request finished"))
 
 	for attempt := range 3 {
-		callCtx, cancelCall := context.WithTimeout(context.Background(), 2*time.Second)
+		callCtx, cancelCall := context.WithTimeoutCause(t.Context(), 2*time.Second, errors.New("hover call timed out"))
 		hover, hoverErr := child.Server().Hover(callCtx, &protocol.HoverParams{})
 		cancelCall()
 		require.NoErrorf(t, hoverErr, "call %d: the read loop must survive the spawning context being cancelled", attempt)

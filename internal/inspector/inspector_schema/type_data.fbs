@@ -44,6 +44,9 @@ table FunctionSignature {
   param_names:[string];
   type_param_names:[string];
   type_param_constraints:[string];
+  canonical_params:[string];
+  canonical_results:[string];
+  canonical_missing:bool = false;
 }
 
 table CompositePart {
@@ -60,6 +63,7 @@ table CompositePart {
   is_generic_placeholder:bool = false;
   is_alias:bool = false;
   is_underlying_primitive:bool = false;
+  canonical_type_string:string;
 }
 
 table Function {
@@ -91,6 +95,7 @@ table Field {
   definition_file_path:string;
   definition_line:int;
   definition_column:int;
+  canonical_type_string:string;
 }
 
 table Method {
@@ -119,6 +124,8 @@ table Type {
   is_alias:bool;
   definition_line:int;
   definition_column:int;
+  canonical_type_string:string;
+  canonical_underlying_type_string:string;
 }
 
 table Variable {
@@ -131,6 +138,7 @@ table Variable {
   definition_column:int;
   composite_type:CompositeType = CompositeTypeNone;
   is_const:bool = false;
+  canonical_type_string:string;
 }
 
 table VariableEntry {

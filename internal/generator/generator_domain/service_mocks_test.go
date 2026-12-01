@@ -20,14 +20,15 @@ package generator_domain
 
 import (
 	"context"
-	"io/fs"
-	"os"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 	"piko.sh/safedisk"
@@ -56,25 +57,19 @@ func (m *mockCodeEmitterFactory) NewEmitter() CodeEmitterPort {
 }
 
 type mockCodeEmitter struct {
+	Stats        generator_dto.EmissionStats
 	EmitCodeFunc func(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error)
 }
 
-func (m *mockCodeEmitter) EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (m *mockCodeEmitter) EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, _ *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	if m.EmitCodeFunc != nil {
 		return m.EmitCodeFunc(ctx, annotationResult, request)
 	}
 	return []byte("package gen"), nil, nil
 }
 
-type mockManifestEmitter struct {
-	EmitCodeFunc func(ctx context.Context, manifest *generator_dto.Manifest, outputPath string) error
-}
-
-func (m *mockManifestEmitter) EmitCode(ctx context.Context, manifest *generator_dto.Manifest, outputPath string) error {
-	if m.EmitCodeFunc != nil {
-		return m.EmitCodeFunc(ctx, manifest, outputPath)
-	}
-	return nil
+func (m *mockCodeEmitter) EmissionStats() generator_dto.EmissionStats {
+	return m.Stats
 }
 
 type mockRegisterEmitter struct {
@@ -97,58 +92,61 @@ func (m *mockRegisterEmitter) Generate(ctx context.Context, allPackagePaths []st
 }
 
 type mockCollectionEmitter struct {
-	EmitCollectionFunc func(ctx context.Context, collectionName string, items []collection_dto.ContentItem, outputDir string) (string, error)
+	EmitCollectionFunc func(ctx context.Context, collectionName string, items []collection_dto.ContentItem) (EmittedCollection, error)
 }
 
-func (m *mockCollectionEmitter) EmitCollection(ctx context.Context, collectionName string, items []collection_dto.ContentItem, outputDir string) (string, error) {
+func (m *mockCollectionEmitter) EmitCollection(ctx context.Context, collectionName string, items []collection_dto.ContentItem) (EmittedCollection, error) {
 	if m.EmitCollectionFunc != nil {
-		return m.EmitCollectionFunc(ctx, collectionName, items, outputDir)
+		return m.EmitCollectionFunc(ctx, collectionName, items)
 	}
-	return "test.module/dist/collections/" + collectionName, nil
+	return EmittedCollection{
+		PackagePath: "test.module/dist/collections/" + collectionName,
+		Files:       []StagedFile{{Path: "dist/collections/" + collectionName + "/data.bin", Content: []byte(collectionName)}},
+	}, nil
 }
 
 type mockSearchIndexEmitter struct {
-	EmitSearchIndexFunc func(ctx context.Context, collectionName string, items []collection_dto.ContentItem, outputDir string, modes []string) error
+	EmitSearchIndexFunc func(ctx context.Context, collectionName string, items []collection_dto.ContentItem, modes []string) ([]StagedFile, error)
 }
 
-func (m *mockSearchIndexEmitter) EmitSearchIndex(ctx context.Context, collectionName string, items []collection_dto.ContentItem, outputDir string, modes []string) error {
+func (m *mockSearchIndexEmitter) EmitSearchIndex(ctx context.Context, collectionName string, items []collection_dto.ContentItem, modes []string) ([]StagedFile, error) {
 	if m.EmitSearchIndexFunc != nil {
-		return m.EmitSearchIndexFunc(ctx, collectionName, items, outputDir, modes)
+		return m.EmitSearchIndexFunc(ctx, collectionName, items, modes)
 	}
-	return nil
+	return nil, nil
 }
 
 type mockPKJSEmitter struct {
-	EmitJSFunc func(ctx context.Context, source string, pagePath string, target generator_dto.ClientScriptTarget, moduleName string, outputDir string, minify bool) (string, error)
+	CompileJSFunc func(ctx context.Context, source string, pagePath string, target generator_dto.ClientScriptTarget, moduleName string) (CompiledScript, error)
 }
 
-func (m *mockPKJSEmitter) EmitJS(ctx context.Context, source string, pagePath string, target generator_dto.ClientScriptTarget, moduleName string, outputDir string, minify bool) (string, error) {
-	if m.EmitJSFunc != nil {
-		return m.EmitJSFunc(ctx, source, pagePath, target, moduleName, outputDir, minify)
+func (m *mockPKJSEmitter) CompileJS(ctx context.Context, source string, pagePath string, target generator_dto.ClientScriptTarget, moduleName string) (CompiledScript, error) {
+	if m.CompileJSFunc != nil {
+		return m.CompileJSFunc(ctx, source, pagePath, target, moduleName)
 	}
-	return "pk-js/" + pagePath + ".js", nil
+	return CompiledScript{ID: "pk-js/" + pagePath + ".js", Code: []byte(source)}, nil
 }
 
 type mockI18nEmitter struct {
-	EmitI18nFunc func(ctx context.Context, outputPath string) error
+	EmitI18nFunc func(ctx context.Context) ([]byte, error)
 }
 
-func (m *mockI18nEmitter) EmitI18n(ctx context.Context, outputPath string) error {
+func (m *mockI18nEmitter) EmitI18n(ctx context.Context) ([]byte, error) {
 	if m.EmitI18nFunc != nil {
-		return m.EmitI18nFunc(ctx, outputPath)
+		return m.EmitI18nFunc(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
 type mockActionGenerator struct {
-	GenerateActionsFunc func(ctx context.Context, manifest *annotator_dto.ActionManifest, moduleName string, outputDir string) error
+	GenerateActionsFunc func(ctx context.Context, manifest *annotator_dto.ActionManifest, moduleName string) (GeneratedActions, error)
 }
 
-func (m *mockActionGenerator) GenerateActions(ctx context.Context, manifest *annotator_dto.ActionManifest, moduleName string, outputDir string) error {
+func (m *mockActionGenerator) GenerateActions(ctx context.Context, manifest *annotator_dto.ActionManifest, moduleName string) (GeneratedActions, error) {
 	if m.GenerateActionsFunc != nil {
-		return m.GenerateActionsFunc(ctx, manifest, moduleName, outputDir)
+		return m.GenerateActionsFunc(ctx, manifest, moduleName)
 	}
-	return nil
+	return GeneratedActions{}, nil
 }
 
 type mockSEOService struct {
@@ -162,15 +160,31 @@ func (m *mockSEOService) GenerateArtefacts(ctx context.Context, view *seo_dto.Pr
 	return nil
 }
 
-type mockDirEntry struct {
-	name  string
-	isDir bool
+type mockSEOViewTranslator struct {
+	TranslateFunc func(result *annotator_dto.ProjectAnnotationResult) *seo_dto.ProjectView
 }
 
-func (m *mockDirEntry) Name() string               { return m.name }
-func (m *mockDirEntry) IsDir() bool                { return m.isDir }
-func (m *mockDirEntry) Type() fs.FileMode          { return 0 }
-func (m *mockDirEntry) Info() (fs.FileInfo, error) { return nil, nil }
+func (m *mockSEOViewTranslator) Translate(result *annotator_dto.ProjectAnnotationResult) *seo_dto.ProjectView {
+	if m.TranslateFunc != nil {
+		return m.TranslateFunc(result)
+	}
+	return &seo_dto.ProjectView{}
+}
+
+type fakeGeneratedFiles struct {
+	err   error
+	files []string
+}
+
+func (f fakeGeneratedFiles) ListFiles(string) ([]string, error) {
+	return f.files, f.err
+}
+
+type stubStaticRenderer struct{}
+
+func (stubStaticRenderer) RenderStaticNode(context.Context, *ast_domain.TemplateNode, render_dto.StaticRenderOptions) ([]byte, error) {
+	return []byte("<prerendered>"), nil
+}
 
 func newTestService(opts ...func(*generatorService)) *generatorService {
 	resolver := &resolver_domain.MockResolver{
@@ -179,14 +193,23 @@ func newTestService(opts ...func(*generatorService)) *generatorService {
 	}
 	s := &generatorService{
 		baseDir:            "/test",
-		fsWriter:           &MockFSWriter{},
+		generatedFiles:     fakeGeneratedFiles{},
 		coordinator:        &mockCoordinator{},
 		resolver:           resolver,
 		codeEmitterFactory: &mockCodeEmitterFactory{},
-		manifestEmitter:    &mockManifestEmitter{},
+		staticRenderer:     stubStaticRenderer{},
 		registerEmitter:    &mockRegisterEmitter{},
-		manifestBuilder:    NewManifestBuilder(GeneratorPathsConfig{PagesSourceDir: "pages"}, "", "/test"),
+		manifestBuilder:    NewManifestBuilder(GeneratorPathsConfig{PagesSourceDir: "pages"}, "", "/test", config.WebsiteConfig{}),
 		baseSandbox:        safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite),
+		collectionEmitter:  DisabledCollectionEmitter(),
+		searchIndexEmitter: DisabledSearchIndexEmitter(),
+		i18nEmitter:        DisabledI18nEmitter(),
+		actionGenerator:    &mockActionGenerator{},
+		pkJSEmitter:        &mockPKJSEmitter{},
+		seoViewTranslator:  DisabledSEOViewTranslator(),
+		policy:             testProductionPolicy(),
+		maxStagedBytes:     DefaultMaxStagedBytes,
+		generations:        processGenerationSequence(),
 	}
 	for _, opt := range opts {
 		opt(s)
@@ -198,7 +221,6 @@ var (
 	_ AnnotationProvider     = (*mockCoordinator)(nil)
 	_ CodeEmitterFactoryPort = (*mockCodeEmitterFactory)(nil)
 	_ CodeEmitterPort        = (*mockCodeEmitter)(nil)
-	_ ManifestEmitterPort    = (*mockManifestEmitter)(nil)
 	_ RegisterEmitterPort    = (*mockRegisterEmitter)(nil)
 	_ CollectionEmitterPort  = (*mockCollectionEmitter)(nil)
 	_ SearchIndexEmitterPort = (*mockSearchIndexEmitter)(nil)
@@ -206,5 +228,5 @@ var (
 	_ I18nEmitterPort        = (*mockI18nEmitter)(nil)
 	_ ActionGeneratorPort    = (*mockActionGenerator)(nil)
 	_ SEOServicePort         = (*mockSEOService)(nil)
-	_ os.DirEntry            = (*mockDirEntry)(nil)
+	_ SEOViewTranslatorPort  = (*mockSEOViewTranslator)(nil)
 )

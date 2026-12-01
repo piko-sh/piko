@@ -140,7 +140,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 79,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   37,
+																Line:   38,
 																Column: 19,
 															},
 														},
@@ -168,7 +168,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 79,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   37,
+															Line:   38,
 															Column: 19,
 														},
 													},
@@ -458,7 +458,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 79,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   37,
+														Line:   38,
 														Column: 19,
 													},
 												},
@@ -486,7 +486,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 79,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   37,
+													Line:   38,
 													Column: 19,
 												},
 											},
@@ -774,8 +774,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 19,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   29,
-																	Column: 23,
+																	Line:   32,
+																	Column: 2,
 																},
 															},
 															BaseCodeGenVarName:  new("partials_child_d247007eData_child_layout_1745aa65_count_state_itemcount_items_state_getactiveitems_4b4f7123"),
@@ -803,8 +803,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 19,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   29,
-																Column: 23,
+																Line:   32,
+																Column: 2,
 															},
 														},
 														BaseCodeGenVarName:  new("partials_child_d247007eData_child_layout_1745aa65_count_state_itemcount_items_state_getactiveitems_4b4f7123"),
@@ -826,8 +826,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 19,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   29,
-															Column: 23,
+															Line:   32,
+															Column: 2,
 														},
 													},
 													BaseCodeGenVarName:  new("partials_child_d247007eData_child_layout_1745aa65_count_state_itemcount_items_state_getactiveitems_4b4f7123"),

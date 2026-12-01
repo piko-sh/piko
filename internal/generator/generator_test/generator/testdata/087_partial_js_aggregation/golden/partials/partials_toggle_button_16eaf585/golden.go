@@ -69,59 +69,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                         *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 22
-	staticNode_1_child_0                 *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 23
-	staticNode_1_child_0_child_0         *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 23
-	staticNode_1_child_1                 *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 24
-	staticNode_1_child_1_child_0         *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 25
-	staticNode_1_child_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 25
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: partials/toggle-button.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "toggle-container"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "toggle-button"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "button"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "toggle-btn"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoidG9nZ2xlIiwiYSI6W119"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Toggle"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "div"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "toggle-content"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1_child_0.TagName = "p"
-	staticNode_1_child_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_1_child_0.Attributes = append(staticNode_1_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
-	staticNode_1_child_1_child_0.Attributes = append(staticNode_1_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_1_child_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0_child_0.TextContent = "This content can be toggled."
-	staticNode_1_child_1_child_0.Children = append(staticNode_1_child_1_child_0.Children, staticNode_1_child_1_child_0_child_0)
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
+	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"toggle-container\" partial=\"partials_toggle_button_16eaf585\" partial_name=\"toggle-button\"><button partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:0\" class=\"toggle-btn\" p-on:click=\"eyJmIjoidG9nZ2xlIiwiYSI6W119\">Toggle</button><div partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:1\" class=\"toggle-content\"><p partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:1:0\">This content can be toggled.</p></div></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_087_partial_js_aggregation/dist/partials/partials_toggle_button_16eaf585", BuildAST)

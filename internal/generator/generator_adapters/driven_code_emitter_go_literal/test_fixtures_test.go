@@ -134,49 +134,27 @@ func createMockBinaryExpr(op ast_domain.BinaryOp, leftType, rightType string) *a
 }
 
 func createMockTemplateNode(nodeType ast_domain.NodeType, tagName, textContent string) *ast_domain.TemplateNode {
-	return &ast_domain.TemplateNode{
+	return (&ast_domain.TemplateNode{
 		NodeType:          nodeType,
 		TagName:           tagName,
 		TextContent:       textContent,
 		Attributes:        []ast_domain.HTMLAttribute{},
-		DynamicAttributes: []ast_domain.DynamicAttribute{},
 		Children:          []*ast_domain.TemplateNode{},
-		RichText:          []ast_domain.TextPart{},
-		Binds:             map[string]*ast_domain.Directive{},
-		OnEvents:          map[string][]ast_domain.Directive{},
-		CustomEvents:      map[string][]ast_domain.Directive{},
 		AttributeWriters:  nil,
 		TextContentWriter: nil,
 		Location: ast_domain.Location{
 			Line:   1,
 			Column: 1,
-			Offset: 0,
 		},
 		GoAnnotations:      nil,
 		RuntimeAnnotations: nil,
-		DirIf:              nil,
-		DirElseIf:          nil,
-		DirElse:            nil,
-		DirFor:             nil,
-		DirShow:            nil,
-		DirClass:           nil,
-		DirStyle:           nil,
-		DirText:            nil,
-		DirHTML:            nil,
-		DirRef:             nil,
-		DirModel:           nil,
-		DirKey:             nil,
-		DirContext:         nil,
-		DirScaffold:        nil,
 		Key:                nil,
 		InnerHTML:          "",
-		Diagnostics:        nil,
-		Directives:         nil,
 		NodeRange:          ast_domain.Range{},
 		OpeningTagRange:    ast_domain.Range{},
 		ClosingTagRange:    ast_domain.Range{},
 		PreferredFormat:    0,
 		IsPooled:           false,
 		IsContentEditable:  false,
-	}
+	}).SetDynamicAttributes([]ast_domain.DynamicAttribute{}).SetRichText([]ast_domain.TextPart{}).SetBinds(map[string]*ast_domain.Directive{}).SetOnEvents(map[string][]ast_domain.Directive{}).SetCustomEvents(map[string][]ast_domain.Directive{})
 }

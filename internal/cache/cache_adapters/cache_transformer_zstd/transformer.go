@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 
 	"github.com/klauspost/compress/zstd"
 	"piko.sh/piko/internal/cache/cache_domain"
@@ -59,22 +60,34 @@ var (
 	// exceeds the configured maximum decompressed size. Callers can use errors.Is to
 	// distinguish this from ordinary decompression failures.
 	ErrDecompressedCacheTooLarge = errors.New("cache_transformer_zstd: decompressed cache value exceeds maximum allowed size")
+
+	// ErrTransformerClosed is returned by Transform and Reverse after Close has been called.
+	ErrTransformerClosed = errors.New("cache_transformer_zstd: transformer is closed")
+
+	// ErrInvalidLevel is returned when a configured or per-call compression level is not a
+	// zstd.EncoderLevel from SpeedFastest to SpeedBestCompression.
+	ErrInvalidLevel = errors.New("cache_transformer_zstd: invalid compression level")
+
+	// errInvalidOptions is returned by Transform when its options are neither nil nor a
+	// map[string]any.
+	errInvalidOptions = errors.New("cache_transformer_zstd: transform options must be a map[string]any")
 )
 
 // ZstdCacheTransformer implements CacheTransformerPort for Zstandard compression.
 // Zstandard provides excellent compression ratios with fast decompression speeds, well
 // suited for cache value compression.
 type ZstdCacheTransformer struct {
-	// encoder compresses data using the zstd algorithm.
-	encoder *zstd.Encoder
+	// encoders holds one encoder per compression level, indexed by level. The configured
+	// level's encoder is created up front and the others on first use.
+	encoders [zstd.SpeedBestCompression + 1]atomic.Pointer[zstd.Encoder]
 
-	// decoder decompresses zstd-encoded data.
+	// decoder decompresses zstd-encoded data when the decompression cap is disabled.
 	decoder *zstd.Decoder
 
 	// name is the unique identifier for this transformer.
 	name string
 
-	// level is the default compression level used when options are missing or invalid.
+	// level is the compression level used when options do not name one.
 	level zstd.EncoderLevel
 
 	// priority is the execution order for this transformer; lower values run first.
@@ -85,9 +98,15 @@ type ZstdCacheTransformer struct {
 	// the cap.
 	maxDecompressedBytes int64
 
-	// closeOnce guards the encoder/decoder release sequence so Close is safe to invoke
-	// repeatedly.
-	closeOnce sync.Once
+	// closeMu is held for reading by Transform and Reverse and for writing by Close, so
+	// Close waits for in-flight calls and no call uses a released encoder or decoder.
+	closeMu sync.RWMutex
+
+	// encoderMu serialises the creation of per-level encoders.
+	encoderMu sync.Mutex
+
+	// closed is true once Close has run. Guarded by closeMu.
+	closed bool
 }
 
 var (
@@ -100,9 +119,11 @@ type Config struct {
 	// set.
 	Name string
 
-	// Level sets the compression level from SpeedFastest (1) through SpeedDefault (3),
-	// SpeedBetterCompression (5), to SpeedBestCompression (11), defaulting to SpeedDefault
-	// (3).
+	// Level sets the compression level, and zero selects zstd.SpeedDefault.
+	//
+	// Valid values are zstd.SpeedFastest (1), zstd.SpeedDefault (2),
+	// zstd.SpeedBetterCompression (3) and zstd.SpeedBestCompression (4). To start from a
+	// standard zstd level (1-22), use zstd.EncoderLevelFromZstd.
 	Level zstd.EncoderLevel
 
 	// Priority determines execution order; lower values run first on Set. Recommended range
@@ -142,7 +163,8 @@ func WithMaxDecompressedCacheBytes(maxBytes int64) Option {
 // WithMaxDecompressedCacheBytes).
 //
 // Returns *ZstdCacheTransformer which is ready to compress and decompress cached data.
-// Returns error when the zstd encoder or decoder cannot be created.
+// Returns error when the level is outside SpeedFastest to SpeedBestCompression or the
+// zstd encoder or decoder cannot be created.
 func NewZstdCacheTransformer(config Config, options ...Option) (*ZstdCacheTransformer, error) {
 	if config.Name == "" {
 		config.Name = defaultTransformerName
@@ -152,6 +174,10 @@ func NewZstdCacheTransformer(config Config, options ...Option) (*ZstdCacheTransf
 	}
 	if config.Level == 0 {
 		config.Level = zstd.SpeedDefault
+	}
+	if !isValidLevel(int(config.Level)) {
+		return nil, fmt.Errorf("%w: %d, want %d-%d",
+			ErrInvalidLevel, config.Level, zstd.SpeedFastest, zstd.SpeedBestCompression)
 	}
 	if config.MaxDecompressedBytes == 0 {
 		config.MaxDecompressedBytes = DefaultMaxDecompressedCacheBytes
@@ -169,14 +195,17 @@ func NewZstdCacheTransformer(config Config, options ...Option) (*ZstdCacheTransf
 	}
 
 	t := &ZstdCacheTransformer{
-		name:                 config.Name,
-		priority:             config.Priority,
-		level:                config.Level,
-		encoder:              encoder,
 		decoder:              decoder,
+		name:                 config.Name,
+		encoders:             [zstd.SpeedBestCompression + 1]atomic.Pointer[zstd.Encoder]{},
+		level:                config.Level,
+		priority:             config.Priority,
 		maxDecompressedBytes: config.MaxDecompressedBytes,
-		closeOnce:            sync.Once{},
+		encoderMu:            sync.Mutex{},
+		closeMu:              sync.RWMutex{},
+		closed:               false,
 	}
+	t.encoders[config.Level].Store(encoder)
 
 	for _, opt := range options {
 		opt(t)
@@ -208,27 +237,44 @@ func (z *ZstdCacheTransformer) Priority() int {
 
 // Transform compresses the input bytes using zstd.
 //
-// Options can optionally override the default compression level via map[string]any with a
-// "level" key.
+// Options can override the configured compression level with a map[string]any holding a
+// "level" key, whose value is an int or zstd.EncoderLevel from SpeedFastest (1) to
+// SpeedBestCompression (4).
 //
 // Takes input ([]byte) which contains the data to compress.
 // Takes options (any) which may specify a custom compression level.
 //
 // Returns []byte which contains the zstd-compressed data.
-// Returns error when compression fails.
+// Returns error when the options are malformed, the level is out of range, the
+// transformer is closed, or an encoder cannot be created.
+//
+// Concurrency: Safe for concurrent use.
 func (z *ZstdCacheTransformer) Transform(ctx context.Context, input []byte, options any) ([]byte, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	level := z.getCompressionLevel(options)
+	level, err := z.compressionLevel(options)
+	if err != nil {
+		return nil, err
+	}
 
-	l.Trace("Compressing cache value with zstd",
+	z.closeMu.RLock()
+	defer z.closeMu.RUnlock()
+	if z.closed {
+		return nil, ErrTransformerClosed
+	}
+
+	l.Trace(ctx, "Compressing cache value with zstd",
 		logger_domain.String(logKeyTransformer, z.name),
 		logger_domain.Int("level", int(level)),
 		logger_domain.Int("input_size", len(input)))
 
-	compressed := z.encoder.EncodeAll(input, make([]byte, 0, len(input)))
+	encoder, err := z.encoderFor(level)
+	if err != nil {
+		return nil, err
+	}
+	compressed := encoder.EncodeAll(input, make([]byte, 0, len(input)))
 
-	l.Trace("Zstd compression complete",
+	l.Trace(ctx, "Zstd compression complete",
 		logger_domain.String(logKeyTransformer, z.name),
 		logger_domain.Int("input_size", len(input)),
 		logger_domain.Int("compressed_size", len(compressed)),
@@ -239,21 +285,26 @@ func (z *ZstdCacheTransformer) Transform(ctx context.Context, input []byte, opti
 
 // Reverse decompresses the input bytes using zstd.
 //
-// The decompressed output is capped at the configured maximum (see
-// WithMaxDecompressedCacheBytes); attempts to decompress beyond the cap surface
-// ErrDecompressedCacheTooLarge instead of allowing unbounded allocations. A non-positive
-// cap disables the limit.
-//
-// Options are not used for decompression.
+// WithMaxDecompressedCacheBytes limits the size of the decoded data. A non-positive limit
+// allows any size.
 //
 // Takes input ([]byte) which contains the compressed data to decompress.
 //
 // Returns []byte which contains the decompressed data.
-// Returns error when decompression fails or the configured cap is exceeded.
+// Returns error when the transformer is closed, decoding fails, or the output exceeds the
+// configured limit. Oversized output returns ErrDecompressedCacheTooLarge.
+//
+// Concurrency: Safe for concurrent use.
 func (z *ZstdCacheTransformer) Reverse(ctx context.Context, input []byte, _ any) ([]byte, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Trace("Decompressing cache value with zstd",
+	z.closeMu.RLock()
+	defer z.closeMu.RUnlock()
+	if z.closed {
+		return nil, ErrTransformerClosed
+	}
+
+	l.Trace(ctx, "Decompressing cache value with zstd",
 		logger_domain.String(logKeyTransformer, z.name),
 		logger_domain.Int("compressed_size", len(input)),
 		logger_domain.Int64("max_decompressed_bytes", z.maxDecompressedBytes))
@@ -263,7 +314,7 @@ func (z *ZstdCacheTransformer) Reverse(ctx context.Context, input []byte, _ any)
 		return nil, err
 	}
 
-	l.Trace("Zstd decompression complete",
+	l.Trace(ctx, "Zstd decompression complete",
 		logger_domain.String(logKeyTransformer, z.name),
 		logger_domain.Int("compressed_size", len(input)),
 		logger_domain.Int("decompressed_size", len(decompressed)))
@@ -271,21 +322,36 @@ func (z *ZstdCacheTransformer) Reverse(ctx context.Context, input []byte, _ any)
 	return decompressed, nil
 }
 
-// Close releases the encoder and decoder held by the transformer. It is safe to call
-// Close repeatedly; subsequent invocations are no-ops.
+// Close waits for compression and decompression to finish, then releases the encoders and
+// decoder.
 //
-// Returns error which is always nil; included so the transformer can satisfy io.Closer
-// for resource-aware callers.
+// Subsequent calls to Close return nil. Reverse and Transform reject a closed transformer
+// with ErrTransformerClosed. Transform checks its options before checking whether the
+// transformer is closed.
+//
+// Returns error which joins any encoder close failures.
+//
+// Concurrency: Safe for concurrent use.
 func (z *ZstdCacheTransformer) Close() error {
-	z.closeOnce.Do(func() {
-		if z.encoder != nil {
-			_ = z.encoder.Close()
+	z.closeMu.Lock()
+	defer z.closeMu.Unlock()
+
+	if z.closed {
+		return nil
+	}
+	z.closed = true
+
+	var closeErrors []error
+	for level := range z.encoders {
+		if encoder := z.encoders[level].Swap(nil); encoder != nil {
+			if err := encoder.Close(); err != nil {
+				closeErrors = append(closeErrors, fmt.Errorf("closing zstd encoder for level %d: %w", level, err))
+			}
 		}
-		if z.decoder != nil {
-			z.decoder.Close()
-		}
-	})
-	return nil
+	}
+	z.decoder.Close()
+
+	return errors.Join(closeErrors...)
 }
 
 // decompress runs the bounded zstd decompression. When the cap is enabled, a streaming
@@ -326,29 +392,82 @@ func (z *ZstdCacheTransformer) decompress(input []byte) ([]byte, error) {
 	return decompressed, nil
 }
 
-// getCompressionLevel returns the compression level from the given options, falling back
-// to the transformer's default level.
+// compressionLevel returns the compression level named by the options, or the configured
+// level when the options name none.
 //
-// Takes options (any) which may be a map containing a "level" key.
+// Takes options (any) which is nil or a map that may hold a "level" key.
 //
 // Returns zstd.EncoderLevel which is the compression level to use.
-func (z *ZstdCacheTransformer) getCompressionLevel(options any) zstd.EncoderLevel {
+// Returns error when the options are not a map, or the level is not an int or
+// zstd.EncoderLevel within the valid range.
+func (z *ZstdCacheTransformer) compressionLevel(options any) (zstd.EncoderLevel, error) {
+	if options == nil {
+		return z.level, nil
+	}
+
 	opts, ok := options.(map[string]any)
 	if !ok {
-		return z.level
+		return 0, fmt.Errorf("%w, got %T", errInvalidOptions, options)
 	}
 
-	lvl, exists := opts["level"]
+	value, exists := opts["level"]
 	if !exists {
-		return z.level
+		return z.level, nil
 	}
 
-	levelInt, ok := lvl.(int)
-	if !ok {
-		return z.level
+	var level int
+	switch typed := value.(type) {
+	case int:
+		level = typed
+	case zstd.EncoderLevel:
+		level = int(typed)
+	default:
+		return 0, fmt.Errorf("%w: level option has type %T, want int", ErrInvalidLevel, value)
 	}
 
-	return zstd.EncoderLevel(levelInt)
+	if !isValidLevel(level) {
+		return 0, fmt.Errorf("%w: %d, want %d-%d",
+			ErrInvalidLevel, level, zstd.SpeedFastest, zstd.SpeedBestCompression)
+	}
+	return zstd.EncoderLevel(level), nil
+}
+
+// encoderFor returns the encoder for a compression level, creating and caching one on
+// first use. A cached encoder is returned without taking a lock.
+//
+// Takes level (zstd.EncoderLevel) which is the validated compression level.
+//
+// Returns *zstd.Encoder which compresses at that level.
+// Returns error when the encoder cannot be created.
+//
+// Concurrency: Hold closeMu for reading until the encoder is no longer in use so Close
+// cannot release it.
+func (z *ZstdCacheTransformer) encoderFor(level zstd.EncoderLevel) (*zstd.Encoder, error) {
+	if encoder := z.encoders[level].Load(); encoder != nil {
+		return encoder, nil
+	}
+
+	z.encoderMu.Lock()
+	defer z.encoderMu.Unlock()
+
+	if encoder := z.encoders[level].Load(); encoder != nil {
+		return encoder, nil
+	}
+	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(level))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create zstd encoder for level %d: %w", level, err)
+	}
+	z.encoders[level].Store(encoder)
+	return encoder, nil
+}
+
+// isValidLevel reports whether level is a zstd.EncoderLevel the encoder accepts.
+//
+// Takes level (int) which is the candidate encoder level.
+//
+// Returns bool which is true for SpeedFastest to SpeedBestCompression inclusive.
+func isValidLevel(level int) bool {
+	return level >= int(zstd.SpeedFastest) && level <= int(zstd.SpeedBestCompression)
 }
 
 // DefaultConfig returns sensible defaults for zstd compression.

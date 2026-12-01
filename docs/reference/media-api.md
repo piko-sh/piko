@@ -10,7 +10,7 @@ nav:
 
 # Media API
 
-Piko's media service transforms images and videos. It resizes, re-encodes, builds responsive variant sets, generates low-quality placeholders, transcodes video, and emits HLS or DASH streams. The service is provider-agnostic. The default image backend is libvips and the default video backend is ffmpeg via astiav. For task recipes see the [assets how-to](../how-to/assets.md). Source of truth: [`wdk/media/facade.go`](https://github.com/piko-sh/piko/blob/master/wdk/media/facade.go).
+Use `wdk/media` to resize images, create responsive variants and placeholders, or transcode video with a registered provider. HLS output requires a provider that supports it. The astiav provider supports software transcoding and reports HLS as unsupported. See [How to configure asset transformations](../how-to/assets.md).
 
 ## Service
 
@@ -18,34 +18,38 @@ Piko's media service transforms images and videos. It resizes, re-encodes, build
 |---|---|
 | `media.NewService(defaultTransformerName string) ImageService` | Constructs a new image service. |
 | `media.GetDefaultService() (ImageService, error)` | Returns the bootstrap-configured service. |
-| `media.GetImageDimensions(ctx, reader)` | Width and height of an image. |
+| `media.GetImageDimensions(ctx, reader)` | The width and height of an image. |
 
 ## Transform builder
+
+Image transformations are built with a fluent builder, which the package constructs from an explicit service or from the default one:
 
 ```go
 func NewTransformBuilder(service ImageService, input io.Reader) *TransformBuilder
 func NewTransformBuilderFromDefault(input io.Reader) (*TransformBuilder, error)
 ```
 
-`TransformBuilder` is a fluent wrapper around `ImageService.TransformStream`. Each setter mutates the underlying `TransformationSpec` and returns the builder. `Do` executes the spec (returning a result), and `DoToWriter` streams directly to an `io.Writer`.
+`TransformBuilder` is a fluent wrapper around `ImageService.TransformStream`. Each setter changes the underlying `TransformationSpec` and returns the builder. `Do` runs the spec and returns a result, and `DoToWriter` streams the output directly to an `io.Writer`.
 
 ### Sizing
 
 | Method | Effect |
 |---|---|
-| `.Width(px int)` | Set target width. `0` preserves aspect ratio from the height. |
-| `.Height(px int)` | Set target height. `0` preserves aspect ratio from the width. |
-| `.Size(width, height int)` | Set both axes at once. |
-| `.MaxWidth(px int)` | Set width and clear height (scale to fit width). |
-| `.MaxHeight(px int)` | Set height and clear width (scale to fit height). |
-| `.AspectRatio(ratio string)` | Force an aspect ratio (`"16:9"`, `"4:3"`, `"1:1"`). |
-| `.WithoutEnlargement()` | Prevent scaling beyond the source's natural size. |
+| `.Width(px int)` | Sets the target width. `0` keeps the aspect ratio from the height. |
+| `.Height(px int)` | Sets the target height. `0` keeps the aspect ratio from the width. |
+| `.Size(width, height int)` | Sets both axes at once. |
+| `.MaxWidth(px int)` | Sets the width and clears the height, so the image scales to fit the width. |
+| `.MaxHeight(px int)` | Sets the height and clears the width, so the image scales to fit the height. |
+| `.AspectRatio(ratio string)` | Forces an aspect ratio, such as `"16:9"`, `"4:3"` or `"1:1"`. |
+| `.WithoutEnlargement()` | Prevents scaling beyond the source's natural size. |
 
 ### Fit
 
+The fit mode decides how the image fills the target box, and each shorthand below sets one mode.
+
 | Method | Equivalent to |
 |---|---|
-| `.Fit(mode FitMode)` | Set the fit mode explicitly. |
+| `.Fit(mode FitMode)` | Sets the fit mode explicitly. |
 | `.Cover()` | `Fit(FitCover)`. Fills the box, cropping excess. |
 | `.Contain()` | `Fit(FitContain)`. Letterboxes to keep the whole image. |
 | `.Fill()` | `Fit(FitFill)`. Stretches to exact dimensions. |
@@ -56,33 +60,35 @@ func NewTransformBuilderFromDefault(input io.Reader) (*TransformBuilder, error)
 
 | Method | Effect |
 |---|---|
-| `.Format(format string)` | Output format (`"jpeg"`, `"png"`, `"webp"`, `"avif"`, `"gif"`). |
-| `.Quality(q int)` | Compression quality `1`-`100`. |
-| `.Background(hex string)` | Letterbox or transparency-fill colour (`"#RRGGBB"`). |
-| `.Provider(name string)` | Use a specific provider instead of the service default. |
-| `.WithModifier(key, value string)` | Add a provider-specific modifier. |
-| `.Blur(sigma float64)` | Convenience: sets the `blur` modifier. |
-| `.Greyscale()` | Convenience: sets the `greyscale` modifier. |
+| `.Format(format string)` | Sets the output format, which is one of `"jpeg"`, `"png"`, `"webp"`, `"avif"` and `"gif"`. |
+| `.Quality(q int)` | Sets the compression quality, from `1` to `100`. |
+| `.Background(hex string)` | Sets the colour, in `"#RRGGBB"` form, that fills letterbox areas and transparency. |
+| `.Provider(name string)` | Uses a named provider instead of the service default. |
+| `.WithModifier(key, value string)` | Adds a provider-specific modifier. |
+| `.Blur(sigma float64)` | Shorthand that sets the `blur` modifier. |
+| `.Greyscale()` | Shorthand that sets the `greyscale` modifier. |
 
 ### Variants and specs
 
 | Method | Effect |
 |---|---|
-| `.WithPredefinedVariants(map[string]TransformationSpec)` | Register named variant lookups for `UseVariant`. |
-| `.UseVariant(name string)` | Replace the current spec with a registered variant. |
-| `.FromSpec(spec TransformationSpec)` | Replace the current spec with the supplied one. |
-| `.Spec() TransformationSpec` | Return the current spec without executing. |
+| `.WithPredefinedVariants(map[string]TransformationSpec)` | Registers named variants for `UseVariant` to look up. |
+| `.UseVariant(name string)` | Replaces the current spec with a registered variant. |
+| `.FromSpec(spec TransformationSpec)` | Replaces the current spec with the supplied one. |
+| `.Spec() TransformationSpec` | Returns the current spec without running it. |
 
 ### Terminals
 
+Two terminal methods run the transformation.
+
 | Method | Effect |
 |---|---|
-| `.Do(ctx context.Context)` | Execute and return `*TransformedImageResult`. |
-| `.DoToWriter(ctx context.Context, w io.Writer) error` | Execute and stream the output to `w`. |
+| `.Do(ctx context.Context)` | Runs the transformation and returns a `*TransformedImageResult`. |
+| `.DoToWriter(ctx context.Context, w io.Writer) error` | Runs the transformation and streams the output to `w`. |
 
 ### Responsive and placeholder generation
 
-`ImageService` calls produce responsive variants and low-quality placeholders, not `TransformBuilder` methods.
+Two `ImageService` methods produce responsive variants and low-quality placeholders, and they take a `TransformationSpec` rather than a builder:
 
 ```go
 service.GenerateResponsiveVariants(ctx, input, baseSpec) // reads baseSpec.Responsive *ResponsiveSpec
@@ -107,28 +113,28 @@ GetVariantSpec(name string) (TransformationSpec, bool)
 | Type | Purpose |
 |---|---|
 | `ImageService` | Manages image providers. |
-| `ImageTransformerPort` | Interface a backend implements. |
+| `ImageTransformerPort` | Interface that an image backend implements. |
 | `ImageServiceConfig` | Service defaults. |
 | `TransformationSpec` | Named transformation. |
-| `FitMode` | Crop or letterbox behaviour. |
+| `FitMode` | Crop or letterbox behaviour, described under [Fit modes](#fit-modes). |
 | `ResponsiveSpec` | Generates multi-width variants. |
 | `ResponsiveVariant` | One variant in a responsive set. |
 | `PlaceholderSpec` | Low-quality image placeholder. |
 | `ImageConfig` | Per-request settings. |
 | `ImageConfigBuilder`, `VariantBuilder`, `TransformBuilder` | Fluent builders. |
-| `TransformedImageResult` | Output blob plus metadata. |
+| `TransformedImageResult` | The output data with its metadata. |
 
 ### Videos
 
 | Type | Purpose |
 |---|---|
 | `VideoService` | Manages video providers. |
-| `VideoTranscoderPort` | Interface a backend implements. |
-| `StreamingTranscoderPort` | Streaming variant. |
-| `VideoServiceConfig` | Service defaults. |
+| `VideoTranscoderPort` | Interface that a video backend implements. |
+| `StreamingTranscoderPort` | Extends a video transcoder with `TranscodeHLS` for HLS manifests and segments. |
+| `VideoServiceConfig` | Service limits. Set them with `piko.WithVideoServiceConfig`, or through the default provider's config (the astiav provider embeds one). |
 | `TranscodeSpec` | Output format and encoding. |
-| `ThumbnailSpec` | Frame extraction spec. |
-| `VideoCapabilities` | Declares provider support. |
+| `ThumbnailSpec` | Describes which frame to extract as a thumbnail. |
+| `VideoCapabilities` | Declares what a provider supports. |
 | `HLSSpec`, `HLSResult`, `HLSVariant`, `HLSSegment` | HLS streaming. |
 | `DASHSpec`, `DASHResult` | DASH streaming. |
 | `TranscodeResult` | Output metadata. |
@@ -137,36 +143,41 @@ GetVariantSpec(name string) (TransformationSpec, bool)
 
 | Constant | Meaning |
 |---|---|
-| `FitCover` | Fill the box, cropping as needed. |
-| `FitContain` | Letterbox: the whole image is visible. |
-| `FitFill` | Stretch to the exact box without preserving aspect. |
-| `FitInside` | Preserve aspect, do not exceed bounds. |
-| `FitOutside` | Preserve aspect, cover bounds. |
+| `FitCover` | Fills the box and crops any excess. |
+| `FitContain` | Letterboxes the image so that all of it stays visible. |
+| `FitFill` | Stretches the image to the exact box without keeping its aspect ratio. |
+| `FitInside` | Keeps the aspect ratio and stays within the box. |
+| `FitOutside` | Keeps the aspect ratio and covers the whole box. |
 
 ## Errors
+
+The package exports the following sentinel errors, which callers can match with `errors.Is`:
 
 `ErrUnsupportedCodec`, `ErrUnsupportedFormat`, `ErrInvalidResolution`, `ErrInvalidBitrate`, `ErrInvalidFramerate`, `ErrDurationExceedsLimit`, `ErrFileSizeExceedsLimit`, `ErrResolutionExceedsLimit`, `ErrTranscodingFailed`, `ErrInvalidStream`, `ErrContextCancelled`, `ErrTimeout`, `ErrResourceExhausted`, `ErrInvalidHLSSpec`, `ErrSegmentationFailed`.
 
 ## Providers
 
+Each backend lives in its own sub-package, as the following table shows.
+
 | Sub-package | Backend |
 |---|---|
 | `image_provider_vips` | libvips (high performance). |
 | `image_provider_imaging` | Pure-Go imaging library. |
-| `video_provider_astiav` | ffmpeg via astiav. |
+| `video_provider_astiav` | ffmpeg through astiav. |
 
 ## Bootstrap options
 
 | Option | Purpose |
 |---|---|
 | `piko.WithImageProvider(name, provider)` | Registers an image provider. |
-| `piko.WithDefaultImageProvider(name)` | Marks default. |
+| `piko.WithDefaultImageProvider(name)` | Marks the default image provider. |
 | `piko.WithImage(cfg)` | Registers per-request image defaults. |
 | `piko.WithImageService(service)` | Registers a fully configured service. |
 | `piko.WithVideoProvider(name, provider)` | Registers a video provider. |
-| `piko.WithDefaultVideoProvider(name)` | Marks default. |
-| `piko.WithVideoService(service)` | Registers a fully configured service. |
+| `piko.WithDefaultVideoProvider(name)` | Marks the default video provider. |
+| `piko.WithVideoServiceConfig(config)` | Sets the video service limits, such as resolution, bitrate, input size and timeout. |
+| `piko.WithVideoService(service)` | Registers a fully configured service. Build one with `media.NewVideoService`. |
 
 ## See also
 
-- [How to assets](../how-to/assets.md) for responsive-image recipes.
+- [How to configure asset transformations](../how-to/assets.md) for responsive-image recipes.

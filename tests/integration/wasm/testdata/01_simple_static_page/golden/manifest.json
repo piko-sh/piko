@@ -4,8 +4,12 @@
       "routePatterns": {
         "en": "/home"
       },
+      "i18nStrategy": "disabled",
       "packagePath": "testmodule/dist/pages/pages_home_dab9c3dd",
-      "sourcePath": "pages/home.pk"
+      "originalSourcePath": "pages/home.pk",
+      "hasCachePolicy": false,
+      "hasMiddleware": false,
+      "hasSupportedLocales": false
     }
   }
 }

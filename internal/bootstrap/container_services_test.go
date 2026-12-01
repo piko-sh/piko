@@ -26,12 +26,13 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/video/video_adapters/transcoder_mock"
+	"piko.sh/piko/internal/video/video_domain"
 )
 
 type stubCSRFCookieSource struct {
@@ -131,7 +132,22 @@ func TestPageRenderOptions_WritesThePageSettingsOfTheContainer(t *testing.T) {
 	}
 }
 
-func renderContainerPage(t *testing.T, c *Container) []byte {
+func TestPageRenderOptions_StripCommentsExactlyWhenTheEmissionSettingsDo(t *testing.T) {
+	daemon_frontend.SetSRIEnabled(true)
+	t.Cleanup(func() { daemon_frontend.SetSRIEnabled(false) })
+	require.NoError(t, daemon_frontend.InitAssetStore(t.Context()))
+
+	for _, strip := range []bool{false, true} {
+		c := NewContainer(WithExperimentalCommentStripping(strip))
+		output := renderContainerPage(t, c, &ast_domain.TemplateNode{NodeType: ast_domain.NodeComment, TextContent: "authored note"})
+
+		assert.Equal(t, strip, c.emissionSettings().StripHTMLComments)
+		assert.Equal(t, !c.emissionSettings().StripHTMLComments, bytes.Contains(output, []byte("<!--authored note-->")),
+			"the page render strips comments exactly when the prerender row does")
+	}
+}
+
+func renderContainerPage(t *testing.T, c *Container, extraRoots ...*ast_domain.TemplateNode) []byte {
 	t.Helper()
 
 	var output bytes.Buffer
@@ -139,11 +155,69 @@ func renderContainerPage(t *testing.T, c *Container) []byte {
 	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil, c.pageRenderOptions()...)
 	err := renderer.RenderAST(t.Context(), &output, httptest.NewRecorder(), request, render_domain.RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
-			RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "page body"}},
+			RootNodes: append([]*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "page body"}}, extraRoots...),
 		},
 		Metadata: &templater_dto.InternalMetadata{},
 		PageID:   "pages/test",
 	})
 	require.NoError(t, err)
 	return output.Bytes()
+}
+
+func TestEmailRenderOptions_AddsTheBreakpointOnlyWhenSet(t *testing.T) {
+	t.Parallel()
+
+	withoutBreakpoint := NewContainer()
+	withBreakpoint := NewContainer()
+	withBreakpoint.SetPMLBreakpoint("600px")
+
+	assert.Equal(t, "600px", withBreakpoint.pmlBreakpoint)
+	assert.Len(t, withBreakpoint.emailRenderOptions(), len(withoutBreakpoint.emailRenderOptions())+1)
+}
+
+type configuredTranscoder struct {
+	*transcoder_mock.Provider
+	config video_domain.ServiceConfig
+}
+
+func (t configuredTranscoder) VideoServiceConfig() video_domain.ServiceConfig {
+	return t.config
+}
+
+func TestResolveVideoServiceConfig(t *testing.T) {
+	t.Parallel()
+
+	t.Run("defaults without any configuration", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewContainer()
+		c.AddVideoTranscoder("mock", transcoder_mock.NewProvider())
+
+		assert.Equal(t, video_domain.DefaultServiceConfig(), c.resolveVideoServiceConfig())
+	})
+
+	t.Run("the default transcoder's own limits apply", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewContainer()
+		c.AddVideoTranscoder("astiav", configuredTranscoder{
+			Provider: transcoder_mock.NewProvider(),
+			config:   video_domain.ServiceConfig{MaxFileSizeBytes: 42},
+		})
+
+		assert.Equal(t, int64(42), c.resolveVideoServiceConfig().MaxFileSizeBytes)
+	})
+
+	t.Run("an explicit config wins", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewContainer()
+		c.AddVideoTranscoder("astiav", configuredTranscoder{
+			Provider: transcoder_mock.NewProvider(),
+			config:   video_domain.ServiceConfig{MaxFileSizeBytes: 42},
+		})
+		c.SetVideoServiceConfig(video_domain.ServiceConfig{MaxFileSizeBytes: 7})
+
+		assert.Equal(t, int64(7), c.resolveVideoServiceConfig().MaxFileSizeBytes)
+	})
 }

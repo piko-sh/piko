@@ -31,18 +31,26 @@ import (
 	"go.lsp.dev/jsonrpc2"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
-	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/wdk/goroutine"
+	"piko.sh/safeconv"
 )
 
 const (
 	// workspaceShutdownTimeout caps how long Close waits for tracked workspace goroutines to
 	// finish so a wedged goroutine cannot block server shutdown.
 	workspaceShutdownTimeout = 30 * time.Second
+)
+
+var (
+	// errAnalysisSuperseded identifies work superseded by a newer edit and wraps
+	// context.Canceled.
+	errAnalysisSuperseded = fmt.Errorf("analysis superseded by a newer document version: %w", context.Canceled)
+
+	// errDocumentRemoved is the cancellation cause of an analysis whose document was closed.
+	errDocumentRemoved = fmt.Errorf("document removed from workspace: %w", context.Canceled)
 )
 
 // analysisCompleteParams defines the payload for the custom piko/analysisComplete
@@ -72,6 +80,29 @@ type analysisOwner struct {
 	gen uint64
 }
 
+// analysisRequest names the generation an analysis serves.
+type analysisRequest struct {
+	// generation is the content generation the analysis satisfies.
+	generation uint64
+
+	// forced records that the bounded edit wait started the analysis while edits kept
+	// arriving.
+	forced bool
+}
+
+// forcedAnalysis is an analysis the bounded edit wait forced to start.
+type forcedAnalysis struct {
+	// content retains the analysed bytes if later edits arrive before the forced analysis
+	// commits.
+	content []byte
+
+	// token is the forced analysis's token.
+	token uint64
+
+	// version is the editor version of the generation it analyses.
+	version int32
+}
+
 // workspace manages open documents and analysis results for the LSP server. It implements
 // WorkspacePort and keeps an in-memory cache of semantic analysis results for .pk files.
 type workspace struct {
@@ -89,15 +120,21 @@ type workspace struct {
 	// Guarded by goplsDiagnosticsMu.
 	goplsDiagnostics map[protocol.DocumentURI][]protocol.Diagnostic
 
-	// cachedModuleCtx is the module context from the last successful analysis. Stored so
-	// scoped rebuilds can reuse it without rediscovery.
-	cachedModuleCtx *ModuleContext
+	// typeFacts provides a type inspector for each analysis.
+	typeFacts TypeFactsInspectorPort
 
-	// typeInspectorManager manages type inspection and provides access to the TypeQuerier.
-	typeInspectorManager *inspector_domain.TypeBuilder
+	// memoryBudget tracks module sizes after full analyses and refreshes the limit after
+	// scoped analyses when set.
+	memoryBudget *memoryBudget
+
+	// componentFacts identifies edits confined to Go function bodies when set.
+	componentFacts ComponentFactsPort
 
 	// docCache stores the content of open documents for quick access.
 	docCache *DocumentCache
+
+	// publisher sends each document's diagnostics in generation order.
+	publisher *diagnosticsPublisher
 
 	// actionProviders maps provider names to their action info providers.
 	actionProviders map[string]annotator_domain.ActionInfoProvider
@@ -122,11 +159,12 @@ type workspace struct {
 	// version it never produced and unblock a client prematurely.
 	committedVersion map[protocol.DocumentURI]int32
 
-	// requestedGeneration is a per-URI strictly-increasing edit identity, bumped under mu on
-	// every UpdateDocument. It orders content snapshots so cancellation and the
-	// result-commit decision use content version, not goroutine setup order, which is what
-	// lets a burst of rapid edits always converge on analysing the latest content.
+	// requestedGeneration maps each document to its latest edit generation under mu.
 	requestedGeneration map[protocol.DocumentURI]uint64
+
+	// committed records the last committed analysis token and generation for each document
+	// under mu.
+	committed map[protocol.DocumentURI]analysisOwner
 
 	// inFlight records the analysis currently owning each URI.
 	//
@@ -138,6 +176,24 @@ type workspace struct {
 	// defers to a newer.
 	inFlight map[protocol.DocumentURI]analysisOwner
 
+	// scheduledEdits records the generation waiting for each document's edit delay under mu.
+	scheduledEdits map[protocol.DocumentURI]uint64
+
+	// analysedContents remembers recent committed content digests for each open document
+	// under mu.
+	analysedContents map[protocol.DocumentURI]*analysedContentDigests
+
+	// lastEditAt records when each open document was last edited under mu.
+	lastEditAt map[protocol.DocumentURI]time.Time
+
+	// burstStart records the first pending edit for each document under mu and clears when
+	// analysis starts.
+	burstStart map[protocol.DocumentURI]time.Time
+
+	// forced tracks analyses that reached the edit wait limit under mu. They may commit an
+	// older generation after newer edits arrive.
+	forced map[protocol.DocumentURI]forcedAnalysis
+
 	// moduleManager caches module resolvers and entry points for each module.
 	moduleManager *ModuleContextManager
 
@@ -148,18 +204,19 @@ type workspace struct {
 	// documents maps document URIs to their state for tracking open files.
 	documents map[protocol.DocumentURI]*document
 
-	// cachedProjectResult holds the last full project annotation result. Used as the base
-	// for merging targeted rebuild results so that scoped rebuilds only re-annotate affected
-	// components.
-	cachedProjectResult *annotator_dto.ProjectAnnotationResult
-
-	// reverseDependencyMap maps the project-relative path of an imported component to the
-	// project-relative paths of components that depend on it. Rebuilt after every successful
-	// analysis via annotator_dto.BuildReverseDependencyMapFromGraph.
-	reverseDependencyMap map[string][]string
+	// modules maps module roots to their analysis state under mu.
+	modules map[string]*moduleAnalysisState
 
 	// rootURI is the base path for all files in the workspace folder.
 	rootURI protocol.DocumentURI
+
+	// nextGeneration numbers edits across all documents under mu so their generations can be
+	// compared.
+	nextGeneration uint64
+
+	// connectionID identifies the connection whose documents this workspace opens in the
+	// shared document cache.
+	connectionID uint64
 
 	// analysisCounter assigns each analysis setup a process-unique token.
 	//
@@ -183,13 +240,6 @@ type workspace struct {
 	// closing is set under spawnMu once Close begins draining; spawnTracked then skips its
 	// Add so no goroutine is registered after the Wait has started.
 	closing bool
-
-	// hasInitialBuild tracks whether the first full build has completed.
-	//
-	// Before this is true, all analysis uses the full entry point set. Placed here so it
-	// packs into the WaitGroup's trailing padding rather than adding its own
-	// (fieldalignment).
-	hasInitialBuild bool
 
 	// mu guards access to the workspace fields during concurrent operations.
 	mu sync.RWMutex
@@ -226,10 +276,10 @@ func (w *workspace) Close(ctx context.Context) error {
 
 	select {
 	case <-done:
-		l.Debug("LSP workspace goroutines drained")
+		l.Debug(ctx, "LSP workspace goroutines drained")
 		return nil
 	case <-time.After(workspaceShutdownTimeout):
-		l.Warn("LSP workspace goroutines did not drain within timeout",
+		l.Warn(ctx, "LSP workspace goroutines did not drain within timeout",
 			logger_domain.String("timeout", workspaceShutdownTimeout.String()))
 		return fmt.Errorf("workspace shutdown timed out after %s", workspaceShutdownTimeout)
 	}
@@ -240,8 +290,8 @@ type workspaceDependencies struct {
 	// Coordinator manages document coordination across the workspace.
 	Coordinator ProjectBuilder
 
-	// TypeInspectorManager builds and stores type inspectors for semantic analysis.
-	TypeInspectorManager *inspector_domain.TypeBuilder
+	// TypeFacts provides a type inspector for each analysis.
+	TypeFacts TypeFactsInspectorPort
 
 	// ModuleManager provides resolvers and caches entry points for each module.
 	ModuleManager *ModuleContextManager
@@ -254,6 +304,16 @@ type workspaceDependencies struct {
 
 	// DocCache holds parsed documents for quick lookup by the workspace.
 	DocCache *DocumentCache
+
+	// MemoryBudget tracks module sizes after full analyses when set.
+	MemoryBudget *memoryBudget
+
+	// ComponentFacts identifies edits confined to Go function bodies when set.
+	ComponentFacts ComponentFactsPort
+
+	// ConnectionID identifies the connection whose documents the workspace opens in
+	// DocCache.
+	ConnectionID uint64
 }
 
 // GetDocument retrieves a document from the workspace cache.
@@ -273,27 +333,27 @@ func (w *workspace) GetDocument(uri protocol.DocumentURI) (*document, bool) {
 
 // UpdateDocument updates document content, records its version and marks it dirty.
 //
-// Pass the new content generation to the analysis scheduled for this update so it can
-// reject a superseded result. Only positive versions replace the recorded version
-// reported by piko/analysisComplete.
+// Only positive versions replace the version reported by piko/analysisComplete.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to update.
-// Takes content ([]byte) which provides the new document content.
+// Takes content ([]byte) which the workspace retains without copying.
 // Takes version (int32) which is the editor's document version, or 0 if unknown.
 //
-// Returns uint64 which is the new content generation.
+// Returns uint64 which is the new content generation, greater than every generation
+// issued before it for any document.
 //
-// Concurrency: Safe for concurrent use. Access is protected by a mutex.
+// Concurrency: Records the content and generation under the workspace lock.
 func (w *workspace) UpdateDocument(uri protocol.DocumentURI, content []byte, version int32) uint64 {
 	w.mu.Lock()
 
-	w.docCache.Set(uri, content)
+	w.docCache.setForConnection(w.connectionID, uri, content)
 
 	if w.requestedGeneration == nil {
 		w.requestedGeneration = make(map[protocol.DocumentURI]uint64)
 	}
-	w.requestedGeneration[uri]++
-	generation := w.requestedGeneration[uri]
+	w.nextGeneration++
+	generation := w.nextGeneration
+	w.requestedGeneration[uri] = generation
 
 	if version > 0 {
 		if w.versions == nil {
@@ -306,18 +366,23 @@ func (w *workspace) UpdateDocument(uri protocol.DocumentURI, content []byte, ver
 		existing.dirty = true
 	} else {
 		w.documents[uri] = &document{
-			URI:              uri,
-			Content:          content,
-			dirty:            true,
-			Resolver:         nil,
-			TypeInspector:    nil,
-			AnalysisMap:      nil,
-			ProjectResult:    nil,
-			AnnotationResult: nil,
-			SFCResult:        nil,
-			pkcMeta:          nil,
-			sfcOnce:          sync.Once{},
-			pkcOnce:          sync.Once{},
+			URI:           uri,
+			Content:       content,
+			dirty:         true,
+			Resolver:      nil,
+			TypeInspector: nil,
+			component:     nil,
+			module:        nil,
+			SFCResult:     nil,
+			pkcMeta:       nil,
+			sfcOnce:       sync.Once{},
+			pkcOnce:       sync.Once{},
+			script:        nil,
+			scriptErr:     nil,
+			scriptOnce:    sync.Once{},
+
+			orderedFallbackScopes: nil,
+			fallbackScopesOnce:    sync.Once{},
 		}
 	}
 	w.mu.Unlock()
@@ -331,16 +396,16 @@ func (w *workspace) UpdateDocument(uri protocol.DocumentURI, content []byte, ver
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to remove.
 //
-// Concurrency: Safe for concurrent use. Stops any running analysis for the document
-// before removing it. Clears diagnostics in a separate goroutine.
+// Concurrency: Cancels the active analysis and clears diagnostics asynchronously using a
+// new generation, so an older publish cannot follow.
 func (w *workspace) RemoveDocument(ctx context.Context, uri protocol.DocumentURI) {
 	ctx, l := logger_domain.From(ctx, log)
 
 	w.mu.Lock()
 
 	if cancelFunc, exists := w.cancelFuncs[uri]; exists {
-		l.Debug("Cancelling in-flight analysis for closed document", logger_domain.String(keyURI, uri.Filename()))
-		cancelFunc(fmt.Errorf("document %s removed from workspace", uri))
+		l.Debug(ctx, "Cancelling in-flight analysis for closed document", logger_domain.String(keyURI, uri.Filename()))
+		cancelFunc(errDocumentRemoved)
 		delete(w.cancelFuncs, uri)
 	}
 
@@ -353,78 +418,108 @@ func (w *workspace) RemoveDocument(ctx context.Context, uri protocol.DocumentURI
 		delete(w.analysisDone, uri)
 	}
 
+	w.nextGeneration++
+	w.publisher.submit(uri, publishStamp{generation: w.nextGeneration, token: 0, phase: phaseFull},
+		safeconv.Int32ToUint32(w.versions[uri]), noDiagnostics, true)
+
 	delete(w.documents, uri)
 	delete(w.versions, uri)
 	delete(w.committedVersion, uri)
+	delete(w.committed, uri)
 	delete(w.requestedGeneration, uri)
 	delete(w.inFlight, uri)
+	delete(w.scheduledEdits, uri)
+	delete(w.analysedContents, uri)
+	delete(w.lastEditAt, uri)
+	delete(w.burstStart, uri)
+	delete(w.forced, uri)
+	isOpen := w.openComponentsLocked()
+	for _, state := range w.modules {
+		state.retainComponents(isOpen)
+	}
 
-	w.docCache.Delete(uri)
-
-	client := w.client
+	w.docCache.closeForConnection(w.connectionID, uri)
 	w.mu.Unlock()
 
 	w.invalidateGoplsDiagnostics(uri)
 
-	if client != nil {
-		detached := context.WithoutCancel(ctx)
-		w.spawnTracked(detached, "lsp.workspace.removeDocument.publishDiagnostics", func() {
-			_ = client.PublishDiagnostics(detached, &protocol.PublishDiagnosticsParams{
-				URI:         uri,
-				Diagnostics: []protocol.Diagnostic{},
-			})
-		})
-	}
+	detached := context.WithoutCancel(ctx)
+	w.spawnTracked(detached, "lsp.workspace.removeDocument.publishDiagnostics", func() {
+		w.publisher.flush(detached, uri)
+	})
 
-	l.Debug("Document removed from workspace", logger_domain.String(keyURI, uri.Filename()))
+	l.Debug(ctx, "Document removed from workspace", logger_domain.String(keyURI, uri.Filename()))
 }
 
 // RunAnalysisForURI analyses the latest requested generation of a document.
+//
+// A request calling it releases the in-order message dispatch once the generation is
+// read, so later edits are not held behind the analysis.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to analyse.
 //
 // Returns *document which contains the analysis result for the URI.
 // Returns error when analysis fails or is cancelled.
 func (w *workspace) RunAnalysisForURI(ctx context.Context, uri protocol.DocumentURI) (*document, error) {
-	return w.runAnalysisForGeneration(ctx, uri, w.currentGeneration(uri))
+	return w.runAnalysisForGeneration(ctx, uri, analysisRequest{generation: w.beginRequest(ctx, uri).generation, forced: false})
 }
 
-// GetDocumentForCompletion waits for any in-flight analysis before returning a document.
+// GetDocumentForCompletion analyses the generation current when the completion request
+// starts. It releases message ordering before waiting and joins an existing analysis when
+// possible.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to retrieve for
 // completion.
 //
-// Returns *document which contains the analysis result for the URI.
-// Returns error when analysis fails or is cancelled.
-//
-// Concurrency: Safe for concurrent use.
+// Returns *document which is the analysed document of the request's generation.
+// Returns error when a newer edit superseded the generation, the analysis failed, or ctx
+// ended first (its cause).
 func (w *workspace) GetDocumentForCompletion(ctx context.Context, uri protocol.DocumentURI) (*document, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	w.mu.RLock()
-	doneChan, hasInFlight := w.analysisDone[uri]
-	w.mu.RUnlock()
-
-	if hasInFlight {
-		l.Debug("Completion: waiting for in-flight analysis", logger_domain.String(keyURI, uri.Filename()))
+	request := w.beginRequest(ctx, uri)
+	if request.inFlight {
 		select {
-		case <-doneChan:
-			l.Debug("Completion: in-flight analysis completed", logger_domain.String(keyURI, uri.Filename()))
+		case <-request.done:
 		case <-ctx.Done():
-			l.Debug("Completion: context cancelled while waiting", logger_domain.String(keyURI, uri.Filename()))
-		}
-
-		w.mu.RLock()
-		document, exists := w.documents[uri]
-		isDirty := !exists || document.dirty
-		w.mu.RUnlock()
-
-		if !isDirty && document != nil {
-			return document, nil
+			return nil, context.Cause(ctx)
 		}
 	}
+	if document, found := w.documentAt(uri, request.generation); found {
+		return document, nil
+	}
+	if w.currentGeneration(uri) != request.generation {
+		return nil, errAnalysisSuperseded
+	}
+	return w.runAnalysisForGeneration(ctx, uri, analysisRequest{generation: request.generation, forced: false})
+}
 
-	return w.RunAnalysisForURI(ctx, uri)
+// requestState records a document's generation and active analysis before message
+// ordering is released.
+type requestState struct {
+	// done closes when the observed analysis finishes and is nil when none was running.
+	done chan struct{}
+
+	// generation is the document's latest edit generation at the read.
+	generation uint64
+
+	// inFlight records that an analysis was running at the read.
+	inFlight bool
+}
+
+// beginRequest reads the document generation and active analysis before releasing message
+// ordering.
+//
+// Takes uri (protocol.DocumentURI) which identifies the request's document.
+//
+// Returns requestState which holds the generation and any running analysis.
+//
+// Concurrency: Safe for concurrent use. Acquires the workspace read lock.
+func (w *workspace) beginRequest(ctx context.Context, uri protocol.DocumentURI) requestState {
+	w.mu.RLock()
+	state := requestState{done: nil, generation: w.requestedGeneration[uri], inFlight: false}
+	state.done, state.inFlight = w.analysisDone[uri]
+	w.mu.RUnlock()
+	releaseOrdering(ctx)
+	return state
 }
 
 // spawnTracked runs operation in a tracked goroutine with panic recovery.
@@ -434,16 +529,19 @@ func (w *workspace) GetDocumentForCompletion(ctx context.Context, uri protocol.D
 // Takes component (string) which identifies the goroutine in panic logs (use the form
 // "lsp.workspace.<name>").
 // Takes operation (func()) which is the function body to run.
-func (w *workspace) spawnTracked(ctx context.Context, component string, operation func()) {
+//
+// Returns bool which is false when the workspace is closing and operation was not run.
+func (w *workspace) spawnTracked(ctx context.Context, component string, operation func()) bool {
 	w.spawnMu.Lock()
 	defer w.spawnMu.Unlock()
 	if w.closing {
-		return
+		return false
 	}
 	w.goroutineWG.Go(func() {
 		defer goroutine.RecoverPanic(ctx, component)
 		operation()
 	})
+	return true
 }
 
 // runFullAnalysis executes a full project build with all entry points.
@@ -453,6 +551,7 @@ func (w *workspace) spawnTracked(ctx context.Context, component string, operatio
 // Takes entryPoints ([]annotator_dto.EntryPoint) which is the full set of entry points.
 // Takes gen (uint64) which identifies the analysis generation so superseded results can
 // be discarded.
+// Takes token (uint64) which is the analysis's process-unique token.
 //
 // Returns *document which contains the analysis result for the URI.
 // Returns error when the build fails or is cancelled.
@@ -466,56 +565,58 @@ func (w *workspace) runFullAnalysis(
 	moduleCtx *ModuleContext,
 	entryPoints []annotator_dto.EntryPoint,
 	gen uint64,
+	token uint64,
 ) (*document, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Running full analysis (all entry points)",
+	l.Debug(ctx, "Running full analysis (all entry points)",
 		logger_domain.String(keyURI, uri.Filename()),
 		logger_domain.Int("entryPoints", len(entryPoints)))
 
-	projectResult, err := w.runCoordinatorAnalysis(analysisCtx, uri, entryPoints, moduleCtx.Resolver)
-	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)) {
+	owner := analysisOwner{token: token, gen: gen}
+	analysis, err := w.runCoordinatorAnalysis(analysisCtx, uri, owner, entryPoints, moduleCtx.Resolver)
+	if err != nil && (errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || analysisCtx.Err() != nil) {
 		cause := context.Cause(analysisCtx)
 		if cause == nil {
 			cause = err
 		}
-		l.Debug("Analysis cancelled or timed out for URI (expected during rapid edits)",
+		l.Debug(ctx, "Analysis cancelled or timed out for URI (expected during rapid edits)",
 			logger_domain.String(keyURI, uri.Filename()),
 			logger_domain.String("cause", cause.Error()))
 		return nil, err
 	}
 
-	if projectResult == nil {
-		return w.handleNilProjectResult(ctx, uri, moduleCtx, err, gen)
+	if analysis == nil {
+		return w.handleNilProjectResult(ctx, uri, moduleCtx, err, owner)
 	}
 
 	if err != nil {
-		l.Warn("Analysis completed with errors, but returning partial result for intelligence features",
+		l.Warn(ctx, "Analysis completed with errors, but returning partial result for intelligence features",
 			logger_domain.Error(err),
 			logger_domain.String(keyURI, uri.Filename()))
 	}
 
 	w.mu.Lock()
-	w.cachedProjectResult = projectResult
-	w.cachedModuleCtx = moduleCtx
-	w.hasInitialBuild = true
-	if projectResult.VirtualModule != nil && projectResult.VirtualModule.Graph != nil {
-		w.reverseDependencyMap = annotator_dto.BuildReverseDependencyMapFromGraph(
-			projectResult.VirtualModule.Graph,
-			moduleCtx.ModuleRoot,
-		)
-	}
+	state := w.moduleStateLocked(moduleCtx.ModuleRoot)
+	_, committed := state.apply(moduleCtx, analysis, token)
+	snapshot := state.retainComponents(w.openComponentsLocked())
+	module := state.snapshot
 	w.mu.Unlock()
-
-	newDoc := w.createDocumentFromResult(ctx, uri, projectResult, moduleCtx)
-
-	if !w.commitAnalysedDocument(uri, newDoc, gen) {
-		l.Trace("Discarding superseded full-analysis result (newer edit arrived mid-build)",
+	if !committed {
+		l.Trace(ctx, "Dropping a full analysis superseded by a newer one; the document takes the module's current snapshot",
 			logger_domain.String(keyURI, uri.Filename()))
-		return nil, context.Canceled
+	} else if !analysis.IsDelta {
+		w.memoryBudget.ObserveModule(moduleCtx.ModuleRoot, analysis.ModuleComponentCount())
 	}
 
-	w.publishDiagnostics(context.WithoutCancel(ctx), uri, newDoc)
+	newDoc := w.createDocumentFromAnalysis(ctx, uri, snapshot, module, moduleCtx)
+
+	if !w.commitAnalysedDocument(uri, newDoc, owner, w.documentDiagnostics(uri, newDoc)) {
+		l.Trace(ctx, "Discarding superseded full-analysis result (newer edit arrived mid-build)",
+			logger_domain.String(keyURI, uri.Filename()))
+		return nil, errAnalysisSuperseded
+	}
+	w.publisher.flush(context.WithoutCancel(ctx), uri)
 
 	return newDoc, nil
 }
@@ -528,6 +629,7 @@ func (w *workspace) runFullAnalysis(
 // Takes entryPoints ([]annotator_dto.EntryPoint) which is the full set of entry points.
 // Takes gen (uint64) which identifies the analysis generation so superseded results can
 // be discarded.
+// Takes token (uint64) which is the analysis's process-unique token.
 //
 // Returns *document which contains the analysis result for the URI, or nil if the scoped
 // build could not proceed (caller should fall back to full build).
@@ -539,6 +641,7 @@ func (w *workspace) runScopedAnalysis(
 	moduleCtx *ModuleContext,
 	entryPoints []annotator_dto.EntryPoint,
 	gen uint64,
+	token uint64,
 ) (*document, error) {
 	_, l := logger_domain.From(ctx, log)
 
@@ -548,57 +651,82 @@ func (w *workspace) runScopedAnalysis(
 	}
 
 	if len(targetedEntryPoints) == 0 {
-		l.Debug("No matching entry points for scoped build, falling back to full build",
+		l.Debug(ctx, "No matching entry points for scoped build, falling back to full build",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil, nil
 	}
 
-	l.Debug("Running scoped analysis (targeted entry points)",
+	l.Debug(ctx, "Running scoped analysis (targeted entry points)",
 		logger_domain.String(keyURI, uri.Filename()),
 		logger_domain.Int("targetedEntryPoints", len(targetedEntryPoints)),
 		logger_domain.Int("totalEntryPoints", len(entryPoints)),
 		logger_domain.Int("affectedComponents", len(affected)+1))
 
-	targetedResult, buildErr := w.runScopedCoordinatorAnalysis(analysisCtx, uri, targetedEntryPoints, entryPoints, moduleCtx.Resolver)
+	owner := analysisOwner{token: token, gen: gen}
+	delta, buildErr := w.runScopedCoordinatorAnalysis(analysisCtx, uri, owner, targetedEntryPoints, entryPoints, moduleCtx.Resolver)
 	if buildErr != nil && (errors.Is(buildErr, context.Canceled) || errors.Is(buildErr, context.DeadlineExceeded)) {
 		return nil, buildErr
 	}
+	if buildErr != nil && analysisCtx.Err() != nil {
+		return nil, context.Cause(analysisCtx)
+	}
 
-	if targetedResult == nil {
-		l.Debug("Scoped analysis returned nil result, falling back to full build",
+	if delta == nil {
+		l.Debug(ctx, "Scoped analysis returned nil result, falling back to full build",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil, nil
 	}
 
 	if buildErr != nil {
-		l.Warn("Scoped analysis completed with errors, returning partial result",
+		l.Warn(ctx, "Scoped analysis completed with errors, returning partial result",
 			logger_domain.Error(buildErr),
 			logger_domain.String(keyURI, uri.Filename()))
 	}
 
-	mergedResult := w.mergeAndCommitScopedResult(ctx, uri, gen, targetedResult, affected, moduleCtx)
-	if mergedResult == nil {
-		l.Trace("Discarding superseded scoped-analysis result before merge (newer edit arrived)",
+	snapshot, module := w.applyScopedAnalysis(uri, gen, token, delta, affected, moduleCtx)
+	if snapshot == nil {
+		l.Trace(ctx, "Discarding superseded scoped-analysis result before applying it (newer edit arrived)",
 			logger_domain.String(keyURI, uri.Filename()))
-		return nil, context.Canceled
+		return nil, errAnalysisSuperseded
 	}
 
-	newDoc := w.createDocumentFromResult(ctx, uri, mergedResult, moduleCtx)
+	newDoc := w.createDocumentFromAnalysis(ctx, uri, snapshot, module, moduleCtx)
 
-	if !w.commitAnalysedDocument(uri, newDoc, gen) {
-		l.Trace("Discarding superseded scoped-analysis result (newer edit arrived mid-build)",
+	if !w.commitAnalysedDocument(uri, newDoc, owner, w.documentDiagnostics(uri, newDoc)) {
+		l.Trace(ctx, "Discarding superseded scoped-analysis result (newer edit arrived mid-build)",
 			logger_domain.String(keyURI, uri.Filename()))
-		return nil, context.Canceled
+		return nil, errAnalysisSuperseded
 	}
-
-	w.publishDiagnostics(context.WithoutCancel(ctx), uri, newDoc)
-
-	w.publishDiagnosticsForAffectedPaths(context.WithoutCancel(ctx), mergedResult, affected, moduleCtx)
+	w.flushScopedDiagnostics(context.WithoutCancel(ctx), uri, snapshot, affected, moduleCtx, owner)
+	w.memoryBudget.Refresh()
 
 	return newDoc, nil
 }
 
-// resolveAffectedEntryPoints finds entry points and dependent paths affected by a change.
+// flushScopedDiagnostics sends the committed scoped analysis's diagnostics for its
+// triggering document, then submits and sends those of its open dependents.
+//
+// Takes uri (protocol.DocumentURI) which identifies the triggering document.
+// Takes snapshot (*annotator_dto.EditorAnalysis) which holds the applied diagnostics.
+// Takes affected ([]string) which are the dependents' project-relative paths.
+// Takes moduleCtx (*ModuleContext) which provides the module root.
+// Takes owner (analysisOwner) which is the scoped analysis.
+func (w *workspace) flushScopedDiagnostics(
+	ctx context.Context,
+	uri protocol.DocumentURI,
+	snapshot *annotator_dto.EditorAnalysis,
+	affected []string,
+	moduleCtx *ModuleContext,
+	owner analysisOwner,
+) {
+	w.publisher.flush(ctx, uri)
+	for _, affectedURI := range w.submitAffectedDiagnostics(snapshot, affected, moduleCtx, owner) {
+		w.publisher.flush(ctx, affectedURI)
+	}
+}
+
+// resolveAffectedEntryPoints finds the entry points and dependent paths affected by a
+// change using a read-locked snapshot of the module dependencies.
 //
 // Takes uri (protocol.DocumentURI) which identifies the changed document.
 // Takes moduleCtx (*ModuleContext) which provides the module root.
@@ -607,9 +735,7 @@ func (w *workspace) runScopedAnalysis(
 //
 // Returns []annotator_dto.EntryPoint which contains the affected entry points.
 // Returns []string which holds the relative paths of transitive dependents.
-// Returns error when URI-to-path conversion fails.
-//
-// Concurrency: Safe for concurrent use. Takes a read lock on the workspace mutex.
+// Returns error when the URI or its module-relative path cannot be resolved.
 func (w *workspace) resolveAffectedEntryPoints(
 	uri protocol.DocumentURI,
 	moduleCtx *ModuleContext,
@@ -626,11 +752,7 @@ func (w *workspace) resolveAffectedEntryPoints(
 	}
 	changedRelPath = filepath.ToSlash(changedRelPath)
 
-	w.mu.RLock()
-	reverseDependencies := w.reverseDependencyMap
-	w.mu.RUnlock()
-
-	affected := annotator_dto.GetTransitiveDependents(reverseDependencies, changedRelPath)
+	affected := annotator_dto.GetTransitiveDependents(w.moduleReverseDependencies(moduleCtx.ModuleRoot), changedRelPath)
 	allAffectedRelPaths := append([]string{changedRelPath}, affected...)
 
 	targetedEntryPoints := annotator_dto.FilterEntryPointsByRelativePaths(
@@ -640,53 +762,41 @@ func (w *workspace) resolveAffectedEntryPoints(
 	return targetedEntryPoints, affected, nil
 }
 
-// mergeAndCommitScopedResult merges a current targeted build into the cached project.
+// applyScopedAnalysis applies a current targeted delta to its module's snapshot.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document whose scoped analysis is
-// being committed.
+// being applied.
 // Takes gen (uint64) which identifies the analysis generation so superseded results can
 // be discarded.
-// Takes targetedResult (*annotator_dto.ProjectAnnotationResult) which contains results
-// for the subset of components that were re-annotated.
+// Takes token (uint64) which is the analysis token, so an analysis that finishes after a
+// newer one merges without overwriting the newer one's paths.
+// Takes delta (*annotator_dto.EditorAnalysis) which holds the re-annotated components.
 // Takes affectedRelPaths ([]string) which are the transitive dependents to invalidate.
 // Takes moduleCtx (*ModuleContext) which provides module root and name.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which is the merged result, or nil when
-// a newer generation superseded the build.
+// Returns *annotator_dto.EditorAnalysis which is the applied snapshot, or nil when a
+// newer generation superseded the build.
+// Returns *editorModuleSnapshot which is the module's shared snapshot holder.
 //
-// Concurrency: Holds the write lock across the merge to prevent lost updates.
-func (w *workspace) mergeAndCommitScopedResult(
-	_ context.Context,
+// Concurrency: Holds the write lock across the apply to prevent lost updates.
+func (w *workspace) applyScopedAnalysis(
 	uri protocol.DocumentURI,
 	gen uint64,
-	targetedResult *annotator_dto.ProjectAnnotationResult,
+	token uint64,
+	delta *annotator_dto.EditorAnalysis,
 	affectedRelPaths []string,
 	moduleCtx *ModuleContext,
-) *annotator_dto.ProjectAnnotationResult {
+) (*annotator_dto.EditorAnalysis, *editorModuleSnapshot) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
 	if w.requestedGeneration[uri] != gen {
-		return nil
+		return nil, nil
 	}
 
-	cached := w.cachedProjectResult
-	if cached == nil {
-		w.cachedProjectResult = targetedResult
-		w.cachedModuleCtx = moduleCtx
-		return targetedResult
-	}
-
-	mergedResult := mergeScopedAnnotationResults(cached, targetedResult)
-
-	w.cachedProjectResult = mergedResult
-	w.cachedModuleCtx = moduleCtx
-	if mergedResult.VirtualModule != nil && mergedResult.VirtualModule.Graph != nil {
-		w.reverseDependencyMap = annotator_dto.BuildReverseDependencyMapFromGraph(
-			mergedResult.VirtualModule.Graph,
-			moduleCtx.ModuleRoot,
-		)
-	}
+	state := w.moduleStateLocked(moduleCtx.ModuleRoot)
+	state.apply(moduleCtx, delta, token)
+	snapshot := state.retainComponents(w.openComponentsLocked())
 
 	for _, relPath := range affectedRelPaths {
 		absPath := filepath.Join(moduleCtx.ModuleRoot, relPath)
@@ -696,63 +806,11 @@ func (w *workspace) mergeAndCommitScopedResult(
 		}
 	}
 
-	return mergedResult
+	return snapshot, state.snapshot
 }
 
-// publishDiagnosticsForAffectedPaths publishes diagnostics for a set of affected
-// component paths beyond the one that was directly edited.
-//
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the merged
-// diagnostics.
-// Takes affectedRelPaths ([]string) which are the project-relative paths of affected
-// components (excluding the directly edited file).
-// Takes moduleCtx (*ModuleContext) which provides the module root for path conversion.
-//
-// Concurrency: Uses a read lock on mu while checking whether each affected URI is
-// tracked.
-func (w *workspace) publishDiagnosticsForAffectedPaths(
-	ctx context.Context,
-	projectResult *annotator_dto.ProjectAnnotationResult,
-	affectedRelPaths []string,
-	moduleCtx *ModuleContext,
-) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	client := w.getClient()
-	if client == nil {
-		return
-	}
-
-	for _, relPath := range affectedRelPaths {
-		absPath := filepath.Join(moduleCtx.ModuleRoot, relPath)
-		affectedURI := documentURIForPath(absPath)
-
-		w.mu.RLock()
-		doc, isTracked := w.documents[affectedURI]
-		w.mu.RUnlock()
-		if !isTracked {
-			continue
-		}
-
-		lspDiagnostics := mergeDiagnostics(
-			convertDiagnosticsToLSP(ctx, projectResult.AllDiagnostics, absPath),
-			doc.getPKCDiagnostics(),
-			w.goplsDiagnosticsFor(affectedURI),
-		)
-
-		if err := client.PublishDiagnostics(ctx, &protocol.PublishDiagnosticsParams{
-			URI:         affectedURI,
-			Diagnostics: lspDiagnostics,
-		}); err != nil {
-			l.Error("Failed to publish diagnostics for affected file",
-				logger_domain.Error(err),
-				logger_domain.String(keyURI, affectedURI.Filename()))
-		}
-	}
-}
-
-// resetScopedAnalysisCache resets the scoped analysis state, forcing the next analysis to
-// perform a full build.
+// resetScopedAnalysisCache discards cached module state and marks all tracked documents
+// dirty so the next analysis rebuilds them.
 //
 // Concurrency: Safe for concurrent use.
 func (w *workspace) resetScopedAnalysisCache() {
@@ -763,10 +821,11 @@ func (w *workspace) resetScopedAnalysisCache() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	w.hasInitialBuild = false
-	w.cachedProjectResult = nil
-	w.reverseDependencyMap = make(map[string][]string)
-	w.cachedModuleCtx = nil
+	w.modules = make(map[string]*moduleAnalysisState)
+	clear(w.analysedContents)
+	for _, document := range w.documents {
+		document.dirty = true
+	}
 
 	if w.moduleManager != nil {
 		w.moduleManager.InvalidateAllEntryPoints()
@@ -817,63 +876,61 @@ func (w *workspace) getConn() jsonrpc2.Conn {
 	return w.conn
 }
 
-// runAnalysisForGeneration analyses a specific document content generation.
+// runAnalysisForGeneration analyses a document generation and rejects obsolete work
+// during setup or commit.
 //
-// An older analysis abandons setup if a newer generation already owns the document. Only
-// the latest requested generation can update the document and mark it clean.
+// Requests can overlap. A forced analysis can commit an older generation while leaving
+// the document dirty.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to analyse.
-// Takes gen (uint64) which identifies the content to analyse.
+// Takes request (analysisRequest) which identifies the content to analyse.
 //
 // Returns *document which contains the analysis result for the URI.
 // Returns error when analysis fails or is cancelled.
-//
-// Concurrency: Safe for concurrent use.
-func (w *workspace) runAnalysisForGeneration(ctx context.Context, uri protocol.DocumentURI, gen uint64) (*document, error) {
+func (w *workspace) runAnalysisForGeneration(ctx context.Context, uri protocol.DocumentURI, request analysisRequest) (*document, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Running analysis for URI", logger_domain.String(keyURI, uri.Filename()))
+	l.Debug(ctx, "Running analysis for URI", logger_domain.String(keyURI, uri.Filename()))
 
 	if document := w.getCachedCleanDocument(ctx, uri); document != nil {
 		return document, nil
 	}
 
-	l.Debug("Document is dirty, running analysis", logger_domain.String(keyURI, uri.Filename()))
+	l.Debug(ctx, "Document is dirty, running analysis", logger_domain.String(keyURI, uri.Filename()))
 
-	analysisCtx, doneChan, token := w.setupAnalysisContext(ctx, uri, gen)
+	analysisCtx, doneChan, token := w.setupAnalysisContext(ctx, uri, request)
 
 	defer w.cleanupAnalysisContext(ctx, uri, doneChan, token)
 
 	if analysisCtx.Err() != nil {
-		return nil, analysisCtx.Err()
+		return nil, context.Cause(analysisCtx)
 	}
 
-	moduleCtx, entryPoints, err := w.prepareAnalysisInputs(analysisCtx, uri)
+	moduleCtx, entryPoints, err := w.prepareAnalysisInputs(analysisCtx, uri, analysisOwner{token: token, gen: request.generation})
 	if err != nil {
 		return nil, fmt.Errorf("preparing analysis inputs for %s: %w", uri.Filename(), err)
 	}
 
-	w.mu.RLock()
-	hasCache := w.hasInitialBuild && w.cachedProjectResult != nil
-	w.mu.RUnlock()
-
-	if hasCache {
-		doc, scopedErr := w.runScopedAnalysis(ctx, analysisCtx, uri, moduleCtx, entryPoints, gen)
+	if w.hasModuleBaseResult(moduleCtx.ModuleRoot) {
+		doc, scopedErr := w.runScopedAnalysis(ctx, analysisCtx, uri, moduleCtx, entryPoints, request.generation, token)
 		if scopedErr == nil && doc != nil {
 			return doc, nil
+		}
+		if analysisCtx.Err() != nil {
+			return nil, context.Cause(analysisCtx)
 		}
 
 		if scopedErr != nil {
 			if errors.Is(scopedErr, context.Canceled) || errors.Is(scopedErr, context.DeadlineExceeded) {
 				return nil, scopedErr
 			}
-			l.Debug("Scoped analysis failed, falling back to full build",
+			l.Debug(ctx, "Scoped analysis failed, falling back to full build",
 				logger_domain.Error(scopedErr),
 				logger_domain.String(keyURI, uri.Filename()))
 		}
 	}
 
-	return w.runFullAnalysis(ctx, analysisCtx, uri, moduleCtx, entryPoints, gen)
+	return w.runFullAnalysis(ctx, analysisCtx, uri, moduleCtx, entryPoints, request.generation, token)
 }
 
 // getCachedCleanDocument returns the cached document if it exists and is clean, or nil if
@@ -893,7 +950,7 @@ func (w *workspace) getCachedCleanDocument(ctx context.Context, uri protocol.Doc
 	w.mu.RUnlock()
 
 	if !isDirty {
-		l.Debug("Document is clean, using cached result", logger_domain.String(keyURI, uri.Filename()))
+		l.Debug(ctx, "Document is clean, using cached result", logger_domain.String(keyURI, uri.Filename()))
 		return document
 	}
 	return nil
@@ -906,7 +963,8 @@ func (w *workspace) getCachedCleanDocument(ctx context.Context, uri protocol.Doc
 // done channel.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document being analysed.
-// Takes gen (uint64) which is the content generation this analysis intends to satisfy.
+// Takes request (analysisRequest) which is the content generation this analysis intends
+// to satisfy, and whether the bounded edit wait forced it.
 //
 // Returns context.Context which is cancelled when superseded or when ctx ends.
 // Returns chan struct{} which closes when this analysis finishes or is superseded.
@@ -914,25 +972,25 @@ func (w *workspace) getCachedCleanDocument(ctx context.Context, uri protocol.Doc
 // superseded.
 //
 // Concurrency: Safe for concurrent use. Acquires the workspace mutex.
-func (w *workspace) setupAnalysisContext(ctx context.Context, uri protocol.DocumentURI, gen uint64) (context.Context, chan struct{}, uint64) {
+func (w *workspace) setupAnalysisContext(ctx context.Context, uri protocol.DocumentURI, request analysisRequest) (context.Context, chan struct{}, uint64) {
 	ctx, l := logger_domain.From(ctx, log)
 
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	if owner, owned := w.inFlight[uri]; owned && owner.gen > gen {
-		l.Debug("Newer analysis already owns URI, aborting older setup",
+	if owner, owned := w.inFlight[uri]; owned && owner.gen > request.generation {
+		l.Debug(ctx, "Newer analysis already owns URI, aborting older setup",
 			logger_domain.String(keyURI, uri.Filename()))
 		deadCtx, cancel := context.WithCancelCause(ctx)
-		cancel(errors.New("analysis superseded before setup by newer document version"))
+		cancel(errAnalysisSuperseded)
 		closed := make(chan struct{})
 		close(closed)
 		return deadCtx, closed, 0
 	}
 
 	if cancelFunc, exists := w.cancelFuncs[uri]; exists {
-		l.Debug("Cancelling previous analysis for URI", logger_domain.String(keyURI, uri.Filename()))
-		cancelFunc(errors.New("analysis superseded by new document version"))
+		l.Debug(ctx, "Cancelling previous analysis for URI", logger_domain.String(keyURI, uri.Filename()))
+		cancelFunc(errAnalysisSuperseded)
 		delete(w.cancelFuncs, uri)
 	}
 
@@ -954,7 +1012,13 @@ func (w *workspace) setupAnalysisContext(ctx context.Context, uri protocol.Docum
 	if w.inFlight == nil {
 		w.inFlight = make(map[protocol.DocumentURI]analysisOwner)
 	}
-	w.inFlight[uri] = analysisOwner{token: token, gen: gen}
+	w.inFlight[uri] = analysisOwner{token: token, gen: request.generation}
+	delete(w.burstStart, uri)
+	delete(w.forced, uri)
+	if request.forced && w.requestedGeneration[uri] == request.generation {
+		content, _ := w.docCache.Get(uri)
+		w.forced[uri] = forcedAnalysis{content: content, token: token, version: w.versions[uri]}
+	}
 
 	doneChan := make(chan struct{})
 	w.analysisDone[uri] = doneChan
@@ -962,22 +1026,22 @@ func (w *workspace) setupAnalysisContext(ctx context.Context, uri protocol.Docum
 	return analysisCtx, doneChan, token
 }
 
-// supersede cancels any active analysis for uri whose generation is older than gen.
+// supersede cancels any active analysis for uri whose generation is older than gen,
+// unless the bounded edit wait forced it.
+//
+// Cancellation leaves ownership with the cancelled analysis until cleanup.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document whose older analysis to
 // cancel.
 // Takes gen (uint64) which is the generation that any older analysis must defer to.
 //
-// Signal cancellation before acquiring a semaphore slot so older work can release its
-// slot. The cancelled analysis retains ownership until its cleanup runs.
-//
 // Concurrency: Safe for concurrent use. Acquires the workspace mutex.
 func (w *workspace) supersede(uri protocol.DocumentURI, gen uint64) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if owner, owned := w.inFlight[uri]; owned && owner.gen < gen {
+	if owner, owned := w.inFlight[uri]; owned && owner.gen < gen && w.forced[uri].token != owner.token {
 		if cancelFunc, exists := w.cancelFuncs[uri]; exists {
-			cancelFunc(errors.New("analysis superseded by newer document version"))
+			cancelFunc(errAnalysisSuperseded)
 			delete(w.cancelFuncs, uri)
 		}
 	}
@@ -997,6 +1061,9 @@ func (w *workspace) cleanupAnalysisContext(ctx context.Context, uri protocol.Doc
 	if owner, owned := w.inFlight[uri]; owned && owner.token == token {
 		delete(w.inFlight, uri)
 		delete(w.cancelFuncs, uri)
+	}
+	if w.forced[uri].token == token {
+		delete(w.forced, uri)
 	}
 	if existingDoneChan, exists := w.analysisDone[uri]; exists && existingDoneChan == doneChan {
 		close(doneChan)
@@ -1021,10 +1088,65 @@ func (w *workspace) settleGeneration(uri protocol.DocumentURI, attemptedGen uint
 	document, exists := w.documents[uri]
 	stillDirty := !exists || document.dirty
 	latest := w.requestedGeneration[uri]
+	if w.scheduledEdits[uri] >= latest {
+		return 0
+	}
 	if _, owned := w.inFlight[uri]; stillDirty && !owned && latest > attemptedGen {
 		return latest
 	}
 	return 0
+}
+
+// inFlightAnalysis returns the done channel of the analysis that owns uri when it
+// analyses gen or a newer generation.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document.
+// Takes gen (uint64) which is the generation the caller would analyse.
+//
+// Returns chan struct{} which closes when that analysis finishes.
+// Returns bool which is false when no such analysis is running.
+//
+// Concurrency: Safe for concurrent use. Acquires the workspace read lock.
+func (w *workspace) inFlightAnalysis(uri protocol.DocumentURI, gen uint64) (chan struct{}, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	owner, owned := w.inFlight[uri]
+	if !owned || owner.gen < gen {
+		return nil, false
+	}
+	done, exists := w.analysisDone[uri]
+	return done, exists
+}
+
+// scheduleEdit records that the analysis of an edit's generation is waiting out the edit
+// analysis delay.
+//
+// Takes uri (protocol.DocumentURI) which identifies the edited document.
+// Takes gen (uint64) which is the edit's generation.
+//
+// Concurrency: Safe for concurrent use. Acquires the workspace mutex.
+func (w *workspace) scheduleEdit(uri protocol.DocumentURI, gen uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.scheduledEdits == nil {
+		w.scheduledEdits = make(map[protocol.DocumentURI]uint64)
+	}
+	w.scheduledEdits[uri] = max(w.scheduledEdits[uri], gen)
+}
+
+// finishScheduledEdit forgets a scheduled edit once its wait is over, unless a newer edit
+// has been scheduled since.
+//
+// Takes uri (protocol.DocumentURI) which identifies the edited document.
+// Takes gen (uint64) which is the generation whose wait ended.
+//
+// Concurrency: Safe for concurrent use. Acquires the workspace mutex.
+func (w *workspace) finishScheduledEdit(uri protocol.DocumentURI, gen uint64) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.scheduledEdits[uri] <= gen {
+		delete(w.scheduledEdits, uri)
+	}
 }
 
 // currentGeneration returns the latest requested content generation for uri.
@@ -1041,29 +1163,87 @@ func (w *workspace) currentGeneration(uri protocol.DocumentURI) uint64 {
 	return w.requestedGeneration[uri]
 }
 
-// commitAnalysedDocument stores newDoc only when gen is still the latest requested
-// content for uri, so a stale build never masks a newer edit.
+// commitAnalysedDocument records the document and queues its diagnostics when the
+// generation is current. Flush the publisher after a successful commit.
+//
+// A forced analysis may commit superseded content if its generation is newer than the
+// last commit. The document remains dirty until the latest edits are analysed.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to commit.
 // Takes newDoc (*document) which is the analysed document to store.
-// Takes gen (uint64) which is the content generation the new document satisfies.
+// Takes owner (analysisOwner) which is the analysis and the generation it satisfies.
+// Takes render (diagnosticsRenderer) which produces the diagnostics to publish for it.
 //
 // Returns bool which is true when the document was committed.
 //
-// Concurrency: Safe for concurrent use. Acquires the workspace mutex.
-func (w *workspace) commitAnalysedDocument(uri protocol.DocumentURI, newDoc *document, gen uint64) bool {
+// Concurrency: Safe for concurrent use. Commits and submits under the workspace mutex, so
+// no newer edit can slip between them.
+func (w *workspace) commitAnalysedDocument(uri protocol.DocumentURI, newDoc *document, owner analysisOwner, render diagnosticsRenderer) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.requestedGeneration[uri] != gen {
-		return false
+	version := w.versions[uri]
+	if w.requestedGeneration[uri] == owner.gen {
+		w.rememberAnalysedContentLocked(uri, newDoc.Content)
+	} else {
+		forced, isForced := w.forced[uri]
+		if !isForced || forced.token != owner.token || owner.gen <= w.committed[uri].gen {
+			return false
+		}
+		newDoc.Content = forced.content
+		newDoc.dirty = true
+		version = forced.version
 	}
 	w.documents[uri] = newDoc
 
 	if w.committedVersion == nil {
 		w.committedVersion = make(map[protocol.DocumentURI]int32)
 	}
-	w.committedVersion[uri] = w.versions[uri]
+	w.committedVersion[uri] = version
+	if w.committed == nil {
+		w.committed = make(map[protocol.DocumentURI]analysisOwner)
+	}
+	w.committed[uri] = owner
+	w.publisher.submit(uri, publishStamp{generation: owner.gen, token: owner.token, phase: phaseFull},
+		safeconv.Int32ToUint32(version), render, false)
 	return true
+}
+
+// forcedInFlight returns the done channel of the forced analysis running for uri.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document.
+//
+// Returns chan struct{} which closes when the forced analysis finishes.
+// Returns bool which is false when no forced analysis is running.
+//
+// Concurrency: Safe for concurrent use. Acquires the workspace read lock.
+func (w *workspace) forcedInFlight(uri protocol.DocumentURI) (chan struct{}, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	forced, isForced := w.forced[uri]
+	if !isForced || w.inFlight[uri].token != forced.token {
+		return nil, false
+	}
+	done, exists := w.analysisDone[uri]
+	return done, exists
+}
+
+// documentAt returns the document analysed for exactly the given generation.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document.
+// Takes gen (uint64) which is the generation the caller read before it waited.
+//
+// Returns *document which is the committed document of that generation.
+// Returns bool which is true when that generation is committed.
+//
+// Concurrency: Safe for concurrent use. Acquires the workspace read lock.
+func (w *workspace) documentAt(uri protocol.DocumentURI, gen uint64) (*document, bool) {
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	document, exists := w.documents[uri]
+	if !exists || document.dirty || w.committed[uri].gen != gen {
+		return nil, false
+	}
+	return document, true
 }
 
 // signalAnalysisComplete sends the piko/analysisComplete notification.
@@ -1076,7 +1256,7 @@ func (w *workspace) signalAnalysisComplete(ctx context.Context, uri protocol.Doc
 
 	conn := w.getConn()
 	if conn == nil {
-		l.Warn("Cannot send piko/analysisComplete notification: conn is nil",
+		l.Warn(ctx, "Cannot send piko/analysisComplete notification: conn is nil",
 			logger_domain.String(keyURI, uri.Filename()))
 		return
 	}
@@ -1085,101 +1265,197 @@ func (w *workspace) signalAnalysisComplete(ctx context.Context, uri protocol.Doc
 	version := w.committedVersion[uri]
 	w.mu.RUnlock()
 
-	l.Debug("Sending piko/analysisComplete notification", logger_domain.String(keyURI, uri.Filename()))
+	l.Debug(ctx, "Sending piko/analysisComplete notification", logger_domain.String(keyURI, uri.Filename()))
 	if err := conn.Notify(ctx, "piko/analysisComplete", &analysisCompleteParams{URI: uri, Version: version}); err != nil {
-		l.Error("Failed to send piko/analysisComplete notification",
+		l.Error(ctx, "Failed to send piko/analysisComplete notification",
 			logger_domain.Error(err),
 			logger_domain.String(keyURI, uri.Filename()))
 	}
 }
 
-// prepareAnalysisInputs gets the module context for the file and discovers its entry
-// points.
+// prepareAnalysisInputs finds the document's module and entry points. Cancellation
+// suppresses failure diagnostics.
 //
 // Takes uri (protocol.DocumentURI) which identifies the file being analysed.
+// Takes owner (analysisOwner) which is the analysis, so a failure is shown only while its
+// generation is current.
 //
-// Returns *ModuleContext which contains the resolver for the file's module.
-// Returns []annotator_dto.EntryPoint which contains the entry points for this module.
-// Returns error when module detection or entry point discovery fails.
+// Returns moduleCtx (*ModuleContext) which contains the resolver for the file's module.
+// Returns entryPoints ([]annotator_dto.EntryPoint) which contains the module's entry
+// points.
+// Returns err (error) when module or entry point discovery fails, or the cancellation
+// cause if the analysis was cancelled.
 func (w *workspace) prepareAnalysisInputs(
 	ctx context.Context,
 	uri protocol.DocumentURI,
+	owner analysisOwner,
 ) (moduleCtx *ModuleContext, entryPoints []annotator_dto.EntryPoint, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 
 	filePath, err := uriToPath(uri)
 	if err != nil {
-		err = fmt.Errorf("invalid file URI: %w", err)
-		w.publishErrorDiagnosticAsync(ctx, uri, err.Error(), "lsp.workspace.prepareAnalysisInputs.uriToPath")
-		return nil, nil, err
+		return nil, nil, w.analysisInputFailure(ctx, uri, owner, fmt.Errorf("invalid file URI: %w", err))
 	}
 
 	moduleCtx, err = w.moduleManager.GetContextForFile(ctx, filePath)
 	if err != nil {
-		err = fmt.Errorf("failed to get module context: %w", err)
-		w.publishErrorDiagnosticAsync(ctx, uri, err.Error(), "lsp.workspace.prepareAnalysisInputs.moduleContext")
-		return nil, nil, err
+		return nil, nil, w.analysisInputFailure(ctx, uri, owner, fmt.Errorf("failed to get module context: %w", err))
+	}
+	if w.docCache != nil {
+		w.docCache.watchModule(ctx, moduleCtx.ModuleRoot)
 	}
 
 	entryPoints, err = moduleCtx.GetEntryPoints(ctx)
 	if err != nil {
-		err = fmt.Errorf("failed to discover project entry points: %w", err)
-		w.publishErrorDiagnosticAsync(ctx, uri, err.Error(), "lsp.workspace.prepareAnalysisInputs.entryPoints")
-		return nil, nil, err
+		return nil, nil, w.analysisInputFailure(ctx, uri, owner, fmt.Errorf("failed to discover project entry points: %w", err))
 	}
 
 	if len(entryPoints) == 0 {
-		l.Warn("No entry points (.pk files in pages/emails) found in module",
+		l.Warn(ctx, "No entry points (.pk files in pages/emails) found in module",
 			logger_domain.String("moduleRoot", moduleCtx.ModuleRoot))
 	}
 
 	return moduleCtx, entryPoints, nil
 }
 
+// analysisInputFailure publishes the failure unless the analysis was cancelled.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document being analysed.
+// Takes owner (analysisOwner) which is the analysis that failed.
+// Takes failure (error) which is the failure to report.
+//
+// Returns error which is the cancellation cause, or failure.
+func (w *workspace) analysisInputFailure(ctx context.Context, uri protocol.DocumentURI, owner analysisOwner, failure error) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	w.publishFailure(context.WithoutCancel(ctx), uri, owner, failure.Error())
+	return failure
+}
+
 // runCoordinatorAnalysis runs the coordinator to build the project.
 //
+// The triggering document's diagnostics are published early, as soon as its component is
+// annotated.
+//
 // Takes uri (protocol.DocumentURI) which identifies the document to analyse.
+// Takes owner (analysisOwner) which is the analysis and the generation it serves.
 // Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the starting points for
 // analysis.
 // Takes resolver (resolver_domain.ResolverPort) which provides path resolution for this
 // build.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which contains the analysis results for
-// the project.
+// Returns *annotator_dto.EditorAnalysis which is the module's full editor analysis.
 // Returns error when the coordinator fails to build the project.
 func (w *workspace) runCoordinatorAnalysis(
 	ctx context.Context,
 	uri protocol.DocumentURI,
+	owner analysisOwner,
 	entryPoints []annotator_dto.EntryPoint,
 	resolver resolver_domain.ResolverPort,
-) (*annotator_dto.ProjectAnnotationResult, error) {
+) (*annotator_dto.EditorAnalysis, error) {
 	causationID := fmt.Sprintf("workspace-analysis-%s", uri)
-	return w.coordinator.GetOrBuildProject(ctx, coordinator_dto.NewEditorAnalysis(entryPoints, resolver, causationID))
+	request := coordinator_dto.NewEditorAnalysis(entryPoints, resolver, causationID).
+		WithAnnotatedComponentSink(w.earlyDiagnosticsSink(ctx, uri, owner)).
+		WithTreeRetention(w.openTreeRetention(uri)).
+		WithParseRetention(w.openParseRetention(uri))
+	return w.buildWithChangeSet(ctx, request, resolver)
 }
 
 // runScopedCoordinatorAnalysis analyses the affected entry points using types from the
 // whole module.
 //
-// A scoped analysis preserves the last full result.
+// The coordinator preserves its last full result. The triggering document's diagnostics
+// are published early, as soon as its component is annotated.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document that triggered the
 // analysis.
+// Takes owner (analysisOwner) which is the analysis and the generation it serves.
 // Takes changed ([]annotator_dto.EntryPoint) which lists the entry points to analyse.
 // Takes all ([]annotator_dto.EntryPoint) which is the module's whole entry point set.
 // Takes resolver (resolver_domain.ResolverPort) which provides path resolution for this
 // build.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which contains the analysis results for
-// the subset.
+// Returns *annotator_dto.EditorAnalysis which is the delta of the analysed subset.
 // Returns error when the coordinator fails to build.
 func (w *workspace) runScopedCoordinatorAnalysis(
 	ctx context.Context,
 	uri protocol.DocumentURI,
+	owner analysisOwner,
 	changed, all []annotator_dto.EntryPoint,
 	resolver resolver_domain.ResolverPort,
-) (*annotator_dto.ProjectAnnotationResult, error) {
+) (*annotator_dto.EditorAnalysis, error) {
 	causationID := fmt.Sprintf("workspace-scoped-analysis-%s", uri)
-	return w.coordinator.GetOrBuildProject(ctx, coordinator_dto.NewEditorTargetedAnalysis(changed, all, resolver, causationID))
+	request := coordinator_dto.NewEditorTargetedAnalysis(changed, all, resolver, causationID).
+		WithAnnotatedComponentSink(w.earlyDiagnosticsSink(ctx, uri, owner)).
+		WithParseRetention(w.openParseRetention(uri))
+	return w.buildWithChangeSet(ctx, request, resolver)
+}
+
+// openTreeRetention keeps the annotated trees for the triggering document and the
+// documents open when analysis starts. The predicate uses a private snapshot that other
+// requests cannot change.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document that triggered the
+// analysis.
+//
+// Returns annotator_dto.TreeRetention which keeps the open documents' trees.
+func (w *workspace) openTreeRetention(uri protocol.DocumentURI) annotator_dto.TreeRetention {
+	return annotator_dto.TreeRetention{Keep: w.openOrTriggering(uri)}
+}
+
+// openParseRetention keeps parsed templates for the triggering document and the documents
+// open when analysis starts. The predicate uses a private snapshot that other requests
+// cannot change.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document that triggered the
+// analysis.
+//
+// Returns annotator_dto.ParseRetention which keeps the open documents' templates.
+func (w *workspace) openParseRetention(uri protocol.DocumentURI) annotator_dto.ParseRetention {
+	return annotator_dto.ParseRetention{Keep: w.openOrTriggering(uri)}
+}
+
+// openOrTriggering returns a predicate accepting the source paths of the documents open
+// now and of the document that triggered an analysis.
+//
+// Takes uri (protocol.DocumentURI) which identifies the triggering document.
+//
+// Returns func(sourcePath string) bool which checks its own copy of the open set.
+//
+// Concurrency: Safe for concurrent use. Acquires a read lock once.
+func (w *workspace) openOrTriggering(uri protocol.DocumentURI) func(sourcePath string) bool {
+	w.mu.RLock()
+	isOpen := w.openComponentsLocked()
+	w.mu.RUnlock()
+	triggering, err := uriToPath(uri)
+	if err != nil {
+		triggering = ""
+	}
+	return func(sourcePath string) bool {
+		return sourcePath == triggering || isOpen(sourcePath)
+	}
+}
+
+// buildWithChangeSet runs an analysis with the changes since the module's previous
+// analysis and advances the change base when a result is available.
+//
+// Takes request (coordinator_dto.PreparedRequest) which is the analysis request.
+// Takes resolver (resolver_domain.ResolverPort) which identifies the module.
+//
+// Returns *annotator_dto.EditorAnalysis which is the coordinator's analysis.
+// Returns error when the coordinator fails to build.
+func (w *workspace) buildWithChangeSet(
+	ctx context.Context,
+	request coordinator_dto.PreparedRequest,
+	resolver resolver_domain.ResolverPort,
+) (*annotator_dto.EditorAnalysis, error) {
+	request, head, tracked := w.withChangeSet(request, resolver)
+	analysis, err := w.coordinator.BuildEditorAnalysis(ctx, request)
+	if tracked && analysis != nil {
+		w.recordChangeBase(resolver, head)
+	}
+	return analysis, err
 }
 
 // copyActionProviders returns a copy of the action providers map.
@@ -1196,40 +1472,38 @@ func (w *workspace) copyActionProviders() map[string]annotator_domain.ActionInfo
 	return providers
 }
 
-// handleNilProjectResult creates a fallback document when the project result is nil.
+// handleNilProjectResult builds a fallback document when analysis yields none.
+//
+// Cancellation publishes nothing. A failure publishes a diagnostic only if its generation
+// is still current.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document that failed.
 // Takes moduleCtx (*ModuleContext) which provides the resolver for the document's module.
 // Takes analysisErr (error) which is the analysis error, if any.
-// Takes gen (uint64) which identifies the analysis generation so superseded results can
-// be discarded.
+// Takes owner (analysisOwner) which identifies the analysis and its generation, so
+// superseded results can be discarded.
 //
 // Returns *document which is a fallback document with cached content.
-// Returns error which is always nil.
+// Returns error when the analysis was cancelled or a newer generation superseded it.
 func (w *workspace) handleNilProjectResult(
 	ctx context.Context,
 	uri protocol.DocumentURI,
 	moduleCtx *ModuleContext,
 	analysisErr error,
-	gen uint64,
+	owner analysisOwner,
 ) (*document, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
+	if errors.Is(analysisErr, context.Canceled) || errors.Is(analysisErr, context.DeadlineExceeded) {
+		l.Debug(ctx, "Analysis cancelled or timed out with no partial result (expected during rapid edits)",
+			logger_domain.String(keyURI, uri.Filename()),
+			logger_domain.Error(analysisErr))
+		return nil, analysisErr
+	}
+
+	message := "Analysis completed but produced no result"
 	if analysisErr != nil {
-		if errors.Is(analysisErr, context.Canceled) || errors.Is(analysisErr, context.DeadlineExceeded) {
-			l.Debug("Analysis cancelled or timed out with no partial result (expected during rapid edits)",
-				logger_domain.String(keyURI, uri.Filename()),
-				logger_domain.Error(analysisErr))
-		} else {
-			l.Error("Analysis failed with no partial result",
-				logger_domain.Error(analysisErr),
-				logger_domain.String(keyURI, uri.Filename()),
-				logger_domain.String("error_type", fmt.Sprintf("%T", analysisErr)))
-			w.publishErrorDiagnosticAsync(ctx, uri, fmt.Sprintf("Analysis failed: %s", analysisErr.Error()), "lsp.workspace.handleNilProjectResult.analysisFailed")
-		}
-	} else {
-		l.Error("Analysis produced no result", logger_domain.String(keyURI, uri.Filename()))
-		w.publishErrorDiagnosticAsync(ctx, uri, "Analysis completed but produced no result", "lsp.workspace.handleNilProjectResult.noResult")
+		message = fmt.Sprintf("Analysis failed: %s", analysisErr.Error())
 	}
 
 	content, _ := w.docCache.Get(uri)
@@ -1238,328 +1512,107 @@ func (w *workspace) handleNilProjectResult(
 	errorDoc.Content = content
 	errorDoc.Resolver = moduleCtx.Resolver
 
-	if !w.commitAnalysedDocument(uri, errorDoc, gen) {
-		l.Trace("Discarding superseded nil-result document (newer edit arrived mid-build)",
+	if !w.commitAnalysedDocument(uri, errorDoc, owner, failureDiagnostics(message)) {
+		l.Trace(ctx, "Discarding superseded nil-result document (newer edit arrived mid-build)",
 			logger_domain.String(keyURI, uri.Filename()))
-		return nil, context.Canceled
+		return nil, errAnalysisSuperseded
 	}
+	l.Error(ctx, "Analysis produced no result",
+		logger_domain.Error(analysisErr),
+		logger_domain.String(keyURI, uri.Filename()))
+	w.publisher.flush(context.WithoutCancel(ctx), uri)
 
 	return errorDoc, nil
 }
 
-// createDocumentFromResult builds a document from the project result.
+// createDocumentFromAnalysis builds a document from an editor analysis.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to create.
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which provides the
-// annotation data for the project.
+// Takes analysis (*annotator_dto.EditorAnalysis) which holds the document's component and
+// the type facts it was annotated against.
+// Takes module (*editorModuleSnapshot) which is the module's shared snapshot holder.
 // Takes moduleCtx (*ModuleContext) which provides the resolver for the document's module.
 //
-// Returns *document which contains the built document with its content, annotations, and
-// analysis data.
-func (w *workspace) createDocumentFromResult(
+// Returns *document which holds the module snapshot and the document's own component.
+func (w *workspace) createDocumentFromAnalysis(
 	ctx context.Context,
 	uri protocol.DocumentURI,
-	projectResult *annotator_dto.ProjectAnnotationResult,
+	analysis *annotator_dto.EditorAnalysis,
+	module *editorModuleSnapshot,
 	moduleCtx *ModuleContext,
 ) *document {
 	content, _ := w.docCache.Get(uri)
 	filePath, _ := uriToPath(uri)
-	annotationResult := w.extractAnnotationResultForURI(projectResult, filePath)
+	component := analysis.Component(filePath)
 
-	w.logAnnotationResultStatus(ctx, uri, filePath, projectResult, annotationResult)
-
-	analysisMap := w.extractTypedAnalysisMap(ctx, uri, annotationResult)
-	typeQuerier := w.getTypeQuerier(ctx)
+	w.logComponentStatus(ctx, uri, filePath, analysis, component)
 
 	return &document{
-		URI:              uri,
-		Content:          content,
-		ProjectResult:    projectResult,
-		AnnotationResult: annotationResult,
-		AnalysisMap:      analysisMap,
-		TypeInspector:    typeQuerier,
-		Resolver:         moduleCtx.Resolver,
-		dirty:            false,
-		SFCResult:        nil,
-		pkcMeta:          nil,
-		sfcOnce:          sync.Once{},
-		pkcOnce:          sync.Once{},
+		URI:           uri,
+		Content:       content,
+		module:        module,
+		component:     component,
+		TypeInspector: w.getTypeQuerier(ctx, analysis),
+		Resolver:      moduleCtx.Resolver,
+		dirty:         false,
+		SFCResult:     nil,
+		pkcMeta:       nil,
+		sfcOnce:       sync.Once{},
+		pkcOnce:       sync.Once{},
+		script:        nil,
+		scriptErr:     nil,
+		scriptOnce:    sync.Once{},
+
+		orderedFallbackScopes: nil,
+		fallbackScopesOnce:    sync.Once{},
 	}
 }
 
-// logAnnotationResultStatus logs debug details about the annotation extraction process.
+// logComponentStatus logs whether the analysis holds the document's component.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document being processed.
 // Takes filePath (string) which provides the file path for logging.
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which holds the
-// project-level annotation data.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which holds the extracted
-// annotation, or nil if extraction failed.
-func (*workspace) logAnnotationResultStatus(
+// Takes analysis (*annotator_dto.EditorAnalysis) which is the analysis searched.
+// Takes component (*annotator_dto.EditorComponent) which is the component found, or nil.
+func (*workspace) logComponentStatus(
 	ctx context.Context,
 	uri protocol.DocumentURI,
 	filePath string,
-	projectResult *annotator_dto.ProjectAnnotationResult,
-	annotationResult *annotator_dto.AnnotationResult,
+	analysis *annotator_dto.EditorAnalysis,
+	component *annotator_dto.EditorComponent,
 ) {
 	_, l := logger_domain.From(ctx, log)
 
-	if annotationResult == nil {
-		l.Warn("extractAnnotationResultForURI returned nil",
+	if component != nil {
+		l.Debug(ctx, "Found the document's analysed component",
 			logger_domain.String(keyURI, uri.Filename()),
-			logger_domain.String("filePath", filePath),
-			logger_domain.Bool("has_virtual_module", projectResult.VirtualModule != nil),
-			logger_domain.Bool("has_graph", projectResult.VirtualModule != nil && projectResult.VirtualModule.Graph != nil))
-
-		if projectResult.VirtualModule != nil && projectResult.VirtualModule.Graph != nil {
-			l.Debug("Available paths in PathToHashedName:",
-				logger_domain.Int("count", len(projectResult.VirtualModule.Graph.PathToHashedName)))
-			for modulePath := range projectResult.VirtualModule.Graph.PathToHashedName {
-				l.Debug("  - Available path:", logger_domain.String("path", modulePath))
-			}
-		}
-	} else {
-		l.Debug("Successfully extracted annotationResult",
-			logger_domain.String(keyURI, uri.Filename()),
-			logger_domain.Bool("has_annotated_ast", annotationResult.AnnotatedAST != nil))
+			logger_domain.Bool("has_annotated_ast", component.Annotation != nil && component.Annotation.AnnotatedAST != nil))
+		return
 	}
-}
-
-// extractTypedAnalysisMap extracts and type-asserts the analysis map from the annotation
-// result.
-//
-// Takes uri (protocol.DocumentURI) which identifies the document for logging.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which contains the analysis
-// map to extract.
-//
-// Returns map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext which maps
-// template nodes to their analysis contexts, or nil if the result is nil or type
-// assertion fails.
-func (*workspace) extractTypedAnalysisMap(
-	ctx context.Context,
-	uri protocol.DocumentURI,
-	annotationResult *annotator_dto.AnnotationResult,
-) map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext {
-	_, l := logger_domain.From(ctx, log)
-
-	if annotationResult == nil || annotationResult.AnalysisMap == nil {
-		return nil
-	}
-
-	typedMap, ok := annotationResult.AnalysisMap.(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)
-	if !ok {
-		l.Warn("AnalysisMap type assertion failed", logger_domain.String(keyURI, uri.Filename()))
-		return nil
-	}
-
-	l.Debug("AnalysisMap extracted successfully",
+	l.Warn(ctx, "Analysis holds no component for the document",
 		logger_domain.String(keyURI, uri.Filename()),
-		logger_domain.Int("entries", len(typedMap)))
-
-	return typedMap
+		logger_domain.String("filePath", filePath),
+		logger_domain.Bool("has_virtual_module", analysis.VirtualModule != nil),
+		logger_domain.Int("components", len(analysis.Components)))
 }
 
-// getTypeQuerier retrieves the TypeQuerier from the TypeInspectorManager.
+// getTypeQuerier selects the type inspector for the facts used to analyse the document.
 //
-// Returns TypeInspectorPort which provides type lookup services, or nil when the manager
-// is unavailable or the querier cannot be obtained.
-func (w *workspace) getTypeQuerier(ctx context.Context) TypeInspectorPort {
-	_, l := logger_domain.From(ctx, log)
-
-	if w.typeInspectorManager == nil {
+// Takes analysis (*annotator_dto.EditorAnalysis) which carries the facts.
+//
+// Returns TypeInspectorPort which provides type lookup services, or nil when the analysis
+// carries no type facts.
+func (w *workspace) getTypeQuerier(ctx context.Context, analysis *annotator_dto.EditorAnalysis) TypeInspectorPort {
+	if w.typeFacts == nil || analysis == nil {
 		return nil
 	}
-
-	typeQuerier, ok := w.typeInspectorManager.GetQuerier()
+	typeQuerier, ok := w.typeFacts.InspectorFor(analysis.Types)
 	if !ok {
-		l.Warn("Failed to get TypeQuerier from TypeInspectorManager")
+		_, l := logger_domain.From(ctx, log)
+		l.Trace(ctx, "Analysis result carries no type facts")
 		return nil
 	}
-
 	return typeQuerier
-}
-
-// extractAnnotationResultForURI extracts the annotation result for a file from the
-// project result using the VirtualModule mapping.
-//
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the full
-// project annotation data including the VirtualModule graph.
-// Takes absPath (string) which is the absolute file path used as a key in
-// PathToHashedName.
-//
-// Returns *annotator_dto.AnnotationResult which is the annotation result for the file, or
-// nil if the file is not found in the project.
-func (*workspace) extractAnnotationResultForURI(
-	projectResult *annotator_dto.ProjectAnnotationResult,
-	absPath string,
-) *annotator_dto.AnnotationResult {
-	if projectResult.VirtualModule == nil || projectResult.VirtualModule.Graph == nil {
-		return nil
-	}
-
-	hashedName, ok := projectResult.VirtualModule.Graph.PathToHashedName[absPath]
-	if !ok {
-		return nil
-	}
-
-	compResult, ok := projectResult.ComponentResults[hashedName]
-	if !ok {
-		return nil
-	}
-
-	return compResult
-}
-
-// publishDiagnostics sends diagnostics for a document to the LSP client.
-//
-// Without a project result, only component diagnostics are current because the gopls
-// overlay belongs to an earlier analysis.
-//
-// Takes uri (protocol.DocumentURI) which identifies the document.
-// Takes document (*document) which contains the project result with diagnostics.
-func (w *workspace) publishDiagnostics(ctx context.Context, uri protocol.DocumentURI, document *document) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Info("publishDiagnostics: Starting",
-		logger_domain.String(keyURI, uri.Filename()),
-		logger_domain.Bool("hasProjectResult", document.ProjectResult != nil))
-
-	client := w.getClient()
-	if client == nil {
-		l.Warn("publishDiagnostics: client is nil, skipping",
-			logger_domain.String(keyURI, uri.Filename()))
-		return
-	}
-
-	var analysisDiagnostics, goplsDiagnostics []protocol.Diagnostic
-	if document.ProjectResult != nil {
-		filePath, err := uriToPath(uri)
-		if err != nil {
-			l.Warn("publishDiagnostics: cannot map URI to a file path", logger_domain.Error(err))
-		} else {
-			analysisDiagnostics = convertDiagnosticsToLSP(ctx, document.ProjectResult.AllDiagnostics, filePath)
-		}
-		goplsDiagnostics = w.goplsDiagnosticsFor(uri)
-	}
-	lspDiagnostics := mergeDiagnostics(analysisDiagnostics, document.getPKCDiagnostics(), goplsDiagnostics)
-
-	l.Info("publishDiagnostics: Publishing diagnostics to client",
-		logger_domain.String(keyURI, uri.Filename()),
-		logger_domain.Int("filteredDiagnostics", len(lspDiagnostics)))
-
-	if err := client.PublishDiagnostics(ctx, &protocol.PublishDiagnosticsParams{
-		URI:         uri,
-		Diagnostics: lspDiagnostics,
-	}); err != nil {
-		l.Error("publishDiagnostics: Error publishing", logger_domain.Error(err))
-	} else {
-		l.Info("publishDiagnostics: Successfully published")
-	}
-}
-
-// publishErrorDiagnosticAsync publishes an error on a tracked goroutine independently of
-// request cancellation.
-//
-// Takes uri (protocol.DocumentURI) which identifies the document to report the error
-// against.
-// Takes message (string) which describes the error to show to the user.
-// Takes component (string) which identifies the call site for panic attribution (use the
-// form "lsp.workspace.<context>").
-func (w *workspace) publishErrorDiagnosticAsync(ctx context.Context, uri protocol.DocumentURI, message, component string) {
-	detached := context.WithoutCancel(ctx)
-	w.spawnTracked(detached, component, func() {
-		w.publishErrorDiagnostic(detached, uri, message)
-	})
-}
-
-// publishErrorDiagnostic sends an error message to the user through the LSP.
-//
-// Takes uri (protocol.DocumentURI) which identifies the document to report the error
-// against.
-// Takes message (string) which describes the error to show to the user.
-func (w *workspace) publishErrorDiagnostic(ctx context.Context, uri protocol.DocumentURI, message string) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Info("publishErrorDiagnostic: Publishing error diagnostic",
-		logger_domain.String(keyURI, uri.Filename()),
-		logger_domain.String("message", message))
-
-	client := w.getClient()
-	if client == nil {
-		l.Warn("publishErrorDiagnostic: client is nil, skipping",
-			logger_domain.String(keyURI, uri.Filename()))
-		return
-	}
-
-	errorDiagnostic := protocol.Diagnostic{
-		Range: protocol.Range{
-			Start: protocol.Position{},
-			End:   protocol.Position{Line: 0, Character: 1},
-		},
-		Severity: protocol.DiagnosticSeverityError,
-		Source:   "pikopls",
-		Message:  message,
-	}
-
-	if err := client.PublishDiagnostics(ctx, &protocol.PublishDiagnosticsParams{
-		URI:         uri,
-		Diagnostics: []protocol.Diagnostic{errorDiagnostic},
-	}); err != nil {
-		l.Error("publishErrorDiagnostic: Error publishing", logger_domain.Error(err))
-	} else {
-		l.Info("publishErrorDiagnostic: Successfully published error diagnostic")
-	}
-}
-
-// mergeScopedAnnotationResults replaces cached components with their targeted rebuilds.
-//
-// Takes cached (*annotator_dto.ProjectAnnotationResult) which is the full project result
-// to merge into.
-// Takes targetedResult (*annotator_dto.ProjectAnnotationResult) which contains the
-// partial rebuild results.
-//
-// Returns *annotator_dto.ProjectAnnotationResult which is the merged result.
-func mergeScopedAnnotationResults(
-	cached *annotator_dto.ProjectAnnotationResult,
-	targetedResult *annotator_dto.ProjectAnnotationResult,
-) *annotator_dto.ProjectAnnotationResult {
-	targetedSourcePaths := make(map[string]bool)
-	if targetedResult.VirtualModule != nil && targetedResult.VirtualModule.Graph != nil {
-		for _, comp := range targetedResult.VirtualModule.Graph.Components {
-			targetedSourcePaths[comp.SourcePath] = true
-		}
-	}
-
-	mergedComponents := make(map[string]*annotator_dto.AnnotationResult, len(cached.ComponentResults))
-	maps.Copy(mergedComponents, cached.ComponentResults)
-	maps.Copy(mergedComponents, targetedResult.ComponentResults)
-
-	mergedSourceContents := make(map[string][]byte, len(cached.AllSourceContents))
-	maps.Copy(mergedSourceContents, cached.AllSourceContents)
-	maps.Copy(mergedSourceContents, targetedResult.AllSourceContents)
-
-	mergedDiagnostics := make([]*ast_domain.Diagnostic, 0, len(cached.AllDiagnostics))
-	for _, d := range cached.AllDiagnostics {
-		if d.SourcePath != "" && targetedSourcePaths[d.SourcePath] {
-			continue
-		}
-		mergedDiagnostics = append(mergedDiagnostics, d)
-	}
-	mergedDiagnostics = append(mergedDiagnostics, targetedResult.AllDiagnostics...)
-
-	virtualModule := cached.VirtualModule
-	if targetedResult.VirtualModule != nil {
-		virtualModule = targetedResult.VirtualModule
-	}
-
-	return &annotator_dto.ProjectAnnotationResult{
-		ComponentResults:        mergedComponents,
-		AllSourceContents:       mergedSourceContents,
-		AllDiagnostics:          mergedDiagnostics,
-		VirtualModule:           virtualModule,
-		FinalAssetManifest:      cached.FinalAssetManifest,
-		AnnotatedComponentCount: len(targetedResult.ComponentResults),
-	}
 }
 
 // newWorkspace creates a new workspace instance.
@@ -1569,35 +1622,45 @@ func mergeScopedAnnotationResults(
 //
 // Returns *workspace which is the set up workspace ready for use.
 func newWorkspace(dependencies workspaceDependencies, rootURI protocol.DocumentURI) *workspace {
-	return &workspace{
-		documents:            make(map[protocol.DocumentURI]*document),
-		coordinator:          dependencies.Coordinator,
-		typeInspectorManager: dependencies.TypeInspectorManager,
-		moduleManager:        dependencies.ModuleManager,
-		client:               dependencies.Client,
-		conn:                 dependencies.Conn,
-		rootURI:              rootURI,
-		docCache:             dependencies.DocCache,
-		actionProviders:      make(map[string]annotator_domain.ActionInfoProvider),
-		cancelFuncs:          make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone:         make(map[protocol.DocumentURI]chan struct{}),
-		versions:             make(map[protocol.DocumentURI]int32),
-		committedVersion:     make(map[protocol.DocumentURI]int32),
-		requestedGeneration:  make(map[protocol.DocumentURI]uint64),
-		inFlight:             make(map[protocol.DocumentURI]analysisOwner),
-		reverseDependencyMap: make(map[string][]string),
-		goplsDiagnostics:     nil,
-		cachedModuleCtx:      nil,
-		goplsOverlays:        nil,
-		cachedProjectResult:  nil,
-		analysisCounter:      0,
-		goroutineWG:          sync.WaitGroup{},
-		spawnMu:              sync.Mutex{},
-		closing:              false,
-		hasInitialBuild:      false,
-		mu:                   sync.RWMutex{},
-		goplsDiagnosticsMu:   sync.Mutex{},
+	w := &workspace{
+		documents:           make(map[protocol.DocumentURI]*document),
+		coordinator:         dependencies.Coordinator,
+		typeFacts:           dependencies.TypeFacts,
+		memoryBudget:        dependencies.MemoryBudget,
+		componentFacts:      dependencies.ComponentFacts,
+		analysedContents:    make(map[protocol.DocumentURI]*analysedContentDigests),
+		lastEditAt:          make(map[protocol.DocumentURI]time.Time),
+		burstStart:          make(map[protocol.DocumentURI]time.Time),
+		forced:              make(map[protocol.DocumentURI]forcedAnalysis),
+		moduleManager:       dependencies.ModuleManager,
+		client:              dependencies.Client,
+		conn:                dependencies.Conn,
+		rootURI:             rootURI,
+		docCache:            dependencies.DocCache,
+		connectionID:        dependencies.ConnectionID,
+		actionProviders:     make(map[string]annotator_domain.ActionInfoProvider),
+		cancelFuncs:         make(map[protocol.DocumentURI]context.CancelCauseFunc),
+		analysisDone:        make(map[protocol.DocumentURI]chan struct{}),
+		versions:            make(map[protocol.DocumentURI]int32),
+		committedVersion:    make(map[protocol.DocumentURI]int32),
+		committed:           make(map[protocol.DocumentURI]analysisOwner),
+		requestedGeneration: make(map[protocol.DocumentURI]uint64),
+		inFlight:            make(map[protocol.DocumentURI]analysisOwner),
+		scheduledEdits:      make(map[protocol.DocumentURI]uint64),
+		modules:             make(map[string]*moduleAnalysisState),
+		goplsDiagnostics:    nil,
+		goplsOverlays:       nil,
+		nextGeneration:      0,
+		analysisCounter:     0,
+		goroutineWG:         sync.WaitGroup{},
+		spawnMu:             sync.Mutex{},
+		closing:             false,
+		mu:                  sync.RWMutex{},
+		goplsDiagnosticsMu:  sync.Mutex{},
+		publisher:           nil,
 	}
+	w.publisher = newDiagnosticsPublisher(w.sendDiagnostics)
+	return w
 }
 
 // mergeDiagnostics combines diagnostic sources, dropping a diagnostic that repeats one
@@ -1627,4 +1690,22 @@ func mergeDiagnostics(sources ...[]protocol.Diagnostic) []protocol.Diagnostic {
 		}
 	}
 	return merged
+}
+
+// openComponentsLocked builds a predicate matching component paths of open documents
+// while the caller holds mu.
+//
+// Returns func(path string) bool which reports whether a path belongs to an open
+// document.
+func (w *workspace) openComponentsLocked() func(path string) bool {
+	open := make(map[string]struct{}, len(w.documents))
+	for uri := range w.documents {
+		if path, err := uriToPath(uri); err == nil {
+			open[path] = struct{}{}
+		}
+	}
+	return func(path string) bool {
+		_, ok := open[path]
+		return ok
+	}
 }

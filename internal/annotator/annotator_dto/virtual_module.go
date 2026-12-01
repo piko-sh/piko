@@ -34,6 +34,20 @@ type VirtualModule struct {
 	// packages.Load.
 	SourceOverlay map[string][]byte
 
+	// GoSourceDigest digests every user Go source file by path and content. The overlay
+	// carries only Go files whose content differs from disk, so type caches key on this
+	// digest to follow edits to the others.
+	GoSourceDigest string
+
+	// GoSourceHashes maps every user Go source file to the xxhash of the content
+	// GoSourceDigest covers.
+	GoSourceHashes map[string]uint64
+
+	// DeclarationMoves maps a virtual Go file path to the declarations a body-only script
+	// edit moved in it since type introspection recorded their positions. Only a fork that
+	// re-virtualised an edited script without introspecting again has entries.
+	DeclarationMoves map[string]DeclarationMoves
+
 	// ComponentsByGoPath maps each canonical Go package path to its component. It is the
 	// main lookup used by stages like TypeResolver to find component metadata.
 	ComponentsByGoPath map[string]*VirtualComponent
@@ -65,6 +79,10 @@ type VirtualComponent struct {
 
 	// RewrittenScriptAST is the parsed Go AST after script block rewrites.
 	RewrittenScriptAST *goast.File
+
+	// DeclarationSourceMap maps the position of each name the virtual Go file declares to
+	// where the component's script declares it.
+	DeclarationSourceMap DeclarationSourceMap
 
 	// PikoAliasToHash maps user import aliases (e.g., "card") to hashed package names (e.g.,
 	// "partials_card_abc123") for Piko imports. This is used during template expression

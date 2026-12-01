@@ -98,10 +98,10 @@ func (d *watermillTaskDispatcher) keepRecurringAlive(ctx context.Context) {
 		seeded, err := d.seedRecurring(ctx, task)
 		switch {
 		case err != nil:
-			l.Warn("Failed to check a recurring task chain", logger_domain.String(payloadKeyDeduplicationKey, task.Key), logger_domain.Error(err))
+			l.Warn(ctx, "Failed to check a recurring task chain", logger_domain.String(payloadKeyDeduplicationKey, task.Key), logger_domain.Error(err))
 		case seeded:
 			orchestrator_domain.RecurringRestartCount.Add(ctx, 1)
-			l.Warn("Recurring task chain had no scheduled run; seeded it again",
+			l.Warn(ctx, "Recurring task chain had no scheduled run; seeded it again",
 				logger_domain.String(payloadKeyDeduplicationKey, task.Key))
 		}
 	}
@@ -127,21 +127,21 @@ func (d *watermillTaskDispatcher) maintainStore(ctx context.Context) {
 	switch {
 	case errors.Is(err, orchestrator_domain.ErrStoreUnsupported):
 	case err != nil:
-		l.Warn("Failed to purge old tasks", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to purge old tasks", logger_domain.Error(err))
 	case purged > 0:
-		l.Internal("Purged completed and failed tasks past their retention", logger_domain.Int(attributeKeyCount, purged))
+		l.Internal(ctx, "Purged completed and failed tasks past their retention", logger_domain.Int(attributeKeyCount, purged))
 	}
 
 	expired, err := d.TaskStore.ListExpiredNodes(ctx, now, maintenanceBatch)
 	if err != nil {
 		if !errors.Is(err, orchestrator_domain.ErrStoreUnsupported) {
-			l.Warn("Failed to list expired node leases", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to list expired node leases", logger_domain.Error(err))
 		}
 		return
 	}
 	for _, instance := range expired {
 		if err := d.TaskStore.DeregisterNode(ctx, instance); err != nil {
-			l.Warn("Failed to remove an expired node lease", logger_domain.String("instance", instance), logger_domain.Error(err))
+			l.Warn(ctx, "Failed to remove an expired node lease", logger_domain.String("instance", instance), logger_domain.Error(err))
 		}
 	}
 }
@@ -243,7 +243,7 @@ func (d *watermillTaskDispatcher) sweepOnce(request orchestrator_domain.SweepReq
 	ctx, l := logger_domain.From(ctx, log)
 
 	if settled := d.RetryPendingSettles(ctx); settled > 0 {
-		l.Internal("Wrote settled tasks whose earlier write failed", logger_domain.Int(attributeKeyCount, settled))
+		l.Internal(ctx, "Wrote settled tasks whose earlier write failed", logger_domain.Int(attributeKeyCount, settled))
 	}
 	d.keepRecurringAlive(ctx)
 	d.maintainStore(ctx)
@@ -265,10 +265,10 @@ func (d *watermillTaskDispatcher) sweepOnce(request orchestrator_domain.SweepReq
 	}
 	result, err := d.SweepPending(ctx, request)
 	if err != nil && ctx.Err() == nil {
-		l.Warn("Lost-message sweep failed", logger_domain.Error(err))
+		l.Warn(ctx, "Lost-message sweep failed", logger_domain.Error(err))
 	}
 	if result.Swept > 0 {
-		l.Internal("Re-dispatched due tasks whose messages may have been lost", logger_domain.Int(attributeKeyCount, result.Swept))
+		l.Internal(ctx, "Re-dispatched due tasks whose messages may have been lost", logger_domain.Int(attributeKeyCount, result.Swept))
 	}
 	return sweepPass{next: result.Next, swept: result.Swept, budget: budget}
 }
@@ -315,7 +315,7 @@ func (d *watermillTaskDispatcher) runRecoverySweep() {
 	ctx, l := logger_domain.From(d.runCtx, log)
 	retry, err := d.RecoverStaleTasks(ctx)
 	if err != nil {
-		l.Warn("stale task recovery failed", logger_domain.Error(err))
+		l.Warn(ctx, "stale task recovery failed", logger_domain.Error(err))
 		return
 	}
 	d.redispatchRecovered(ctx, retry)
@@ -327,7 +327,7 @@ func (d *watermillTaskDispatcher) recoverOrphansAtStart(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	retry, err := d.RecoverOrphansAtStart(ctx)
 	if err != nil {
-		l.Warn("Recovering tasks left processing by an earlier run failed", logger_domain.Error(err))
+		l.Warn(ctx, "Recovering tasks left processing by an earlier run failed", logger_domain.Error(err))
 		return
 	}
 	d.redispatchRecovered(ctx, retry)
@@ -349,7 +349,7 @@ func (d *watermillTaskDispatcher) redispatchRecovered(ctx context.Context, retry
 		task.ExecuteAt = now
 		task.ScheduledExecuteAt = now
 		if scheduleErr := d.DelayedPublisher.Schedule(ctx, task); scheduleErr != nil {
-			l.Warn("Failed to schedule recovered task for dispatch",
+			l.Warn(ctx, "Failed to schedule recovered task for dispatch",
 				logger_domain.String(attributeKeyTaskID, task.ID),
 				logger_domain.Error(scheduleErr))
 			continue
@@ -358,6 +358,6 @@ func (d *watermillTaskDispatcher) redispatchRecovered(ctx context.Context, retry
 	}
 
 	if scheduled > 0 {
-		l.Internal("Scheduled recovered tasks for dispatch", logger_domain.Int(attributeKeyCount, scheduled))
+		l.Internal(ctx, "Scheduled recovered tasks for dispatch", logger_domain.Int(attributeKeyCount, scheduled))
 	}
 }

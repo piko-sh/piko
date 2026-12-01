@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Defines feature flags for controlling which expression features are enabled in
-// different parsing contexts. Provides bitmask constants for identifiers, operators,
-// literals, and advanced features with predefined sets for paths, i18n, and compilation.
-
 import (
 	"fmt"
 )

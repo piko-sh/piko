@@ -179,7 +179,7 @@ func (e *gcExecutor) Execute(ctx context.Context, payload map[string]any) (map[s
 	batchSize := min(max(gcPayloadInt(payload, gcPayloadKeyBatchSize, gcDefaultBatchSize), 1), gcMaxBatchSize)
 	rescheduleSeconds := max(gcPayloadInt(payload, gcPayloadKeyRescheduleSeconds, gcDefaultRescheduleSeconds), gcMinRescheduleSeconds)
 
-	l.Trace("Starting GC task",
+	l.Trace(ctx, "Starting GC task",
 		logger_domain.String(logKeyMode, mode),
 		logger_domain.Int("batch_size", batchSize),
 		logger_domain.Int("reschedule_seconds", rescheduleSeconds))
@@ -200,7 +200,7 @@ func (e *gcExecutor) Execute(ctx context.Context, payload map[string]any) (map[s
 		return nil, err
 	}
 
-	l.Trace("GC task complete",
+	l.Trace(ctx, "GC task complete",
 		logger_domain.String(logKeyMode, mode),
 		logger_domain.Int("deleted_count", deletedCount))
 
@@ -243,7 +243,7 @@ func (e *gcExecutor) processHints(
 	for _, hint := range hints {
 		store, storeErr := e.registryService.GetBlobStore(hint.BackendID)
 		if storeErr != nil {
-			l.Warn("Blob store not found for GC hint, skipping",
+			l.Warn(ctx, "Blob store not found for GC hint, skipping",
 				logger_domain.String(logKeyBackendID, hint.BackendID),
 				logger_domain.String(logKeyStorageKey, hint.StorageKey),
 				logger_domain.Error(storeErr))
@@ -255,7 +255,7 @@ func (e *gcExecutor) processHints(
 		}
 
 		if deleteErr := store.Delete(ctx, hint.StorageKey); deleteErr != nil {
-			l.Warn("Failed to delete blob for GC hint, skipping",
+			l.Warn(ctx, "Failed to delete blob for GC hint, skipping",
 				logger_domain.String(logKeyBackendID, hint.BackendID),
 				logger_domain.String(logKeyStorageKey, hint.StorageKey),
 				logger_domain.Error(deleteErr))
@@ -263,7 +263,7 @@ func (e *gcExecutor) processHints(
 		}
 
 		deletedCount++
-		l.Trace("Deleted blob via GC hint",
+		l.Trace(ctx, "Deleted blob via GC hint",
 			logger_domain.String(logKeyBackendID, hint.BackendID),
 			logger_domain.String(logKeyStorageKey, hint.StorageKey))
 	}
@@ -287,13 +287,13 @@ func (e *gcExecutor) blobStillReferenced(ctx context.Context, storageKey string)
 	ctx, l := logger_domain.From(ctx, log)
 	refCount, err := e.registryService.GetBlobRefCount(ctx, storageKey)
 	if err != nil {
-		l.Warn("Could not confirm blob reference count before GC delete, keeping the blob",
+		l.Warn(ctx, "Could not confirm blob reference count before GC delete, keeping the blob",
 			logger_domain.String(logKeyStorageKey, storageKey),
 			logger_domain.Error(err))
 		return true
 	}
 	if refCount > 0 {
-		l.Trace("Blob referenced again since its GC hint, skipping delete",
+		l.Trace(ctx, "Blob referenced again since its GC hint, skipping delete",
 			logger_domain.String(logKeyStorageKey, storageKey),
 			logger_domain.Int("ref_count", refCount))
 		return true
@@ -322,7 +322,7 @@ func (e *gcExecutor) processOrphans(
 		return 0, fmt.Errorf("collecting referenced keys: %w", err)
 	}
 
-	l.Trace("Collected referenced storage keys",
+	l.Trace(ctx, "Collected referenced storage keys",
 		logger_domain.Int("referenced_key_count", len(referencedKeys)))
 
 	deletedCount := 0
@@ -352,7 +352,7 @@ func (e *gcExecutor) scanBlobStore(
 	ctx, l := logger_domain.From(ctx, log)
 	store, storeErr := e.registryService.GetBlobStore(backendID)
 	if storeErr != nil {
-		l.Warn("Failed to get blob store for orphan scan",
+		l.Warn(ctx, "Failed to get blob store for orphan scan",
 			logger_domain.String(logKeyBackendID, backendID),
 			logger_domain.Error(storeErr))
 		return 0
@@ -361,11 +361,11 @@ func (e *gcExecutor) scanBlobStore(
 	keys, listErr := store.ListKeys(ctx)
 	if listErr != nil {
 		if errors.Is(listErr, registry_domain.ErrKeyListingUnsupported) {
-			l.Trace("Blob store does not support key listing, skipping orphan scan",
+			l.Trace(ctx, "Blob store does not support key listing, skipping orphan scan",
 				logger_domain.String(logKeyBackendID, backendID))
 			return 0
 		}
-		l.Warn("Listing blob keys for orphan scan failed, skipping this backend",
+		l.Warn(ctx, "Listing blob keys for orphan scan failed, skipping this backend",
 			logger_domain.String(logKeyBackendID, backendID),
 			logger_domain.Error(listErr))
 		return 0
@@ -386,7 +386,7 @@ func (e *gcExecutor) scanBlobStore(
 		}
 
 		if deleteErr := store.Delete(ctx, key); deleteErr != nil {
-			l.Warn("Failed to delete orphaned blob",
+			l.Warn(ctx, "Failed to delete orphaned blob",
 				logger_domain.String(logKeyBackendID, backendID),
 				logger_domain.String(logKeyStorageKey, key),
 				logger_domain.Error(deleteErr))
@@ -395,7 +395,7 @@ func (e *gcExecutor) scanBlobStore(
 
 		deletedCount++
 		e.forgetOrphan(backendID, key)
-		l.Trace("Deleted orphaned blob",
+		l.Trace(ctx, "Deleted orphaned blob",
 			logger_domain.String(logKeyBackendID, backendID),
 			logger_domain.String(logKeyStorageKey, key))
 	}
@@ -460,14 +460,14 @@ func (e *gcExecutor) orphanTooYoungToDelete(
 	if ager, ok := store.(blobAger); ok {
 		modifiedAt, err := ager.StatKey(ctx, key)
 		if err != nil {
-			l.Warn("Could not stat orphan candidate, sparing it",
+			l.Warn(ctx, "Could not stat orphan candidate, sparing it",
 				logger_domain.String(logKeyBackendID, backendID),
 				logger_domain.String(logKeyStorageKey, key),
 				logger_domain.Error(err))
 			return true
 		}
 		if time.Since(modifiedAt) < orphanMinimumAge {
-			l.Trace("Sparing young orphan candidate",
+			l.Trace(ctx, "Sparing young orphan candidate",
 				logger_domain.String(logKeyBackendID, backendID),
 				logger_domain.String(logKeyStorageKey, key))
 			return true
@@ -568,7 +568,7 @@ func (e *gcExecutor) reschedule(ctx context.Context, payload map[string]any, del
 		return
 	}
 	if _, err := e.orchestratorService.Schedule(ctx, task, executeAt); err != nil {
-		l.Warn("Failed to reschedule GC task",
+		l.Warn(ctx, "Failed to reschedule GC task",
 			logger_domain.String(logKeyMode, mode),
 			logger_domain.Error(err))
 	}

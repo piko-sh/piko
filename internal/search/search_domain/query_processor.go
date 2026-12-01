@@ -262,7 +262,7 @@ func (qp *QueryProcessor) findCandidatesForTerm(
 	if mode == search_fb.SearchModeSmart {
 		if smartError := qp.findCandidatesSmartMode(term, reader, candidates); smartError != nil {
 			_, warningLogger := logger_domain.From(ctx, nil)
-			warningLogger.Warn("failed to find candidates in smart mode",
+			warningLogger.Warn(ctx, "failed to find candidates in smart mode",
 				logger_domain.String("term", term),
 				logger_domain.Error(smartError))
 		}

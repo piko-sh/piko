@@ -153,12 +153,12 @@ func (c *Container) resolveRequestPathServices(ctx context.Context) (*requestPat
 	}
 	captcha, captchaErr := c.GetCaptchaService()
 	if captchaErr != nil {
-		l.Warn("Captcha service unavailable; captcha-protected actions will be rejected with 403",
+		l.Warn(ctx, "Captcha service unavailable; captcha-protected actions will be rejected with 403",
 			logger_domain.Error(captchaErr))
 	}
 	spamDetect, spamDetectErr := c.GetSpamDetectService()
 	if spamDetectErr != nil {
-		l.Warn("Spam detection service unavailable; spam-protected actions will skip detection",
+		l.Warn(ctx, "Spam detection service unavailable; spam-protected actions will skip detection",
 			logger_domain.Error(spamDetectErr))
 	}
 
@@ -201,10 +201,10 @@ func (c *Container) newVariantGenerator(
 ) daemon_domain.OnDemandVariantGenerator {
 	_, l := logger_domain.From(ctx, log)
 	if c.registryBlobsReadOnly() {
-		l.Internal("Registry blobs are read-only (embedded, no writable storage); on-demand variant generation disabled, unbaked variants fall back to the source asset")
+		l.Internal(ctx, "Registry blobs are read-only (embedded, no writable storage); on-demand variant generation disabled, unbaked variants fall back to the source asset")
 		return nil
 	}
-	l.Internal("On-demand variant generator initialised successfully")
+	l.Internal(ctx, "On-demand variant generator initialised successfully")
 	return daemon_domain.NewOnDemandVariantGenerator(registry, capability, daemon_domain.DefaultOnDemandGeneratorConfig())
 }
 
@@ -219,7 +219,7 @@ func (c *Container) newArtefactMetadataCache(ctx context.Context, subscriptionCt
 
 	cacheService, err := c.GetCacheService()
 	if err != nil {
-		l.Warn("Failed to get cache service, artefact metadata caching disabled", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to get cache service, artefact metadata caching disabled", logger_domain.Error(err))
 		c.subscribeArtefactInvalidation(subscriptionCtx, nil)
 		return nil
 	}
@@ -231,7 +231,7 @@ func (c *Container) newArtefactMetadataCache(ctx context.Context, subscriptionCt
 		WriteExpiration(defaultArtefactMetadataCacheTTL).
 		Build(ctx)
 	if err != nil {
-		l.Warn("Failed to create artefact metadata cache, metadata caching disabled", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to create artefact metadata cache, metadata caching disabled", logger_domain.Error(err))
 		c.subscribeArtefactInvalidation(subscriptionCtx, nil)
 		return nil
 	}

@@ -23,9 +23,9 @@ import (
 	goast "go/ast"
 	"strings"
 
-	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
@@ -46,16 +46,34 @@ type propParser struct {
 
 // collectProps gathers property definitions from a type expression.
 //
+// The type is written in the component's script, so its import alias is resolved once
+// from the script's imports into a canonical string, which names the declaring package.
+//
 // Takes typeExpr (goast.Expr) which is the type to get properties from.
 // Takes importerPackagePath (string) which is the package path for type lookup.
 // Takes importerFilePath (string) which is the file path for type lookup.
 //
 // Returns error when collecting from an embedded field fails.
 func (p *propParser) collectProps(typeExpr goast.Expr, importerPackagePath, importerFilePath string) error {
-	resolvedType, _ := p.inspector.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+	resolvedType, _, resolved := p.inspector.ResolveCanonicalNamedType(typeExpr,
+		p.inspector.CanonicalTypeStringOf(typeExpr, importerPackagePath, importerFilePath))
+	if !resolved {
+		resolvedType, _ = p.inspector.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+	}
 	if resolvedType == nil {
 		return nil
 	}
+	return p.collectFields(resolvedType, importerPackagePath, importerFilePath)
+}
+
+// collectFields gathers property definitions from the fields of a resolved named type.
+//
+// Takes resolvedType (*inspector_dto.Type) which is the type whose fields are props.
+// Takes importerPackagePath (string) which is the package path for embedded lookups.
+// Takes importerFilePath (string) which is the file path for embedded lookups.
+//
+// Returns error when collecting from an embedded field fails.
+func (p *propParser) collectFields(resolvedType *inspector_dto.Type, importerPackagePath, importerFilePath string) error {
 	for _, field := range resolvedType.Fields {
 		if field.IsEmbedded {
 			if err := p.collectFromEmbeddedField(field, importerPackagePath, importerFilePath); err != nil {
@@ -91,15 +109,42 @@ func (p *propParser) collectProps(typeExpr goast.Expr, importerPackagePath, impo
 
 // collectFromEmbeddedField collects properties from an embedded struct field.
 //
+// The embedded type is found through the field's canonical identity, which names its
+// declaring package directly. Only a field without one is resolved from its type string,
+// which is qualified by the imports of the file that declares the field (for a nested
+// embedding another package's file), so it resolves in that declaring context rather than
+// the original importer's.
+//
 // Takes field (*inspector_dto.Field) which is the embedded field to process.
-// Takes importerPackagePath (string) which is the package path of the importer.
-// Takes importerFilePath (string) which is the file path of the importer.
+// Takes importerPackagePath (string) which is the package path of the importer, used when
+// the field records no declaring package.
+// Takes importerFilePath (string) which is the file path of the importer, used when the
+// field records no declaring file.
 //
 // Returns error when property collection fails.
 func (p *propParser) collectFromEmbeddedField(field *inspector_dto.Field, importerPackagePath, importerFilePath string) error {
-	embeddedTypeExpr := goastutil.TypeStringToAST(field.TypeString)
+	packagePath, filePath := embeddedFieldContext(field, importerPackagePath, importerFilePath)
+	if embedded := p.inspector.LookupCanonical(strings.TrimPrefix(field.CanonicalTypeString, "*")); embedded != nil && !embedded.IsAlias {
+		return p.collectFields(embedded, packagePath, filePath)
+	}
 
-	return p.collectProps(embeddedTypeExpr, importerPackagePath, importerFilePath)
+	return p.collectProps(inspector_domain.FieldTypeExpression(field), packagePath, filePath)
+}
+
+// embeddedFieldContext returns the package and file an embedded field's type string is
+// qualified in.
+//
+// Takes field (*inspector_dto.Field) which is the embedded field.
+// Takes importerPackagePath (string) which is the fallback package path.
+// Takes importerFilePath (string) which is the fallback file path.
+//
+// Returns packagePath (string) which is the declaring package, or the fallback.
+// Returns filePath (string) which is the declaring file, or the fallback.
+func embeddedFieldContext(field *inspector_dto.Field, importerPackagePath, importerFilePath string) (packagePath, filePath string) {
+	if field.DeclaringPackagePath == "" || field.DefinitionFilePath == "" {
+		return importerPackagePath, importerFilePath
+	}
+	return field.DeclaringPackagePath, field.DefinitionFilePath
 }
 
 // propParseResult holds the result of parsing a prop tag.
@@ -132,7 +177,7 @@ type propParseResult struct {
 // Returns error when both default and factory tags are set on the same field.
 func (p *propParser) parseFieldAsProp(field *inspector_dto.Field) (string, validPropInfo, error) {
 	tag := inspector_dto.ParseStructTag(field.RawTag)
-	destTypeExpr := goastutil.TypeStringToAST(field.TypeString)
+	destTypeExpr := inspector_domain.FieldTypeExpression(field)
 
 	result := propParseResult{}
 	result.propName = p.parsePropName(field, tag)
@@ -145,14 +190,15 @@ func (p *propParser) parseFieldAsProp(field *inspector_dto.Field) (string, valid
 	p.parseQueryTag(field, tag, destTypeExpr, &result)
 
 	info := validPropInfo{
-		GoFieldName:     field.Name,
-		TypePackagePath: field.PackagePath,
-		DestinationType: destTypeExpr,
-		DefaultValue:    result.defaultValue,
-		FactoryFuncName: result.factoryFunc,
-		IsRequired:      result.isRequired,
-		ShouldCoerce:    result.shouldCoerce,
-		QueryParamName:  result.queryParamName,
+		GoFieldName:              field.Name,
+		TypePackagePath:          field.PackagePath,
+		DestinationType:          destTypeExpr,
+		DestinationCanonicalType: field.CanonicalTypeString,
+		DefaultValue:             result.defaultValue,
+		FactoryFuncName:          result.factoryFunc,
+		IsRequired:               result.isRequired,
+		ShouldCoerce:             result.shouldCoerce,
+		QueryParamName:           result.queryParamName,
 	}
 	return result.propName, info, nil
 }

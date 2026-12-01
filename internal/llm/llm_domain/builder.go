@@ -634,7 +634,7 @@ func (b *CompletionBuilder) Do(ctx context.Context) (*llm_dto.CompletionResponse
 	ctx, l := logger_domain.From(ctx, log)
 	var response *llm_dto.CompletionResponse
 
-	err := l.RunInSpan(ctx, "CompletionBuilder.Do", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "CompletionBuilder.Do", func(spanCtx context.Context) error {
 		start := b.service.clock.Now()
 		defer func() {
 			builderCompleteDuration.Record(spanCtx, float64(b.service.clock.Now().Sub(start).Milliseconds()))
@@ -780,7 +780,7 @@ func (b *CompletionBuilder) loadConversationHistory(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	historyMessages, err := b.memory.GetMessages(ctx, b.conversationID)
 	if err != nil {
-		l.Debug("Failed to load conversation history",
+		l.Debug(ctx, "Failed to load conversation history",
 			logger_domain.String(fieldConversationID, b.conversationID),
 			logger_domain.Error(err),
 		)
@@ -902,7 +902,7 @@ func (b *CompletionBuilder) recordToMemory(ctx context.Context, originalMessages
 
 	for _, message := range originalMessages {
 		if err := b.memory.AddMessage(ctx, b.conversationID, message); err != nil {
-			l.Debug("Failed to record user message to memory",
+			l.Debug(ctx, "Failed to record user message to memory",
 				logger_domain.String(fieldConversationID, b.conversationID),
 				logger_domain.Error(err),
 			)
@@ -911,7 +911,7 @@ func (b *CompletionBuilder) recordToMemory(ctx context.Context, originalMessages
 
 	for _, message := range b.toolLoopMessages {
 		if err := b.memory.AddMessage(ctx, b.conversationID, message); err != nil {
-			l.Debug("Failed to record tool loop message to memory",
+			l.Debug(ctx, "Failed to record tool loop message to memory",
 				logger_domain.String(fieldConversationID, b.conversationID),
 				logger_domain.Error(err),
 			)
@@ -939,7 +939,7 @@ func (b *CompletionBuilder) recordAssistantResponse(ctx context.Context, respons
 	}
 
 	if err := b.memory.AddMessage(ctx, b.conversationID, assistantMessage); err != nil {
-		l.Debug("Failed to record assistant message to memory",
+		l.Debug(ctx, "Failed to record assistant message to memory",
 			logger_domain.String(fieldConversationID, b.conversationID),
 			logger_domain.Error(err),
 		)

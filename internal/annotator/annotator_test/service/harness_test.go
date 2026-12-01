@@ -26,8 +26,10 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,13 +39,21 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_adapters"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/annotator/annotator_test/annotatortest"
+	"piko.sh/piko/internal/annotator/annotator_test/componentguard"
+	"piko.sh/piko/internal/ast/ast_adapters"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/ast/ast_test/annotationparity"
+	"piko.sh/piko/internal/coordinator/coordinator_adapters"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
+	"piko.sh/safedisk"
 
 	esbuildconfig "piko.sh/piko/internal/esbuild/config"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 )
 
 var (
@@ -114,6 +124,7 @@ type PropDataSourceAssertion struct {
 }
 
 func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 	testSpecPath := filepath.Join(tc.Path, "testspec.json")
 	specBytes, err := os.ReadFile(testSpecPath)
 	require.NoError(t, err, "Failed to read testspec.json for %s", tc.Name)
@@ -138,11 +149,12 @@ func runTestCase(t *testing.T, tc testCase) {
 		inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)),
 	)
 
-	cache := annotator_adapters.NewComponentCache()
+	cache := componentguard.NewCache(annotator_adapters.NewComponentCache())
 	service := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
 		Resolver:            resolver,
 		FSReader:            fsReader,
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: harnessTypeInspectorConfig,
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         annotator_domain.AnnotatorPathsConfig{},
 		Cache:               cache,
@@ -150,14 +162,18 @@ func runTestCase(t *testing.T, tc testCase) {
 		CollectionService:   nil,
 		EnableDebugLogFiles: true,
 		DebugLogDir:         "tmp/logs",
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	moduleName := resolver.GetModuleName()
 	require.NotEmpty(t, moduleName, "Resolver failed to detect a module name from go.mod")
 
 	entryPointModulePath := filepath.ToSlash(filepath.Join(moduleName, tc.EntryFile))
 
-	annotationResult, compilationLogs, err := service.Annotate(context.Background(), entryPointModulePath, true)
+	annotationResult, projectDiagnostics, compilationLogs, err := annotatortest.AnnotateEntry(t.Context(), service, resolver, entryPointModulePath)
+	assert.Empty(t, cache.Changed(), "a full annotation run wrote to components shared through the component cache")
+	if annotationResult != nil {
+		assert.Positive(t, cache.Recorded(), "the component cache guard recorded no component, so it checked nothing")
+	}
 
 	if err != nil {
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
@@ -182,7 +198,7 @@ func runTestCase(t *testing.T, tc testCase) {
 			t.Logf("Received a non-semantic fatal error: %v", err)
 		}
 	} else if annotationResult != nil {
-		allDiagnostics = annotationResult.AnnotatedAST.Diagnostics
+		allDiagnostics = projectDiagnostics
 	}
 
 	if spec.ShouldError {
@@ -203,7 +219,7 @@ func runTestCase(t *testing.T, tc testCase) {
 			assert.Equal(t, diagCheck.Severity, actualDiag.Severity.String(), "Diagnostic #%d severity mismatch", i+1)
 			assert.Contains(t, actualDiag.Message, diagCheck.MessageContains, "Diagnostic #%d message mismatch", i+1)
 			if diagCheck.OnLine != nil {
-				assert.Equal(t, *diagCheck.OnLine, actualDiag.Location.Line, "Diagnostic #%d line number mismatch", i+1)
+				assert.Equal(t, *diagCheck.OnLine, int(actualDiag.Location.Line), "Diagnostic #%d line number mismatch", i+1)
 			}
 		} else {
 			t.Errorf("Expected diagnostic #%d ('%s') but only found %d diagnostics", i+1, diagCheck.MessageContains, len(allDiagnostics))
@@ -234,13 +250,43 @@ func runTestCase(t *testing.T, tc testCase) {
 			"SitemapNoindex mismatch: expected %v", *spec.ExpectSitemapNoindex)
 	}
 
+	assertDeclarationsNameTheirSymbols(t, annotationResult)
 	generateAndCheckGoldenFiles(t, tc, annotationResult)
+	assertPersistedRoundTrip(t, annotationResult, allDiagnostics)
+}
+
+func assertPersistedRoundTrip(t *testing.T, annotationResult *annotator_dto.AnnotationResult, diagnostics []*ast_domain.Diagnostic) {
+	t.Helper()
+	sandbox, err := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sandbox.Close() })
+	store, err := coordinator_adapters.NewDiskAnnotationEntryStore(sandbox, "annotator-harness")
+	require.NoError(t, err)
+	persisted := *annotationResult
+	persisted.EditorScopes = nil
+	persisted.VirtualModule = nil
+	persisted.Identity = 0
+	entry := &coordinator_domain.PersistedAnnotationEntry{Result: &persisted, StyleDigests: nil, Diagnostics: diagnostics}
+
+	err = store.Store(t.Context(), "0123456789abcdef", entry)
+	if errors.Is(err, ast_adapters.ErrNonPersistedAnnotation) {
+		return
+	}
+	require.NoError(t, err)
+	loaded, err := store.Load(t.Context(), "0123456789abcdef")
+	require.NoError(t, err)
+
+	assert.Empty(t, annotationparity.Difference(entry, loaded), "the persisted annotation result differs from the annotated one")
 }
 
 type realFSReader struct{}
 
 func (r *realFSReader) ReadFile(_ context.Context, filePath string) ([]byte, error) {
 	return os.ReadFile(filePath)
+}
+
+func (r *realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
 func assertNode(t *testing.T, annotatedAST *ast_domain.TemplateAST, assertion NodeAssertion, baseDir string) {
@@ -337,6 +383,7 @@ func assertNode(t *testing.T, annotatedAST *ast_domain.TemplateAST, assertion No
 }
 
 func assertSubAnnotation(t *testing.T, node *ast_domain.TemplateNode, details *NodeAssertDetailsWithTarget, targetType string) {
+	t.Helper()
 	if details == nil {
 		return
 	}
@@ -369,8 +416,8 @@ func assertSubAnnotation(t *testing.T, node *ast_domain.TemplateNode, details *N
 		targetIdentifier = fmt.Sprintf("interpolation '{{%s}}'", details.RawExpression)
 		var found bool
 		node.Walk(func(n *ast_domain.TemplateNode) bool {
-			for i := range n.RichText {
-				part := &n.RichText[i]
+			for i := range n.RichText() {
+				part := &n.RichText()[i]
 				if !part.IsLiteral && part.RawExpression == details.RawExpression {
 					targetAnnotation = part.GoAnnotations
 					found = true
@@ -396,6 +443,7 @@ func assertSubAnnotation(t *testing.T, node *ast_domain.TemplateNode, details *N
 }
 
 func assertOnSubExpression(t *testing.T, node *ast_domain.TemplateNode, assertions []SubExpressionAssertion) {
+	t.Helper()
 	if len(assertions) == 0 {
 		return
 	}
@@ -403,56 +451,56 @@ func assertOnSubExpression(t *testing.T, node *ast_domain.TemplateNode, assertio
 	var allExpressionsInSubtree []ast_domain.Expression
 	node.Walk(func(n *ast_domain.TemplateNode) bool {
 
-		if n.DirIf != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirIf.Expression)
+		if n.GetDirective(ast_domain.DirectiveIf) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveIf).Expression)
 		}
-		if n.DirElseIf != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirElseIf.Expression)
+		if n.GetDirective(ast_domain.DirectiveElseIf) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveElseIf).Expression)
 		}
-		if n.DirFor != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirFor.Expression)
+		if n.GetDirective(ast_domain.DirectiveFor) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveFor).Expression)
 		}
-		if n.DirShow != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirShow.Expression)
+		if n.GetDirective(ast_domain.DirectiveShow) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveShow).Expression)
 		}
-		if n.DirModel != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirModel.Expression)
+		if n.GetDirective(ast_domain.DirectiveModel) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveModel).Expression)
 		}
-		if n.DirClass != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirClass.Expression)
+		if n.GetDirective(ast_domain.DirectiveClass) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveClass).Expression)
 		}
-		if n.DirStyle != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirStyle.Expression)
+		if n.GetDirective(ast_domain.DirectiveStyle) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveStyle).Expression)
 		}
-		if n.DirText != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirText.Expression)
+		if n.GetDirective(ast_domain.DirectiveText) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveText).Expression)
 		}
-		if n.DirHTML != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirHTML.Expression)
+		if n.GetDirective(ast_domain.DirectiveHTML) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveHTML).Expression)
 		}
-		if n.DirKey != nil {
-			allExpressionsInSubtree = append(allExpressionsInSubtree, n.DirKey.Expression)
+		if n.GetDirective(ast_domain.DirectiveKey) != nil {
+			allExpressionsInSubtree = append(allExpressionsInSubtree, n.GetDirective(ast_domain.DirectiveKey).Expression)
 		}
 
-		for _, dirs := range n.OnEvents {
+		for _, dirs := range n.OnEvents() {
 			for _, d := range dirs {
 				allExpressionsInSubtree = append(allExpressionsInSubtree, d.Expression)
 			}
 		}
-		for _, dirs := range n.CustomEvents {
+		for _, dirs := range n.CustomEvents() {
 			for _, d := range dirs {
 				allExpressionsInSubtree = append(allExpressionsInSubtree, d.Expression)
 			}
 		}
-		for _, d := range n.Binds {
+		for _, d := range n.Binds() {
 			if d != nil {
 				allExpressionsInSubtree = append(allExpressionsInSubtree, d.Expression)
 			}
 		}
-		for _, dynAttr := range n.DynamicAttributes {
+		for _, dynAttr := range n.DynamicAttributes() {
 			allExpressionsInSubtree = append(allExpressionsInSubtree, dynAttr.Expression)
 		}
-		for _, part := range n.RichText {
+		for _, part := range n.RichText() {
 			if !part.IsLiteral {
 				allExpressionsInSubtree = append(allExpressionsInSubtree, part.Expression)
 			}
@@ -517,11 +565,12 @@ func assertOnSubExpression(t *testing.T, node *ast_domain.TemplateNode, assertio
 }
 
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, annotationResult *annotator_dto.AnnotationResult) {
+	t.Helper()
 	baseDir := filepath.Join(tc.Path, "src")
 	sanitisedAST := ast_domain.SanitiseForEncoding(annotationResult.AnnotatedAST, baseDir)
 	ast_domain.SortAttributesByName(sanitisedAST)
-	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)
-	actualASTCompile := ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "test")
+	actualASTDump := withModuleCachePlaceholder(t, baseDir, ast_domain.DumpAST(context.Background(), sanitisedAST))
+	actualASTCompile := withModuleCachePlaceholder(t, baseDir, ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "test"))
 
 	goldenDir := filepath.Join(tc.Path, "golden")
 	goldenASTPath := filepath.Join(goldenDir, "golden.ast")
@@ -554,6 +603,29 @@ func generateAndCheckGoldenFiles(t *testing.T, tc testCase, annotationResult *an
 	}
 }
 
+var (
+	moduleCacheDirectory = sync.OnceValues(func() (string, error) {
+		output, err := exec.Command("go", "env", "GOMODCACHE").Output()
+		if err != nil {
+			return "", fmt.Errorf("finding the module cache: %w", err)
+		}
+		return strings.TrimSpace(string(output)), nil
+	})
+)
+
+func withModuleCachePlaceholder(t *testing.T, baseDir, output string) string {
+	t.Helper()
+	moduleCache, err := moduleCacheDirectory()
+	require.NoError(t, err)
+	absoluteBase, err := filepath.Abs(baseDir)
+	require.NoError(t, err)
+	relative, err := filepath.Rel(absoluteBase, moduleCache)
+	if err != nil {
+		return output
+	}
+	return strings.ReplaceAll(output, filepath.ToSlash(relative)+"/", "$GOMODCACHE/")
+}
+
 func fileExists(filename string) bool {
 	info, err := os.Stat(filename)
 	if os.IsNotExist(err) {
@@ -563,6 +635,7 @@ func fileExists(filename string) bool {
 }
 
 func getAllSource(t *testing.T, srcDir string) map[string][]byte {
+	t.Helper()
 	sources := make(map[string][]byte)
 	err := filepath.Walk(srcDir, func(path string, info fs.FileInfo, err error) error {
 		require.NoError(t, err)
@@ -587,6 +660,7 @@ func normaliseExprString(s string) string {
 }
 
 func findExpressionNode(t *testing.T, root ast_domain.Expression, rawTarget string) ast_domain.Expression {
+	t.Helper()
 	var found ast_domain.Expression
 	normalisedTarget := normaliseExprString(rawTarget)
 
@@ -604,6 +678,7 @@ func findExpressionNode(t *testing.T, root ast_domain.Expression, rawTarget stri
 }
 
 func walkExpression(t *testing.T, expression ast_domain.Expression, visitor func(ast_domain.Expression) bool, depth int) {
+	t.Helper()
 	if expression == nil {
 		return
 	}
@@ -680,4 +755,55 @@ func getAnnotationFromExpression(expression ast_domain.Expression) *ast_domain.G
 	default:
 		return nil
 	}
+}
+
+func harnessTypeInspectorConfig(baseDir, moduleName string) inspector_dto.Config {
+	return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+}
+
+func assertDeclarationsNameTheirSymbols(t *testing.T, annotationResult *annotator_dto.AnnotationResult) {
+	t.Helper()
+	var misplaced []string
+	annotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+		ast_domain.WalkNodeExpressions(node, func(expression ast_domain.Expression) {
+			ast_domain.VisitExpression(expression, func(visited ast_domain.Expression) bool {
+				if problem := declarationProblem(annotationResult.VirtualModule, getAnnotationFromExpression(visited)); problem != "" {
+					misplaced = append(misplaced, problem)
+				}
+				return true
+			})
+		})
+		return true
+	})
+	assert.Empty(t, misplaced, "every declaration location names its symbol at that line and column")
+}
+
+func declarationProblem(virtualModule *annotator_dto.VirtualModule, annotation *ast_domain.GoGeneratorAnnotation) string {
+	if annotation == nil || annotation.Symbol == nil || annotation.GeneratedSourcePath == nil || annotation.Symbol.DeclarationLocation.Line <= 0 {
+		return ""
+	}
+	declaringFile := *annotation.GeneratedSourcePath
+	for _, component := range virtualModule.ComponentsByHash {
+		if component.VirtualGoFilePath == declaringFile && component.Source != nil {
+			declaringFile = component.Source.SourcePath
+		}
+	}
+	if !strings.HasSuffix(declaringFile, ".pk") && !strings.HasSuffix(declaringFile, ".go") {
+		return ""
+	}
+	content, err := os.ReadFile(declaringFile)
+	if err != nil {
+		return ""
+	}
+	location := annotation.Symbol.DeclarationLocation
+	lines := strings.Split(string(content), "\n")
+	name := annotation.Symbol.Name
+	if int(location.Line) <= len(lines) {
+		line := lines[location.Line-1]
+		start := int(location.Column) - 1
+		if start >= 0 && start <= len(line) && strings.HasPrefix(line[start:], name) {
+			return ""
+		}
+	}
+	return fmt.Sprintf("%s:%d:%d does not declare %s", filepath.Base(declaringFile), location.Line, location.Column, name)
 }

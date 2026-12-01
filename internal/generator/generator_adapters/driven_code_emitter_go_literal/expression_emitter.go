@@ -74,17 +74,17 @@ var (
 
 	// coercionFunctionNames maps coercion built-in function names.
 	coercionFunctionNames = map[string]bool{
-		"string":  true,
-		"int":     true,
-		"int64":   true,
-		"int32":   true,
-		"int16":   true,
-		"float":   true,
-		"float64": true,
-		"float32": true,
-		"bool":    true,
-		"decimal": true,
-		"bigint":  true,
+		StringTypeName:  true,
+		IntTypeName:     true,
+		Int64TypeName:   true,
+		Int32TypeName:   true,
+		Int16TypeName:   true,
+		"float":         true,
+		Float64TypeName: true,
+		Float32TypeName: true,
+		BoolTypeName:    true,
+		"decimal":       true,
+		"bigint":        true,
 	}
 
 	_ ExpressionEmitter = (*expressionEmitter)(nil)

@@ -23,10 +23,13 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"piko.sh/piko/internal/render/render_domain"
 )
 
 // ValidateProviderConfiguration checks that all default provider names match registered
-// providers. This finds setup errors early, before services start.
+// providers and that values set through options are valid, so setup errors fail start-up
+// before services start.
 //
 // Returns error when a default provider is set but not registered.
 func (c *Container) ValidateProviderConfiguration() error {
@@ -60,6 +63,12 @@ func (c *Container) ValidateProviderConfiguration() error {
 		errs = append(errs, err)
 	}
 	if err := c.validateLLMProviders(); err != "" {
+		errs = append(errs, err)
+	}
+	if err := c.validatePMLBreakpoint(); err != "" {
+		errs = append(errs, err)
+	}
+	if err := c.validateOptionValues(); err != "" {
 		errs = append(errs, err)
 	}
 
@@ -244,6 +253,47 @@ func (c *Container) validateLLMProviders() string {
 			c.llmDefaultProvider, providerNames(c.llmProviders))
 	}
 	return ""
+}
+
+// validatePMLBreakpoint checks that the PML email breakpoint is a length an email media
+// query accepts.
+//
+// Returns string which is empty when the breakpoint is unset or valid, or an error
+// message otherwise.
+func (c *Container) validatePMLBreakpoint() string {
+	if c.pmlBreakpoint == "" || render_domain.IsEmailBreakpointLength(c.pmlBreakpoint) {
+		return ""
+	}
+	return fmt.Sprintf("PML breakpoint %q is not an unsigned number followed by px, em, rem or pt",
+		c.pmlBreakpoint)
+}
+
+// validateOptionValues checks that the spam and captcha score thresholds are in [0, 1]
+// and the action query argument limit is positive.
+//
+// Returns string which is empty when every value is unset or valid, or an error message
+// naming each value that is not.
+func (c *Container) validateOptionValues() string {
+	if c.configServerOverrides == nil {
+		return ""
+	}
+	overrides := c.configServerOverrides
+	var problems []string
+	for _, threshold := range []struct {
+		value *float64
+		label string
+	}{
+		{value: overrides.Security.SpamDetectScoreThreshold, label: "spam detection score threshold"},
+		{value: overrides.Security.CaptchaScoreThreshold, label: "captcha score threshold"},
+	} {
+		if threshold.value != nil && (*threshold.value < 0 || *threshold.value > 1) {
+			problems = append(problems, fmt.Sprintf("%s %v is outside the range 0 to 1", threshold.label, *threshold.value))
+		}
+	}
+	if limit := overrides.Network.MaxActionQueryArguments; limit != nil && *limit <= 0 {
+		problems = append(problems, fmt.Sprintf("max action query arguments %d must be greater than zero", *limit))
+	}
+	return strings.Join(problems, "; ")
 }
 
 // providerNames gets the keys from a map and formats them as a list.

@@ -20,6 +20,7 @@ package testutil
 
 import (
 	"context"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -230,6 +231,16 @@ type FSReader struct{}
 // Returns error when the file cannot be read.
 func (*FSReader) ReadFile(_ context.Context, filePath string) ([]byte, error) {
 	return os.ReadFile(filePath)
+}
+
+// StatFile reads file metadata and follows symbolic links.
+//
+// Takes filePath (string) which names the file or directory.
+//
+// Returns fs.FileInfo which describes the target on success.
+// Returns error when the target cannot be reached.
+func (*FSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
 // FSWriter is a no-op file system writer for integration tests. It stops any writes to

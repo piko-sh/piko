@@ -20,6 +20,7 @@ package i18n_domain
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -110,8 +111,8 @@ func ClearExpressionCache() {
 	expressionCache = sync.Map{}
 }
 
-// Render renders a translation entry with the given variables and count. This is a helper
-// function for simple use cases with map-based variables.
+// Render formats a translation using the supplied variables and plural count. Missing
+// parsed expressions are resolved on a copy of the entry's parts.
 //
 // Takes entry (*Entry) which is the translation entry to render.
 // Takes vars (map[string]any) which provides variable values for template substitution.
@@ -120,14 +121,12 @@ func ClearExpressionCache() {
 // Takes buffer (*StrBuf) which is a reusable buffer for faster rendering.
 //
 // Returns string which is the rendered translation, or empty if entry is nil.
-func Render(entry *Entry, vars map[string]any, count *int, locale string, buffer *StrBuf) string {
+func Render(ctx context.Context, entry *Entry, vars map[string]any, count *int, locale string, buffer *StrBuf) string {
 	if entry == nil {
 		return ""
 	}
 
 	buffer.Reset()
-
-	parts := selectEntryParts(entry, count, locale)
 
 	scope := vars
 	if count != nil {
@@ -137,16 +136,14 @@ func Render(entry *Entry, vars map[string]any, count *int, locale string, buffer
 		scope["count"] = *count
 	}
 
-	ctx := &renderContext{
+	return renderTemplate(parsedParts(ctx, selectEntryParts(entry, count, locale)), &renderContext{
 		scope:    scope,
 		resolver: nil,
 		locale:   locale,
 		count:    count,
 		buffer:   buffer,
 		depth:    0,
-	}
-
-	return renderTemplate(parts, ctx)
+	})
 }
 
 // getOrParseExpression returns a cached expression or parses and caches it.
@@ -154,14 +151,13 @@ func Render(entry *Entry, vars map[string]any, count *int, locale string, buffer
 // Takes source (string) which contains the expression text to parse.
 //
 // Returns ast_domain.Expression which is the parsed expression, or nil if parsing failed.
-func getOrParseExpression(source string) ast_domain.Expression {
+func getOrParseExpression(ctx context.Context, source string) ast_domain.Expression {
 	if cached, ok := expressionCache.Load(source); ok {
 		if expression, assertOk := cached.(ast_domain.Expression); assertOk {
 			return expression
 		}
 	}
 
-	ctx := context.Background()
 	parser := ast_domain.NewExpressionParser(ctx, source, "i18n")
 	expression, diagnostics := parser.ParseExpression(ctx)
 	parser.Release()
@@ -206,29 +202,20 @@ func renderTemplate(parts []TemplatePart, ctx *renderContext) string {
 	return ctx.buffer.String()
 }
 
-// renderExpressionPart renders a ${expression} part by evaluating it and writing the
-// result to the output buffer.
+// renderExpressionPart writes an expression's result, or its source text when no parsed
+// expression or result is available.
 //
 // Takes part (*TemplatePart) which contains the expression to render.
 // Takes ctx (*renderContext) which provides the output buffer and locale.
 func renderExpressionPart(part *TemplatePart, ctx *renderContext) {
-	expression := part.Expression
-	if expression == nil {
-		expression = getOrParseExpression(part.ExprSource)
-		if expression == nil {
-			ctx.buffer.WriteString("${")
-			ctx.buffer.WriteString(part.ExprSource)
-			_ = ctx.buffer.WriteByte('}')
-			return
-		}
-		part.Expression = expression
+	if part.Expression == nil {
+		writeExpressionSource(part, ctx)
+		return
 	}
 
-	result := ast_domain.EvaluateExpression(expression, ctx.scope)
+	result := ast_domain.EvaluateExpression(part.Expression, ctx.scope)
 	if result == nil {
-		ctx.buffer.WriteString("${")
-		ctx.buffer.WriteString(part.ExprSource)
-		_ = ctx.buffer.WriteByte('}')
+		writeExpressionSource(part, ctx)
 		return
 	}
 
@@ -240,6 +227,17 @@ func renderExpressionPart(part *TemplatePart, ctx *renderContext) {
 	default:
 		ctx.buffer.WriteAny(result)
 	}
+}
+
+// writeExpressionSource writes a part's expression as its ${source} text, for an
+// expression that has no parsed form or evaluates to nothing.
+//
+// Takes part (*TemplatePart) which holds the expression source.
+// Takes ctx (*renderContext) which provides the output buffer.
+func writeExpressionSource(part *TemplatePart, ctx *renderContext) {
+	ctx.buffer.WriteString("${")
+	ctx.buffer.WriteString(part.ExprSource)
+	_ = ctx.buffer.WriteByte('}')
 }
 
 // renderLinkedMessagePart renders a @linked.message part by resolving the linked message
@@ -348,33 +346,6 @@ func buildScopeFromVars(vars varLookup, parts []TemplatePart) map[string]any {
 	return scope
 }
 
-// renderSimple renders a template string with variables. This is a helper function for
-// templates that have not been parsed beforehand.
-//
-// Takes template (string) which is the template string to render.
-// Takes vars (map[string]any) which holds the values for substitution.
-// Takes buffer (*StrBuf) which is a reusable buffer for building the output.
-//
-// Returns string which is the rendered template, or the original template if parsing
-// fails.
-func renderSimple(template string, vars map[string]any, buffer *StrBuf) string {
-	parts, errs := ParseTemplate(template)
-	if len(errs) > 0 || len(parts) == 0 {
-		return template
-	}
-
-	ctx := &renderContext{
-		scope:    vars,
-		resolver: nil,
-		locale:   "",
-		count:    nil,
-		buffer:   buffer,
-		depth:    0,
-	}
-
-	return renderTemplate(parts, ctx)
-}
-
 // selectEntryParts picks the plural form for count when the entry has plural forms,
 // otherwise the entry's own template parts. Entries that were not parsed when loaded are
 // parsed here.
@@ -415,6 +386,23 @@ func renderTimeParts(template string) []TemplatePart {
 	parts, messages := ParseTemplate(template)
 	if len(messages) > 0 {
 		return []TemplatePart{newLiteralPart(template)}
+	}
+	return parts
+}
+
+// parsedParts parses missing expressions in a copy of the parts.
+//
+// Takes parts ([]TemplatePart) which holds the parts to render.
+//
+// Returns []TemplatePart which is parts itself when every expression is parsed, or a
+// parsed copy.
+func parsedParts(ctx context.Context, parts []TemplatePart) []TemplatePart {
+	for i := range parts {
+		if parts[i].Kind == PartExpression && parts[i].Expression == nil {
+			parsed := slices.Clone(parts)
+			preparseExpressions(ctx, parsed)
+			return parsed
+		}
 	}
 	return parts
 }

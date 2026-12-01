@@ -79,27 +79,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1         *pikoruntime.TemplateNode // SOURCE: ../../../testdata-modules/layout-primitives/layouts/Container.pk, LINE: 22
-	staticNode_1_child_0 *pikoruntime.TemplateNode // SOURCE: ../../../testdata-modules/layout-primitives/layouts/Container.pk, LINE: 23
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: ../../../testdata-modules/layout-primitives/layouts/Container.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "container"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_layout_primitives_layouts_container_5c8b63f6"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "layouts/Container"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "slot"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_layout_primitives_layouts_container_5c8b63f6"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"container\" partial=\"testdata_modules_layout_primitives_layouts_container_5c8b63f6\" partial_name=\"layouts/Container\"><slot partial=\"testdata_modules_layout_primitives_layouts_container_5c8b63f6\" p-key=\"r.0:0\"></slot></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_061_external_module_components/dist/partials/testdata_modules_layout_primitives_layouts_container_5c8b63f6", BuildAST)

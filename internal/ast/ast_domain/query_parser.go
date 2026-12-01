@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Parses CSS selector strings into structured selector sets for querying AST nodes with
-// support for complex selectors. Implements pooled QueryParser instances that handle
-// element selectors, classes, IDs, attributes, pseudo-classes, and combinators.
-
 import (
 	"slices"
 	"strings"

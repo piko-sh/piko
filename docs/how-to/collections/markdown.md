@@ -1,6 +1,6 @@
 ---
-title: How to build a markdown-driven page
-description: Read markdown files with frontmatter, generate routes from them, and render their content.
+title: How to build a Markdown-driven page
+description: Read Markdown files with frontmatter, generate routes from them, and render their content.
 nav:
   sidebar:
     section: "how-to"
@@ -10,11 +10,11 @@ nav:
 
 # How to build a Markdown-driven page
 
-This guide shows how to turn a folder of markdown files into routes, with each file's frontmatter binding to the page's render context. See the [collections reference](../../reference/collections-api.md) for the full API.
+This guide shows how to turn a folder of Markdown files into routes, with each file's frontmatter bound to the page's render context.
 
 ## Create the content directory
 
-Collections live under `content/`. One directory per collection:
+Collections live under `content/`, with one directory per collection:
 
 ```
 content/
@@ -23,7 +23,7 @@ content/
     second-post.md
 ```
 
-Each file has YAML frontmatter followed by the markdown body:
+Each file has YAML frontmatter followed by the Markdown body:
 
 ```markdown
 ---
@@ -42,7 +42,7 @@ The `slug` field becomes the URL segment. If the frontmatter omits `slug`, Piko 
 
 ## Create the template
 
-Place a PK file under `pages/` that declares the collection:
+Create `pages/blog/{slug}.pk` and declare the collection on its template:
 
 ```piko
 <template p-collection="blog" p-provider="markdown">
@@ -89,18 +89,18 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </script>
 ```
 
-Save this file as `pages/blog/{slug}.pk`. Piko generates one route per markdown file at build time:
+Piko generates one route per Markdown file at build time:
 
 - `/blog/hello-world`
 - `/blog/second-post`
 
 ## Render the Markdown body
 
-`<piko:content />` outputs the parsed markdown body as HTML. Style it with CSS targeting the container element.
+`<piko:content />` outputs the parsed Markdown body as HTML, so style it with CSS that targets the container element.
 
 ## List all posts on an index page
 
-`pages/blog/index.pk` renders the landing page. Use `piko.GetAllCollectionItems` to fetch every item's frontmatter, then shape it into a typed slice your template can iterate:
+`pages/blog/index.pk` renders the landing page. Use `piko.GetAllCollectionItems` to fetch every item's frontmatter, and then shape it into a typed slice your template can loop over:
 
 ```piko
 <template>
@@ -161,29 +161,29 @@ func stringField(item map[string]any, key string) string {
 </script>
 ```
 
-`GetAllCollectionItems` returns each item's metadata map, omitting the parsed markdown body, which keeps the listing page cheap.
+`GetAllCollectionItems` returns each item's metadata map without the parsed Markdown body, which keeps the listing page cheap.
 
 ### Metadata key casing
 
-The standard metadata keys produced by Piko are PascalCase: `Title`, `Slug`, `URL`, `Description`, `Tags`, `Draft`, `WordCount`, `ReadingTime`, `Sections`, `CreatedAt`, `UpdatedAt`, `PublishedAt`. Custom frontmatter fields preserve their YAML casing exactly - if your file says `author:` and `date:`, look them up as `"author"` and `"date"`. Mix-and-match casing in the same template is normal.
+The standard metadata keys that Piko produces use PascalCase. They are `Title`, `Slug`, `URL`, `Description`, `Tags`, `Draft`, `WordCount`, `ReadingTime`, `Sections`, `CreatedAt`, `UpdatedAt` and `PublishedAt`. Custom frontmatter fields keep their YAML spelling exactly, so if your file says `author:` and `date:`, look them up as `"author"` and `"date"`. One template often reads both kinds, for example `Title` and `author`.
 
 ## Sort and filter
 
-Use standard Go slice sorting and filtering inside `Render`:
+Sort and filter the metadata maps with ordinary Go code inside `Render`. This example sorts newest first and reuses the `stringField` helper from the index page, so a post without a `date` sorts last instead of causing a panic:
 
 ```go
 import "sort"
 
 sort.Slice(items, func(i, j int) bool {
-    return items[i]["date"].(string) > items[j]["date"].(string)
+    return stringField(items[i], "date") > stringField(items[j], "date")
 })
 ```
 
-For structured filtering with typed operators, see the [querying and filtering guide](querying-and-filtering.md).
+For structured filtering with typed operators, see [How to filter, sort and paginate collection items](querying-and-filtering.md).
 
 ## Generate a table of contents
 
-Pull the current item's headings out of the markdown body:
+To list the current item's headings, pull them out of the Markdown body with `GetSectionsTree`:
 
 ```go
 sections := piko.GetSectionsTree(r,
@@ -192,13 +192,13 @@ sections := piko.GetSectionsTree(r,
 )
 ```
 
-`SectionNode` has `Title`, `Slug`, `Children`, and `Level`. Render recursively in the template, and use `Slug` for the anchor target.
+Each `SectionNode` has `Title`, `Slug`, `Children` and `Level`. Return the tree in your response and render it with nested `p-for` loops, linking each entry to `'#' + section.Slug`, as [Render a table of contents from headings](querying-and-filtering.md#render-a-table-of-contents-from-headings) shows.
 
 ## See also
 
-- [Collections reference](../../reference/collections-api.md) for every function and attribute.
+- [Collections API reference](../../reference/collections-api.md) for every function and attribute.
 - [About collections](../../explanation/about-collections.md) for why Piko treats content as a typed source.
-- [How to querying and filtering](querying-and-filtering.md) for the Filter and SortOption APIs.
-- [How to custom providers](custom-providers.md) for non-markdown sources.
-- [How to catch-all routes](../routing/catch-all-routes.md) for arbitrary-depth content paths.
+- [How to filter, sort and paginate collection items](querying-and-filtering.md) for the `Filter` and `SortOption` APIs.
+- [How to back a collection with a custom data source](custom-providers.md) for sources other than Markdown.
+- [How to add a catch-all route](../routing/catch-all-routes.md) for arbitrary-depth content paths.
 - [Scenario 015: markdown blog](../../../examples/scenarios/015_markdown_blog/) for a runnable walkthrough.

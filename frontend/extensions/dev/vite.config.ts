@@ -19,8 +19,8 @@
 import { defineConfig } from 'vite';
 import terser from '@rollup/plugin-terser';
 import { compression } from 'vite-plugin-compression2';
-import etagPlugin from '../../core/vite-plugin-etag';
-import sriPlugin from '../../core/vite-plugin-sri';
+import etagPlugin from '../../core/vite-plugin-etag.ts';
+import sriPlugin from '../../core/vite-plugin-sri.ts';
 import * as path from 'path';
 
 export default defineConfig({
@@ -80,17 +80,19 @@ export default defineConfig({
       fileName: (format) => `ppframework.dev.${format}.js`
     },
 
-    rollupOptions: {
+    rolldownOptions: {
       external: [],
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.dev.es.js',
+          comments: { jsdoc: false },
           plugins: [],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.dev.min.es.js',
+          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,
@@ -105,6 +107,8 @@ export default defineConfig({
           format: 'iife',
           entryFileNames: 'ppframework.dev.min.js',
           name: 'PPDev',
+          strict: true,
+          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,

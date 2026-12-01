@@ -35,7 +35,7 @@ func TestRenderArena_GetNodeReturnsAZeroedNodeAfterReset(t *testing.T) {
 	for range dirtyNodes {
 		node := arena.GetNode()
 		node.TextContent = "dirty"
-		node.RichText = []TextPart{literalPart("dirty")}
+		node.SetRichText([]TextPart{literalPart("dirty")})
 		node.TextContentWriter = writerWith(func(dw *DirectWriter) { dw.AppendString("dirty") })
 	}
 
@@ -45,7 +45,7 @@ func TestRenderArena_GetNodeReturnsAZeroedNodeAfterReset(t *testing.T) {
 		fresh := arena.GetNode()
 		require.NotNil(t, fresh)
 		assert.Equal(t, "", fresh.TextContent, "arena nodes must start with no static text")
-		assert.Empty(t, fresh.RichText, "arena nodes must start with no rich text")
+		assert.Empty(t, fresh.RichText(), "arena nodes must start with no rich text")
 		assert.Nil(t, fresh.TextContentWriter, "arena nodes must start with no writer")
 	}
 }

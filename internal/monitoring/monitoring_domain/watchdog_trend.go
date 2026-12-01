@@ -230,7 +230,7 @@ func (w *Watchdog) emitHeapTrendWarning(
 	secondsToBreach time.Duration,
 ) {
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Heap growth rate projects a memory limit breach within the warning horizon",
+	l.Warn(ctx, "Heap growth rate projects a memory limit breach within the warning horizon",
 		logger_domain.Float64("growth_rate_bytes_per_second", slopePerSecond),
 		logger_domain.Uint64("current_heap_bytes", currentHeap),
 		logger_domain.Uint64("effective_limit_bytes", effectiveLimit),
@@ -272,7 +272,7 @@ func (w *Watchdog) captureTrendForensics(
 	controller := w.profilingController
 	w.mu.Unlock()
 	if controller == nil {
-		l.Warn("Skipping trend forensics capture: profiling controller is not installed; " +
+		l.Warn(ctx, "Skipping trend forensics capture: profiling controller is not installed; "+
 			"pass piko.WithMonitoringProfiling() at bootstrap")
 		return
 	}
@@ -283,7 +283,7 @@ func (w *Watchdog) captureTrendForensics(
 		return
 	}
 
-	l.Notice("Heap-trend forensic capture triggered",
+	l.Notice(ctx, "Heap-trend forensic capture triggered",
 		logger_domain.Uint64("current_heap_bytes", currentHeap),
 		logger_domain.Uint64("effective_limit_bytes", effectiveLimit),
 		String("projected_time_to_breach", secondsToBreach.String()),

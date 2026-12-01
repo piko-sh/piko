@@ -58,17 +58,3 @@ func cloneSourceContents(sources map[string][]byte) map[string][]byte {
 	}
 	return clone
 }
-
-func modifyFileContent(sources map[string][]byte, relPath string, baseDir string) {
-	fullPath := filepath.Join(baseDir, relPath)
-	if content, exists := sources[fullPath]; exists {
-
-		sources[fullPath] = append(content, []byte("\n// Modified for benchmark\n")...)
-	}
-}
-
-func modifyMultipleFiles(sources map[string][]byte, relPaths []string, baseDir string) {
-	for _, relPath := range relPaths {
-		modifyFileContent(sources, relPath, baseDir)
-	}
-}

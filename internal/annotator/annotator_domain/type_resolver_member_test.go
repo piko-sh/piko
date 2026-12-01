@@ -474,7 +474,7 @@ func TestTryResolveMethod(t *testing.T) {
 		{
 			name: "method not found in type",
 			setupHarness: func(h *typeResolverTestHarness) {
-				h.Inspector.FindMethodInfoFunc = func(_ goast.Expr, _, _, _ string) *inspector_dto.Method {
+				h.Inspector.FindMethodInfoFunc = func(_ context.Context, _ goast.Expr, _, _, _ string) *inspector_dto.Method {
 					return nil
 				}
 			},
@@ -489,7 +489,7 @@ func TestTryResolveMethod(t *testing.T) {
 		{
 			name: "method found successfully",
 			setupHarness: func(h *typeResolverTestHarness) {
-				h.Inspector.FindMethodInfoFunc = func(_ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
+				h.Inspector.FindMethodInfoFunc = func(_ context.Context, _ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
 					if methodName == "String" {
 						return &inspector_dto.Method{
 							Name: "String",
@@ -569,7 +569,7 @@ func TestHandleUnknownMember(t *testing.T) {
 		{
 			name: "similar property name suggests correction",
 			setupHarness: func(h *typeResolverTestHarness) {
-				h.Inspector.GetAllFieldsAndMethodsFunc = func(_ goast.Expr, _, _ string) []string {
+				h.Inspector.GetAllFieldsAndMethodsFunc = func(_ context.Context, _ goast.Expr, _, _ string) []string {
 					return []string{"Name", "Email", "Age"}
 				}
 			},
@@ -754,7 +754,7 @@ func TestFindCallSignature(t *testing.T) {
 		{
 			name: "method on type found",
 			setupHarness: func(h *typeResolverTestHarness) {
-				h.Inspector.FindMethodInfoFunc = func(_ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
+				h.Inspector.FindMethodInfoFunc = func(_ context.Context, _ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
 					if methodName == "String" {
 						return &inspector_dto.Method{
 							Name: "String",
@@ -1086,9 +1086,7 @@ func TestResolveBaseType(t *testing.T) {
 			},
 		}
 
-		resolvedAST, packagePath, filePath := h.Resolver.resolveBaseType(
-			context.Background(), h.Context, baseAnn, "test/pkg", "/test.go",
-		)
+		resolvedAST, packagePath, filePath := h.Resolver.resolveBaseType(context.Background(), baseAnn, "test/pkg", "/test.go")
 
 		require.NotNil(t, resolvedAST)
 		assert.Equal(t, "test/pkg", packagePath)
@@ -1114,9 +1112,7 @@ func TestResolveBaseType(t *testing.T) {
 			},
 		}
 
-		resolvedAST, packagePath, filePath := h.Resolver.resolveBaseType(
-			context.Background(), h.Context, baseAnn, "test/pkg", "/test.go",
-		)
+		resolvedAST, packagePath, filePath := h.Resolver.resolveBaseType(context.Background(), baseAnn, "test/pkg", "/test.go")
 
 		assert.Equal(t, resolvedType, resolvedAST)
 		assert.Equal(t, "other/pkg", packagePath)
@@ -1141,9 +1137,7 @@ func TestResolveBaseType(t *testing.T) {
 			},
 		}
 
-		_, packagePath, filePath := h.Resolver.resolveBaseType(
-			context.Background(), h.Context, baseAnn, "test/pkg", "/test.go",
-		)
+		_, packagePath, filePath := h.Resolver.resolveBaseType(context.Background(), baseAnn, "test/pkg", "/test.go")
 
 		assert.Equal(t, "test/pkg", packagePath)
 		assert.Equal(t, "/different/file.go", filePath)
@@ -1168,7 +1162,7 @@ func TestFindPackageFunctionSignature(t *testing.T) {
 			},
 		}
 
-		sig, _, found := h.Resolver.findPackageFunctionSignature(h.Context, baseAnn, "Func", callee)
+		sig, _, found := h.Resolver.findPackageFunctionSignature(context.Background(), h.Context, baseAnn, "Func", callee)
 
 		assert.Nil(t, sig)
 		assert.False(t, found)
@@ -1199,7 +1193,7 @@ func TestFindPackageFunctionSignature(t *testing.T) {
 			},
 		}
 
-		sig, _, found := h.Resolver.findPackageFunctionSignature(h.Context, baseAnn, "Println", callee)
+		sig, _, found := h.Resolver.findPackageFunctionSignature(context.Background(), h.Context, baseAnn, "Println", callee)
 
 		require.NotNil(t, sig)
 		assert.True(t, found)
@@ -1313,7 +1307,7 @@ func TestFindCallSignature_AdditionalPaths(t *testing.T) {
 
 		h := newTypeResolverTestHarness()
 
-		h.Inspector.FindMethodInfoFunc = func(typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.Method {
+		h.Inspector.FindMethodInfoFunc = func(_ context.Context, typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.Method {
 			if methodName == "Len" {
 				return &inspector_dto.Method{
 					Name: "Len",
@@ -1360,7 +1354,7 @@ func TestCorrectFieldTypeContext_NoCorrection(t *testing.T) {
 		CanonicalPackagePath: "",
 	}
 
-	canonPath, packageAlias := h.Resolver.correctFieldTypeContext(context.Background(), h.Context, fieldInfo, goast.NewIdent("string"))
+	canonPath, packageAlias := h.Resolver.correctFieldTypeContext(context.Background(), fieldInfo, goast.NewIdent("string"))
 
 	assert.Empty(t, canonPath)
 	assert.Empty(t, packageAlias)
@@ -1382,7 +1376,7 @@ func TestCorrectFieldTypeContext_TypeDiffers_ButUnresolvable(t *testing.T) {
 
 	resolvedType := goast.NewIdent("UnderlyingType")
 
-	canonPath, packageAlias := h.Resolver.correctFieldTypeContext(context.Background(), h.Context, fieldInfo, resolvedType)
+	canonPath, packageAlias := h.Resolver.correctFieldTypeContext(context.Background(), fieldInfo, resolvedType)
 
 	assert.Equal(t, "original/pkg", canonPath)
 	assert.Equal(t, "mypkg", packageAlias)

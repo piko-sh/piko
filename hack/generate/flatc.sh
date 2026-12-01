@@ -35,7 +35,7 @@ FLATC="${PIKO_ROOT}/.tools/flatc"
 FBS_SCHEMAS=(
     "internal/ast/ast_schema/template_ast.fbs"
     "internal/collection/collection_schema/collection.fbs"
-    "internal/generator/generator_schema/manifest.fbs"
+    "internal/pagecontract/pagecontract_schema/manifest.fbs"
     "internal/i18n/i18n_schema/i18n.fbs"
     "internal/inspector/inspector_schema/type_data.fbs"
     "internal/registry/registry_schema/artefact_meta.fbs"

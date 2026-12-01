@@ -1,6 +1,6 @@
 ---
 title: How to build a multi-root partial
-description: Author a partial whose template has more than one root element, and understand how Piko inserts every root at the call site.
+description: Write a partial whose template has more than one root element, and see how Piko inserts every root at the call site.
 nav:
   sidebar:
     section: "how-to"
@@ -10,9 +10,11 @@ nav:
 
 # How to build a multi-root partial
 
-Piko partials do not require a single root element. A `<template>` with multiple top-level nodes inserts each node at the invocation point. A partial can wrap pre-content, slotted body, and post-content in one file without a synthetic wrapper `<div>`. For the partial format see [pk-file format reference](../../reference/pk-file-format.md).
+Piko partials do not need a single root element, because a `<template>` with several top-level nodes inserts each node at the invocation point. A partial can therefore hold content before the slot, the slotted body and content after it in one file, without an extra wrapper `<div>`.
 
-## Author the multi-root template
+## Write the multi-root template
+
+Write the partial with several top-level elements and no wrapper:
 
 ```piko
 <!-- partials/layout.pk -->
@@ -47,9 +49,11 @@ func Render(r *piko.RequestData, props Props) (Response, piko.Metadata, error) {
 </script>
 ```
 
-The template has three top-level nodes. Piko keeps them as siblings. State for the partial - `Hello`, `Goodbye`, `Place` - comes from the partial's own `Render` function. Callers pass values in via declared props (here, `place`), not by writing to `state.*` directly.
+The template has three top-level nodes, and Piko keeps them as siblings. The partial's own `Render` function supplies `Hello`, `Goodbye` and `Place`, and callers pass values in through declared props (here, `place`) instead of writing to `state.*` directly.
 
 ## Invoke and inspect the output
+
+Invoke the partial as usual:
 
 ```html
 <piko:partial is="layout" place="world">
@@ -65,18 +69,22 @@ Renders as:
 <div>Goodbye world</div>
 ```
 
-All three roots land at the call site as siblings. Surrounding markup in the parent template stays unaffected. To pipe a value from the parent's Response, prefix the prop with `:server.` (or `:` when the attribute name and prop name match): `<piko:partial is="layout" :server.place="state.City">`.
+All three roots land at the call site as siblings, and the surrounding markup in the parent template is not affected. To pass a value from the parent's `Response`, bind the prop with a leading colon, for example `<piko:partial is="layout" :place="state.City">`. The `:server.place` form does the same thing.
 
 ## Trade-offs
 
-> **Note:** Invocation attributes on a multi-root partial flow to **every** root, not just the first. `<piko:partial is="layout" class="x">` adds `x` to all three siblings, because `renderFragmentChildren` passes the fragment's attributes through to each child element via `writeFragmentAttrs` (see `internal/render/render_domain/orchestrator.go` and `orchestrator_writers.go`). This is good for shared classes and `data-*` attributes, but set `id` on a single-root partial - duplicating an `id` across siblings produces invalid HTML.
+A multi-root partial behaves differently from a single-root one in a few ways, so check these before you choose it.
 
-Piko also stamps each root with internal `p-fragment` and `p-fragment-id` attributes so the renderer can correlate the inlined siblings back to the originating partial. These markers appear on the rendered output by design.
+> **Note:** Attributes on the invocation are copied to **every** root, not just the first, so `<piko:partial is="layout" class="x">` adds `x` to all three siblings. This suits shared classes and `data-*` attributes. Put an `id` only on a single-root partial, because a duplicated `id` is invalid HTML.
 
-A single-root partial gives one DOM element to attach attributes to. Reach for it when the parent needs a unique `id`, an outer wrapper for ARIA relationships, or a single attachment point for parent CSS scope chains. Reach for a multi-root partial when the partial defines a *page region* (header + body + footer) where wrapping in an extra `<div>` would force semantically wrong HTML. Use it only when any invocation attributes you intend to pass make sense on every root.
+Piko also stamps each root with `p-fragment` and `p-fragment-id` attributes, so that it can match the inlined siblings back to the partial they came from. These markers appear in the rendered output by design.
+
+A single-root partial gives one DOM element to attach attributes to. Choose it when the parent needs a unique `id`, an outer wrapper for ARIA relationships, or a single element for the parent's CSS scope. Choose a multi-root partial when the partial defines a *page region* (header, body and footer) where an extra wrapping `<div>` would produce semantically wrong HTML, and only when the invocation attributes you intend to pass make sense on every root.
 
 ## See also
 
+These pages cover related material:
+
 - [PK file format reference](../../reference/pk-file-format.md) for partials and props.
-- [How to layout partials](../partials/layout.md) for the matching layout pattern with slots.
+- [How to use a layout partial](../partials/layout.md) for the matching layout pattern with slots.
 - [How to control component attribute merging](attribute-merging.md) to predict how invocation attributes combine with each root.

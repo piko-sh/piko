@@ -59,11 +59,11 @@ func TestIntegration_FullStack_LogToOTelToNotification(t *testing.T) {
 
 	ctx, span := tracer.Start(context.Background(), "integration-test-span")
 
-	logger.WithContext(ctx).Error("test error 1",
+	logger.Error(ctx, "test error 1",
 		logger_domain.String("key1", "value1"),
 	)
 
-	logger.WithContext(ctx).Error("test error 2",
+	logger.Error(ctx, "test error 2",
 		logger_domain.String("key2", "value2"),
 	)
 
@@ -98,8 +98,9 @@ func TestIntegration_RunInSpanWithHooks(t *testing.T) {
 	hook := &integrationTestHook{}
 	logger.AddSpanLifecycleHook(hook)
 
-	err := logger.RunInSpan(context.Background(), "test-operation", func(ctx context.Context, spanLog logger_domain.Logger) error {
-		spanLog.Info("inside span operation")
+	err := logger.RunInSpan(context.Background(), "test-operation", func(ctx context.Context) error {
+		spanLog := logger_domain.MustFrom(ctx)
+		spanLog.Info(ctx, "inside span operation")
 		return nil
 	}, logger_domain.String("operation", "test"))
 
@@ -124,7 +125,7 @@ func TestIntegration_RunInSpanWithError(t *testing.T) {
 
 	testErr := errors.New("operation failed")
 
-	err := logger.RunInSpan(context.Background(), "failing-operation", func(ctx context.Context, spanLog logger_domain.Logger) error {
+	err := logger.RunInSpan(context.Background(), "failing-operation", func(ctx context.Context) error {
 		return testErr
 	})
 
@@ -156,11 +157,13 @@ func TestIntegration_NestedSpans(t *testing.T) {
 	slogLogger := slog.New(handler)
 	logger := logger_domain.NewLogger(slogLogger, tracer)
 
-	err := logger.RunInSpan(context.Background(), "outer-span", func(ctx context.Context, outerLog logger_domain.Logger) error {
-		outerLog.Info("in outer span")
+	err := logger.RunInSpan(context.Background(), "outer-span", func(ctx context.Context) error {
+		outerLog := logger_domain.MustFrom(ctx)
+		outerLog.Info(ctx, "in outer span")
 
-		return outerLog.RunInSpan(ctx, "inner-span", func(ctx context.Context, innerLog logger_domain.Logger) error {
-			innerLog.Info("in inner span")
+		return outerLog.RunInSpan(ctx, "inner-span", func(ctx context.Context) error {
+			innerLog := logger_domain.MustFrom(ctx)
+			innerLog.Info(ctx, "in inner span")
 			return nil
 		})
 	})
@@ -202,8 +205,9 @@ func TestIntegration_ConcurrentLoggingWithTracing(t *testing.T) {
 
 	RunConcurrentTest(t, goroutines, func(id int) {
 		for i := range spansPerGoroutine {
-			_ = logger.RunInSpan(context.Background(), "concurrent-span", func(ctx context.Context, spanLog logger_domain.Logger) error {
-				spanLog.Info("concurrent operation",
+			_ = logger.RunInSpan(context.Background(), "concurrent-span", func(ctx context.Context) error {
+				spanLog := logger_domain.MustFrom(ctx)
+				spanLog.Info(ctx, "concurrent operation",
 					logger_domain.Int("goroutine", id),
 					logger_domain.Int("iteration", i),
 				)
@@ -237,9 +241,9 @@ func TestIntegration_LifecycleWithNotificationHandler(t *testing.T) {
 	slogLogger := slog.New(notificationHandler)
 	logger := logger_domain.NewLogger(slogLogger, nil)
 
-	logger.Error("error 1")
-	logger.Error("error 2")
-	logger.Error("error 3")
+	logger.Error(context.Background(), "error 1")
+	logger.Error(context.Background(), "error 2")
+	logger.Error(context.Background(), "error 3")
 
 	assert.True(t, notificationHandler.HasPendingBatch(), "should have pending batch")
 	assert.Equal(t, 3, notificationHandler.GetPendingErrorCount(), "should have 3 pending errors")
@@ -283,8 +287,9 @@ func TestIntegration_AttributeConversionThroughStack(t *testing.T) {
 
 	testTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
 
-	err := logger.RunInSpan(context.Background(), "attribute-test", func(ctx context.Context, spanLog logger_domain.Logger) error {
-		spanLog.Info("test with attributes")
+	err := logger.RunInSpan(context.Background(), "attribute-test", func(ctx context.Context) error {
+		spanLog := logger_domain.MustFrom(ctx)
+		spanLog.Info(ctx, "test with attributes")
 		return nil
 	},
 		logger_domain.String("string_attr", "value"),
@@ -331,4 +336,17 @@ func (h *integrationTestHook) OnSpanStart(ctx context.Context, spanName string, 
 
 func (h *integrationTestHook) OnReportError(ctx context.Context, err error, message string, attrs []logger_domain.Attr) {
 	h.onReportErrorCalled++
+}
+
+func TestCodeEnabledIntegrations_ListsEachMarkedIntegrationOnce(t *testing.T) {
+	logger_domain.ResetCodeEnabledIntegrations()
+	t.Cleanup(logger_domain.ResetCodeEnabledIntegrations)
+
+	assert.Empty(t, logger_domain.CodeEnabledIntegrations())
+
+	logger_domain.MarkIntegrationEnabled("sentry")
+	logger_domain.MarkIntegrationEnabled("otel")
+	logger_domain.MarkIntegrationEnabled("sentry")
+
+	assert.ElementsMatch(t, []string{"sentry", "otel"}, logger_domain.CodeEnabledIntegrations())
 }

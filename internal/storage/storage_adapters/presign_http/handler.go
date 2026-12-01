@@ -220,7 +220,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	l.Info("Presigned upload completed",
+	l.Info(ctx, "Presigned upload completed",
 		logger_domain.String("temp_key", tokenData.TempKey),
 		logger_domain.Int64("size", bytesWritten),
 		logger_domain.String("content_type", tokenData.ContentType))
@@ -285,7 +285,7 @@ func (h *Handler) checkReplayProtection(ctx context.Context, w http.ResponseWrit
 	expiresAt := time.Unix(tokenData.ExpiresAt, 0)
 	if !h.config.RIDCache.Add(tokenData.RID, expiresAt) {
 		ctx, l := logger_domain.From(ctx, log)
-		l.Warn("Replay attempt detected",
+		l.Warn(ctx, "Replay attempt detected",
 			logger_domain.String("rid", tokenData.RID),
 			logger_domain.String("temp_key", tokenData.TempKey))
 		h.writeError(ctx, w, httpStatusForbidden, "token_replay", "Token has already been used")
@@ -377,7 +377,7 @@ func (h *Handler) handleUploadError(ctx context.Context, w http.ResponseWriter, 
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Error("Upload failed", logger_domain.Error(err))
+	l.Error(ctx, "Upload failed", logger_domain.Error(err))
 	h.writeError(ctx, w, httpStatusInternalError, "upload_failed", "Failed to store uploaded file")
 }
 
@@ -392,7 +392,7 @@ func (*Handler) writeJSON(ctx context.Context, w http.ResponseWriter, status int
 
 	if err := json.ConfigDefault.NewEncoder(w).Encode(data); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Failed to write JSON response", logger_domain.Error(err))
+		l.Error(ctx, "Failed to write JSON response", logger_domain.Error(err))
 	}
 }
 
@@ -539,7 +539,7 @@ func (h *DownloadHandler) statFile(ctx context.Context, w http.ResponseWriter, p
 		TransformConfig: nil,
 	})
 	if err != nil {
-		l.Error("Failed to stat file for download",
+		l.Error(ctx, "Failed to stat file for download",
 			logger_domain.String(logFieldKey, tokenData.Key),
 			logger_domain.Error(err))
 		h.writeError(ctx, w, httpStatusInternalError, "stat_failed", "Failed to retrieve file information")
@@ -608,7 +608,7 @@ func (h *DownloadHandler) streamFile(ctx context.Context, w http.ResponseWriter,
 		TransformConfig: nil,
 	})
 	if err != nil {
-		l.Error("Failed to get file for download",
+		l.Error(ctx, "Failed to get file for download",
 			logger_domain.String(logFieldKey, tokenData.Key),
 			logger_domain.Error(err))
 		h.writeError(ctx, w, httpStatusInternalError, "download_failed", "Failed to retrieve file")
@@ -618,13 +618,13 @@ func (h *DownloadHandler) streamFile(ctx context.Context, w http.ResponseWriter,
 
 	bytesWritten, err := io.Copy(w, contextaware.NewReader(ctx, reader))
 	if err != nil {
-		l.Error("Failed to stream file",
+		l.Error(ctx, "Failed to stream file",
 			logger_domain.String(logFieldKey, tokenData.Key),
 			logger_domain.Error(err))
 		return
 	}
 
-	l.Debug("Presigned download completed",
+	l.Debug(ctx, "Presigned download completed",
 		logger_domain.String(logFieldKey, tokenData.Key),
 		logger_domain.Int64("size", bytesWritten))
 }
@@ -654,7 +654,7 @@ func (*DownloadHandler) writeError(ctx context.Context, w http.ResponseWriter, s
 
 	if err := json.ConfigDefault.NewEncoder(w).Encode(response); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Failed to write JSON error response", logger_domain.Error(err))
+		l.Error(ctx, "Failed to write JSON error response", logger_domain.Error(err))
 	}
 }
 
@@ -738,7 +738,7 @@ func handleTokenValidationError(
 		writeFunction(ctx, w, httpStatusBadRequest, "invalid_token", "Token format is invalid")
 	default:
 		ctx, l := logger_domain.From(ctx, log)
-		l.Error("Token validation failed", logger_domain.Error(err))
+		l.Error(ctx, "Token validation failed", logger_domain.Error(err))
 		writeFunction(ctx, w, httpStatusBadRequest, "token_error", "Token validation failed")
 	}
 }
@@ -916,7 +916,7 @@ func (h *Handler) checkRateLimit(ctx context.Context, w http.ResponseWriter, r *
 
 	address := security_dto.RateLimitClientAddress(r)
 	if address == "" {
-		l.Warn("Presign rate limiting could not tell where the upload came from, denying it")
+		l.Warn(ctx, "Presign rate limiting could not tell where the upload came from, denying it")
 
 		h.writeRateLimited(ctx, w, presignRateLimitWindow)
 
@@ -930,7 +930,7 @@ func (h *Handler) checkRateLimit(ctx context.Context, w http.ResponseWriter, r *
 		ctx, key, h.config.RateLimitPerMinute, presignRateLimitWindow,
 	)
 	if err != nil {
-		l.Warn("Presign rate limiter failed, denying the upload",
+		l.Warn(ctx, "Presign rate limiter failed, denying the upload",
 			logger_domain.Error(err))
 
 		h.writeRateLimited(ctx, w, presignRateLimitWindow)

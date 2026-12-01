@@ -42,7 +42,7 @@ func serveWithinTimeout(t *testing.T, handler http.Handler, path string) *httpte
 	go func() {
 		defer close(done)
 
-		handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+		handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 	}()
 
 	select {
@@ -76,7 +76,7 @@ func TestStreamAwareThrottleReleasesAStreamsSlotOnFirstWrite(t *testing.T) {
 
 	var streamDone sync.WaitGroup
 	streamDone.Go(func() {
-		stream.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/stream", nil))
+		stream.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stream", nil))
 	})
 
 	<-streaming
@@ -110,7 +110,7 @@ func TestStreamAwareThrottleReleasesAStreamsSlotOnWriteHeader(t *testing.T) {
 
 	var streamDone sync.WaitGroup
 	streamDone.Go(func() {
-		stream.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/stream", nil))
+		stream.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/stream", nil))
 	})
 
 	<-streaming
@@ -139,7 +139,7 @@ func TestStreamAwareThrottleHoldsTheSlotForAnOrdinaryRequest(t *testing.T) {
 
 	var everyone sync.WaitGroup
 	everyone.Go(func() {
-		slow.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow", nil))
+		slow.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/slow", nil))
 	})
 
 	<-entered
@@ -148,7 +148,7 @@ func TestStreamAwareThrottleHoldsTheSlotForAnOrdinaryRequest(t *testing.T) {
 	everyone.Go(func() {
 		defer close(secondEntered)
 
-		slow.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow", nil))
+		slow.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/slow", nil))
 	})
 
 	select {
@@ -178,7 +178,7 @@ func TestStreamAwareThrottleDisabled(t *testing.T) {
 	}))
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
 	assert.Equal(t, http.StatusTeapot, recorder.Code)
 }
@@ -193,7 +193,7 @@ func TestStreamAwareThrottleUnwrapsForResponseController(t *testing.T) {
 	}))
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
 	unwrapper, ok := wrapped.(interface{ Unwrap() http.ResponseWriter })
 	require.True(t, ok, "the wrapper must expose the writer it wraps")
@@ -220,7 +220,7 @@ func TestStreamAwareThrottleShedsABurst(t *testing.T) {
 	for range burst {
 		everyone.Go(func() {
 			recorder := httptest.NewRecorder()
-			slow.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/slow", nil))
+			slow.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/slow", nil))
 			statuses <- recorder.Code
 
 			if recorder.Code == http.StatusTooManyRequests {
@@ -268,7 +268,7 @@ func TestStreamAwareThrottleShedsAfterWaitingTooLong(t *testing.T) {
 
 	var everyone sync.WaitGroup
 	everyone.Go(func() {
-		slow.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/slow", nil))
+		slow.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/slow", nil))
 	})
 	<-entered
 

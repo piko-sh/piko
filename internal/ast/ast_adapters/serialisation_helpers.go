@@ -45,9 +45,8 @@ func (s *encoder) buildLocation(location *ast_domain.Location) (flatbuffers.UOff
 		return 0, nil
 	}
 	ast_schema_gen.LocationFBStart(s.builder)
-	ast_schema_gen.LocationFBAddLine(s.builder, safeconv.IntToInt32(location.Line))
-	ast_schema_gen.LocationFBAddColumn(s.builder, safeconv.IntToInt32(location.Column))
-	ast_schema_gen.LocationFBAddOffset(s.builder, safeconv.IntToInt32(location.Offset))
+	ast_schema_gen.LocationFBAddLine(s.builder, location.Line)
+	ast_schema_gen.LocationFBAddColumn(s.builder, location.Column)
 	return ast_schema_gen.LocationFBEnd(s.builder), nil
 }
 
@@ -55,16 +54,15 @@ func (s *encoder) buildLocation(location *ast_domain.Location) (flatbuffers.UOff
 //
 // Takes fb (*ast_schema_gen.LocationFB) which is the FlatBuffer location to convert.
 //
-// Returns ast_domain.Location which contains the line, column, and offset.
+// Returns ast_domain.Location which contains the line and column.
 // Returns error which is always nil as conversion cannot fail.
 func (*decoder) unpackLocation(fb *ast_schema_gen.LocationFB) (ast_domain.Location, error) {
 	if fb == nil {
 		return ast_domain.Location{}, nil
 	}
 	return ast_domain.Location{
-		Line:   int(fb.Line()),
-		Column: int(fb.Column()),
-		Offset: int(fb.Offset()),
+		Line:   fb.Line(),
+		Column: fb.Column(),
 	}, nil
 }
 

@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	alerts "testcase_03_conditional_rendering/pages/pages_alerts_1b8e330d"
+	alerts "testcase_03_conditional_rendering/dist/pages/pages_alerts_9824e61f"
 )
 
 func TestConditionalRendering_Title(t *testing.T) {

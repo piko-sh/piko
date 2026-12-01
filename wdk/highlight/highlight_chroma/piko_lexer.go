@@ -19,11 +19,8 @@
 package highlight_chroma
 
 import (
-	"context"
-
 	chromalib "github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
-	"piko.sh/piko/wdk/logger"
 )
 
 var (
@@ -313,7 +310,4 @@ var (
 
 func init() {
 	lexers.Register(PikoLexer)
-
-	_, l := logger.From(context.Background(), log)
-	l.Internal("Registered Piko lexer with Chroma")
 }

@@ -83,7 +83,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		tempVar3.TagName = "span"
 		tempVar3.Attributes = staticAttrs_2
 		tempVar4 := arena.GetDirectWriter()
-		tempVar4.AppendString(strconv.FormatInt(int64(pageData.TotalPages), 10))
+		tempVar4.AppendInt(int64(pageData.TotalPages))
 		tempVar3.TextContentWriter = tempVar4
 		tempVar1.Children = append(tempVar1.Children, tempVar3)
 		rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)

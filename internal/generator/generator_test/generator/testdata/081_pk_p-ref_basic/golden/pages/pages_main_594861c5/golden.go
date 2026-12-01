@@ -69,86 +69,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
-	staticNode_1_child_0         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_1         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_1_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 24
-	staticNode_1_child_2         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 30
-	staticNode_1_child_3         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 32
-	staticNode_1_child_3_child_0 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 32
-	staticNode_1_child_4         *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 34
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: pages/main.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 5)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "h1"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Basic p-ref Test in PPFT"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "p"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = " This page tests basic p-ref functionality in PPFT files. The p-ref directive should emit a data-pp-ref attribute for client-side JavaScript to query elements within the partial scope. "
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
-	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_2.TagName = "input"
-	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 6)
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "emailInput"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "placeholder", Value: "Enter email"})
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
-	staticNode_1_child_3 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_3.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_3.TagName = "button"
-	staticNode_1_child_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 5)
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "submitBtn"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "submit"})
-	staticNode_1_child_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_3_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_3_child_0.TextContent = "Submit"
-	staticNode_1_child_3.Children = append(staticNode_1_child_3.Children, staticNode_1_child_3_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_3)
-	staticNode_1_child_4 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_4.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_4.TagName = "canvas"
-	staticNode_1_child_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 6)
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "chartCanvas"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "pages_main_594861c5"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "width", Value: "400"})
-	staticNode_1_child_4.Attributes = append(staticNode_1_child_4.Attributes, pikoruntime.HTMLAttribute{Name: "height", Value: "200"})
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_4)
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Basic p-ref Test in PPFT</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This page tests basic p-ref functionality in PPFT files. The p-ref directive should emit a data-pp-ref attribute for client-side JavaScript to query elements within the partial scope. </p><input partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-ref=\"emailInput\" data-pk-partial=\"pages_main_594861c5\" type=\"text\" placeholder=\"Enter email\" /><button partial=\"pages_main_594861c5\" p-key=\"r.0:3\" p-ref=\"submitBtn\" data-pk-partial=\"pages_main_594861c5\" type=\"submit\">Submit</button><canvas partial=\"pages_main_594861c5\" p-key=\"r.0:4\" p-ref=\"chartCanvas\" data-pk-partial=\"pages_main_594861c5\" width=\"400\" height=\"200\"></canvas></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_081_pk_p_ref_basic/dist/pages/pages_main_594861c5", BuildAST)

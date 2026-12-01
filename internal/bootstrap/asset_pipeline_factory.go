@@ -66,6 +66,6 @@ func (c *Container) imageVariantOptions(ctx context.Context) []lifecycle_domain.
 		return nil
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Notice("No image provider is registered for this build; responsive image variants will be generated when first requested")
+	l.Notice(ctx, "No image provider is registered for this build; responsive image variants will be generated when first requested")
 	return []lifecycle_domain.AssetPipelineOption{lifecycle_domain.WithImageVariantsOnDemand()}
 }

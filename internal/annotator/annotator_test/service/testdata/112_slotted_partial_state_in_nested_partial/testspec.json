@@ -1,0 +1,31 @@
+{
+  "description": "Validates that slotted content which a partial passes to a nested partial resolves state against the invoking partial's state, not the page's pageData.",
+  "expectedDiagnostics": 0,
+  "assertNodes": [
+    {
+      "select": "#slotted-title",
+      "description": "The slotted heading belongs to live_panel, so state.Title must read live_panel's state.",
+      "assert": {
+        "originalPackageAlias": "partials/live_panel.pk"
+      },
+      "assertOnSubExpression": [
+        {
+          "rawExpression": "state.Title",
+          "resolvedTypeIs": "string",
+          "baseCodeGenVarName": "partials_live_panel_05a4371aData_live_panel_db6e2c17"
+        }
+      ]
+    },
+    {
+      "select": "#slotted-count",
+      "description": "LiveCount exists only on live_panel's state, so binding it to pageData would not compile.",
+      "assertOnSubExpression": [
+        {
+          "rawExpression": "state.LiveCount",
+          "resolvedTypeIs": "int",
+          "baseCodeGenVarName": "partials_live_panel_05a4371aData_live_panel_db6e2c17"
+        }
+      ]
+    }
+  ]
+}

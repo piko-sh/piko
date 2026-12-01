@@ -73,7 +73,7 @@ var (
 		`(?m)^(?:export[ \t]+)?(?:async[ \t]+)?function(?:[ \t]*\*[ \t]*|[ \t]+)([A-Za-z_$][\w$]*)[ \t]*[<(]`)
 )
 
-// TransformPKSource scopes script functions and refs to individual component instances.
+// transformPKSource scopes script functions and refs to individual component instances.
 //
 // A plain module, an empty source and a TypeScript module declaring exported interfaces
 // are returned unchanged. A script that neither uses pk or refs nor declares top-level
@@ -88,7 +88,7 @@ var (
 //
 // Returns string which is the changed source with scoped ref support.
 // Returns error when the target is not valid.
-func TransformPKSource(ctx context.Context, source string, target generator_dto.ClientScriptTarget) (string, error) {
+func transformPKSource(ctx context.Context, source string, target generator_dto.ClientScriptTarget) (string, error) {
 	if err := target.Validate(); err != nil {
 		return "", fmt.Errorf("transforming PK script: %w", err)
 	}
@@ -133,7 +133,7 @@ func warnOnUndetectedFunctions(ctx context.Context, source string, component str
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("PK script declares top-level functions the scanner did not detect, so p-on handlers naming them will not be bound",
+	l.Warn(ctx, "PK script declares top-level functions the scanner did not detect, so p-on handlers naming them will not be bound",
 		logger_domain.String("component", component),
 		logger_domain.Strings("functions", missing))
 }
@@ -271,19 +271,11 @@ func scanExportedFunction(scanner *jsscan.Scanner) *exportedFunctionInfo {
 
 	switch tt { //nolint:exhaustive // exhaustive case-set intentionally partial; missing entries are no-ops
 	case parsejs.FunctionToken:
-		tt, data := scanner.Next()
-		if tt == parsejs.IdentifierToken {
-			name := string(data)
-			return &exportedFunctionInfo{
-				name:        name,
-				isArrow:     false,
-				wasExported: false,
-			}
-		}
+		return scanNonExportedFunction(scanner)
 
 	case parsejs.ConstToken:
 		tt, data := scanner.Next()
-		if tt != parsejs.IdentifierToken {
+		if !parsejs.IsIdentifier(tt) {
 			return nil
 		}
 		name := string(data)
@@ -315,7 +307,9 @@ func scanExportedFunction(scanner *jsscan.Scanner) *exportedFunctionInfo {
 	return nil
 }
 
-// scanNonExportedFunction scans tokens after a function keyword at top level.
+// scanNonExportedFunction scans tokens after a function keyword at top level. A
+// generator's asterisk is skipped, and a name may be a contextual keyword such as target,
+// of or get, which the lexer gives its own token type.
 //
 // Takes scanner (*jsscan.Scanner) which provides the token stream to scan.
 //
@@ -323,7 +317,10 @@ func scanExportedFunction(scanner *jsscan.Scanner) *exportedFunctionInfo {
 // is found.
 func scanNonExportedFunction(scanner *jsscan.Scanner) *exportedFunctionInfo {
 	tt, data := scanner.Next()
-	if tt == parsejs.IdentifierToken {
+	if tt == parsejs.MulToken {
+		tt, data = scanner.Next()
+	}
+	if parsejs.IsIdentifier(tt) {
 		name := string(data)
 		return &exportedFunctionInfo{
 			name:        name,
@@ -343,7 +340,7 @@ func scanNonExportedFunction(scanner *jsscan.Scanner) *exportedFunctionInfo {
 // function pattern was found.
 func scanNonExportedArrowFunction(scanner *jsscan.Scanner) *exportedFunctionInfo {
 	tt, data := scanner.Next()
-	if tt != parsejs.IdentifierToken {
+	if !parsejs.IsIdentifier(tt) {
 		return nil
 	}
 	name := string(data)

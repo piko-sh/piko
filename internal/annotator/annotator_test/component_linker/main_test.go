@@ -43,6 +43,8 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_test/component_linker/testdata/015_complex_default_value_parsing"
 	"piko.sh/piko/internal/annotator/annotator_test/component_linker/testdata/016_interaction_with_pfor"
 	"piko.sh/piko/internal/annotator/annotator_test/component_linker/testdata/017_server_prop_typo_suggestion"
+	"piko.sh/piko/internal/annotator/annotator_test/component_linker/testdata/018_prop_from_nested_cross_package_embed"
+	"piko.sh/piko/internal/annotator/annotator_test/component_linker/testdata/019_error_value_to_int_prop"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/compiler/compiler_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
@@ -100,6 +102,12 @@ var (
 		},
 		"017_server_prop_typo_suggestion": {
 			CreateExpansionResult: testcase_17.CreateExpansionResult,
+		},
+		"018_prop_from_nested_cross_package_embed": {
+			CreateExpansionResult: testcase_18.CreateExpansionResult,
+		},
+		"019_error_value_to_int_prop": {
+			CreateExpansionResult: testcase_19.CreateExpansionResult,
 		},
 	}
 )

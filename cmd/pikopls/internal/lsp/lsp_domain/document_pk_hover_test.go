@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	goast "go/ast"
 	"go/parser"
 	"go/token"
@@ -986,7 +985,7 @@ func TestGetPKHoverInfo_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			hover, err := tc.document.GetPKHoverInfo(context.Background(), protocol.Position{})
+			hover, err := tc.document.GetPKHoverInfo(t.Context(), protocol.Position{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -1199,7 +1198,7 @@ func TestFindVirtualComponentByImportPath(t *testing.T) {
 		{
 			name: "nil VirtualModule",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{},
+				component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 			},
 			importPath: "test",
 			wantNil:    true,
@@ -1207,7 +1206,7 @@ func TestFindVirtualComponentByImportPath(t *testing.T) {
 		{
 			name: "matching component found",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{
+				component: testComponent(&annotator_dto.AnnotationResult{
 					VirtualModule: &annotator_dto.VirtualModule{
 						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
 							"hash1": {
@@ -1217,7 +1216,7 @@ func TestFindVirtualComponentByImportPath(t *testing.T) {
 							},
 						},
 					},
-				},
+				}, nil),
 			},
 			importPath: "myapp/widget.pk",
 			wantNil:    false,
@@ -1225,7 +1224,7 @@ func TestFindVirtualComponentByImportPath(t *testing.T) {
 		{
 			name: "no matching component",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{
+				component: testComponent(&annotator_dto.AnnotationResult{
 					VirtualModule: &annotator_dto.VirtualModule{
 						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
 							"hash1": {
@@ -1235,7 +1234,7 @@ func TestFindVirtualComponentByImportPath(t *testing.T) {
 							},
 						},
 					},
-				},
+				}, nil),
 			},
 			importPath: "myapp/widget.pk",
 			wantNil:    true,
@@ -1781,11 +1780,11 @@ func TestBuildPartialHoverContent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			document := &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{
+				component: testComponent(&annotator_dto.AnnotationResult{
 					VirtualModule: &annotator_dto.VirtualModule{
 						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
 					},
-				},
+				}, nil),
 			}
 
 			result := document.buildPartialHoverContent(tc.importPath, tc.showProps)
@@ -1809,13 +1808,13 @@ func TestBuildPartialHoverContent_WithVirtualComponent(t *testing.T) {
 	}
 
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
 					"hash1": vc,
 				},
 			},
-		},
+		}, nil),
 	}
 
 	result := document.buildPartialHoverContent("myapp/partials/widget.pk", false)
@@ -1858,7 +1857,7 @@ func TestGetPartialHover_NilAnnotationResult(t *testing.T) {
 
 func TestGetPartialHover_NilVirtualModule(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{},
+		component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 	}
 	ctx := &PKHoverContext{
 		Kind: PKDefPartial,
@@ -1899,7 +1898,7 @@ func TestGetTemplateTagHover(t *testing.T) {
 		{
 			name: "with virtual component and generated file",
 			document: &document{
-				ProjectResult: &annotator_dto.ProjectAnnotationResult{
+				module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 					VirtualModule: &annotator_dto.VirtualModule{
 						Graph: &annotator_dto.ComponentGraph{},
 						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
@@ -1911,7 +1910,7 @@ func TestGetTemplateTagHover(t *testing.T) {
 							},
 						},
 					},
-				},
+				}),
 				URI: "file:///test/component.pk",
 			},
 			wantContains: []string{
@@ -2023,7 +2022,7 @@ func TestFindRefElementInfo_NilAnnotationResult(t *testing.T) {
 
 func TestFindRefElementInfo_NilAnnotatedAST(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{},
+		component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 	}
 	info := document.findRefElementInfo("myRef")
 
@@ -2093,16 +2092,16 @@ func TestExtractPropsFromComponent_PikoNoProps(t *testing.T) {
 func TestFindRefElementInfo_WithMatchingRef(t *testing.T) {
 
 	node := newTestNode("input", 1, 1)
-	node.DirRef = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
 		RawExpression: "emailField",
-	}
+	})
 
 	tree := newTestAnnotatedAST(node)
 
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
-		},
+		}, nil),
 	}
 
 	info := document.findRefElementInfo("emailField")
@@ -2117,16 +2116,16 @@ func TestFindRefElementInfo_WithMatchingRef(t *testing.T) {
 
 func TestFindRefElementInfo_NoMatchingRef(t *testing.T) {
 	node := newTestNode("div", 1, 1)
-	node.DirRef = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
 		RawExpression: "otherRef",
-	}
+	})
 
 	tree := newTestAnnotatedAST(node)
 
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: tree,
-		},
+		}, nil),
 	}
 
 	info := document.findRefElementInfo("nonExistent")
@@ -2560,7 +2559,7 @@ func TestGetPKHoverInfo_DispatchesHandler(t *testing.T) {
 		WithContent(content).
 		Build()
 
-	hover, err := document.GetPKHoverInfo(context.Background(), protocol.Position{Line: 0, Character: 20})
+	hover, err := document.GetPKHoverInfo(t.Context(), protocol.Position{Line: 0, Character: 20})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -2577,7 +2576,7 @@ func TestGetPKHoverInfo_DispatchesPartial(t *testing.T) {
 		WithContent(content).
 		Build()
 
-	hover, err := document.GetPKHoverInfo(context.Background(), protocol.Position{Line: 0, Character: 23})
+	hover, err := document.GetPKHoverInfo(t.Context(), protocol.Position{Line: 0, Character: 23})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -2597,7 +2596,7 @@ func TestGetPKHoverInfo_DispatchesRef(t *testing.T) {
 		WithContent(content).
 		Build()
 
-	hover, err := document.GetPKHoverInfo(context.Background(), protocol.Position{Line: 0, Character: 10})
+	hover, err := document.GetPKHoverInfo(t.Context(), protocol.Position{Line: 0, Character: 10})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -2617,7 +2616,7 @@ func TestGetPKHoverInfo_DispatchesTemplateTag(t *testing.T) {
 		WithContent(content).
 		Build()
 
-	hover, err := document.GetPKHoverInfo(context.Background(), protocol.Position{Line: 0, Character: 3})
+	hover, err := document.GetPKHoverInfo(t.Context(), protocol.Position{Line: 0, Character: 3})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -2785,14 +2784,14 @@ func TestGetPartialHover_WithMatchingComponent(t *testing.T) {
 		}).
 		Build()
 
-	document.ProjectResult = &annotator_dto.ProjectAnnotationResult{
+	document.module = testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 		VirtualModule: &annotator_dto.VirtualModule{
 			Graph: &annotator_dto.ComponentGraph{},
 			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
 				"hash_page": vc,
 			},
 		},
-	}
+	})
 
 	ctx := &PKHoverContext{
 		Kind: PKDefPartial,
@@ -2830,7 +2829,7 @@ func TestGetPartialHover_NoCurrentComponent(t *testing.T) {
 		}).
 		Build()
 
-	document.ProjectResult = &annotator_dto.ProjectAnnotationResult{
+	document.module = testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 		VirtualModule: &annotator_dto.VirtualModule{
 			Graph: &annotator_dto.ComponentGraph{},
 			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
@@ -2841,7 +2840,7 @@ func TestGetPartialHover_NoCurrentComponent(t *testing.T) {
 				},
 			},
 		},
-	}
+	})
 
 	ctx := &PKHoverContext{
 		Kind: PKDefPartial,
@@ -2990,7 +2989,7 @@ func TestGetPKHoverInfo_UnknownKindReturnsNil(t *testing.T) {
 		WithContent(content).
 		Build()
 
-	hover, err := document.GetPKHoverInfo(context.Background(), protocol.Position{Line: 0, Character: 10})
+	hover, err := document.GetPKHoverInfo(t.Context(), protocol.Position{Line: 0, Character: 10})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -3007,7 +3006,7 @@ func TestGetPKHoverInfo_DispatchesPikoPartialTag(t *testing.T) {
 		WithContent(content).
 		Build()
 
-	hover, err := document.GetPKHoverInfo(context.Background(), protocol.Position{Line: 0, Character: 5})
+	hover, err := document.GetPKHoverInfo(t.Context(), protocol.Position{Line: 0, Character: 5})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

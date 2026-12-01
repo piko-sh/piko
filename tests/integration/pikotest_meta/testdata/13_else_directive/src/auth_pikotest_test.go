@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	auth "testcase_13_else_directive/pages/pages_auth_eadff339"
+	auth "testcase_13_else_directive/dist/pages/pages_auth_8698d971"
 )
 
 func TestElseDirective_LoggedOut(t *testing.T) {

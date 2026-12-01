@@ -270,6 +270,8 @@ func (c *Child) WaitOverlayAnalysed(ctx context.Context, uri protocol.DocumentUR
 	if !exists {
 		return false
 	}
+	analysedTimer := time.NewTimer(timeout)
+	defer analysedTimer.Stop()
 	select {
 	case <-state.analysed:
 		return true
@@ -277,9 +279,9 @@ func (c *Child) WaitOverlayAnalysed(ctx context.Context, uri protocol.DocumentUR
 		return false
 	case <-ctx.Done():
 		return false
-	case <-time.After(timeout):
+	case <-analysedTimer.C:
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("gopls did not analyse overlay before the timeout; querying it anyway",
+		l.Trace(ctx, "gopls did not analyse overlay before the timeout; querying it anyway",
 			logger_domain.String("uri", uri.Filename()))
 		return true
 	}

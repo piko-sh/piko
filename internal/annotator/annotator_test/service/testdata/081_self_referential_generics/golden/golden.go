@@ -149,8 +149,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 30,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   29,
-																		Column: 20,
+																		Line:   31,
+																		Column: 2,
 																	},
 																},
 																BaseCodeGenVarName:  new("props"),
@@ -178,8 +178,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 30,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   29,
-																	Column: 20,
+																	Line:   31,
+																	Column: 2,
 																},
 															},
 															BaseCodeGenVarName:  new("props"),
@@ -310,7 +310,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("dto.Category"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+													UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 												},
 												BaseCodeGenVarName: new("props"),
 											},
@@ -325,7 +326,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("function"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 												},
 												Symbol: &ast_domain.ResolvedSymbol{
 													Name: "FullName",
@@ -353,7 +354,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											ResolvedType: &ast_domain.ResolvedTypeInfo{
 												TypeExpression:       typeExprFromString("function"),
 												PackageAlias:         "dto",
-												CanonicalPackagePath: "",
+												CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 											},
 											Symbol: &ast_domain.ResolvedSymbol{
 												Name: "FullName",
@@ -477,8 +478,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 39,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   29,
-													Column: 20,
+													Line:   31,
+													Column: 2,
 												},
 											},
 											BaseCodeGenVarName:  new("props"),
@@ -506,8 +507,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 39,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   29,
-												Column: 20,
+												Line:   31,
+												Column: 2,
 											},
 										},
 										BaseCodeGenVarName:  new("props"),
@@ -793,8 +794,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 38,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   29,
-														Column: 20,
+														Line:   31,
+														Column: 2,
 													},
 												},
 												BaseCodeGenVarName:  new("props"),
@@ -822,8 +823,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 38,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   29,
-													Column: 20,
+													Line:   31,
+													Column: 2,
 												},
 											},
 											BaseCodeGenVarName:  new("props"),
@@ -1121,8 +1122,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																				Column: 86,
 																			},
 																			DeclarationLocation: ast_domain.Location{
-																				Line:   29,
-																				Column: 20,
+																				Line:   31,
+																				Column: 2,
 																			},
 																		},
 																		BaseCodeGenVarName:  new("props"),
@@ -1150,8 +1151,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 86,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   29,
-																			Column: 20,
+																			Line:   31,
+																			Column: 2,
 																		},
 																	},
 																	BaseCodeGenVarName:  new("props"),
@@ -1353,7 +1354,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("dto.Category"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+													UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 												},
 												BaseCodeGenVarName: new("props"),
 											},
@@ -1368,7 +1370,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("function"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 												},
 												Symbol: &ast_domain.ResolvedSymbol{
 													Name: "FullName",
@@ -1396,7 +1398,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											ResolvedType: &ast_domain.ResolvedTypeInfo{
 												TypeExpression:       typeExprFromString("function"),
 												PackageAlias:         "dto",
-												CanonicalPackagePath: "",
+												CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 											},
 											Symbol: &ast_domain.ResolvedSymbol{
 												Name: "FullName",
@@ -1579,8 +1581,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																					Column: 39,
 																				},
 																				DeclarationLocation: ast_domain.Location{
-																					Line:   29,
-																					Column: 20,
+																					Line:   31,
+																					Column: 2,
 																				},
 																			},
 																			BaseCodeGenVarName:  new("props"),
@@ -1608,8 +1610,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																				Column: 39,
 																			},
 																			DeclarationLocation: ast_domain.Location{
-																				Line:   29,
-																				Column: 20,
+																				Line:   31,
+																				Column: 2,
 																			},
 																		},
 																		BaseCodeGenVarName:  new("props"),
@@ -1829,7 +1831,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													ResolvedType: &ast_domain.ResolvedTypeInfo{
 														TypeExpression:       typeExprFromString("dto.Category"),
 														PackageAlias:         "dto",
-														CanonicalPackagePath: "",
+														CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+														UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 													},
 													BaseCodeGenVarName: new("props"),
 												},
@@ -2058,8 +2061,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 34,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   29,
-															Column: 20,
+															Line:   31,
+															Column: 2,
 														},
 													},
 													BaseCodeGenVarName:  new("props"),
@@ -2087,8 +2090,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 34,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   29,
-														Column: 20,
+														Line:   31,
+														Column: 2,
 													},
 												},
 												BaseCodeGenVarName:  new("props"),
@@ -2518,8 +2521,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 30,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   29,
-																		Column: 20,
+																		Line:   31,
+																		Column: 2,
 																	},
 																},
 																BaseCodeGenVarName:  new("props"),
@@ -2547,8 +2550,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 30,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   29,
-																	Column: 20,
+																	Line:   31,
+																	Column: 2,
 																},
 															},
 															BaseCodeGenVarName:  new("props"),
@@ -2679,7 +2682,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("dto.Task"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+													UnderlyingTypeString: "struct{Title fields.Text; Priority int}",
 												},
 												BaseCodeGenVarName: new("props"),
 											},
@@ -2694,7 +2698,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("function"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 												},
 												Symbol: &ast_domain.ResolvedSymbol{
 													Name: "Display",
@@ -2722,7 +2726,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											ResolvedType: &ast_domain.ResolvedTypeInfo{
 												TypeExpression:       typeExprFromString("function"),
 												PackageAlias:         "dto",
-												CanonicalPackagePath: "",
+												CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 											},
 											Symbol: &ast_domain.ResolvedSymbol{
 												Name: "Display",
@@ -2846,8 +2850,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 35,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   29,
-													Column: 20,
+													Line:   31,
+													Column: 2,
 												},
 											},
 											BaseCodeGenVarName:  new("props"),
@@ -2875,8 +2879,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 35,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   29,
-												Column: 20,
+												Line:   31,
+												Column: 2,
 											},
 										},
 										BaseCodeGenVarName:  new("props"),
@@ -3162,8 +3166,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 32,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   29,
-														Column: 20,
+														Line:   31,
+														Column: 2,
 													},
 												},
 												BaseCodeGenVarName:  new("props"),
@@ -3191,8 +3195,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 32,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   29,
-													Column: 20,
+													Line:   31,
+													Column: 2,
 												},
 											},
 											BaseCodeGenVarName:  new("props"),
@@ -3491,8 +3495,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																					Column: 73,
 																				},
 																				DeclarationLocation: ast_domain.Location{
-																					Line:   29,
-																					Column: 20,
+																					Line:   31,
+																					Column: 2,
 																				},
 																			},
 																			BaseCodeGenVarName:  new("props"),
@@ -3520,8 +3524,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																				Column: 73,
 																			},
 																			DeclarationLocation: ast_domain.Location{
-																				Line:   29,
-																				Column: 20,
+																				Line:   31,
+																				Column: 2,
 																			},
 																		},
 																		BaseCodeGenVarName:  new("props"),
@@ -3723,7 +3727,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													ResolvedType: &ast_domain.ResolvedTypeInfo{
 														TypeExpression:       typeExprFromString("dto.Task"),
 														PackageAlias:         "dto",
-														CanonicalPackagePath: "",
+														CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+														UnderlyingTypeString: "struct{Title fields.Text; Priority int}",
 													},
 													BaseCodeGenVarName: new("props"),
 												},
@@ -4010,8 +4015,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																						Column: 30,
 																					},
 																					DeclarationLocation: ast_domain.Location{
-																						Line:   29,
-																						Column: 20,
+																						Line:   31,
+																						Column: 2,
 																					},
 																				},
 																				BaseCodeGenVarName:  new("props"),
@@ -4039,8 +4044,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																					Column: 30,
 																				},
 																				DeclarationLocation: ast_domain.Location{
-																					Line:   29,
-																					Column: 20,
+																					Line:   31,
+																					Column: 2,
 																				},
 																			},
 																			BaseCodeGenVarName:  new("props"),
@@ -4313,7 +4318,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("dto.Task"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+													UnderlyingTypeString: "struct{Title fields.Text; Priority int}",
 												},
 												BaseCodeGenVarName: new("props"),
 											},
@@ -4328,7 +4334,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("function"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 												},
 												Symbol: &ast_domain.ResolvedSymbol{
 													Name: "Display",
@@ -4356,7 +4362,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											ResolvedType: &ast_domain.ResolvedTypeInfo{
 												TypeExpression:       typeExprFromString("function"),
 												PackageAlias:         "dto",
-												CanonicalPackagePath: "",
+												CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
 											},
 											Symbol: &ast_domain.ResolvedSymbol{
 												Name: "Display",
@@ -4551,8 +4557,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 20,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   29,
-															Column: 20,
+															Line:   31,
+															Column: 2,
 														},
 													},
 													BaseCodeGenVarName:  new("props"),
@@ -4580,8 +4586,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 20,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   29,
-														Column: 20,
+														Line:   31,
+														Column: 2,
 													},
 												},
 												BaseCodeGenVarName:  new("props"),
@@ -4886,7 +4892,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												ResolvedType: &ast_domain.ResolvedTypeInfo{
 													TypeExpression:       typeExprFromString("dto.Category"),
 													PackageAlias:         "dto",
-													CanonicalPackagePath: "",
+													CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+													UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 												},
 												BaseCodeGenVarName: new("child"),
 											},
@@ -5164,7 +5171,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														ResolvedType: &ast_domain.ResolvedTypeInfo{
 															TypeExpression:       typeExprFromString("dto.Category"),
 															PackageAlias:         "dto",
-															CanonicalPackagePath: "",
+															CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+															UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 														},
 														BaseCodeGenVarName: new("child"),
 													},
@@ -5459,7 +5467,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																ResolvedType: &ast_domain.ResolvedTypeInfo{
 																	TypeExpression:       typeExprFromString("dto.Category"),
 																	PackageAlias:         "dto",
-																	CanonicalPackagePath: "",
+																	CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+																	UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 																},
 																BaseCodeGenVarName: new("child"),
 															},
@@ -5745,7 +5754,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															ResolvedType: &ast_domain.ResolvedTypeInfo{
 																TypeExpression:       typeExprFromString("dto.Category"),
 																PackageAlias:         "dto",
-																CanonicalPackagePath: "",
+																CanonicalPackagePath: "testcase_81_self_referential_generics/dto",
+																UnderlyingTypeString: "struct{Name fields.Text; Description fields.Text}",
 															},
 															BaseCodeGenVarName: new("child"),
 														},

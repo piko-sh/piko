@@ -717,7 +717,7 @@ func (c *core) runInTransactionOnce(ctx context.Context, fn func(ctx context.Con
 	defer func() {
 		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("transaction rollback failed",
+			l.Warn(ctx, "transaction rollback failed",
 				logger_domain.Error(rollbackErr))
 		}
 	}()
@@ -760,7 +760,7 @@ func (c *core) withTransaction(ctx context.Context, transactionFunction func(ctx
 	defer func() {
 		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("transaction rollback failed",
+			l.Warn(ctx, "transaction rollback failed",
 				logger_domain.Error(rollbackErr))
 		}
 	}()

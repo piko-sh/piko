@@ -43,7 +43,7 @@ func newBatchRecorder() *batchRecorder {
 	return &batchRecorder{started: make(chan *targetedRebuildBatch, 16)}
 }
 
-func (r *batchRecorder) run(batch *targetedRebuildBatch) {
+func (r *batchRecorder) run(_ context.Context, batch *targetedRebuildBatch) {
 	current := r.running.Add(1)
 	for {
 		previous := r.maxRunning.Load()
@@ -67,7 +67,7 @@ func (r *batchRecorder) recorded() []*targetedRebuildBatch {
 	return append([]*targetedRebuildBatch(nil), r.batches...)
 }
 
-func newTestBatcher(mockClock clock.Clock, wg *sync.WaitGroup, run func(*targetedRebuildBatch)) *targetedRebuildBatcher {
+func newTestBatcher(mockClock clock.Clock, wg *sync.WaitGroup, run func(context.Context, *targetedRebuildBatch)) *targetedRebuildBatcher {
 	return newTargetedRebuildBatcher(mockClock, targetedRebuildBatchWindow,
 		func() bool { wg.Add(1); return true }, wg.Done, run)
 }

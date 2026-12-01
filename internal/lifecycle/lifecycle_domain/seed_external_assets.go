@@ -46,19 +46,19 @@ func (s *AssetSeeder) resolveExternalAssetDirs(ctx context.Context) map[string]s
 	result := make(map[string]string)
 	for _, key := range s.collectExternalAssetKeys(ctx) {
 		if !filepath.IsLocal(key.assetPath) {
-			l.Warn("Ignoring an external asset directory that leaves its module",
+			l.Warn(ctx, "Ignoring an external asset directory that leaves its module",
 				logger_domain.String("module_base", key.moduleBase), logger_domain.String("asset_path", key.assetPath))
 			continue
 		}
 		moduleDir, err := s.dependencies.Resolver.GetModuleDir(ctx, key.moduleBase)
 		if err != nil {
-			l.Warn("Failed to resolve module directory for external asset",
+			l.Warn(ctx, "Failed to resolve module directory for external asset",
 				logger_domain.String("module_base", key.moduleBase), logger_domain.Error(err))
 			continue
 		}
 		absDir := s.dependencies.FileSystem.Join(moduleDir, key.assetPath)
 		result[absDir] = key.moduleBase + "/" + filepath.ToSlash(key.assetPath)
-		l.Internal("Resolved external asset directory",
+		l.Internal(ctx, "Resolved external asset directory",
 			logger_domain.String("module_base", key.moduleBase),
 			logger_domain.String("asset_path", key.assetPath),
 			logger_domain.String("resolved_dir", absDir))

@@ -18,23 +18,25 @@
 
 package inspector_domain
 
-// This file is responsible for wrapping the complex 'golang.org/x/tools/go/packages'
-// library, providing a clean interface for loading and type-checking Go packages from a
-// virtual source code overlay.
-
 import (
 	"context"
 	"fmt"
+	goast "go/ast"
+	"go/parser"
+	"go/token"
 	"maps"
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"golang.org/x/tools/go/packages"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/quickpackages"
+	"piko.sh/piko/internal/workbudget"
 )
 
 const (
@@ -67,47 +69,178 @@ const (
 // settings including module name and build options.
 // Takes overlay (map[string][]byte) which provides in-memory file contents to use instead
 // of reading from disk.
+// Takes budget (*workbudget.Budget) which supplies type-check slots, or nil to keep the
+// loader's GOMAXPROCS limit.
 //
 // Returns []*packages.Package which contains the loaded and validated packages.
 // Returns error when packages cannot be loaded or contain errors.
-func loadPackagesFromSource(ctx context.Context, inspectorConfig inspector_dto.Config, overlay map[string][]byte) ([]*packages.Package, error) {
+func loadPackagesFromSource(
+	ctx context.Context,
+	inspectorConfig inspector_dto.Config,
+	overlay map[string][]byte,
+	budget *workbudget.Budget,
+) ([]*packages.Package, error) {
+	loaded, err := loadPackagesCounted(ctx, inspectorConfig, overlay, budget)
+	return loaded.packages, err
+}
+
+// packageLoad is one load's admitted packages and the work it took.
+type packageLoad struct {
+	// packages holds the admitted root packages.
+	packages []*packages.Package
+
+	// stats counts the go list runs, export decodes and type-checks.
+	stats quickpackages.LoadStats
+
+	// fromSession records that a session reload produced the packages.
+	fromSession bool
+}
+
+// loadPackagesCounted runs a full load and counts its work.
+//
+// Takes inspectorConfig (inspector_dto.Config) which specifies the package loading
+// settings including module name and build options.
+// Takes overlay (map[string][]byte) which provides in-memory file contents to use instead
+// of reading from disk.
+// Takes budget (*workbudget.Budget) which supplies type-check slots, or nil to keep the
+// loader's GOMAXPROCS limit.
+//
+// Returns packageLoad which holds the admitted packages and counters.
+// Returns error when packages cannot be loaded or contain errors.
+func loadPackagesCounted(
+	ctx context.Context,
+	inspectorConfig inspector_dto.Config,
+	overlay map[string][]byte,
+	budget *workbudget.Budget,
+) (packageLoad, error) {
+	return loadPackagesScoped(ctx, inspectorConfig, overlay, budget, quickpackages.LoadScopeDirectImports)
+}
+
+// loadPackagesScoped runs a full load over the given dependency scope and counts its
+// work.
+//
+// Takes inspectorConfig (inspector_dto.Config) which specifies the package loading
+// settings including module name and build options.
+// Takes overlay (map[string][]byte) which provides in-memory file contents to use instead
+// of reading from disk.
+// Takes budget (*workbudget.Budget) which supplies type-check slots, or nil to keep the
+// loader's GOMAXPROCS limit.
+// Takes scope (quickpackages.LoadScope) which selects the dependencies decoded. The
+// standard loader always loads the full closure.
+//
+// Returns packageLoad which holds the admitted packages and counters.
+// Returns error when packages cannot be loaded or contain errors.
+func loadPackagesScoped(
+	ctx context.Context,
+	inspectorConfig inspector_dto.Config,
+	overlay map[string][]byte,
+	budget *workbudget.Budget,
+	scope quickpackages.LoadScope,
+) (packageLoad, error) {
 	ctx, span, l := log.Span(ctx, "loadPackagesFromSource")
 	defer span.End()
 
 	packagesConfig := buildPackagesConfig(inspectorConfig, overlay)
 	patterns := getLoadPatterns(inspectorConfig.ModuleName, overlay)
 
-	l.Internal("Calling packages.Load with final configuration...")
+	l.Internal(ctx, "Calling packages.Load with final configuration...")
 	BuilderPackageLoadCount.Add(ctx, 1)
 	startTime := time.Now()
 
 	var loadedPackages []*packages.Package
+	var stats quickpackages.LoadStats
 	var err error
 	if inspectorConfig.UseStandardLoader {
-		l.Internal("Using standard packages.Load (fallback mode)")
-		loadedPackages, err = loadWithStandardLoader(packagesConfig, patterns)
+		l.Internal(ctx, "Using standard packages.Load (fallback mode)")
+		recorder := newParsedSourceRecorder()
+		packagesConfig.ParseFile = recorder.parseFile
+		loadedPackages, err = loadWithStandardLoader(ctx, packagesConfig, patterns)
+		stats.GoListInvocations = 1
+		stats.SourceHashes = recorder.hashes()
 	} else {
-		loadedPackages, err = quickpackages.Load(packagesConfig, patterns...)
+		loadOptions := configLoadOptions(ctx, inspectorConfig, budget)
+		loadOptions.Scope = scope
+		loadedPackages, stats, err = quickpackages.LoadWithStats(ctx, packagesConfig, loadOptions, patterns...)
 	}
 
-	duration := time.Since(startTime)
-	BuilderPackageLoadDuration.Record(ctx, float64(duration.Milliseconds()))
+	BuilderPackageLoadDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
 
 	if err != nil {
-		l.Error("packages.Load returned an immediate error", logger_domain.Error(err))
+		l.Error(ctx, "packages.Load returned an immediate error", logger_domain.Error(err))
 		BuilderPackageLoadErrorCount.Add(ctx, 1)
-		return nil, fmt.Errorf("loading packages: %w", err)
+		return packageLoad{}, fmt.Errorf("loading packages: %w", err)
 	}
-	l.Internal("packages.Load call completed.")
+	l.Internal(ctx, "packages.Load call completed.")
 
-	if err := aggregatePackageErrors(ctx, loadedPackages, inspectorConfig.TolerateTypeErrors); err != nil {
+	admitted, err := admitLoadedPackages(ctx, loadedPackages, inspectorConfig.TolerateTypeErrors)
+	if err != nil {
+		return packageLoad{}, err
+	}
+	return packageLoad{packages: admitted, stats: stats, fromSession: false}, nil
+}
+
+// admitLoadedPackages fails a load on untolerated package errors and drops packages that
+// could not be loaded.
+//
+// Takes loadedPackages ([]*packages.Package) which holds the loaded root packages.
+// Takes tolerateTypeErrors (bool) which tolerates type and parse errors.
+//
+// Returns []*packages.Package which holds the valid root packages.
+// Returns error when a package error is not tolerated.
+func admitLoadedPackages(ctx context.Context, loadedPackages []*packages.Package, tolerateTypeErrors bool) ([]*packages.Package, error) {
+	if err := aggregatePackageErrors(ctx, loadedPackages, tolerateTypeErrors); err != nil {
 		BuilderPackageLoadErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("aggregating package errors: %w", err)
 	}
+	return filterValidPackages(ctx, loadedPackages), nil
+}
 
-	loadedPackages = filterValidPackages(ctx, loadedPackages)
+// parsedSourceRecorder records the hash of every source file the standard loader parses,
+// from the bytes it hands the parser.
+//
+// Safe for concurrent use.
+type parsedSourceRecorder struct {
+	// recorded maps file paths to content hashes, under mu.
+	recorded map[string]uint64
 
-	return loadedPackages, nil
+	// mu guards recorded.
+	mu sync.Mutex
+}
+
+// newParsedSourceRecorder creates an empty recorder.
+//
+// Returns *parsedSourceRecorder which records nothing yet.
+func newParsedSourceRecorder() *parsedSourceRecorder {
+	return &parsedSourceRecorder{recorded: make(map[string]uint64), mu: sync.Mutex{}}
+}
+
+// parseFile records a file's hash and parses it as the standard loader's default does.
+//
+// Takes fset (*token.FileSet) which receives the file.
+// Takes filename (string) which is the file path.
+// Takes src ([]byte) which is the content the loader read.
+//
+// Returns *goast.File which is the parsed file.
+// Returns error when parsing fails.
+//
+// Concurrency: Safe for concurrent use.
+func (r *parsedSourceRecorder) parseFile(fset *token.FileSet, filename string, src []byte) (*goast.File, error) {
+	hash := xxhash.Sum64(src)
+	r.mu.Lock()
+	r.recorded[filename] = hash
+	r.mu.Unlock()
+	return parser.ParseFile(fset, filename, src, parser.AllErrors|parser.ParseComments)
+}
+
+// hashes returns a copy of the recorded hashes.
+//
+// Returns map[string]uint64 which maps file paths to content hashes.
+//
+// Concurrency: Safe for concurrent use.
+func (r *parsedSourceRecorder) hashes() map[string]uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return maps.Clone(r.recorded)
 }
 
 // loadWithStandardLoader uses golang.org/x/tools/go/packages.Load as a stable fallback.
@@ -117,7 +250,8 @@ func loadPackagesFromSource(ctx context.Context, inspectorConfig inspector_dto.C
 //
 // Returns []*packages.Package which contains the loaded packages.
 // Returns error when package loading fails.
-func loadWithStandardLoader(cfg *packages.Config, patterns []string) ([]*packages.Package, error) {
+func loadWithStandardLoader(ctx context.Context, cfg *packages.Config, patterns []string) ([]*packages.Package, error) {
+	cfg.Context = ctx
 	cfg.Mode = standardLoaderMode
 	return packages.Load(cfg, patterns...)
 }
@@ -140,27 +274,39 @@ func buildPackagesConfig(inspectorConfig inspector_dto.Config, overlay map[strin
 
 	packagesConfig := &packages.Config{
 		Dir:        inspectorConfig.BaseDir,
-		Env:        os.Environ(),
+		Env:        loaderEnvironment(inspectorConfig),
 		BuildFlags: loaderBuildFlags(inspectorConfig.BuildFlags),
 		Overlay:    overlayCopy,
 	}
 
+	return packagesConfig
+}
+
+// loaderEnvironment returns the environment the package loader runs the go command with.
+//
+// The toolchain probe runs with the same environment, so the type universe key models the
+// toolchain the loader resolves.
+//
+// Takes inspectorConfig (inspector_dto.Config) which supplies the cache and platform
+// overrides.
+//
+// Returns []string which is the process environment plus the overrides, the automatic
+// toolchain selection and the disabled workspace mode.
+func loaderEnvironment(inspectorConfig inspector_dto.Config) []string {
+	environment := os.Environ()
 	if inspectorConfig.GOCACHE != "" {
-		packagesConfig.Env = append(packagesConfig.Env, "GOCACHE="+inspectorConfig.GOCACHE)
+		environment = append(environment, "GOCACHE="+inspectorConfig.GOCACHE)
 	}
 	if inspectorConfig.GOMODCACHE != "" {
-		packagesConfig.Env = append(packagesConfig.Env, "GOMODCACHE="+inspectorConfig.GOMODCACHE)
+		environment = append(environment, "GOMODCACHE="+inspectorConfig.GOMODCACHE)
 	}
 	if inspectorConfig.GOOS != "" {
-		packagesConfig.Env = append(packagesConfig.Env, "GOOS="+inspectorConfig.GOOS)
+		environment = append(environment, "GOOS="+inspectorConfig.GOOS)
 	}
 	if inspectorConfig.GOARCH != "" {
-		packagesConfig.Env = append(packagesConfig.Env, "GOARCH="+inspectorConfig.GOARCH)
+		environment = append(environment, "GOARCH="+inspectorConfig.GOARCH)
 	}
-
-	packagesConfig.Env = append(packagesConfig.Env, "GOTOOLCHAIN=auto", "GOWORK=off")
-
-	return packagesConfig
+	return append(environment, "GOTOOLCHAIN=auto", "GOWORK=off")
 }
 
 // getLoadPatterns returns the load patterns for packages.Load.
@@ -211,7 +357,7 @@ func aggregatePackageErrors(ctx context.Context, loadedPackages []*packages.Pack
 
 	packages.Visit(loadedPackages, nil, func(pkg *packages.Package) {
 		if len(pkg.Errors) > 0 {
-			l.Internal("Found potential errors in loaded package", logger_domain.String(logFieldPackage, pkg.PkgPath), logger_domain.Int("error_count", len(pkg.Errors)))
+			l.Internal(ctx, "Found potential errors in loaded package", logger_domain.String(logFieldPackage, pkg.PkgPath), logger_domain.Int("error_count", len(pkg.Errors)))
 		}
 		_, isRoot := rootPaths[pkg.PkgPath]
 		for _, err := range pkg.Errors {
@@ -222,11 +368,11 @@ func aggregatePackageErrors(ctx context.Context, loadedPackages []*packages.Pack
 	})
 
 	if len(allErrors) > 0 {
-		l.Error("Found one or more errors across all loaded packages.", logger_domain.Int("total_errors", len(allErrors)))
+		l.Error(ctx, "Found one or more errors across all loaded packages.", logger_domain.Int("total_errors", len(allErrors)))
 		return fmt.Errorf("errors found during package loading: %s", strings.Join(allErrors, "; "))
 	}
 
-	l.Internal("No errors found in any loaded packages.")
+	l.Internal(ctx, "No errors found in any loaded packages.")
 	return nil
 }
 
@@ -246,14 +392,14 @@ func reportPackageError(ctx context.Context, pkgPath string, err packages.Error,
 	_, l := logger_domain.From(ctx, log)
 	message := err.Error()
 	if isIgnorablePackageError(message) {
-		l.Internal("Ignoring benign package error",
+		l.Internal(ctx, "Ignoring benign package error",
 			logger_domain.String(logFieldPackage, pkgPath),
 			logger_domain.String(logFieldError, message))
 		return false
 	}
 
 	if !isRoot && err.Kind != packages.ListError {
-		l.Internal("Skipping non-root package error",
+		l.Internal(ctx, "Skipping non-root package error",
 			logger_domain.String(logFieldPackage, pkgPath),
 			logger_domain.String(logFieldError, message),
 			logger_domain.String("kind", errorKindName(err.Kind)))
@@ -261,14 +407,14 @@ func reportPackageError(ctx context.Context, pkgPath string, err packages.Error,
 	}
 
 	if tolerateTypeErrors && err.Kind != packages.ListError {
-		l.Warn("Tolerating package error in best-effort introspection; generation continues on partial type information",
+		l.Warn(ctx, "Tolerating package error in best-effort introspection; generation continues on partial type information",
 			logger_domain.String(logFieldPackage, pkgPath),
 			logger_domain.String(logFieldError, message),
 			logger_domain.String("kind", errorKindName(err.Kind)))
 		return false
 	}
 
-	l.Warn("Package error detail", logger_domain.String(logFieldPackage, pkgPath), logger_domain.String(logFieldError, message))
+	l.Warn(ctx, "Package error detail", logger_domain.String(logFieldPackage, pkgPath), logger_domain.String(logFieldError, message))
 	return true
 }
 
@@ -302,7 +448,7 @@ func filterValidPackages(ctx context.Context, pkgs []*packages.Package) []*packa
 	valid := make([]*packages.Package, 0, len(pkgs))
 	for _, pkg := range pkgs {
 		if pkg.Name == "" {
-			l.Internal("Filtering out package with empty name",
+			l.Internal(ctx, "Filtering out package with empty name",
 				logger_domain.String(logFieldPackage, pkg.PkgPath))
 			continue
 		}

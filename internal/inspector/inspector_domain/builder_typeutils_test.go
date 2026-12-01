@@ -16,8 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// The test file is in the `inspector_domain` package (not `_test`) to allow
-// access to unexported functions via the public "Test Hook" variables.
 package inspector_domain
 
 import (

@@ -11,6 +11,8 @@
           "defined_in_file_path": "54_embedded_generic_param/src/main.go",
           "type_string": "main.MyType",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_54_embedded_generic_param.MyType",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -23,6 +25,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "string"
+                ],
+                "canonical_results": [
                   "string"
                 ]
               },
@@ -43,6 +48,8 @@
           "defined_in_file_path": "54_embedded_generic_param/src/main.go",
           "type_string": "main.StringWorker",
           "underlying_type_string": "struct{main.Worker[string]}",
+          "canonical_type_string": "testcase_54_embedded_generic_param.StringWorker",
+          "canonical_underlying_type_string": "struct{testcase_54_embedded_generic_param.Worker[string]}",
           "fields": [
             {
               "definition_file_path": "54_embedded_generic_param/src/main.go",
@@ -52,11 +59,13 @@
               "declaring_type_name": "StringWorker",
               "name": "Worker",
               "type_string": "main.Worker[string]",
+              "canonical_type_string": "testcase_54_embedded_generic_param.Worker[string]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "generic_arg_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -86,6 +95,9 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 33,
@@ -105,6 +117,8 @@
           "defined_in_file_path": "54_embedded_generic_param/src/main.go",
           "type_string": "main.Worker[T]",
           "underlying_type_string": "struct{Data T}",
+          "canonical_type_string": "testcase_54_embedded_generic_param.Worker[T]",
+          "canonical_underlying_type_string": "struct{Data T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_54_embedded_generic_param",
@@ -113,6 +127,7 @@
               "declaring_type_name": "Worker",
               "name": "Data",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -131,6 +146,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -153,6 +171,8 @@
           "defined_in_file_path": "54_embedded_generic_param/src/main.go",
           "type_string": "main.Wrapper[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_54_embedded_generic_param.Wrapper[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_54_embedded_generic_param",
@@ -161,6 +181,7 @@
               "declaring_type_name": "Wrapper",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
@@ -56,13 +57,15 @@ const (
 // stringResolverFunc is a callback that tries to resolve a path using a single resolver.
 type stringResolverFunc func(resolver resolver_domain.ResolverPort) (string, error)
 
-// ChainedResolver implements ResolverPort using the Chain of Responsibility pattern. It
-// delegates to multiple resolvers in priority order, letting local module paths take
-// precedence over external Go module paths.
+// ChainedResolver tries local modules before external ones and caches successful
+// component resolutions until DetectLocalModule runs again.
 type ChainedResolver struct {
 	// resolvers holds the chain of resolvers to try in order; the first is the primary
 	// resolver and must succeed, while others are optional.
 	resolvers []resolver_domain.ResolverPort
+
+	// resolved remembers successful component resolutions.
+	resolved resolvedPKPaths
 }
 
 // NewChainedResolver creates a chained resolver from the given resolvers. Resolvers are
@@ -76,7 +79,7 @@ type ChainedResolver struct {
 //
 // Returns *ChainedResolver which wraps the given resolvers in priority order.
 func NewChainedResolver(resolvers ...resolver_domain.ResolverPort) *ChainedResolver {
-	return &ChainedResolver{resolvers: resolvers}
+	return &ChainedResolver{resolvers: resolvers, resolved: resolvedPKPaths{paths: nil, mu: sync.RWMutex{}}}
 }
 
 // DetectLocalModule initialises all resolvers in the chain by calling their
@@ -91,6 +94,7 @@ func (cr *ChainedResolver) DetectLocalModule(ctx context.Context) error {
 	if len(cr.resolvers) == 0 {
 		return errors.New(errNoResolversConfigured)
 	}
+	cr.resolved.reset()
 
 	if err := cr.resolvers[0].DetectLocalModule(ctx); err != nil {
 		return fmt.Errorf("detecting local module in primary resolver: %w", err)
@@ -155,6 +159,13 @@ func (cr *ChainedResolver) ConvertEntryPointPathToManifestKey(entryPointPath str
 // Returns string which is the resolved file system path to the component.
 // Returns error when no resolvers are configured or all resolvers fail.
 func (cr *ChainedResolver) ResolvePKPath(ctx context.Context, importPath string, containingFilePath string) (string, error) {
+	key, remembered := resolvedPKPathKeyOf(importPath, containingFilePath)
+	if remembered {
+		if path, ok := cr.resolved.get(key); ok {
+			return path, nil
+		}
+	}
+
 	ctx, span, _ := log.Span(ctx, "ChainedResolver.ResolvePKPath",
 		logger_domain.String("importPath", importPath),
 		logger_domain.String("containingFilePath", containingFilePath),
@@ -166,9 +177,13 @@ func (cr *ChainedResolver) ResolvePKPath(ctx context.Context, importPath string,
 		return "", errors.New(errNoResolversConfigured)
 	}
 
-	return cr.tryResolvers(ctx, "component", importPath, func(r resolver_domain.ResolverPort) (string, error) {
+	path, err := cr.tryResolvers(ctx, "component", importPath, func(r resolver_domain.ResolverPort) (string, error) {
 		return r.ResolvePKPath(ctx, importPath, containingFilePath)
 	})
+	if err == nil && remembered {
+		cr.resolved.put(key, path)
+	}
+	return path, err
 }
 
 // ResolveCSSPath tries to resolve a CSS import path using each resolver in the chain. The
@@ -265,14 +280,14 @@ func (cr *ChainedResolver) FindModuleBoundary(ctx context.Context, importPath st
 	allErrors := make([]string, 0, len(cr.resolvers))
 
 	for i, resolver := range cr.resolvers {
-		l.Trace("Trying resolver for module boundary",
+		l.Trace(ctx, "Trying resolver for module boundary",
 			logger_domain.Int(logKeyIndex, i),
 			logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
 		)
 
 		modulePath, subpath, err := resolver.FindModuleBoundary(ctx, importPath)
 		if err == nil {
-			l.Trace("Module boundary resolver succeeded",
+			l.Trace(ctx, "Module boundary resolver succeeded",
 				logger_domain.Int(logKeyIndex, i),
 				logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
 				logger_domain.String("modulePath", modulePath),
@@ -282,7 +297,7 @@ func (cr *ChainedResolver) FindModuleBoundary(ctx context.Context, importPath st
 		}
 
 		allErrors = append(allErrors, fmt.Sprintf(errorItemFormat, i+1, resolver, err))
-		l.Trace("Module boundary resolver failed, trying next",
+		l.Trace(ctx, "Module boundary resolver failed, trying next",
 			logger_domain.Int(logKeyIndex, i),
 			logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
 			logger_domain.Error(err),
@@ -296,7 +311,7 @@ func (cr *ChainedResolver) FindModuleBoundary(ctx context.Context, importPath st
 		strings.Join(allErrors, "\n"),
 	)
 
-	l.Error("All module boundary resolvers failed", logger_domain.String(logKeyImportPath, importPath))
+	l.Error(ctx, "All module boundary resolvers failed", logger_domain.String(logKeyImportPath, importPath))
 	return "", "", errors.New(errorMessage)
 }
 
@@ -317,33 +332,44 @@ func (cr *ChainedResolver) tryResolvers(
 	resolve stringResolverFunc,
 ) (string, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	allErrors := make([]string, 0, len(cr.resolvers))
+	tracing := l.Enabled(ctx, logger_domain.LevelTrace)
+	var failures []error
 
 	for i, resolver := range cr.resolvers {
-		l.Trace("Trying resolver",
-			logger_domain.Int(logKeyIndex, i),
-			logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
-			logger_domain.String("resourceType", resourceType),
-		)
+		if tracing {
+			l.Trace(ctx, "Trying resolver",
+				logger_domain.Int(logKeyIndex, i),
+				logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
+				logger_domain.String("resourceType", resourceType),
+			)
+		}
 
 		resolvedPath, err := resolve(resolver)
 		if err == nil {
-			l.Trace("Resolver succeeded",
-				logger_domain.Int(logKeyIndex, i),
-				logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
-				logger_domain.String("resolvedPath", resolvedPath),
-			)
+			if tracing {
+				l.Trace(ctx, "Resolver succeeded",
+					logger_domain.Int(logKeyIndex, i),
+					logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
+					logger_domain.String("resolvedPath", resolvedPath),
+				)
+			}
 			return resolvedPath, nil
 		}
 
-		allErrors = append(allErrors, fmt.Sprintf(errorItemFormat, i+1, resolver, err))
-		l.Trace("Resolver failed, trying next",
-			logger_domain.Int(logKeyIndex, i),
-			logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
-			logger_domain.Error(err),
-		)
+		failures = append(failures, err)
+		if tracing {
+			l.Trace(ctx, "Resolver failed, trying next",
+				logger_domain.Int(logKeyIndex, i),
+				logger_domain.String(logKeyResolver, fmt.Sprintf(logFormatResolverType, resolver)),
+				logger_domain.Error(err),
+			)
+		}
 	}
 
+	allErrors := make([]string, 0, len(failures))
+	for i, err := range failures {
+		allErrors = append(allErrors, fmt.Sprintf(errorItemFormat, i+1, cr.resolvers[i], err))
+	}
 	errorMessage := fmt.Sprintf(
 		"failed to resolve %s '%s' using %d resolvers:\n%s",
 		resourceType,
@@ -352,7 +378,7 @@ func (cr *ChainedResolver) tryResolvers(
 		strings.Join(allErrors, "\n"),
 	)
 
-	l.Error("All resolvers failed",
+	l.Error(ctx, "All resolvers failed",
 		logger_domain.String("resourceType", resourceType),
 		logger_domain.String(logKeyImportPath, resourcePath),
 	)

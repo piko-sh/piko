@@ -397,7 +397,7 @@
       "name": "InternalParserError",
       "family": "Template expressions",
       "title": "Internal parser error",
-      "summary": "The expression parser reached a state it should not. This should not normally happen.",
+      "summary": "The expression parser reached an internal state that no expression should produce.",
       "detail": "A defensive check in the parser fired. The expression may be unusual, but the parser should have reported a clearer error.",
       "fix": "Open an issue on GitHub with the expression that caused it.",
       "severities": [
@@ -511,7 +511,7 @@
       "family": "Template analysis",
       "title": "Missing is attribute",
       "summary": "A \u003cpiko:partial\u003e or \u003cpiko:element\u003e has no is attribute.",
-      "detail": "\u003cpiko:partial\u003e needs is set to the alias of an imported partial, and \u003cpiko:element\u003e needs is set to the tag it should render.",
+      "detail": "The is attribute names an imported partial on \u003cpiko:partial\u003e and the HTML tag to render on \u003cpiko:element\u003e.",
       "fix": "Add the is attribute.",
       "severities": [
         "error"
@@ -522,8 +522,8 @@
       "name": "InvalidPartialAttribute",
       "family": "Template analysis",
       "title": "Invalid is attribute",
-      "summary": "The is attribute on \u003cpiko:partial\u003e or \u003cpiko:element\u003e has a value it cannot use.",
-      "detail": "\u003cpiko:partial is\u003e must be a static string, because partials are resolved when the project is built. \u003cpiko:element is\u003e cannot target piko:partial, piko:slot or piko:element.",
+      "summary": "The is attribute has an invalid value on \u003cpiko:partial\u003e or \u003cpiko:element\u003e.",
+      "detail": "Piko resolves partials at build time, so \u003cpiko:partial\u003e requires a static alias. The is attribute on \u003cpiko:element\u003e cannot name piko:partial, piko:slot or piko:element.",
       "fix": "Use a static partial alias, or a plain HTML tag name.",
       "severities": [
         "error"
@@ -534,7 +534,7 @@
       "name": "UndefinedPartialAlias",
       "family": "Template analysis",
       "title": "Undefined partial alias",
-      "summary": "A \u003cpiko:partial is\u003e names an alias that is not imported.",
+      "summary": "The is attribute on \u003cpiko:partial\u003e names an alias the script does not import.",
       "detail": "Partials are imported in the Go script block under an alias, and is refers to that alias.",
       "fix": "Import the partial under that alias, or fix the alias in is.",
       "severities": [
@@ -559,7 +559,7 @@
       "family": "Template analysis",
       "title": "No such slot",
       "summary": "Content is passed to a slot the component does not have.",
-      "detail": "The component declares no \u003cpiko:slot\u003e with that name, so the content is never rendered. When a declared slot name is close, the message suggests it.",
+      "detail": "The component renders no content for an undeclared slot. If a declared \u003cpiko:slot\u003e has a similar name, the message suggests it.",
       "fix": "Use one of the component's slot names, or add the slot to the component.",
       "severities": [
         "warning"
@@ -681,7 +681,7 @@
       "family": "Template analysis",
       "title": "$event or $form misused",
       "summary": "$event or $form is used outside an event handler, or used in a way it does not support.",
-      "detail": "Use $event and $form only in p-on and p-event handlers. $event is the browser's event object.",
+      "detail": "Only p-on and p-event handlers can pass $event or $form to a function. Each must be passed as a whole argument. Use $event for the browser event object.",
       "fix": "Pass $event or $form whole to the handler, and read their properties inside it.",
       "severities": [
         "error"
@@ -755,7 +755,7 @@
       "title": "Attribute value is not text",
       "summary": "A dynamic attribute's value has no defined text form.",
       "detail": "Without String or MarshalText, Go's default formatting is used, which is rarely what you want in HTML. It is also reported for p-timeline outside .pkc files, where it is not supported.",
-      "fix": "Implement fmt.Stringer or encoding.TextMarshaler on the type, convert the value to a string, or use a server. attribute if it is only needed on the server.",
+      "fix": "Implement fmt.Stringer or encoding.TextMarshaler on the type, or convert the value to a string. When the value goes to a partial that only needs it on the server, pass it as a server-only prop with the server. prefix, such as :server.stats.",
       "severities": [
         "warning"
       ]
@@ -885,7 +885,7 @@
       "title": "Built-in function misused",
       "summary": "A built-in function such as len, cap, append, min or max is called incorrectly.",
       "detail": "The call has the wrong number of arguments, or arguments of a type the function does not accept, such as len on a number or min with mixed types.",
-      "fix": "Call the function as Go does.",
+      "fix": "Call the function with the arguments and types that Go's built-in of the same name accepts.",
       "severities": [
         "error"
       ]
@@ -978,7 +978,7 @@
       "family": "Template analysis",
       "title": "Invalid arithmetic",
       "summary": "An arithmetic operator is used with types it is not defined for.",
-      "detail": "Use compatible numbers for numeric arithmetic and + to join two strings. You can add or subtract two durations, add a duration to an instant in either order, or subtract a duration from an instant. Subtracting two instants gives a duration. You can add or subtract Money with Money or Decimal. Use a standard number with Money for multiplication or division.",
+      "detail": "Arithmetic requires compatible numeric types. The + operator also joins two strings. You can add or subtract two durations. Adding an instant and a duration in either order gives an instant, as does subtracting a duration from an instant. Subtracting two instants gives a duration. Money supports addition and subtraction with Money or Decimal. For multiplication or division with Money, the other operand must be a plain number.",
       "fix": "Convert the operands to compatible types, or use the Money methods.",
       "severities": [
         "error"
@@ -1041,8 +1041,8 @@
       "family": "Template analysis",
       "title": "Action error",
       "summary": "An action could not be discovered, or a template calls it incorrectly.",
-      "detail": "It is an error when the actions directory cannot be read or parsed, or an action has no Call method. It is a warning when a template calls an action that does not exist, or passes a field its input does not have, misses a required field, or passes the wrong type.",
-      "fix": "Fix the action in the actions directory, or the call in the template.",
+      "detail": "Piko reports an error if it cannot read or parse the actions directory, an action lacks Call, or Method() fails to return a single piko.Method* constant. An action that inherits Method() from a type outside the actions directory registers as POST with a warning. A template also receives a warning for an unknown action, an unknown field, a missing required field, or an argument of the wrong type.",
+      "fix": "Fix the action in the actions directory, declare Method() on the action struct itself, or fix the call in the template.",
       "severities": [
         "error",
         "warning"
@@ -1212,6 +1212,46 @@
       "fix": "Add an element with that modal attribute to the page or its layout, or correct the selector.",
       "severities": [
         "warning"
+      ]
+    },
+    {
+      "example": {
+        "file": "pages/index.pk",
+        "source": "    fmt \"strings\"",
+        "message": "Script import \"strings\" uses the name \"fmt\", which piko's generated code uses for \"fmt\". Give the import a different alias.",
+        "line": 9,
+        "column": 5,
+        "width": 3
+      },
+      "code": "T159",
+      "name": "ReservedGeneratedName",
+      "family": "Template analysis",
+      "title": "Script name reserved by generated code",
+      "summary": "A script reuses a name reserved by the generated Go code for its component.",
+      "detail": "Generated code shares the script's package. A conflict occurs if an import names a different package with a reserved alias, such as fmt, or a package-level declaration uses a reserved name, such as BuildAST or staticNode_1.",
+      "fix": "Give the import a different alias, or rename the declaration.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "example": {
+        "file": "pages/index.pk",
+        "source": "\u003c!--",
+        "message": "comment is never closed with --\u003e, so the rest of the file is treated as part of it",
+        "line": 1,
+        "column": 1,
+        "width": 4
+      },
+      "code": "T160",
+      "name": "UnclosedBlock",
+      "family": "Template analysis",
+      "title": "Comment or block never closed",
+      "summary": "A comment, start tag or top-level block is still open at the end of the component file.",
+      "detail": "The parser treats the rest of the file as part of the open comment, tag or block. It can therefore miss later blocks.",
+      "fix": "Close the comment with --\u003e, finish the start tag with \u003e, or add the block's closing tag.",
+      "severities": [
+        "error"
       ]
     },
     {

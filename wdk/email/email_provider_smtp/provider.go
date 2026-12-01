@@ -205,7 +205,7 @@ func (p *SMTPProvider) Send(ctx context.Context, params *email_dto.SendParams) e
 		return fmt.Errorf("failed to send email over persistent connection: %w", err)
 	}
 
-	contextLog.Trace("Email sent successfully via persistent SMTP connection",
+	contextLog.Trace(ctx, "Email sent successfully via persistent SMTP connection",
 		logger.Strings("to", params.To),
 		logger.String("subject", params.Subject),
 	)
@@ -224,7 +224,7 @@ func (p *SMTPProvider) Close(ctx context.Context) error {
 	defer p.mu.Unlock()
 
 	if p.client != nil {
-		l.Internal("Closing persistent SMTP connection", logger.String("host", p.host))
+		l.Internal(ctx, "Closing persistent SMTP connection", logger.String("host", p.host))
 		err := p.client.Close()
 		p.client = nil
 		if err != nil {
@@ -261,7 +261,7 @@ func (p *SMTPProvider) SendBulk(ctx context.Context, emails []*email_dto.SendPar
 
 	ctx, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "SMTP.SendBulk"))
-	contextLog.Trace("Sending emails via SMTP (individual sends over persistent connection)", logger.Int("count", len(emails)))
+	contextLog.Trace(ctx, "Sending emails via SMTP (individual sends over persistent connection)", logger.Int("count", len(emails)))
 
 	status := statusSuccess
 	defer func() {
@@ -278,7 +278,7 @@ func (p *SMTPProvider) SendBulk(ctx context.Context, emails []*email_dto.SendPar
 
 	for i, email := range emails {
 		if err := p.Send(ctx, email); err != nil {
-			contextLog.ReportError(nil, err, "Failed to send email in bulk operation",
+			contextLog.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger.Int("email_index", i),
 				logger.String("subject", email.Subject))
 
@@ -389,7 +389,7 @@ func (p *SMTPProvider) getClient(ctx context.Context) (*mail.Client, error) {
 		if resetErr == nil {
 			return p.client, nil
 		}
-		l.Trace("SMTP connection reset failed, reconnecting",
+		l.Trace(ctx, "SMTP connection reset failed, reconnecting",
 			logger.String("host", p.host),
 			logger.Error(resetErr))
 		_ = p.client.Close()

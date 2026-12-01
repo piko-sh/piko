@@ -107,12 +107,13 @@ func InitialiseForTesting(
 	opts ...Option,
 ) *Container {
 	container := NewContainer(opts...)
+	ctx := container.GetAppContext()
 
-	initialiseTestingRegistryService(container)
+	initialiseTestingRegistryService(ctx, container)
 	initialiseTestingEmailService(container, mockEmailProvider, emailProviderName)
-	initialiseTestingCacheService(container)
+	initialiseTestingCacheService(ctx, container)
 	initialiseTestingStorageService(container)
-	initialiseTestingImageService(container)
+	initialiseTestingImageService(ctx, container)
 	initialiseGlobalServices(container)
 
 	return container
@@ -126,8 +127,8 @@ func InitialiseForTesting(
 // degraded state rather than panicking.
 //
 // Takes container (*Container) which receives the mock registry service.
-func initialiseTestingRegistryService(container *Container) {
-	testCtx, l := logger_domain.From(context.Background(), log)
+func initialiseTestingRegistryService(ctx context.Context, container *Container) {
+	ctx, l := logger_domain.From(ctx, log)
 
 	mockMetadataStore := registry_adapters.NewMockMetadataStore()
 	mockBlobStore := registry_adapters.NewMockBlobStore()
@@ -137,7 +138,7 @@ func initialiseTestingRegistryService(container *Container) {
 	goChannelProvider, err := events_provider_gochannel.NewGoChannelProvider(goChannelConfig)
 	if err != nil {
 		wrapped := fmt.Errorf("creating GoChannel provider for testing: %w", err)
-		l.Error("Failed to create GoChannel provider for testing", logger_domain.Error(err))
+		l.Error(ctx, "Failed to create GoChannel provider for testing", logger_domain.Error(err))
 		container.eventBusErr = wrapped
 		container.eventsProviderErr = wrapped
 		container.eventBusOnce.Do(func() {})
@@ -145,9 +146,9 @@ func initialiseTestingRegistryService(container *Container) {
 		return
 	}
 
-	if err := goChannelProvider.Start(testCtx); err != nil {
+	if err := goChannelProvider.Start(ctx); err != nil {
 		wrapped := fmt.Errorf("starting GoChannel provider for testing: %w", err)
-		l.Error("Failed to start GoChannel provider for testing", logger_domain.Error(err))
+		l.Error(ctx, "Failed to start GoChannel provider for testing", logger_domain.Error(err))
 		container.eventBusErr = wrapped
 		container.eventsProviderErr = wrapped
 		container.eventBusOnce.Do(func() {})
@@ -161,7 +162,7 @@ func initialiseTestingRegistryService(container *Container) {
 		goChannelProvider.Router(),
 	)
 
-	shutdown.Register(testCtx, "TestingEventsProvider", func(_ context.Context) error {
+	shutdown.Register(ctx, "TestingEventsProvider", func(_ context.Context) error {
 		return goChannelProvider.Close()
 	})
 
@@ -196,13 +197,13 @@ func initialiseTestingEmailService(container *Container, mockEmailProvider email
 // testing.
 //
 // Takes container (*Container) which holds the application services.
-func initialiseTestingCacheService(container *Container) {
-	ctx, l := logger_domain.From(context.Background(), log)
+func initialiseTestingCacheService(ctx context.Context, container *Container) {
+	ctx, l := logger_domain.From(ctx, log)
 
 	cacheService := cache_domain.NewService(mockProviderName)
 	mockCacheProvider := cache_provider_mock.NewMockProvider()
 	if err := cacheService.RegisterProvider(ctx, mockProviderName, mockCacheProvider); err != nil {
-		l.Error("Failed to register mock cache provider during testing initialisation", logger_domain.Error(err))
+		l.Error(ctx, "Failed to register mock cache provider during testing initialisation", logger_domain.Error(err))
 		_ = mockCacheProvider.Close()
 		_ = cacheService.Close(ctx)
 		return
@@ -228,8 +229,8 @@ func initialiseTestingStorageService(container *Container) {
 // in tests.
 //
 // Takes container (*Container) which holds the dependencies to set up.
-func initialiseTestingImageService(container *Container) {
-	_, l := logger_domain.From(context.Background(), log)
+func initialiseTestingImageService(ctx context.Context, container *Container) {
+	_, l := logger_domain.From(ctx, log)
 
 	mockImageTransformer := image_provider_mock.NewProvider()
 	transformers := map[string]image_domain.TransformerPort{
@@ -238,7 +239,7 @@ func initialiseTestingImageService(container *Container) {
 	}
 	mockImageService, err := image_domain.NewService(transformers, image_dto.ImageNameDefault, image_domain.DefaultServiceConfig())
 	if err != nil {
-		l.Error("Failed to create mock image service during testing initialisation", logger_domain.Error(err))
+		l.Error(ctx, "Failed to create mock image service during testing initialisation", logger_domain.Error(err))
 		return
 	}
 	container.SetImageService(mockImageService)

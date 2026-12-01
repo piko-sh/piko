@@ -96,7 +96,7 @@ func (s *embeddingService) RegisterEmbeddingProvider(ctx context.Context, name s
 
 	s.providers[name] = provider
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered embedding provider",
+	l.Internal(ctx, "Registered embedding provider",
 		logger_domain.String(AttrKeyProvider, name),
 	)
 	return nil
@@ -132,7 +132,8 @@ func (s *embeddingService) Embed(ctx context.Context, providerName string, reque
 	ctx, l := logger_domain.From(ctx, log)
 	var response *llm_dto.EmbeddingResponse
 
-	err := l.RunInSpan(ctx, "EmbeddingService.Embed", func(spanCtx context.Context, spanLog logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "EmbeddingService.Embed", func(spanCtx context.Context) error {
+		spanCtx, spanLog := logger_domain.From(spanCtx, log)
 		start := s.clock.Now()
 		defer func() {
 			embeddingDuration.Record(spanCtx, float64(s.clock.Now().Sub(start).Milliseconds()))
@@ -145,7 +146,7 @@ func (s *embeddingService) Embed(ctx context.Context, providerName string, reque
 			return fmt.Errorf("getting embedding provider: %w", err)
 		}
 
-		spanLog.Debug("Sending embedding request",
+		spanLog.Debug(spanCtx, "Sending embedding request",
 			logger_domain.String(AttrKeyProvider, providerName),
 			logger_domain.String("model", request.Model),
 			logger_domain.Int("input_count", len(request.Input)),

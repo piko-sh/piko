@@ -211,7 +211,7 @@ func (g *onDemandVariantGeneratorImpl) GenerateVariant(
 
 	profile := g.ParseProfileName(profileName)
 	if profile == nil {
-		l.Warn("Invalid profile name requested", logger_domain.String("profileName", profileName))
+		l.Warn(ctx, "Invalid profile name requested", logger_domain.String("profileName", profileName))
 		return nil, fmt.Errorf("invalid or disallowed profile name: %s", profileName)
 	}
 
@@ -223,7 +223,7 @@ func (g *onDemandVariantGeneratorImpl) GenerateVariant(
 		return existing, nil
 	}
 
-	l.Trace("Generating variant on-demand",
+	l.Trace(ctx, "Generating variant on-demand",
 		logger_domain.Int("width", profile.Width),
 		logger_domain.String("format", profile.Format),
 		logger_domain.Int("quality", profile.Quality),
@@ -234,7 +234,7 @@ func (g *onDemandVariantGeneratorImpl) GenerateVariant(
 		return nil, fmt.Errorf("executing variant generation for profile %q: %w", profileName, err)
 	}
 
-	l.Trace("Variant generated successfully",
+	l.Trace(ctx, "Variant generated successfully",
 		logger_domain.String("variantID", newVariant.VariantID),
 		logger_domain.Int64("sizeBytes", newVariant.SizeBytes),
 	)
@@ -272,7 +272,7 @@ func (g *onDemandVariantGeneratorImpl) checkExistingVariant(ctx context.Context,
 
 	for i := range refreshedArtefact.ActualVariants {
 		if refreshedArtefact.ActualVariants[i].VariantID == profileName {
-			l.Trace("Variant was created by another request while waiting")
+			l.Trace(ctx, "Variant was created by another request while waiting")
 			return &refreshedArtefact.ActualVariants[i]
 		}
 	}
@@ -301,7 +301,7 @@ func (g *onDemandVariantGeneratorImpl) executeVariantGeneration(
 	sourceVariant := g.findSourceVariant(artefact)
 	if sourceVariant == nil {
 		err := fmt.Errorf("source variant not found for artefact %s", artefact.ID)
-		l.ReportError(span, err, "Source variant not found")
+		l.ReportError(ctx, span, err, "Source variant not found")
 		return nil, err
 	}
 
@@ -316,7 +316,7 @@ func (g *onDemandVariantGeneratorImpl) executeVariantGeneration(
 
 	newVariant, err := g.storeVariant(ctx, artefact, profileName, profile, outputStream)
 	if err != nil {
-		l.ReportError(span, err, "Failed to store generated variant")
+		l.ReportError(ctx, span, err, "Failed to store generated variant")
 		return nil, fmt.Errorf("storing generated variant: %w", err)
 	}
 
@@ -356,7 +356,7 @@ func (g *onDemandVariantGeneratorImpl) transformImage(
 	outputStream, err := g.capabilityService.Execute(ctx, string(capabilities_dto.CapabilityImageTransform), sourceStream, capabilityParams)
 	if err != nil {
 		_ = sourceStream.Close()
-		l.ReportError(span, err, "Image transform capability failed")
+		l.ReportError(ctx, span, err, "Image transform capability failed")
 		return nil, nil, fmt.Errorf("image transform failed: %w", err)
 	}
 
@@ -404,7 +404,7 @@ func (g *onDemandVariantGeneratorImpl) storeVariant(
 
 	blobStore, err := g.registryService.GetBlobStore(g.config.StorageBackendID)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get blob store")
+		l.ReportError(ctx, span, err, "Failed to get blob store")
 		return nil, fmt.Errorf("failed to get blob store: %w", err)
 	}
 
@@ -417,7 +417,7 @@ func (g *onDemandVariantGeneratorImpl) storeVariant(
 	if byteCount == 0 {
 		_ = blobStore.Delete(ctx, tempKey)
 		err := fmt.Errorf("image transformation produced zero bytes for artefact %s profile %s", artefact.ID, profileName)
-		l.ReportError(span, err, "Empty image output")
+		l.ReportError(ctx, span, err, "Empty image output")
 		return nil, err
 	}
 
@@ -472,7 +472,7 @@ func (*onDemandVariantGeneratorImpl) writeToBlobStore(
 
 	if err := blobStore.Put(ctx, tempKey, countingReader); err != nil {
 		_ = blobStore.Delete(ctx, tempKey)
-		l.ReportError(span, err, "Failed to write blob")
+		l.ReportError(ctx, span, err, "Failed to write blob")
 		return nil, 0, fmt.Errorf("failed to write blob: %w", err)
 	}
 
@@ -510,7 +510,7 @@ func (*onDemandVariantGeneratorImpl) renameBlobToFinal(
 	ctx, l := logger_domain.From(ctx, log)
 	if err := blobStore.Rename(ctx, tempKey, finalKey); err != nil {
 		_ = blobStore.Delete(ctx, tempKey)
-		l.ReportError(span, err, "Failed to rename blob")
+		l.ReportError(ctx, span, err, "Failed to rename blob")
 		return fmt.Errorf("failed to rename blob: %w", err)
 	}
 	return nil
@@ -625,7 +625,7 @@ func (g *onDemandVariantGeneratorImpl) addVariantToRegistry(
 	_, err := g.registryService.AddVariant(ctx, artefactID, variant)
 	if err != nil {
 		_ = blobStore.Delete(ctx, storageKey)
-		l.ReportError(span, err, "Failed to add variant to registry")
+		l.ReportError(ctx, span, err, "Failed to add variant to registry")
 		return nil, fmt.Errorf("failed to add variant: %w", err)
 	}
 

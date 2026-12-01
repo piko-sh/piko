@@ -19,12 +19,16 @@
 package monitoring_domain
 
 import (
+	"bytes"
+	"log/slog"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/clock"
 )
 
@@ -42,7 +46,7 @@ func TestTelemetryStore_RecordMetric(t *testing.T) {
 		{
 			name: "records single metric",
 			recordMetrics: func(store *TelemetryStore) {
-				store.RecordMetric("test.metric", "A test metric", "count", "counter", 42.0, nil)
+				store.RecordMetric(t.Context(), "test.metric", "A test metric", "count", "counter", 42.0, nil)
 			},
 			expectedCount: 1,
 			expectedName:  "test.metric",
@@ -53,7 +57,7 @@ func TestTelemetryStore_RecordMetric(t *testing.T) {
 			name: "records metric with attributes",
 			recordMetrics: func(store *TelemetryStore) {
 				attrs := map[string]string{"method": "GET", "path": "/api"}
-				store.RecordMetric("http.requests", "HTTP requests", "count", "counter", 10.0, attrs)
+				store.RecordMetric(t.Context(), "http.requests", "HTTP requests", "count", "counter", 10.0, attrs)
 			},
 			expectedCount: 1,
 			expectedName:  "http.requests",
@@ -63,9 +67,9 @@ func TestTelemetryStore_RecordMetric(t *testing.T) {
 		{
 			name: "different attributes create separate metrics",
 			recordMetrics: func(store *TelemetryStore) {
-				store.RecordMetric("http.requests", "HTTP requests", "count", "counter", 5.0,
+				store.RecordMetric(t.Context(), "http.requests", "HTTP requests", "count", "counter", 5.0,
 					map[string]string{"method": "GET"})
-				store.RecordMetric("http.requests", "HTTP requests", "count", "counter", 3.0,
+				store.RecordMetric(t.Context(), "http.requests", "HTTP requests", "count", "counter", 3.0,
 					map[string]string{"method": "POST"})
 			},
 			expectedCount: 2,
@@ -129,10 +133,10 @@ func TestTelemetryStore_MetricAgeTrimming(t *testing.T) {
 		WithMaxMetricAge(5*time.Minute),
 	)
 
-	store.RecordMetric("test.metric", "", "", "gauge", 1.0, nil)
+	store.RecordMetric(t.Context(), "test.metric", "", "", "gauge", 1.0, nil)
 
 	mockClock.Advance(3 * time.Minute)
-	store.RecordMetric("test.metric", "", "", "gauge", 2.0, nil)
+	store.RecordMetric(t.Context(), "test.metric", "", "", "gauge", 2.0, nil)
 
 	metrics := store.GetMetrics()
 	if len(metrics) != 1 {
@@ -143,7 +147,7 @@ func TestTelemetryStore_MetricAgeTrimming(t *testing.T) {
 	}
 
 	mockClock.Advance(3 * time.Minute)
-	store.RecordMetric("test.metric", "", "", "gauge", 3.0, nil)
+	store.RecordMetric(t.Context(), "test.metric", "", "", "gauge", 3.0, nil)
 
 	metrics = store.GetMetrics()
 	if len(metrics) != 1 {
@@ -524,13 +528,13 @@ func TestTelemetryStore_RecordMetric_Accumulates(t *testing.T) {
 		WithMaxMetricAge(10*time.Minute),
 	)
 
-	store.RecordMetric("cpu.usage", "CPU usage", "percent", "gauge", 45.0, nil)
+	store.RecordMetric(t.Context(), "cpu.usage", "CPU usage", "percent", "gauge", 45.0, nil)
 
 	mockClock.Advance(time.Minute)
-	store.RecordMetric("cpu.usage", "CPU usage", "percent", "gauge", 55.0, nil)
+	store.RecordMetric(t.Context(), "cpu.usage", "CPU usage", "percent", "gauge", 55.0, nil)
 
 	mockClock.Advance(time.Minute)
-	store.RecordMetric("cpu.usage", "CPU usage", "percent", "gauge", 65.0, nil)
+	store.RecordMetric(t.Context(), "cpu.usage", "CPU usage", "percent", "gauge", 65.0, nil)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -668,9 +672,9 @@ func TestTelemetryStore_GetMetrics_MultipleMetricTypes(t *testing.T) {
 	mockClock := clock.NewMockClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 	store := NewTelemetryStore(WithStoreClock(mockClock))
 
-	store.RecordMetric("http.request.count", "Total requests", "count", "counter", 100.0, nil)
-	store.RecordMetric("http.request.duration", "Request duration", "ms", "histogram", 42.5, nil)
-	store.RecordMetric("memory.usage", "Memory usage", "bytes", "gauge", 1024.0, nil)
+	store.RecordMetric(t.Context(), "http.request.count", "Total requests", "count", "counter", 100.0, nil)
+	store.RecordMetric(t.Context(), "http.request.duration", "Request duration", "ms", "histogram", 42.5, nil)
+	store.RecordMetric(t.Context(), "memory.usage", "Memory usage", "bytes", "gauge", 1024.0, nil)
 
 	metrics := store.GetMetrics()
 	assert.Len(t, metrics, 3)
@@ -756,7 +760,7 @@ func TestRecordMetric_DeterministicKeyForSameAttributes(t *testing.T) {
 	}
 
 	for range 1000 {
-		store.RecordMetric("http.requests", "HTTP requests", "count", "counter", 1.0, attrs)
+		store.RecordMetric(t.Context(), "http.requests", "HTTP requests", "count", "counter", 1.0, attrs)
 	}
 
 	store.metricsMutex.RLock()
@@ -779,9 +783,9 @@ func TestRecordMetric_EnforcesMaxMetricsCap(t *testing.T) {
 		WithMaxMetrics(2),
 	)
 
-	store.RecordMetric("first", "", "", "counter", 1.0, nil)
-	store.RecordMetric("second", "", "", "counter", 2.0, nil)
-	store.RecordMetric("third", "", "", "counter", 3.0, nil)
+	store.RecordMetric(t.Context(), "first", "", "", "counter", 1.0, nil)
+	store.RecordMetric(t.Context(), "second", "", "", "counter", 2.0, nil)
+	store.RecordMetric(t.Context(), "third", "", "", "counter", 3.0, nil)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 2, "third metric should be dropped because cap is 2")
@@ -808,10 +812,10 @@ func TestRecordMetric_CapAdmitsExistingEntryDataPoints(t *testing.T) {
 		WithMaxMetrics(1),
 	)
 
-	store.RecordMetric("seeded", "", "", "gauge", 1.0, nil)
-	store.RecordMetric("rejected", "", "", "gauge", 99.0, nil)
-	store.RecordMetric("seeded", "", "", "gauge", 2.0, nil)
-	store.RecordMetric("seeded", "", "", "gauge", 3.0, nil)
+	store.RecordMetric(t.Context(), "seeded", "", "", "gauge", 1.0, nil)
+	store.RecordMetric(t.Context(), "rejected", "", "", "gauge", 99.0, nil)
+	store.RecordMetric(t.Context(), "seeded", "", "", "gauge", 2.0, nil)
+	store.RecordMetric(t.Context(), "seeded", "", "", "gauge", 3.0, nil)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -855,9 +859,39 @@ func TestRecordMetric_NoCapWhenZero(t *testing.T) {
 
 	const distinctMetrics = 250
 	for index := range distinctMetrics {
-		store.RecordMetric("metric.unbounded."+strconv.Itoa(index), "", "", "counter", float64(index), nil)
+		store.RecordMetric(t.Context(), "metric.unbounded."+strconv.Itoa(index), "", "", "counter", float64(index), nil)
 	}
 
 	metrics := store.GetMetrics()
 	assert.Len(t, metrics, distinctMetrics, "MaxMetrics of 0 should disable the cap")
+}
+
+func TestRecordMetric_WarnsOnceThroughTheContextLoggerWhenTheCapIsReached(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name         string
+		metricNames  []string
+		wantWarnings int
+	}{
+		{name: "below the cap nothing is logged", metricNames: []string{"first", "second"}, wantWarnings: 0},
+		{name: "the first dropped metric is logged", metricNames: []string{"first", "second", "third"}, wantWarnings: 1},
+		{name: "later drops are not logged again", metricNames: []string{"first", "second", "third", "fourth", "fifth"}, wantWarnings: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			store := NewTelemetryStore(WithMaxMetrics(2))
+
+			for _, name := range tc.metricNames {
+				store.RecordMetric(ctx, name, "", "", "counter", 1.0, nil)
+			}
+
+			assert.Equal(t, tc.wantWarnings, strings.Count(buffer.String(), "Telemetry metric cap reached"))
+		})
+	}
 }

@@ -69,14 +69,12 @@ type RequestBuilder struct {
 	path string
 }
 
-// NewRequest creates a new RequestBuilder for the given HTTP method and path. This is the
-// main starting point for building test requests.
+// NewRequest creates a test request builder for a method and path.
 //
 // Takes method (string) which specifies the HTTP method (e.g. GET, POST).
-// Takes path (string) which specifies the request path.
+// Takes path (string) which supplies the request path and optional query string.
 //
-// Returns *RequestBuilder which provides a fluent interface for setting up the test
-// request.
+// Returns *RequestBuilder which configures the test request.
 func NewRequest(method, path string) *RequestBuilder {
 	return &RequestBuilder{
 		collectionData:     nil,
@@ -261,7 +259,7 @@ func (b *RequestBuilder) Build(ctx context.Context) *templater_dto.RequestData {
 	for key, value := range b.pathParams {
 		builder.AddPathParam(key, value)
 	}
-	for key, values := range b.queryParams {
+	for key, values := range b.queryValues(parsedURL) {
 		builder.AddQueryParam(key, values)
 	}
 	for key, values := range b.formData {
@@ -283,15 +281,9 @@ func (b *RequestBuilder) Build(ctx context.Context) *templater_dto.RequestData {
 // Returns *templater_dto.RequestData which contains the parsed request data.
 func (b *RequestBuilder) BuildHTTPRequest(ctx context.Context) (*http.Request, *templater_dto.RequestData) {
 	parsedURL, _ := url.Parse(b.path)
-
+	query := b.queryValues(parsedURL)
 	if len(b.queryParams) > 0 {
-		q := parsedURL.Query()
-		for key, values := range b.queryParams {
-			for _, value := range values {
-				q.Add(key, value)
-			}
-		}
-		parsedURL.RawQuery = q.Encode()
+		parsedURL.RawQuery = query.Encode()
 	}
 
 	httpReq, _ := http.NewRequestWithContext(ctx, b.method, parsedURL.String(), nil)
@@ -313,7 +305,7 @@ func (b *RequestBuilder) BuildHTTPRequest(ctx context.Context) (*http.Request, *
 	for key, value := range b.pathParams {
 		builder.AddPathParam(key, value)
 	}
-	for key, values := range b.queryParams {
+	for key, values := range query {
 		builder.AddQueryParam(key, values)
 	}
 	for key, values := range b.formData {
@@ -326,6 +318,24 @@ func (b *RequestBuilder) BuildHTTPRequest(ctx context.Context) (*http.Request, *
 	return httpReq, reqData
 }
 
+// queryValues merges query parameters from the request path with those added by the
+// builder. For each key, values from the path come first.
+//
+// Takes parsedURL (*url.URL) which is the parsed request path, or nil when the path could
+// not be parsed.
+//
+// Returns url.Values which holds every query parameter of the request.
+func (b *RequestBuilder) queryValues(parsedURL *url.URL) url.Values {
+	query := url.Values{}
+	if parsedURL != nil {
+		query = parsedURL.Query()
+	}
+	for key, values := range b.queryParams {
+		query[key] = append(query[key], values...)
+	}
+	return query
+}
+
 // applyTranslations builds the global and local translation stores configured on the
 // builder and sets them on reqData. Templates that cannot be parsed render as literal
 // text and are reported once per build through the logger carried by ctx.
@@ -334,12 +344,12 @@ func (b *RequestBuilder) BuildHTTPRequest(ctx context.Context) (*http.Request, *
 func (b *RequestBuilder) applyTranslations(ctx context.Context, reqData *templater_dto.RequestData) {
 	if b.globalTranslations != nil {
 		store := i18n_domain.NewStore(b.defaultLocale)
-		i18n_domain.ReportTemplateProblems(ctx, "pikotest global translations", store.AddAllTranslations(b.globalTranslations))
+		i18n_domain.ReportTemplateProblems(ctx, "pikotest global translations", store.AddAllTranslations(ctx, b.globalTranslations))
 		reqData.SetGlobalStore(store)
 	}
 	if b.localTranslations != nil {
 		store := i18n_domain.NewStore(b.defaultLocale)
-		i18n_domain.ReportTemplateProblems(ctx, "pikotest local translations", store.AddAllTranslations(b.localTranslations))
+		i18n_domain.ReportTemplateProblems(ctx, "pikotest local translations", store.AddAllTranslations(ctx, b.localTranslations))
 		reqData.SetLocalStore(store)
 	}
 }

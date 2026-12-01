@@ -192,6 +192,33 @@ func GetGlobalResolverRegistry() *ResolverRegistry {
 	return globalRegistry
 }
 
+// lookupSecretResolver finds a registered resolver for a prefix, falling back to the
+// built-in env:, file: and base64: resolvers.
+//
+// Takes prefix (string) which is the resolver prefix including the trailing colon.
+//
+// Returns Resolver which handles the prefix, or nil when none does.
+func lookupSecretResolver(prefix string) Resolver {
+	if resolver := GetGlobalResolverRegistry().Get(prefix); resolver != nil {
+		return resolver
+	}
+	return builtinResolver(prefix)
+}
+
+// builtinResolver returns a new built-in resolver for the given prefix.
+//
+// Takes prefix (string) which is the resolver prefix including the trailing colon.
+//
+// Returns Resolver which is the built-in resolver, or nil when the prefix has none.
+func builtinResolver(prefix string) Resolver {
+	for _, resolver := range builtinResolvers() {
+		if resolver.GetPrefix() == prefix {
+			return resolver
+		}
+	}
+	return nil
+}
+
 // ResetGlobalResolverRegistry clears the global resolver registry singleton. This is used
 // in tests to ensure test cases do not affect each other.
 func ResetGlobalResolverRegistry() {

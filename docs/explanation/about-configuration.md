@@ -1,6 +1,6 @@
 ---
 title: About configuration
-description: Why Piko configures the framework through Go code, the build-time config.json that the manifest builder consumes, and where deploy-time secrets fit in.
+description: Why Piko configures the framework through Go code, the optional config.json that supplies the website configuration, and where deploy-time secrets fit in.
 nav:
   sidebar:
     section: "explanation"
@@ -8,17 +8,13 @@ nav:
     order: 40
 ---
 
-# Configuration philosophy
+# About configuration
 
-Piko configures itself almost entirely through Go code in your `func main`. At runtime the framework reads no application configuration files. The build-time pipeline is the one exception. When generating the manifest, the generator looks for a `config.json` in the project root and folds its `WebsiteConfig` (theme, fonts, locales, i18n strategy) into the embedded manifest. Passing `WithWebsiteConfig` in `piko.New` overrides that file entirely. If neither is present, the framework starts with an empty website config.
+Pass framework options to `piko.New`. Set themes, fonts and locales with `WithWebsiteConfig`, or put those settings in a project-root `config.json`. Without either source, Piko uses an empty website configuration.
 
-The framework also consults a small set of environment variables when their associated options are not set in code. `piko.New` reads `PIKO_LOG_LEVEL` once so you can raise the bootstrap logger to `debug` without recompiling. `PIKO_PORT`, `PIKO_I18N_SOURCE_DIR`, `PIKO_ACTION_SERVE_PATH`, and others provide defaults for the matching `With*` options. An explicit option in your `main` always wins over the environment.
+## Configuration as options
 
-This page explains why and how to configure the framework. It also covers where to put deploy-time secrets. Finally, it points to the utility Piko ships for file-based configuration in *your application* (which Piko itself does not consume).
-
-## Configure the framework
-
-Every framework knob is a `With*` functional option passed to `piko.New`. The same options work in dev and prod, and deploy-time values come from your own `func main`.
+The same options work in development and production. Supply deployment-specific values in `main`.
 
 ```go
 ssr := piko.New(
@@ -35,43 +31,29 @@ ssr := piko.New(
 )
 ```
 
-Group `With*` options exist for tightly coupled fields:
+Settings that only make sense together, such as security headers, rate limiting or the logger, take a single configuration struct (for example `WithRateLimit(piko.RateLimitConfig{...})` or `WithLogger(piko.LoggerConfig{...})`), while other settings have one option each. The [bootstrap options reference](../reference/bootstrap-options.md) lists every option.
 
-- `WithSecurityHeaders(piko.SecurityHeadersConfig{...})`
-- `WithCookieSecurity(piko.CookieSecurityConfig{...})`
-- `WithRateLimit(piko.RateLimitConfig{...})`
-- `WithSandbox(piko.SandboxConfig{...})`
-- `WithReporting(piko.ReportingConfig{...})`
-- `WithCaptcha(piko.CaptchaOptions{...})`
-- `WithAWSKMS(piko.AWSKMSConfig{...})`
-- `WithGCPKMS(piko.GCPKMSConfig{...})`
-- `WithStoragePresign(piko.StoragePresignConfig{...})`
-- `WithOTLP(piko.OtlpConfig{...})`
-- `WithLogger(logger_dto.Config{...})`
+## Why code rather than files
 
-Per-field options exist for the rest. See [bootstrap options](../reference/bootstrap-options.md) for the full surface.
+Piko is a framework that you compile into a binary, so routes, generators, asset pipelines, build modes and the rest of the framework's wiring are fixed at `go build` time. A settings file read alongside the options would give users a second way to configure the same settings, and the two would drift apart without warning. Piko therefore accepts framework settings only as Go options, which the type system checks.
 
-## Why code, not files
+This matches the convention among server-rendering frameworks, because Nuxt, Next.js, Astro, SvelteKit, Remix, Vite and Tailwind all configure themselves through executable TypeScript or JavaScript modules rather than YAML. Next.js went further and [deprecated and removed](https://nextjs.org/docs/app/guides/upgrading/version-16) its file-based runtime configuration in favour of reading environment variables from application code.
 
-Piko is a framework you compile a binary against. The compiler bakes routes, generators, asset pipelines, build modes, and all framework wiring in at `go build` time. Treating those values as runtime YAML created a second mental model that competed with functional options for the same surface and silently drifted from it. Removing the file-loaded `ServerConfig` collapses configuration to one shape, the one the type system already enforces.
+## The environment variable exceptions
 
-This matches the SSR-framework convention: Nuxt, Next.js, Astro, SvelteKit, Remix, Vite, and Tailwind all configure themselves through executable TypeScript or JavaScript modules, not through YAML. Next.js explicitly [deprecated and removed](https://nextjs.org/docs/app/guides/upgrading/version-16) its file based runtime config in favour of env-var access from application code.
-
-## The `PIKO_LOG_LEVEL` exception
-
-`piko.New` reads `PIKO_LOG_LEVEL` once, before any options apply, so you can raise log verbosity in production without rebuilding the binary. An explicit `WithLogLevel(...)` option in your `main` overrides it.
+Piko makes a small number of exceptions to the code-only rule, each for a setting that an operator may need to change without rebuilding the binary. `piko.New` reads `PIKO_LOG_LEVEL` once, before any options apply, so you can raise log verbosity in production, and an explicit `WithLogLevel(...)` option in your `main` overrides it:
 
 ```bash
 PIKO_LOG_LEVEL=debug ./my-app prod
 ```
 
-`piko.New` reads `PIKO_DWARF_LINE_DIRECTIVES` the same way. Set it to `true` on the generator to map generated code back to `.pk` files for breakpoint debugging; an explicit `WithExperimentalDwarfLineDirectives(...)` option overrides it. A value that is not a boolean is logged as a warning and ignored. See [How to debug your Piko app with breakpoints](../how-to/debug-with-breakpoints.md).
+`piko.New` reads `PIKO_PORT` and `PIKO_DWARF_LINE_DIRECTIVES` in the same way. `PIKO_PORT` sets the default port, which `WithPort(...)` overrides, so a platform that assigns ports can start the same binary on any of them. Setting `PIKO_DWARF_LINE_DIRECTIVES` to `true` on the generator maps generated code back to `.pk` files for breakpoint debugging, as [How to debug your Piko app with breakpoints](../how-to/debug-with-breakpoints.md) describes. An explicit `WithExperimentalDwarfLineDirectives(...)` option overrides it, and a value that is not a boolean produces a warning and is ignored.
 
-Other `PIKO_*` variables (`PIKO_PORT`, `PIKO_I18N_SOURCE_DIR`, `PIKO_ACTION_SERVE_PATH`, and similar) provide defaults for the matching `With*` options when those options are not set in code. They are deliberately limited. Anything secret, environment-specific, or composed from multiple sources is your `func main`'s problem.
+A few more variables describe the running process rather than configure it. `PIKO_SERVICE_NAME`, `PIKO_SERVICE_VERSION` and `PIKO_ENVIRONMENT` name the service in logs and telemetry, `PIKO_DISABLE_CONSOLE_LOG=true` turns off console logging, and `PIKO_ENV=production` enables Piko's production advisories at start-up. Piko reads no other environment variables, so anything secret, environment-specific or built from several sources belongs in your `func main`, which passes it to the matching option.
 
-## Deploy-time values: bring your own loader
+## Deploy-time values and your own loader
 
-Piko has no opinion on how you load secrets and per-environment values. Pass them to the relevant `With*` option from any source you trust.
+Read credentials and deployment settings in `main` and pass them to the options that use them.
 
 ```go
 ssr := piko.New(
@@ -81,15 +63,15 @@ ssr := piko.New(
 )
 ```
 
-For more structure, use a small loader of your choice ([koanf](https://github.com/knadh/koanf), [viper](https://github.com/spf13/viper), [envconfig](https://github.com/kelseyhightower/envconfig), or your own). Piko ships a generic loader and resolver kit at [`piko.sh/piko/wdk/config`](../reference/wdk-config.md) that you may use: it has no dependency on Piko's internals and you can keep it or swap it.
+When your settings need more structure, a small loader such as [koanf](https://github.com/knadh/koanf), [viper](https://github.com/spf13/viper), [envconfig](https://github.com/kelseyhightower/envconfig) or one you write yourself can gather them. Piko also ships a general-purpose loader and secret resolvers in [`piko.sh/piko/wdk/config`](../reference/config-api.md), which you can use for your own settings or replace with another library.
 
 ## Secret resolvers
 
-To expand placeholder strings such as `"aws-secret:my/key"` in your own configuration, use the `wdk/config` package. It provides resolvers for AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, Kubernetes Secrets, and HashiCorp Vault. They satisfy the generic `Resolver` interface. You can register them with the global registry or compose them into a custom `Loader`. See [secrets and resolvers](../how-to/deployment/secrets-resolvers.md).
+Secrets often live in a dedicated store rather than in the environment, so the `wdk/config` package can expand placeholder strings such as `"aws-secret:my/key"` in your own configuration. It provides resolvers for AWS Secrets Manager, GCP Secret Manager, Azure Key Vault, Kubernetes Secrets and HashiCorp Vault, all of which satisfy the generic `Resolver` interface, so you can register them with the global registry or compose them into a custom `Loader`. [How to expand secret placeholders at start-up](../how-to/deployment/secrets-resolvers.md) shows both approaches. Piko's `Secret[T]` type uses the same resolvers but fetches each value only when code asks for it, and [About secrets](about-secrets.md) compares the two.
 
-## Theme, fonts, favicons, locales
+## Website configuration
 
-Pass the website-level metadata (theme colours, favicons, fonts, supported locales, i18n strategy) explicitly via `WithWebsiteConfig`:
+Website-level metadata (theme colours, favicons, fonts, supported locales and the i18n strategy) describes the site rather than the framework, so it has its own option, `WithWebsiteConfig`:
 
 ```go
 ssr := piko.New(
@@ -104,4 +86,4 @@ ssr := piko.New(
 )
 ```
 
-If you prefer keeping these as JSON, drop a `config.json` next to the project root with the same shape as `WebsiteConfig`. The build-time manifest generator reads it and embeds the result. The runtime then serves the embedded data with no further file access. Designers can edit `config.json` and rebuild without touching Go code. Setting `WithWebsiteConfig` in `func main` overrides the file entirely. If you want both editing paths, unmarshal your own JSON in `main` and pass the result to `WithWebsiteConfig`.
+A `config.json` in the project root can supply the same settings instead, which suits teams that prefer to edit site metadata as data. Piko reads the file during generation and again at server start-up whenever `WithWebsiteConfig` is not set, and it treats a file it cannot read or parse as a fatal error rather than starting with a half-configured site. The [bootstrap options reference](../reference/bootstrap-options.md#seo-and-website) covers the file's size limit and the related options.

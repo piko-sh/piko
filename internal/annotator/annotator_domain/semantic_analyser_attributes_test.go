@@ -28,7 +28,6 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestAttributeAnalyser_AnalyseNodeAttributes(t *testing.T) {
@@ -69,7 +68,7 @@ func TestAttributeAnalyser_resolveObjectLiteralValues(t *testing.T) {
 		vm := createMinimalVirtualModule()
 		contextManager := newContextManager(nil, vm)
 		analyser := newAttributeAnalyser(nil, nil, contextManager, "", nil)
-		loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+		loc := ast_domain.Location{Line: 1, Column: 1}
 
 		analyser.resolveObjectLiteralValues(context.Background(), ctx, nil, loc)
 	})
@@ -79,7 +78,7 @@ func TestAttributeAnalyser_resolveObjectLiteralValues(t *testing.T) {
 		vm := createMinimalVirtualModule()
 		contextManager := newContextManager(nil, vm)
 		analyser := newAttributeAnalyser(nil, nil, contextManager, "", nil)
-		loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+		loc := ast_domain.Location{Line: 1, Column: 1}
 		expression := &ast_domain.StringLiteral{Value: "test"}
 
 		analyser.resolveObjectLiteralValues(context.Background(), ctx, expression, loc)
@@ -251,7 +250,6 @@ func createTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "test",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.phtml",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -892,10 +890,9 @@ func TestAttributeAnalyser_determineKeyLocation(t *testing.T) {
 		t.Parallel()
 
 		keyLocation := ast_domain.Location{Line: 10, Column: 5}
-		node := &ast_domain.TemplateNode{
-			DirKey:   &ast_domain.Directive{Location: keyLocation},
+		node := (&ast_domain.TemplateNode{
 			Location: ast_domain.Location{Line: 1, Column: 1},
-		}
+		}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{Location: keyLocation})
 
 		result := aa.determineKeyLocation(node)
 
@@ -906,10 +903,9 @@ func TestAttributeAnalyser_determineKeyLocation(t *testing.T) {
 		t.Parallel()
 
 		forLocation := ast_domain.Location{Line: 20, Column: 3}
-		node := &ast_domain.TemplateNode{
-			DirFor:   &ast_domain.Directive{Location: forLocation},
+		node := (&ast_domain.TemplateNode{
 			Location: ast_domain.Location{Line: 1, Column: 1},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Location: forLocation})
 
 		result := aa.determineKeyLocation(node)
 
@@ -1140,15 +1136,14 @@ func TestAttributeAnalyser_analyseConditionalDirectives(t *testing.T) {
 		resolver := NewTypeResolver(nil, vm, nil)
 		aa := newAttributeAnalyser(resolver, nil, contextManager, "", nil)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirIf: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveIf,
-				RawExpression: "state.Active",
-				Expression:    nil,
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveIf,
+			RawExpression: "state.Active",
+			Expression:    nil,
+		})
 
 		r := &attributeContextResolver{
 			aa:  aa,
@@ -1616,7 +1611,7 @@ func TestValidateConditionalDirective_NonBoolType(t *testing.T) {
 			Type:          ast_domain.DirectiveIf,
 			RawExpression: "count",
 			Expression:    expression,
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateConditionalDirective(d, ctx)
@@ -1642,7 +1637,7 @@ func TestValidateConditionalDirective_NonBoolType(t *testing.T) {
 			Type:          ast_domain.DirectiveIf,
 			RawExpression: "isActive",
 			Expression:    expression,
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateConditionalDirective(d, ctx)
@@ -1661,7 +1656,7 @@ func TestValidateConditionalDirective_NonBoolType(t *testing.T) {
 			Type:          ast_domain.DirectiveIf,
 			RawExpression: "unknown",
 			Expression:    expression,
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateConditionalDirective(d, ctx)
@@ -1682,7 +1677,7 @@ func TestValidateConditionalDirective_NonBoolType(t *testing.T) {
 			Type:          ast_domain.DirectiveIf,
 			RawExpression: "x",
 			Expression:    expression,
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateConditionalDirective(d, ctx)
@@ -1705,7 +1700,7 @@ func TestValidateConditionalDirective_NonBoolType(t *testing.T) {
 			Type:          ast_domain.DirectiveIf,
 			RawExpression: "name",
 			Expression:    expression,
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateConditionalDirective(d, ctx)
@@ -1724,7 +1719,7 @@ func TestValidateConditionalDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveIf,
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateConditionalDirective(d, ctx)
@@ -1741,7 +1736,7 @@ func TestValidateConditionalDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveIf,
 		RawExpression: "$form",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateConditionalDirective(d, ctx)
@@ -1758,7 +1753,7 @@ func TestValidateModelDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveModel,
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateModelDirective(d, ctx)
@@ -1775,7 +1770,7 @@ func TestValidateModelDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveModel,
 		RawExpression: "$form",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateModelDirective(d, ctx)
@@ -1795,7 +1790,7 @@ func TestValidateModelDirective_IndexExprIsValid(t *testing.T) {
 			Base:  &ast_domain.Identifier{Name: "items"},
 			Index: &ast_domain.IntegerLiteral{},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateModelDirective(d, ctx)
@@ -1811,7 +1806,7 @@ func TestValidateModelDirective_NilExpression(t *testing.T) {
 		Type:          ast_domain.DirectiveModel,
 		RawExpression: "",
 		Expression:    nil,
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateModelDirective(d, ctx)
@@ -1829,7 +1824,7 @@ func TestValidateModelDirective_CallExprIsInvalid(t *testing.T) {
 		Expression: &ast_domain.CallExpression{
 			Callee: &ast_domain.Identifier{Name: "getValue"},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateModelDirective(d, ctx)
@@ -1879,7 +1874,7 @@ func TestValidateClassDirective_ValidTypes(t *testing.T) {
 				Type:          ast_domain.DirectiveClass,
 				RawExpression: "classes",
 				Expression:    expression,
-				Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location:      ast_domain.Location{Line: 1, Column: 1},
 			}
 
 			validateClassDirective(d, ctx)
@@ -1904,7 +1899,7 @@ func TestValidateClassDirective_InvalidType(t *testing.T) {
 		Type:          ast_domain.DirectiveClass,
 		RawExpression: "count",
 		Expression:    expression,
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateClassDirective(d, ctx)
@@ -1922,7 +1917,7 @@ func TestValidateClassDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveClass,
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateClassDirective(d, ctx)
@@ -1939,7 +1934,7 @@ func TestValidateClassDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveClass,
 		RawExpression: "$form",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateClassDirective(d, ctx)
@@ -1956,7 +1951,7 @@ func TestValidateClassDirective_NilAnnotation(t *testing.T) {
 		Type:          ast_domain.DirectiveClass,
 		RawExpression: "classes",
 		Expression:    &ast_domain.Identifier{Name: "classes"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateClassDirective(d, ctx)
@@ -1972,7 +1967,7 @@ func TestValidateStyleDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveStyle,
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateStyleDirective(d, ctx)
@@ -1989,7 +1984,7 @@ func TestValidateStyleDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveStyle,
 		RawExpression: "$form",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateStyleDirective(d, ctx)
@@ -2016,7 +2011,7 @@ func TestValidateStyleDirective_MapStringType(t *testing.T) {
 		Type:          ast_domain.DirectiveStyle,
 		RawExpression: "styles",
 		Expression:    expression,
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateStyleDirective(d, ctx)
@@ -2032,7 +2027,7 @@ func TestValidateStyleDirective_NilAnnotation(t *testing.T) {
 		Type:          ast_domain.DirectiveStyle,
 		RawExpression: "myStyle",
 		Expression:    &ast_domain.Identifier{Name: "myStyle"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateStyleDirective(d, ctx)
@@ -2055,7 +2050,7 @@ func TestValidateStyleDirective_SliceTypeProducesWarning(t *testing.T) {
 		Type:          ast_domain.DirectiveStyle,
 		RawExpression: "styles",
 		Expression:    expression,
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateStyleDirective(d, ctx)
@@ -2072,7 +2067,7 @@ func TestValidateKeyDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveKey,
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateKeyDirective(d, ctx)
@@ -2089,7 +2084,7 @@ func TestValidateKeyDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveKey,
 		RawExpression: "$form",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateKeyDirective(d, ctx)
@@ -2106,7 +2101,7 @@ func TestValidateKeyDirective_NilAnnotation(t *testing.T) {
 		Type:          ast_domain.DirectiveKey,
 		RawExpression: "myKey",
 		Expression:    &ast_domain.Identifier{Name: "myKey"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateKeyDirective(d, ctx)
@@ -2122,7 +2117,7 @@ func TestValidateContextDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveContext,
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateContextDirective(d, ctx)
@@ -2139,7 +2134,7 @@ func TestValidateContextDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveContext,
 		RawExpression: "$form",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateContextDirective(d, ctx)
@@ -2156,7 +2151,7 @@ func TestValidateContextDirective_NilAnnotation(t *testing.T) {
 		Type:          ast_domain.DirectiveContext,
 		RawExpression: "myContext",
 		Expression:    &ast_domain.Identifier{Name: "myContext"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateContextDirective(d, ctx)
@@ -2172,7 +2167,7 @@ func TestValidateEventDirective_NilExpression(t *testing.T) {
 		Type:          ast_domain.DirectiveOn,
 		RawExpression: "",
 		Expression:    nil,
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2196,7 +2191,7 @@ func TestValidateEventDirective_EventPropertyAccess(t *testing.T) {
 				},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2222,7 +2217,7 @@ func TestValidateEventDirective_FormPropertyAccess(t *testing.T) {
 				},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2245,7 +2240,7 @@ func TestValidateEventDirective_LegacyEventIdentifier(t *testing.T) {
 				&ast_domain.Identifier{Name: "event"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2268,7 +2263,7 @@ func TestValidateEventDirective_ValidCallWithEventArg(t *testing.T) {
 				&ast_domain.Identifier{Name: "$event"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2289,7 +2284,7 @@ func TestValidateEventDirective_ValidCallWithFormArg(t *testing.T) {
 				&ast_domain.Identifier{Name: "$form"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2308,7 +2303,7 @@ func TestValidateEventDirective_MemberExprIsInvalid(t *testing.T) {
 			Base:     &ast_domain.Identifier{Name: "state"},
 			Property: &ast_domain.Identifier{Name: "handler"},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateEventDirective(d, ctx)
@@ -2330,7 +2325,7 @@ func TestValidateDynamicAttribute_EventPlaceholder(t *testing.T) {
 		Name:          "title",
 		RawExpression: "$event",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.validateDynamicAttribute(ctx, attr)
@@ -2352,7 +2347,7 @@ func TestValidateDynamicAttribute_ClassAttributeValidation(t *testing.T) {
 		Name:          "class",
 		RawExpression: "state.Count",
 		Expression:    &ast_domain.Identifier{Name: "count"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 			ResolvedType: &ast_domain.ResolvedTypeInfo{
 				TypeExpression: goast.NewIdent("int"),
@@ -2379,7 +2374,7 @@ func TestValidateDynamicAttribute_ServerPrefix(t *testing.T) {
 		Name:          "server.data",
 		RawExpression: "state.Data",
 		Expression:    &ast_domain.Identifier{Name: "data"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 			Stringability:         0,
 			IsPointerToStringable: false,
@@ -2406,7 +2401,7 @@ func TestValidateDynamicAttribute_RequestPrefix(t *testing.T) {
 		Name:          "request.header",
 		RawExpression: "state.Header",
 		Expression:    &ast_domain.Identifier{Name: "header"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 			Stringability:         0,
 			IsPointerToStringable: false,
@@ -2555,7 +2550,7 @@ func TestAttributeAnalyser_analyseEventDirective_DefaultModifier(t *testing.T) {
 	node := &ast_domain.TemplateNode{
 		TagName:  "button",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	d := &ast_domain.Directive{
@@ -2564,7 +2559,7 @@ func TestAttributeAnalyser_analyseEventDirective_DefaultModifier(t *testing.T) {
 		Expression: &ast_domain.CallExpression{
 			Callee: &ast_domain.Identifier{Name: "handleClick"},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 10, Offset: 9},
+		Location: ast_domain.Location{Line: 1, Column: 10},
 	}
 
 	aa.analyseEventDirective(context.Background(), node, d, ctx, nil)
@@ -2597,7 +2592,7 @@ func TestAttributeAnalyser_analyseEventDirective_SetsIsStaticEvent(t *testing.T)
 				Callee: &ast_domain.Identifier{Name: "handleClick"},
 				Args:   []ast_domain.Expression{&ast_domain.Identifier{Name: "$event"}},
 			},
-			Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location: ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		aa.analyseEventDirective(context.Background(), node, d, ctx, nil)
@@ -2632,7 +2627,7 @@ func TestAttributeAnalyser_analyseEventDirective_SetsIsStaticEvent(t *testing.T)
 					},
 				},
 			},
-			Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location: ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		aa.analyseEventDirective(context.Background(), node, d, ctx, nil)
@@ -2752,7 +2747,7 @@ func TestAttributeContextResolver_ForAnnotation(t *testing.T) {
 			partialSelfContext: partialCtx,
 		}
 
-		result := r.forAnnotation(nil)
+		result := r.forAnnotation(context.Background(), nil)
 
 		assert.Same(t, partialCtx, result)
 	})
@@ -2771,7 +2766,7 @@ func TestAttributeContextResolver_ForAnnotation(t *testing.T) {
 			OriginalSourcePath:   new("/test.pk"),
 		}
 
-		result := r.forAnnotation(ann)
+		result := r.forAnnotation(context.Background(), ann)
 
 		assert.Same(t, ctx, result)
 	})
@@ -2790,7 +2785,7 @@ func TestAttributeContextResolver_ForAnnotation(t *testing.T) {
 			OriginalSourcePath:   nil,
 		}
 
-		result := r.forAnnotation(ann)
+		result := r.forAnnotation(context.Background(), ann)
 
 		assert.Same(t, ctx, result)
 	})
@@ -2809,7 +2804,7 @@ func TestAttributeContextResolver_ForAnnotation(t *testing.T) {
 			OriginalSourcePath:   new(ctx.SFCSourcePath),
 		}
 
-		result := r.forAnnotation(ann)
+		result := r.forAnnotation(context.Background(), ann)
 
 		assert.Same(t, ctx, result)
 	})
@@ -2827,7 +2822,7 @@ func TestAttributeContextResolver_ForDirective(t *testing.T) {
 			ctx: ctx,
 		}
 
-		result := r.forDirective(nil)
+		result := r.forDirective(context.Background(), nil)
 
 		assert.Same(t, ctx, result)
 	})
@@ -2845,7 +2840,7 @@ func TestAttributeContextResolver_ForDirective(t *testing.T) {
 
 		d := &ast_domain.Directive{}
 
-		result := r.forDirective(d)
+		result := r.forDirective(context.Background(), d)
 
 		assert.Same(t, partialCtx, result)
 	})
@@ -2900,7 +2895,7 @@ func TestAttributeAnalyser_ResolveObjectLiteralValues_ObjectLiteral(t *testing.T
 			"active": &ast_domain.Identifier{Name: "isActive"},
 		},
 	}
-	loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+	loc := ast_domain.Location{Line: 1, Column: 1}
 
 	aa.resolveObjectLiteralValues(context.Background(), ctx, objLit, loc)
 }
@@ -3033,7 +3028,7 @@ func TestAttributeAnalyser_analyseNodeKey_WithKey(t *testing.T) {
 		TagName:  "li",
 		NodeType: ast_domain.NodeElement,
 		Key:      &ast_domain.Identifier{Name: "itemKey"},
-		Location: ast_domain.Location{Line: 5, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 5, Column: 1},
 	}
 
 	r := &attributeContextResolver{
@@ -3094,7 +3089,7 @@ func TestAttributeAnalyser_resolveClientEventHandlerArgs_CallExpr(t *testing.T) 
 				&ast_domain.Identifier{Name: "$event"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.resolveClientEventHandlerArgs(context.Background(), d, h.Context, nil)
@@ -3115,7 +3110,7 @@ func TestAttributeAnalyser_resolveClientEventHandlerArgs_NonCallExpr(t *testing.
 		Type:          ast_domain.DirectiveOn,
 		RawExpression: "someIdentifier",
 		Expression:    &ast_domain.Identifier{Name: "someIdentifier"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.resolveClientEventHandlerArgs(context.Background(), d, ctx, nil)
@@ -3159,16 +3154,15 @@ func TestAttributeAnalyser_analyseClassAndStyleDirectives(t *testing.T) {
 		resolver := NewTypeResolver(nil, vm, nil)
 		aa := newAttributeAnalyser(resolver, nil, contextManager, "", nil)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName:  "div",
 			NodeType: ast_domain.NodeElement,
-			DirClass: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveClass,
-				RawExpression: "classes",
-				Expression:    &ast_domain.Identifier{Name: "classes"},
-				Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveClass,
+			RawExpression: "classes",
+			Expression:    &ast_domain.Identifier{Name: "classes"},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
+		})
 
 		r := &attributeContextResolver{
 			aa:  aa,
@@ -3187,16 +3181,15 @@ func TestAttributeAnalyser_analyseClassAndStyleDirectives(t *testing.T) {
 		resolver := NewTypeResolver(nil, vm, nil)
 		aa := newAttributeAnalyser(resolver, nil, contextManager, "", nil)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName:  "div",
 			NodeType: ast_domain.NodeElement,
-			DirStyle: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveStyle,
-				RawExpression: "myStyles",
-				Expression:    &ast_domain.Identifier{Name: "myStyles"},
-				Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveStyle,
+			RawExpression: "myStyles",
+			Expression:    &ast_domain.Identifier{Name: "myStyles"},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
+		})
 
 		r := &attributeContextResolver{
 			aa:  aa,
@@ -3219,18 +3212,17 @@ func TestAttributeAnalyser_analyseBindAndModelDirectives(t *testing.T) {
 		resolver := NewTypeResolver(nil, vm, nil)
 		aa := newAttributeAnalyser(resolver, nil, contextManager, "", nil)
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName:  "input",
 			NodeType: ast_domain.NodeElement,
-			Binds: map[string]*ast_domain.Directive{
-				"value": {
-					Type:          ast_domain.DirectiveBind,
-					RawExpression: "state.Name",
-					Expression:    &ast_domain.Identifier{Name: "name"},
-					Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-				},
+		}).SetBinds(map[string]*ast_domain.Directive{
+			"value": {
+				Type:          ast_domain.DirectiveBind,
+				RawExpression: "state.Name",
+				Expression:    &ast_domain.Identifier{Name: "name"},
+				Location:      ast_domain.Location{Line: 1, Column: 1},
 			},
-		}
+		})
 
 		r := &attributeContextResolver{
 			aa:  aa,
@@ -3511,7 +3503,7 @@ func TestBuildOriginContext_UsesPartialInvocationMap(t *testing.T) {
 		},
 	}
 
-	result := r.buildOriginContext(originVC, "/origin.pk")
+	result := r.buildOriginContext(context.Background(), originVC, "/origin.pk")
 
 	require.NotNil(t, result)
 	assert.Equal(t, "origin/pkg", result.CurrentGoFullPackagePath)
@@ -3550,7 +3542,7 @@ func TestBuildOriginContext_UsesActivePInfoWhenHashMatches(t *testing.T) {
 		partialInvocationMap: map[string]*ast_domain.PartialInvocationInfo{},
 	}
 
-	result := r.buildOriginContext(originVC, "/partial.pk")
+	result := r.buildOriginContext(context.Background(), originVC, "/partial.pk")
 
 	require.NotNil(t, result)
 	assert.Equal(t, "partial/pkg", result.CurrentGoFullPackagePath)
@@ -3582,7 +3574,7 @@ func TestBuildOriginContext_FallsBackToPopulateRootContext(t *testing.T) {
 		partialInvocationMap: map[string]*ast_domain.PartialInvocationInfo{},
 	}
 
-	result := r.buildOriginContext(originVC, "/root.pk")
+	result := r.buildOriginContext(context.Background(), originVC, "/root.pk")
 
 	require.NotNil(t, result)
 	assert.Equal(t, "root/pkg", result.CurrentGoFullPackagePath)
@@ -3619,7 +3611,7 @@ func TestBuildOriginContext_ActivePInfoDoesNotMatchHash(t *testing.T) {
 		partialInvocationMap: map[string]*ast_domain.PartialInvocationInfo{},
 	}
 
-	result := r.buildOriginContext(originVC, "/origin.pk")
+	result := r.buildOriginContext(context.Background(), originVC, "/origin.pk")
 
 	require.NotNil(t, result)
 	assert.Equal(t, "origin/pkg", result.CurrentGoFullPackagePath)
@@ -3659,7 +3651,7 @@ func TestForAnnotation_ReachingBuildOriginContext(t *testing.T) {
 			OriginalSourcePath:   new("/origin_comp.pk"),
 		}
 
-		result := r.forAnnotation(ann)
+		result := r.forAnnotation(context.Background(), ann)
 
 		require.NotNil(t, result)
 		assert.Equal(t, "origin/comp/pkg", result.CurrentGoFullPackagePath)
@@ -3686,7 +3678,7 @@ func TestForAnnotation_ReachingBuildOriginContext(t *testing.T) {
 			OriginalSourcePath:   new("/some_different.pk"),
 		}
 
-		result := r.forAnnotation(ann)
+		result := r.forAnnotation(context.Background(), ann)
 
 		assert.Same(t, h.Context, result)
 	})
@@ -3706,7 +3698,7 @@ func TestForAnnotation_ReachingBuildOriginContext(t *testing.T) {
 			OriginalSourcePath:   new("/nonexistent.pk"),
 		}
 
-		result := r.forAnnotation(ann)
+		result := r.forAnnotation(context.Background(), ann)
 
 		assert.Same(t, h.Context, result)
 	})
@@ -3743,7 +3735,7 @@ func TestResolveActionCall_WithKnownAction(t *testing.T) {
 				&ast_domain.Identifier{Name: "$form"},
 			},
 		},
-		Location: ast_domain.Location{Line: 5, Column: 10, Offset: 50},
+		Location: ast_domain.Location{Line: 5, Column: 10},
 	}
 
 	aa.resolveActionCall(context.Background(), node, d, h.Context)
@@ -3782,7 +3774,7 @@ func TestResolveActionCall_WithUnknownAction(t *testing.T) {
 				&ast_domain.Identifier{Name: "$form"},
 			},
 		},
-		Location: ast_domain.Location{Line: 3, Column: 5, Offset: 20},
+		Location: ast_domain.Location{Line: 3, Column: 5},
 	}
 
 	aa.resolveActionCall(context.Background(), node, d, h.Context)
@@ -3814,7 +3806,7 @@ func TestResolveActionCall_WithoutCallExpr(t *testing.T) {
 		Type:          ast_domain.DirectiveOn,
 		RawExpression: "action.email.logout",
 		Expression:    &ast_domain.Identifier{Name: "action.email.logout"},
-		Location:      ast_domain.Location{Line: 2, Column: 1, Offset: 10},
+		Location:      ast_domain.Location{Line: 2, Column: 1},
 	}
 
 	aa.resolveActionCall(context.Background(), node, d, h.Context)
@@ -3850,7 +3842,7 @@ func TestResolveActionCall_CaseInsensitiveMatch(t *testing.T) {
 				&ast_domain.Identifier{Name: "$form"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.resolveActionCall(context.Background(), node, d, h.Context)
@@ -3888,7 +3880,7 @@ func TestAddCSRFAndMethodAttributes_ActionFound(t *testing.T) {
 
 	d := &ast_domain.Directive{
 		RawExpression: "action.email.contact($form)",
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.addCSRFAndMethodAttributes(node, d, "email.contact", actions["email.contact"], ctx)
@@ -3917,7 +3909,7 @@ func TestAddCSRFAndMethodAttributes_ActionNotFound(t *testing.T) {
 
 	d := &ast_domain.Directive{
 		RawExpression: "action.unknown.handler($form)",
-		Location:      ast_domain.Location{Line: 4, Column: 8, Offset: 30},
+		Location:      ast_domain.Location{Line: 4, Column: 8},
 	}
 
 	aa.addCSRFAndMethodAttributes(node, d, "unknown.handler", nil, ctx)
@@ -3953,7 +3945,7 @@ func TestAddCSRFAndMethodAttributes_PreservesExistingAnnotations(t *testing.T) {
 
 	d := &ast_domain.Directive{
 		RawExpression: "action.user.update()",
-		Location:      ast_domain.Location{Line: 2, Column: 3, Offset: 15},
+		Location:      ast_domain.Location{Line: 2, Column: 3},
 	}
 
 	aa.addCSRFAndMethodAttributes(node, d, "user.update", actions["user.update"], ctx)
@@ -3987,7 +3979,7 @@ func TestTransformActionCallExpr_TransformsCallee(t *testing.T) {
 		},
 	}
 
-	location := ast_domain.Location{Line: 5, Column: 10, Offset: 50}
+	location := ast_domain.Location{Line: 5, Column: 10}
 
 	aa.transformActionCallExpr(context.Background(), callExpr, "email.send", nil, h.Context, location)
 
@@ -4014,7 +4006,7 @@ func TestTransformActionCallExpr_ResolvesArgs(t *testing.T) {
 		Args:   []ast_domain.Expression{formArg, eventArg},
 	}
 
-	location := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+	location := ast_domain.Location{Line: 1, Column: 1}
 
 	aa.transformActionCallExpr(context.Background(), callExpr, "email.send", nil, h.Context, location)
 
@@ -4036,7 +4028,7 @@ func TestTransformActionCallExpr_NoArgs(t *testing.T) {
 		Args:   nil,
 	}
 
-	location := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+	location := ast_domain.Location{Line: 1, Column: 1}
 
 	aa.transformActionCallExpr(context.Background(), callExpr, "user.logout", nil, h.Context, location)
 
@@ -4070,7 +4062,7 @@ func TestResolveDefaultEventDirective_ActionCall(t *testing.T) {
 				&ast_domain.Identifier{Name: "$form"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.resolveDefaultEventDirective(context.Background(), node, d, h.Context, nil)
@@ -4104,7 +4096,7 @@ func TestResolveDefaultEventDirective_WithValidator(t *testing.T) {
 				&ast_domain.Identifier{Name: "$event"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.resolveDefaultEventDirective(context.Background(), node, d, h.Context, aa.pkValidators["main_hash"])
@@ -4131,7 +4123,7 @@ func TestResolveDefaultEventDirective_WithNilValidator(t *testing.T) {
 		Expression: &ast_domain.CallExpression{
 			Callee: &ast_domain.Identifier{Name: "handleClick"},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.resolveDefaultEventDirective(context.Background(), node, d, h.Context, nil)
@@ -4164,7 +4156,7 @@ func TestAnalyseEventDirective_ActionCallSetsModifierAndStaticEvent(t *testing.T
 				&ast_domain.Identifier{Name: "$form"},
 			},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.analyseEventDirective(context.Background(), node, d, h.Context, nil)
@@ -4196,7 +4188,7 @@ func TestAnalyseEventDirectives_MultipleEvents(t *testing.T) {
 				Expression: &ast_domain.CallExpression{
 					Callee: &ast_domain.Identifier{Name: "handleClick"},
 				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location: ast_domain.Location{Line: 1, Column: 1},
 			},
 		},
 		"submit": {
@@ -4206,7 +4198,7 @@ func TestAnalyseEventDirectives_MultipleEvents(t *testing.T) {
 				Expression: &ast_domain.CallExpression{
 					Callee: &ast_domain.Identifier{Name: "handleSubmit"},
 				},
-				Location: ast_domain.Location{Line: 2, Column: 1, Offset: 10},
+				Location: ast_domain.Location{Line: 2, Column: 1},
 			},
 		},
 	}
@@ -4297,7 +4289,7 @@ func TestAnalyseEventDirective_ValidModifiersProduceNoError(t *testing.T) {
 						&ast_domain.Identifier{Name: "$form"},
 					},
 				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location: ast_domain.Location{Line: 1, Column: 1},
 			}
 
 			aa.analyseEventDirective(context.Background(), node, d, h.Context, nil)
@@ -4355,7 +4347,7 @@ func TestAnalyseEventDirective_UnknownModifierProducesError(t *testing.T) {
 				Expression: &ast_domain.CallExpression{
 					Callee: &ast_domain.Identifier{Name: "handleClick"},
 				},
-				Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location: ast_domain.Location{Line: 1, Column: 1},
 			}
 
 			aa.analyseEventDirective(context.Background(), node, d, h.Context, nil)
@@ -4388,7 +4380,7 @@ func TestAnalyseEventDirective_PassivePreventConflictProducesError(t *testing.T)
 		Expression: &ast_domain.CallExpression{
 			Callee: &ast_domain.Identifier{Name: "handleWheel"},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.analyseEventDirective(context.Background(), node, d, h.Context, nil)
@@ -4421,7 +4413,7 @@ func TestAnalyseEventDirective_NoModifiersProducesNoError(t *testing.T) {
 		Expression: &ast_domain.CallExpression{
 			Callee: &ast_domain.Identifier{Name: "action.contact.Send"},
 		},
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	aa.analyseEventDirective(context.Background(), node, d, h.Context, nil)

@@ -18,6 +18,11 @@
 
 package notification_dto
 
+import (
+	"maps"
+	"slices"
+)
+
 // SendParams holds the data needed to send a notification to one or more providers.
 type SendParams struct {
 	// Content holds the message data including title, message text, and fields.
@@ -34,4 +39,24 @@ type SendParams struct {
 	// Providers lists the provider names for sending to multiple providers. If empty, the
 	// default provider is used.
 	Providers []string `json:"providers,omitempty"`
+}
+
+// Clone returns a copy of the parameters that shares no maps or slices with the original,
+// so the copy can be handed to another goroutine while the caller keeps using its own.
+//
+// Map values are copied shallowly, so nested maps or slices inside TemplateData or
+// ProviderOptions remain shared.
+//
+// Returns *SendParams which is the copy, or nil when the receiver is nil.
+func (p *SendParams) Clone() *SendParams {
+	if p == nil {
+		return nil
+	}
+
+	clone := *p
+	clone.Content.Fields = maps.Clone(p.Content.Fields)
+	clone.Content.TemplateData = maps.Clone(p.Content.TemplateData)
+	clone.ProviderOptions = maps.Clone(p.ProviderOptions)
+	clone.Providers = slices.Clone(p.Providers)
+	return &clone
 }

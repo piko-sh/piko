@@ -32,12 +32,12 @@ import (
 )
 
 func TestPortConflictNamesTheHolderAndTheRemedy(t *testing.T) {
-	held, err := net.Listen("tcp", "127.0.0.1:0")
+	held, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = held.Close() }()
 	addr := held.Addr().String()
 
-	_, listenErr := net.Listen("tcp", addr)
+	_, listenErr := new(net.ListenConfig).Listen(t.Context(), "tcp", addr)
 	require.Error(t, listenErr)
 
 	ctx := context.Background()

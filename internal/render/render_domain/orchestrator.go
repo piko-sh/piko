@@ -36,7 +36,6 @@ import (
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
-	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/premailer"
@@ -303,12 +302,15 @@ type renderContext struct {
 	// with their pre-fetched data from the registry cache.
 	requiredSvgSymbols []svgSymbolEntry
 
-	// csrfPair holds the CSRF token pair; nil until first needed.
+	// csrfPair points to csrfPairStorage once the render needs a CSRF token pair.
 	csrfPair *security_dto.CSRFPair
 
 	// csrfBuf holds a pooled buffer for CSRF token generation. CSRFPair.ActionToken is a
 	// slice into this buffer; the buffer is returned to the pool on reset.
 	csrfBuf *bytes.Buffer
+
+	// csrfPairStorage stores the token pair in the pooled render context.
+	csrfPairStorage security_dto.CSRFPair
 
 	// collectedCustomComponents tracks custom component tags used during rendering.
 	collectedCustomComponents map[string]struct{}
@@ -357,11 +359,6 @@ type renderContext struct {
 	// muDiagnostics guards the diagnostics field during concurrent writes.
 	muDiagnostics sync.Mutex
 
-	// skipPrerenderedHTML when true causes renderNode to ignore PrerenderedHTML and walk the
-	// full AST structure. Used for email rendering where the AST must remain intact for CSS
-	// inlining and PML transformations.
-	skipPrerenderedHTML bool
-
 	// isEmailMode indicates whether email rendering is active. When true, internal
 	// attributes like p-key and partial are removed from output.
 	isEmailMode bool
@@ -370,9 +367,8 @@ type renderContext struct {
 	stripHTMLComments bool
 }
 
-// RenderOrchestrator coordinates the rendering of HTML from AST structures, managing
-// transformations, component resolution, CSRF token generation, and SVG sprite sheet
-// creation. It implements RenderService, StaticPrerenderer, and HealthProbe interfaces.
+// RenderOrchestrator renders template trees to HTML and resolves their components and
+// assets.
 type RenderOrchestrator struct {
 	// pmlEngine transforms PML templates into HTML for email output.
 	pmlEngine pml_domain.Transformer
@@ -396,11 +392,17 @@ type RenderOrchestrator struct {
 	// is included in the generated theme CSS.
 	cssResetCSS string
 
+	// emailTheme maps CSS custom property names (without the leading "--") to the site theme
+	// values, so the email premailer can resolve var() references. Nil leaves var()
+	// unresolved unless the caller supplies its own theme.
+	emailTheme map[string]string
+
+	// emailBreakpoint overrides the PML responsive breakpoint for emails, for example
+	// "600px". When empty, the PML default of 480px applies.
+	emailBreakpoint string
+
 	// transformSteps holds the ordered transformation steps applied during rendering.
 	transformSteps []TransformationPort
-
-	// lastEmailAssetRequests holds asset requests from the most recent email render.
-	lastEmailAssetRequests []*email_dto.EmailAssetRequest
 
 	// coreRuntimeBuild is the build of the core runtime the server sends, whose SRI hash
 	// pages carry.
@@ -435,17 +437,18 @@ func NewRenderOrchestrator(
 	opts ...RenderOrchestratorOption,
 ) *RenderOrchestrator {
 	ro := &RenderOrchestrator{
-		pmlEngine:              pmlEngine,
-		transformSteps:         transforms,
-		registry:               registry,
-		csrfService:            csrfService,
-		lastEmailAssetRequests: nil,
-		captchaService:         nil,
-		dynamicAssetCache:      sync.Map{},
-		cssResetCSS:            "",
-		coreRuntimeBuild:       daemon_frontend.CoreRuntimeBuildDevelopment,
-		stripHTMLComments:      false,
-		viewTransitionsOff:     false,
+		pmlEngine:          pmlEngine,
+		transformSteps:     transforms,
+		registry:           registry,
+		csrfService:        csrfService,
+		captchaService:     nil,
+		dynamicAssetCache:  sync.Map{},
+		cssResetCSS:        "",
+		coreRuntimeBuild:   daemon_frontend.CoreRuntimeBuildDevelopment,
+		stripHTMLComments:  false,
+		viewTransitionsOff: false,
+		emailTheme:         nil,
+		emailBreakpoint:    "",
 	}
 	for _, opt := range opts {
 		opt(ro)
@@ -495,9 +498,9 @@ func (ro *RenderOrchestrator) RenderAST(
 	defer func() {
 		if flushErr := bufWriter.Flush(); flushErr != nil {
 			if isClientDisconnectError(flushErr) || ctx.Err() != nil {
-				l.Trace("flushing buffered writer during render (client disconnected)", logger_domain.Error(flushErr))
+				l.Trace(ctx, "flushing buffered writer during render (client disconnected)", logger_domain.Error(flushErr))
 			} else {
-				l.Warn("flushing buffered writer during render", logger_domain.Error(flushErr))
+				l.Warn(ctx, "flushing buffered writer during render", logger_domain.Error(flushErr))
 			}
 		}
 	}()
@@ -545,20 +548,6 @@ func (*RenderOrchestrator) RenderASTToPlainText(
 
 	walker := newPlainTextWalker()
 	return walker.Walk(templateAST)
-}
-
-// GetLastEmailAssetRequests returns the asset requests collected during the most recent
-// email rendering operation. Should be called immediately after RenderEmail to retrieve
-// assets that need to be embedded via Content-ID (CID).
-//
-// Returns []*email_dto.EmailAssetRequest which contains the asset requests.
-// Returns an empty slice if no email has been rendered or if no assets were requested.
-// The returned slice is not a copy; callers should not modify it.
-func (ro *RenderOrchestrator) GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest {
-	if ro.lastEmailAssetRequests == nil {
-		return []*email_dto.EmailAssetRequest{}
-	}
-	return ro.lastEmailAssetRequests
 }
 
 // RenderASTToString renders an AST to an HTML string without requiring HTTP context.
@@ -679,14 +668,14 @@ func (ro *RenderOrchestrator) renderFullPage(
 ) error {
 	data := ro.buildBasePageData(ctx, rctx, opts, preloadHTML, scriptHTML)
 
-	render_templates.StreamBasePageHeader(qw, data)
+	render_templates.StreamBasePageHeader(qw, &data)
 	if err := ro.renderASTToWriter(opts.Template, qw, rctx); err != nil {
 		return fmt.Errorf("streaming AST for page %s: %w", opts.PageID, err)
 	}
 	writeCaptchaScriptTags(qw, rctx)
 	data.WidgetScripts = collectCaptchaWidgetScriptURLs(rctx)
 	data.SvgSpriteSheet = ro.buildSvgSpriteSheetIfNeeded(ctx, rctx)
-	render_templates.StreamBasePageFooter(qw, data)
+	render_templates.StreamBasePageFooter(qw, &data)
 	return nil
 }
 
@@ -700,13 +689,14 @@ func (ro *RenderOrchestrator) renderFullPage(
 // Takes preloadHTML (string) which contains preload link tags for the page.
 // Takes scriptHTML (string) which contains script tags to include.
 //
-// Returns *render_templates.BasePageData which holds the page header and footer data.
+// Returns render_templates.BasePageData which holds the page header and footer data, by
+// value so a page render keeps it on the stack.
 func (ro *RenderOrchestrator) buildBasePageData(
 	ctx context.Context,
 	rctx *renderContext,
 	opts RenderASTOptions,
 	preloadHTML, scriptHTML string,
-) *render_templates.BasePageData {
+) render_templates.BasePageData {
 	var fonts, favicons []byte
 	if opts.SiteConfig != nil {
 		fonts = ro.buildFontLinks(opts.SiteConfig)
@@ -719,7 +709,7 @@ func (ro *RenderOrchestrator) buildBasePageData(
 
 	csrfPair := ro.ensureCSRFForMeta(rctx)
 
-	data := &render_templates.BasePageData{
+	data := render_templates.BasePageData{
 		Style:              "",
 		FontsHTML:          fonts,
 		Title:              opts.Metadata.Title,
@@ -782,7 +772,7 @@ func (ro *RenderOrchestrator) getRenderContext(
 
 	rctx, ok := renderContextPool.Get().(*renderContext)
 	if !ok {
-		l.Error("renderContextPool returned unexpected type, allocating new instance")
+		l.Error(ctx, "renderContextPool returned unexpected type, allocating new instance")
 		rctx = newRenderContext()
 	}
 
@@ -820,7 +810,7 @@ func (ro *RenderOrchestrator) buildSvgSpriteSheetIfNeeded(
 
 	spriteSheet, err := ro.buildSvgSpriteSheet(rctx)
 	if err != nil {
-		l.Error("Failed to build SVG sprite sheet", logger_domain.Error(err))
+		l.Error(ctx, "Failed to build SVG sprite sheet", logger_domain.Error(err))
 		BuildSvgSpriteSheetErrorCount.Add(ctx, 1)
 		return ""
 	}
@@ -865,9 +855,8 @@ func (ro *RenderOrchestrator) renderNode(
 	default:
 	}
 
-	if len(node.PrerenderedHTML) > 0 && !rctx.skipPrerenderedHTML {
-		qw.N().Z(node.PrerenderedHTML)
-		return nil
+	if len(node.PrerenderedHTML) > 0 {
+		return writePrerenderedHTML(node, qw, rctx)
 	}
 
 	switch node.NodeType {
@@ -915,7 +904,8 @@ func (ro *RenderOrchestrator) renderFragmentChildren(
 	return nil
 }
 
-// renderFragmentChild renders a single child of a NodeFragment.
+// renderFragmentChild renders a fragment child, applying fragment attributes only to
+// elements rendered from the tree.
 //
 // Takes child (*ast_domain.TemplateNode) which is the child node to render.
 // Takes parentAttrs ([]ast_domain.HTMLAttribute) which contains attributes inherited from
@@ -923,7 +913,7 @@ func (ro *RenderOrchestrator) renderFragmentChildren(
 // Takes qw (*qt.Writer) which is the output writer for rendered content.
 // Takes rctx (*renderContext) which provides the current rendering state.
 //
-// Returns error when rendering an element or nested fragment fails.
+// Returns error when rendering the child fails.
 func (ro *RenderOrchestrator) renderFragmentChild(
 	ctx context.Context,
 	child *ast_domain.TemplateNode,
@@ -931,25 +921,10 @@ func (ro *RenderOrchestrator) renderFragmentChild(
 	qw *qt.Writer,
 	rctx *renderContext,
 ) error {
-	switch child.NodeType {
-	case ast_domain.NodeElement:
+	if child.NodeType == ast_domain.NodeElement && len(child.PrerenderedHTML) == 0 {
 		return ro.renderElement(ctx, child, qw, rctx, parentAttrs)
-
-	case ast_domain.NodeText:
-		writeTextNode(child, qw)
-
-	case ast_domain.NodeComment:
-		if !rctx.stripHTMLComments {
-			writeCommentNode(child.TextContent, qw)
-		}
-
-	case ast_domain.NodeRawHTML:
-		qw.N().Z([]byte(child.TextContent))
-
-	case ast_domain.NodeFragment:
-		return ro.renderNode(ctx, child, qw, rctx)
 	}
-	return nil
+	return ro.renderNode(ctx, child, qw, rctx)
 }
 
 // renderElement writes a single HTML element node to the output writer.
@@ -969,17 +944,17 @@ func (ro *RenderOrchestrator) renderElement(
 	fragmentAttrs []ast_domain.HTMLAttribute,
 ) error {
 	switch node.TagName {
-	case tagPikoSvg:
+	case ast_domain.TagPikoSVG:
 		return renderPikoSvg(ro, node, qw, rctx)
-	case tagPikoA:
+	case ast_domain.TagPikoA:
 		return renderPikoA(ro, node, qw, rctx)
-	case tagPikoImg:
+	case ast_domain.TagPikoImg:
 		return renderPikoImg(ro, node, qw, rctx)
-	case tagPikoVideo:
+	case ast_domain.TagPikoVideo:
 		return renderPikoVideo(ro, node, qw, rctx)
-	case tagPikoPicture:
+	case ast_domain.TagPikoPicture:
 		return renderPikoPicture(ro, node, qw, rctx)
-	case tagPikoCaptcha:
+	case ast_domain.TagPikoCaptcha:
 		return renderPikoCaptcha(ro, node, qw, rctx)
 	}
 
@@ -1086,14 +1061,10 @@ func (ro *RenderOrchestrator) writeElementDirectives(
 		qw.N().Z(quote)
 	}
 
-	writeEventDirectives(node.OnEvents, pOnPrefix, qw)
-	writeEventDirectives(node.CustomEvents, pEventPrefix, qw)
+	writeEventDirectives(node.OnEvents(), pOnPrefix, qw)
+	writeEventDirectives(node.CustomEvents(), pEventPrefix, qw)
 
-	if node.DirRef != nil {
-		qw.N().Z(pRefPrefix)
-		qw.N().S(node.DirRef.Expression.String())
-		qw.N().Z(quote)
-	}
+	writeRefDirective(node.GetDirective(ast_domain.DirectiveRef), qw)
 
 	writeAttributeWriters(node.AttributeWriters, qw)
 }
@@ -1127,16 +1098,26 @@ func (ro *RenderOrchestrator) writeElementDirectivesExcluding(
 		qw.N().Z(quote)
 	}
 
-	writeEventDirectives(node.OnEvents, pOnPrefix, qw)
-	writeEventDirectives(node.CustomEvents, pEventPrefix, qw)
+	writeEventDirectives(node.OnEvents(), pOnPrefix, qw)
+	writeEventDirectives(node.CustomEvents(), pEventPrefix, qw)
 
-	if node.DirRef != nil {
-		qw.N().Z(pRefPrefix)
-		qw.N().S(node.DirRef.Expression.String())
-		qw.N().Z(quote)
-	}
+	writeRefDirective(node.GetDirective(ast_domain.DirectiveRef), qw)
 
 	writeAttributeWritersExcluding(node.AttributeWriters, qw, excludeAttrs...)
+}
+
+// writeRefDirective writes the escaped source of a non-empty p-ref directive.
+//
+// Takes directive (*ast_domain.Directive) which is the node's p-ref directive. Nil writes
+// nothing.
+// Takes qw (*qt.Writer) which receives the rendered output.
+func writeRefDirective(directive *ast_domain.Directive, qw *qt.Writer) {
+	if directive == nil || directive.RawExpression == "" {
+		return
+	}
+	qw.N().Z(pRefPrefix)
+	qw.N().S(ast_domain.EscapeStaticHTML(directive.RawExpression))
+	qw.N().Z(quote)
 }
 
 // getCSRFIfNeeded returns the CSRF pair if the node requires CSRF protection.
@@ -1324,6 +1305,52 @@ func WithCSSResetCSS(css string) RenderOrchestratorOption {
 	}
 }
 
+// WithEmailTheme sets the theme map the email premailer uses to resolve CSS var()
+// references when the caller does not supply its own theme.
+//
+// Takes theme (map[string]string) which maps custom property names, without the leading
+// "--", to their values.
+//
+// Returns RenderOrchestratorOption which configures the email theme.
+func WithEmailTheme(theme map[string]string) RenderOrchestratorOption {
+	return func(ro *RenderOrchestrator) {
+		ro.emailTheme = theme
+	}
+}
+
+// WithEmailBreakpoint sets the screen width at which PML email layouts switch to their
+// responsive (stacked) form.
+//
+// Takes breakpoint (string) which is a CSS length in px, em, rem or pt, such as "600px".
+// An empty value keeps the PML default, and any other value is ignored with a warning
+// when an email renders.
+//
+// Returns RenderOrchestratorOption which configures the email breakpoint.
+func WithEmailBreakpoint(breakpoint string) RenderOrchestratorOption {
+	return func(ro *RenderOrchestrator) {
+		ro.emailBreakpoint = breakpoint
+	}
+}
+
+// SiteThemeVariables converts the website theme into the variable map the email premailer
+// resolves var() references against. Each theme key is exposed under the same "g-" prefix
+// that BuildThemeCSS uses for the page's CSS custom properties.
+//
+// Takes theme (map[string]string) which is the website theme configuration.
+//
+// Returns map[string]string which maps "g-<key>" to each theme value, or nil when the
+// theme is empty.
+func SiteThemeVariables(theme map[string]string) map[string]string {
+	if len(theme) == 0 {
+		return nil
+	}
+	variables := make(map[string]string, len(theme))
+	for key, value := range theme {
+		variables[themeVariablePrefix+key] = value
+	}
+	return variables
+}
+
 // isVoidElement returns true for HTML void elements (elements that cannot have children).
 // Uses a switch statement which Go optimises with length-based dispatch, avoiding map
 // allocation.
@@ -1373,6 +1400,7 @@ func newRenderContextFields() renderContext {
 		originalCtx:               nil,
 		httpRequest:               nil,
 		csrfPair:                  nil,
+		csrfPairStorage:           security_dto.CSRFPair{},
 		csrfBuf:                   nil,
 		collectedCaptchaScripts:   nil,
 		probeData:                 nil,
@@ -1385,7 +1413,6 @@ func newRenderContextFields() renderContext {
 		csrfOnce:                  sync.Once{},
 		muCollectedLinkHeaders:    sync.Mutex{},
 		muDiagnostics:             sync.Mutex{},
-		skipPrerenderedHTML:       false,
 		isEmailMode:               false,
 		stripHTMLComments:         false,
 	}
@@ -1451,13 +1478,14 @@ func generateCSRFOnce(rctx *renderContext, errMessage string) {
 
 		pair, err := rctx.csrfService.GenerateCSRFPair(rctx.httpResponse, rctx.httpRequest, rctx.csrfBuf)
 		if err != nil {
-			_, l := logger_domain.From(rctx.originalCtx, log)
-			l.Error(errMessage, logger_domain.Error(err))
+			ctx, l := logger_domain.From(rctx.originalCtx, log)
+			l.Error(ctx, errMessage, logger_domain.Error(err))
 			rctx.csrfError = err
 			return
 		}
 
-		rctx.csrfPair = &pair
+		rctx.csrfPairStorage = pair
+		rctx.csrfPair = &rctx.csrfPairStorage
 	})
 }
 
@@ -1494,7 +1522,7 @@ func filterValidJSON(ctx context.Context, input []string) []string {
 		if json.ValidString(s) {
 			result = append(result, s)
 		} else {
-			l.Warn("Dropping invalid JSON-LD structured data block")
+			l.Warn(ctx, "Dropping invalid JSON-LD structured data block")
 		}
 	}
 	return result

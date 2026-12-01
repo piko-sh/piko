@@ -154,18 +154,17 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []DynamicAttribute{
-						{
-							Name:          "class",
-							RawExpression: "className",
-							Expression:    &Identifier{Name: "className"},
-							Location:      Location{Line: 1, Column: 5},
-						},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{
+						Name:          "class",
+						RawExpression: "className",
+						Expression:    &Identifier{Name: "className"},
+						Location:      Location{Line: 1, Column: 5},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -180,18 +179,17 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []DynamicAttribute{
-						{
-							Name:          "class",
-							RawExpression: "className",
-							Expression:    nil,
-							Location:      Location{Line: 1, Column: 5},
-						},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{
+						Name:          "class",
+						RawExpression: "className",
+						Expression:    nil,
+						Location:      Location{Line: 1, Column: 5},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -244,14 +242,13 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeText,
-					RichText: []TextPart{
-						{IsLiteral: true, Literal: "Hello "},
-						{IsLiteral: false, Expression: &Identifier{Name: "name"}},
-						{IsLiteral: false, Expression: nil},
-					},
-				},
+				}).SetRichText([]TextPart{
+					{IsLiteral: true, Literal: "Hello "},
+					{IsLiteral: false, Expression: &Identifier{Name: "name"}},
+					{IsLiteral: false, Expression: nil},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -267,14 +264,13 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirIf: &Directive{
-						Expression: &Identifier{Name: "isVisible"},
-						Location:   Location{Line: 1, Column: 5},
-					},
-				},
+				}).SetDirective(DirectiveIf, &Directive{
+					Expression: &Identifier{Name: "isVisible"},
+					Location:   Location{Line: 1, Column: 5},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -288,16 +284,15 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "ul",
-					DirFor: &Directive{
-						Expression: &ForInExpression{
-							ItemVariable: &Identifier{Name: "item"},
-							Collection:   &Identifier{Name: "items"},
-						},
+				}).SetDirective(DirectiveFor, &Directive{
+					Expression: &ForInExpression{
+						ItemVariable: &Identifier{Name: "item"},
+						Collection:   &Identifier{Name: "items"},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -310,11 +305,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirShow:  &Directive{Expression: &BooleanLiteral{Value: true}},
-				},
+				}).SetDirective(DirectiveShow, &Directive{Expression: &BooleanLiteral{Value: true}}),
 			},
 		}
 		result := treeToString(tree)
@@ -327,11 +321,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "input",
-					DirModel: &Directive{Expression: &Identifier{Name: "value"}},
-				},
+				}).SetDirective(DirectiveModel, &Directive{Expression: &Identifier{Name: "value"}}),
 			},
 		}
 		result := treeToString(tree)
@@ -344,11 +337,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "span",
-					DirText:  &Directive{Expression: &Identifier{Name: "message"}},
-				},
+				}).SetDirective(DirectiveText, &Directive{Expression: &Identifier{Name: "message"}}),
 			},
 		}
 		result := treeToString(tree)
@@ -361,11 +353,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirHTML:  &Directive{Expression: &Identifier{Name: "htmlContent"}},
-				},
+				}).SetDirective(DirectiveHTML, &Directive{Expression: &Identifier{Name: "htmlContent"}}),
 			},
 		}
 		result := treeToString(tree)
@@ -378,11 +369,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirClass: &Directive{Expression: &Identifier{Name: "className"}},
-				},
+				}).SetDirective(DirectiveClass, &Directive{Expression: &Identifier{Name: "className"}}),
 			},
 		}
 		result := treeToString(tree)
@@ -395,11 +385,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirStyle: &Directive{Expression: &Identifier{Name: "styles"}},
-				},
+				}).SetDirective(DirectiveStyle, &Directive{Expression: &Identifier{Name: "styles"}}),
 			},
 		}
 		result := treeToString(tree)
@@ -412,11 +401,10 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "input",
-					DirRef:   &Directive{RawExpression: "inputRef"},
-				},
+				}).SetDirective(DirectiveRef, &Directive{RawExpression: "inputRef"}),
 			},
 		}
 		result := treeToString(tree)
@@ -429,13 +417,12 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "input",
-					Binds: map[string]*Directive{
-						"value": {Expression: &Identifier{Name: "inputValue"}},
-					},
-				},
+				}).SetBinds(map[string]*Directive{
+					"value": {Expression: &Identifier{Name: "inputValue"}},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -448,17 +435,16 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]Directive{
-						"click": {
-							{
-								Expression: &CallExpression{Callee: &Identifier{Name: "handleClick"}},
-							},
+				}).SetOnEvents(map[string][]Directive{
+					"click": {
+						{
+							Expression: &CallExpression{Callee: &Identifier{Name: "handleClick"}},
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -471,18 +457,17 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]Directive{
-						"click": {
-							{
-								Expression: &CallExpression{Callee: &Identifier{Name: "handleClick"}},
-								Modifier:   "prevent",
-							},
+				}).SetOnEvents(map[string][]Directive{
+					"click": {
+						{
+							Expression: &CallExpression{Callee: &Identifier{Name: "handleClick"}},
+							Modifier:   "prevent",
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -495,17 +480,16 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "my-component",
-					CustomEvents: map[string][]Directive{
-						"submit": {
-							{
-								Expression: &CallExpression{Callee: &Identifier{Name: "onSubmit"}},
-							},
+				}).SetCustomEvents(map[string][]Directive{
+					"submit": {
+						{
+							Expression: &CallExpression{Callee: &Identifier{Name: "onSubmit"}},
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)
@@ -518,18 +502,17 @@ func Test_treeToString(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "my-component",
-					CustomEvents: map[string][]Directive{
-						"submit": {
-							{
-								Expression: &CallExpression{Callee: &Identifier{Name: "onSubmit"}},
-								Modifier:   "once",
-							},
+				}).SetCustomEvents(map[string][]Directive{
+					"submit": {
+						{
+							Expression: &CallExpression{Callee: &Identifier{Name: "onSubmit"}},
+							Modifier:   "once",
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := treeToString(tree)

@@ -209,7 +209,7 @@ piko.WithDatabase("primary", &db.DatabaseRegistration{
     DB:                 sqlDB,
     EngineConfig:       db_engine_postgres.Postgres(),
     MigrationFS:        mydb.Migrations,
-    MigrationDirectory: "migrations", // runtime default is "."
+    MigrationDirectory: "migrations", // the default, and an FS with no migrations/ dir is read from its root
     SeedFS:             mydb.Seeds,
     SeedDirectory:      "seeds",
 })

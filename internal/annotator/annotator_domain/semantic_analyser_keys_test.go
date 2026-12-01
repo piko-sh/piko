@@ -27,7 +27,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestKeyAnalyser_AnalyseAndSetEffectiveKey(t *testing.T) {
@@ -39,75 +38,71 @@ func TestKeyAnalyser_AnalyseAndSetEffectiveKey(t *testing.T) {
 			TagName:  "div",
 		}
 
-		analyser.AnalyseAndSetEffectiveKey(node, nil, ctx, 0)
+		analyser.AnalyseAndSetEffectiveKey(t.Context(), node, nil, ctx, 0)
 
-		if node.GoAnnotations != nil && node.GoAnnotations.EffectiveKeyExpression != nil {
-			t.Error("Expected no EffectiveKeyExpression for node without p-for")
+		if node.GoAnnotations != nil {
+			assert.Nil(t, node.GoAnnotations.EffectiveKeyExpression, "Expected no EffectiveKeyExpression for node without p-for")
 		}
 	})
 
 	t.Run("NodeWithExplicitPKey", func(t *testing.T) {
 		analyser := newKeyAnalyser(nil)
 		ctx := createTestAnalysisContext()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveFor,
-				RawExpression: "item in items",
-			},
-			DirKey: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveKey,
-				RawExpression: "item.id",
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveFor,
+			RawExpression: "item in items",
+		}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveKey,
+			RawExpression: "item.id",
+		})
 
-		analyser.AnalyseAndSetEffectiveKey(node, nil, ctx, 0)
+		analyser.AnalyseAndSetEffectiveKey(t.Context(), node, nil, ctx, 0)
 
-		if node.GoAnnotations != nil && node.GoAnnotations.EffectiveKeyExpression != nil {
-			t.Error("Expected no EffectiveKeyExpression when p-key is provided")
+		if node.GoAnnotations != nil {
+			assert.Nil(t, node.GoAnnotations.EffectiveKeyExpression, "Expected no EffectiveKeyExpression when p-key is provided")
 		}
 	})
 
 	t.Run("InvalidForExpression", func(t *testing.T) {
 		analyser := newKeyAnalyser(nil)
 		ctx := createTestAnalysisContext()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveFor,
-				RawExpression: "invalid",
-				Expression: &ast_domain.Identifier{
-					Name: "invalid",
-				},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveFor,
+			RawExpression: "invalid",
+			Expression: &ast_domain.Identifier{
+				Name: "invalid",
 			},
-		}
+		})
 
-		analyser.AnalyseAndSetEffectiveKey(node, nil, ctx, 0)
+		analyser.AnalyseAndSetEffectiveKey(t.Context(), node, nil, ctx, 0)
 	})
 
 	t.Run("ForExpressionWithoutAnnotation", func(t *testing.T) {
 		analyser := newKeyAnalyser(nil)
 		ctx := createTestAnalysisContext()
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveFor,
-				RawExpression: "item in items",
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable: &ast_domain.Identifier{Name: "item"},
-					Collection:   &ast_domain.Identifier{Name: "items"},
-				},
+			Key:      &ast_domain.StringLiteral{Value: "r.0"},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveFor,
+			RawExpression: "item in items",
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable: &ast_domain.Identifier{Name: "item"},
+				Collection:   &ast_domain.Identifier{Name: "items"},
 			},
-			Key: &ast_domain.StringLiteral{Value: "r.0"},
-		}
+		})
 
-		analyser.AnalyseAndSetEffectiveKey(node, nil, ctx, 0)
+		analyser.AnalyseAndSetEffectiveKey(t.Context(), node, nil, ctx, 0)
 
-		if node.GoAnnotations != nil && node.GoAnnotations.EffectiveKeyExpression != nil {
-			t.Error("Expected no EffectiveKeyExpression when collection has no annotation")
+		if node.GoAnnotations != nil {
+			assert.Nil(t, node.GoAnnotations.EffectiveKeyExpression, "Expected no EffectiveKeyExpression when collection has no annotation")
 		}
 	})
 
@@ -116,24 +111,23 @@ func TestKeyAnalyser_AnalyseAndSetEffectiveKey(t *testing.T) {
 		ctx := createTestAnalysisContext()
 		collectionExpr := &ast_domain.Identifier{Name: "items"}
 		collectionExpr.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor: &ast_domain.Directive{
-				Type:          ast_domain.DirectiveFor,
-				RawExpression: "item in items",
-				Expression: &ast_domain.ForInExpression{
-					ItemVariable: &ast_domain.Identifier{Name: "item"},
-					Collection:   collectionExpr,
-				},
+			Key:      &ast_domain.StringLiteral{Value: "r.0"},
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:          ast_domain.DirectiveFor,
+			RawExpression: "item in items",
+			Expression: &ast_domain.ForInExpression{
+				ItemVariable: &ast_domain.Identifier{Name: "item"},
+				Collection:   collectionExpr,
 			},
-			Key: &ast_domain.StringLiteral{Value: "r.0"},
-		}
+		})
 
-		analyser.AnalyseAndSetEffectiveKey(node, nil, ctx, 0)
+		analyser.AnalyseAndSetEffectiveKey(t.Context(), node, nil, ctx, 0)
 
-		if node.GoAnnotations != nil && node.GoAnnotations.EffectiveKeyExpression != nil {
-			t.Error("Expected no EffectiveKeyExpression when collection has no resolved type")
+		if node.GoAnnotations != nil {
+			assert.Nil(t, node.GoAnnotations.EffectiveKeyExpression, "Expected no EffectiveKeyExpression when collection has no resolved type")
 		}
 	})
 }
@@ -215,14 +209,9 @@ func TestKeyAnalyser_extractChildPositionFromKey(t *testing.T) {
 			analyser := newKeyAnalyser(nil)
 			parts := analyser.extractChildPositionFromKey(tt.keyExpr)
 
-			if len(parts) != tt.expectedParts {
-				t.Errorf("Expected %d parts, got %d", tt.expectedParts, len(parts))
-				return
-			}
+			require.Len(t, parts, tt.expectedParts)
 			if tt.expectedParts > 0 && parts[0].IsLiteral {
-				if parts[0].Literal != tt.expectedLiteral {
-					t.Errorf("Expected literal '%s', got '%s'", tt.expectedLiteral, parts[0].Literal)
-				}
+				assert.Equal(t, tt.expectedLiteral, parts[0].Literal)
 			}
 		})
 	}
@@ -240,9 +229,7 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			keyExpr:       nil,
 			expectedParts: 0,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts != nil {
-					t.Error("Expected nil parts for nil expression")
-				}
+				assert.Nil(t, parts, "Expected nil parts for nil expression")
 			},
 		},
 		{
@@ -250,9 +237,8 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			keyExpr:       &ast_domain.StringLiteral{Value: "r.0:0:"},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if !parts[0].IsLiteral || parts[0].Literal != "r.0:0:" {
-					t.Errorf("Expected literal 'r.0:0:', got %v", parts[0])
-				}
+				assert.True(t, parts[0].IsLiteral)
+				assert.Equal(t, "r.0:0:", parts[0].Literal)
 			},
 		},
 		{
@@ -265,12 +251,9 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			},
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if !parts[0].IsLiteral || parts[0].Literal != "r.0:" {
-					t.Errorf("Expected literal 'r.0:', got %v", parts[0])
-				}
-				if parts[1].IsLiteral {
-					t.Error("Expected non-literal part for index variable")
-				}
+				assert.True(t, parts[0].IsLiteral)
+				assert.Equal(t, "r.0:", parts[0].Literal)
+				assert.False(t, parts[1].IsLiteral, "Expected non-literal part for index variable")
 			},
 		},
 		{
@@ -280,9 +263,7 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			},
 			expectedParts: 0,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if len(parts) != 0 {
-					t.Errorf("Expected empty parts slice, got %d parts", len(parts))
-				}
+				assert.Empty(t, parts)
 			},
 		},
 		{
@@ -297,9 +278,7 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			expectedParts: 3,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
 				for i, part := range parts {
-					if !part.IsLiteral {
-						t.Errorf("Expected all parts to be literal, part %d is not", i)
-					}
+					assert.True(t, part.IsLiteral, "Expected all parts to be literal, part %d is not", i)
 				}
 			},
 		},
@@ -314,9 +293,7 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
 				for i, part := range parts {
-					if part.IsLiteral {
-						t.Errorf("Expected all parts to be expressions, part %d is literal", i)
-					}
+					assert.False(t, part.IsLiteral, "Expected all parts to be expressions, part %d is literal", i)
 				}
 			},
 		},
@@ -325,9 +302,7 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			keyExpr:       &ast_domain.Identifier{Name: "__pikoLoopIdx"},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[0].IsLiteral {
-					t.Error("Expected non-literal part for identifier")
-				}
+				assert.False(t, parts[0].IsLiteral, "Expected non-literal part for identifier")
 			},
 		},
 		{
@@ -339,9 +314,7 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[0].IsLiteral {
-					t.Error("Expected non-literal part for complex expression")
-				}
+				assert.False(t, parts[0].IsLiteral, "Expected non-literal part for complex expression")
 			},
 		},
 	}
@@ -351,9 +324,8 @@ func TestKeyAnalyser_extractPathPartsForNestedLoop(t *testing.T) {
 			analyser := newKeyAnalyser(nil)
 			parts := analyser.extractPathPartsForNestedLoop(tt.keyExpr)
 
-			if tt.expectedParts == 0 && parts == nil {
-			} else if len(parts) != tt.expectedParts {
-				t.Fatalf("Expected %d parts, got %d", tt.expectedParts, len(parts))
+			if tt.expectedParts > 0 || parts != nil {
+				require.Len(t, parts, tt.expectedParts)
 			}
 
 			if tt.validateParts != nil {
@@ -381,9 +353,8 @@ func TestKeyAnalyser_extractPathPartsFromKey(t *testing.T) {
 			keyExpr:       &ast_domain.StringLiteral{Value: "r.0:0:"},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if !parts[0].IsLiteral || parts[0].Literal != "r.0:0:" {
-					t.Errorf("Expected literal 'r.0:0:', got %v", parts[0])
-				}
+				assert.True(t, parts[0].IsLiteral)
+				assert.Equal(t, "r.0:0:", parts[0].Literal)
 			},
 		},
 		{
@@ -396,9 +367,8 @@ func TestKeyAnalyser_extractPathPartsFromKey(t *testing.T) {
 			},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if !parts[0].IsLiteral || parts[0].Literal != "r.0:" {
-					t.Errorf("Expected literal 'r.0:' after stripping variable, got %v", parts[0])
-				}
+				assert.True(t, parts[0].IsLiteral)
+				assert.Equal(t, "r.0:", parts[0].Literal)
 			},
 		},
 		{
@@ -417,9 +387,7 @@ func TestKeyAnalyser_extractPathPartsFromKey(t *testing.T) {
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
 				for _, part := range parts {
-					if !part.IsLiteral {
-						t.Error("Expected all parts to be literal")
-					}
+					assert.True(t, part.IsLiteral, "Expected all parts to be literal")
 				}
 			},
 		},
@@ -436,9 +404,7 @@ func TestKeyAnalyser_extractPathPartsFromKey(t *testing.T) {
 			expectedParts: 3,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
 
-				if len(parts) != 3 {
-					t.Fatalf("Expected 3 parts after stripping last variable, got %d", len(parts))
-				}
+				require.Len(t, parts, 3)
 			},
 		},
 		{
@@ -457,9 +423,7 @@ func TestKeyAnalyser_extractPathPartsFromKey(t *testing.T) {
 			},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[0].IsLiteral {
-					t.Error("Expected non-literal part for complex expression")
-				}
+				assert.False(t, parts[0].IsLiteral, "Expected non-literal part for complex expression")
 			},
 		},
 	}
@@ -470,15 +434,11 @@ func TestKeyAnalyser_extractPathPartsFromKey(t *testing.T) {
 			parts := analyser.extractPathPartsFromKey(tt.keyExpr)
 
 			if tt.expectNil {
-				if parts != nil {
-					t.Errorf("Expected nil parts, got %d parts", len(parts))
-				}
+				assert.Nil(t, parts, "Expected nil parts, got %d parts", len(parts))
 				return
 			}
 
-			if len(parts) != tt.expectedParts {
-				t.Fatalf("Expected %d parts, got %d", tt.expectedParts, len(parts))
-			}
+			require.Len(t, parts, tt.expectedParts)
 
 			if tt.validateParts != nil {
 				tt.validateParts(t, parts)
@@ -509,9 +469,7 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
 				for i, part := range parts {
-					if !part.IsLiteral {
-						t.Errorf("Expected part %d to be literal", i)
-					}
+					assert.True(t, part.IsLiteral, "Expected part %d to be literal", i)
 				}
 			},
 		},
@@ -523,9 +481,7 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			},
 			expectedParts: 1,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if !parts[0].IsLiteral {
-					t.Error("Expected remaining part to be literal")
-				}
+				assert.True(t, parts[0].IsLiteral, "Expected remaining part to be literal")
 			},
 		},
 		{
@@ -545,15 +501,12 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			},
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[1].IsLiteral {
-					t.Error("Expected index variable part to be non-literal")
-				}
+				assert.False(t, parts[1].IsLiteral, "Expected index variable part to be non-literal")
 				identifier, ok := parts[1].Expression.(*ast_domain.Identifier)
-				if !ok {
-					t.Error("Expected identifier expression")
-				} else if identifier.GoAnnotations == nil {
-					t.Error("Expected GoAnnotations to be set from symbol table")
-				}
+				require.True(t, ok, "Expected identifier expression")
+				require.NotNil(t, identifier.GoAnnotations, "Expected GoAnnotations to be set from symbol table")
+				assert.Equal(t, int(inspector_dto.StringablePrimitive), identifier.GoAnnotations.Stringability,
+					"Expected the int loop index to be primitive stringable")
 			},
 		},
 		{
@@ -564,9 +517,7 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			},
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[1].IsLiteral {
-					t.Error("Expected index variable part to be non-literal")
-				}
+				assert.False(t, parts[1].IsLiteral, "Expected index variable part to be non-literal")
 			},
 		},
 		{
@@ -580,9 +531,7 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
 				for _, part := range parts {
-					if !part.IsLiteral {
-						t.Error("Expected only literal parts after filtering item variables")
-					}
+					assert.True(t, part.IsLiteral, "Expected only literal parts after filtering item variables")
 				}
 			},
 		},
@@ -605,15 +554,9 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			},
 			expectedParts: 3,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if !parts[0].IsLiteral {
-					t.Error("Expected first part to be literal")
-				}
-				if parts[1].IsLiteral {
-					t.Error("Expected second part to be index variable (non-literal)")
-				}
-				if !parts[2].IsLiteral {
-					t.Error("Expected third part to be literal")
-				}
+				assert.True(t, parts[0].IsLiteral, "Expected first part to be literal")
+				assert.False(t, parts[1].IsLiteral, "Expected second part to be index variable (non-literal)")
+				assert.True(t, parts[2].IsLiteral, "Expected third part to be literal")
 			},
 		},
 		{
@@ -628,9 +571,7 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			},
 			expectedParts: 2,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[1].IsLiteral {
-					t.Error("Expected non-literal part for complex expression")
-				}
+				assert.False(t, parts[1].IsLiteral, "Expected non-literal part for complex expression")
 			},
 		},
 		{
@@ -658,12 +599,9 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 			},
 			expectedParts: 3,
 			validateParts: func(t *testing.T, parts []ast_domain.TemplateLiteralPart) {
-				if parts[0].IsLiteral || parts[2].IsLiteral {
-					t.Error("Expected index variables to be kept")
-				}
-				if !parts[1].IsLiteral {
-					t.Error("Expected middle part to be literal")
-				}
+				assert.False(t, parts[0].IsLiteral, "Expected index variables to be kept")
+				assert.False(t, parts[2].IsLiteral, "Expected index variables to be kept")
+				assert.True(t, parts[1].IsLiteral, "Expected middle part to be literal")
 			},
 		},
 	}
@@ -678,9 +616,7 @@ func TestKeyAnalyser_replaceItemVariablesWithIndexVariables(t *testing.T) {
 
 			result := analyser.replaceItemVariablesWithIndexVariables(tt.parts, ctx)
 
-			if len(result) != tt.expectedParts {
-				t.Fatalf("Expected %d parts, got %d", tt.expectedParts, len(result))
-			}
+			require.Len(t, result, tt.expectedParts)
 
 			if tt.validateParts != nil {
 				tt.validateParts(t, result)
@@ -702,12 +638,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.StringLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				strLit, ok := expression.(*ast_domain.StringLiteral)
-				if !ok {
-					t.Fatalf("Expected StringLiteral, got %T", expression)
-				}
-				if strLit.Value != "" {
-					t.Errorf("Expected empty string, got '%s'", strLit.Value)
-				}
+				require.True(t, ok, "Expected StringLiteral, got %T", expression)
+				assert.Equal(t, "", strLit.Value)
 			},
 		},
 		{
@@ -720,12 +652,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.StringLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				strLit, ok := expression.(*ast_domain.StringLiteral)
-				if !ok {
-					t.Fatalf("Expected StringLiteral, got %T", expression)
-				}
-				if strLit.Value != "r.0:1." {
-					t.Errorf("Expected 'r.0:1.', got '%s'", strLit.Value)
-				}
+				require.True(t, ok, "Expected StringLiteral, got %T", expression)
+				assert.Equal(t, "r.0:1.", strLit.Value)
 			},
 		},
 		{
@@ -736,12 +664,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.StringLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				strLit, ok := expression.(*ast_domain.StringLiteral)
-				if !ok {
-					t.Fatalf("Expected StringLiteral, got %T", expression)
-				}
-				if strLit.Value != "static" {
-					t.Errorf("Expected 'static', got '%s'", strLit.Value)
-				}
+				require.True(t, ok, "Expected StringLiteral, got %T", expression)
+				assert.Equal(t, "static", strLit.Value)
 			},
 		},
 		{
@@ -752,12 +676,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.Identifier",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				identifier, ok := expression.(*ast_domain.Identifier)
-				if !ok {
-					t.Fatalf("Expected Identifier, got %T", expression)
-				}
-				if identifier.Name != "__pikoLoopIdx" {
-					t.Errorf("Expected '__pikoLoopIdx', got '%s'", identifier.Name)
-				}
+				require.True(t, ok, "Expected Identifier, got %T", expression)
+				assert.Equal(t, "__pikoLoopIdx", identifier.Name)
 			},
 		},
 		{
@@ -769,12 +689,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.TemplateLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				templ, ok := expression.(*ast_domain.TemplateLiteral)
-				if !ok {
-					t.Fatalf("Expected TemplateLiteral, got %T", expression)
-				}
-				if len(templ.Parts) != 2 {
-					t.Errorf("Expected 2 parts, got %d", len(templ.Parts))
-				}
+				require.True(t, ok, "Expected TemplateLiteral, got %T", expression)
+				assert.Len(t, templ.Parts, 2)
 			},
 		},
 		{
@@ -789,19 +705,13 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.TemplateLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				templ, ok := expression.(*ast_domain.TemplateLiteral)
-				if !ok {
-					t.Fatalf("Expected TemplateLiteral, got %T", expression)
-				}
+				require.True(t, ok, "Expected TemplateLiteral, got %T", expression)
 
-				if len(templ.Parts) != 3 {
-					t.Errorf("Expected 3 parts after merging, got %d", len(templ.Parts))
-				}
-				if !templ.Parts[0].IsLiteral || templ.Parts[0].Literal != "ab" {
-					t.Errorf("Expected first part to be 'ab', got %v", templ.Parts[0])
-				}
-				if !templ.Parts[2].IsLiteral || templ.Parts[2].Literal != "cd" {
-					t.Errorf("Expected third part to be 'cd', got %v", templ.Parts[2])
-				}
+				assert.Len(t, templ.Parts, 3)
+				assert.True(t, templ.Parts[0].IsLiteral)
+				assert.Equal(t, "ab", templ.Parts[0].Literal)
+				assert.True(t, templ.Parts[2].IsLiteral)
+				assert.Equal(t, "cd", templ.Parts[2].Literal)
 			},
 		},
 		{
@@ -814,12 +724,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.TemplateLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				templ, ok := expression.(*ast_domain.TemplateLiteral)
-				if !ok {
-					t.Fatalf("Expected TemplateLiteral, got %T", expression)
-				}
-				if len(templ.Parts) != 3 {
-					t.Errorf("Expected 3 parts, got %d", len(templ.Parts))
-				}
+				require.True(t, ok, "Expected TemplateLiteral, got %T", expression)
+				assert.Len(t, templ.Parts, 3)
 			},
 		},
 		{
@@ -831,12 +737,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.TemplateLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				templ, ok := expression.(*ast_domain.TemplateLiteral)
-				if !ok {
-					t.Fatalf("Expected TemplateLiteral, got %T", expression)
-				}
-				if len(templ.Parts) != 2 {
-					t.Errorf("Expected 2 parts, got %d", len(templ.Parts))
-				}
+				require.True(t, ok, "Expected TemplateLiteral, got %T", expression)
+				assert.Len(t, templ.Parts, 2)
 			},
 		},
 		{
@@ -852,16 +754,10 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			expectedType: "*ast_domain.TemplateLiteral",
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 				templ, ok := expression.(*ast_domain.TemplateLiteral)
-				if !ok {
-					t.Fatalf("Expected TemplateLiteral, got %T", expression)
-				}
-				if len(templ.Parts) != 2 {
-					t.Errorf("Expected 2 parts, got %d", len(templ.Parts))
-				}
+				require.True(t, ok, "Expected TemplateLiteral, got %T", expression)
+				assert.Len(t, templ.Parts, 2)
 				_, ok = templ.Parts[1].Expression.(*ast_domain.BinaryExpression)
-				if !ok {
-					t.Error("Expected second part to contain BinaryExpr")
-				}
+				assert.True(t, ok, "Expected second part to contain BinaryExpr")
 			},
 		},
 		{
@@ -875,12 +771,8 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 			validateResult: func(t *testing.T, expression ast_domain.Expression) {
 
 				identifier, ok := expression.(*ast_domain.Identifier)
-				if !ok {
-					t.Fatalf("Expected Identifier after empty literal filtering, got %T", expression)
-				}
-				if identifier.Name != "x" {
-					t.Errorf("Expected 'x', got '%s'", identifier.Name)
-				}
+				require.True(t, ok, "Expected Identifier after empty literal filtering, got %T", expression)
+				assert.Equal(t, "x", identifier.Name)
 			},
 		},
 	}
@@ -888,18 +780,14 @@ func TestKeyAnalyser_buildExpressionFromParts(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			analyser := newKeyAnalyser(nil)
-			loc := ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+			loc := ast_domain.Location{Line: 1, Column: 1}
 
 			expression := analyser.buildExpressionFromParts(tt.parts, loc)
 
-			if expression == nil {
-				t.Fatal("Expected non-nil expression")
-			}
+			require.NotNil(t, expression, "Expected non-nil expression")
 
 			actualType := fmt.Sprintf("%T", expression)
-			if actualType != tt.expectedType {
-				t.Errorf("Expected type %s, got %s", tt.expectedType, actualType)
-			}
+			assert.Equal(t, tt.expectedType, actualType)
 
 			if tt.validateResult != nil {
 				tt.validateResult(t, expression)
@@ -916,7 +804,6 @@ func createTestAnalysisContext() *AnalysisContext {
 		CurrentGoPackageName:     "test",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.phtml",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -998,7 +885,7 @@ func TestCloneIdentifier(t *testing.T) {
 
 		original := &ast_domain.Identifier{
 			Name:             "myVar",
-			RelativeLocation: ast_domain.Location{Line: 5, Column: 10, Offset: 42},
+			RelativeLocation: ast_domain.Location{Line: 5, Column: 10},
 			SourceLength:     5,
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				Stringability: 1,
@@ -1337,12 +1224,11 @@ func TestKeyAnalyser_fixBlankIdentifierInChildKeys(t *testing.T) {
 			TagName:  "em",
 			Key:      &ast_domain.Identifier{Name: "_"},
 		}
-		child := &ast_domain.TemplateNode{
+		child := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "span",
-			DirFor:   &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"},
 			Children: []*ast_domain.TemplateNode{grandchild},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"})
 		parent := &ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
@@ -1409,12 +1295,11 @@ func TestFixBlankIdentifierInNodeKey(t *testing.T) {
 			TagName:  "span",
 			Key:      &ast_domain.Identifier{Name: "_"},
 		}
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor:   &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"},
 			Children: []*ast_domain.TemplateNode{child},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, RawExpression: "item in items"})
 		newVar := &ast_domain.Identifier{Name: "__pikoLoopIdx"}
 
 		fixBlankIdentifierInNodeKey(node, newVar)
@@ -1520,4 +1405,181 @@ func TestNewKeyAnalyser_Constructor(t *testing.T) {
 		require.NotNil(t, ka)
 		assert.Same(t, tr, ka.typeResolver)
 	})
+}
+
+func TestReplaceItemVariableInChildKeys(t *testing.T) {
+	t.Parallel()
+
+	keyOf := func(parts ...ast_domain.TemplateLiteralPart) ast_domain.Expression {
+		return &ast_domain.TemplateLiteral{Parts: parts}
+	}
+	literal := func(text string) ast_domain.TemplateLiteralPart {
+		return ast_domain.TemplateLiteralPart{IsLiteral: true, Literal: text}
+	}
+	variable := func(identifier *ast_domain.Identifier) ast_domain.TemplateLiteralPart {
+		return ast_domain.TemplateLiteralPart{Expression: identifier}
+	}
+	loopItem := func(identifier *ast_domain.Identifier, depth int) ast_domain.TemplateLiteralPart {
+		return ast_domain.TemplateLiteralPart{Expression: identifier, LoopItemDepth: depth}
+	}
+	variableNames := func(key ast_domain.Expression) []string {
+		var names []string
+		for _, part := range key.(*ast_domain.TemplateLiteral).Parts {
+			if identifier, ok := part.Expression.(*ast_domain.Identifier); ok {
+				names = append(names, identifier.Name)
+			}
+		}
+		return names
+	}
+	loopOver := func(item *ast_domain.Identifier) *ast_domain.Directive {
+		return &ast_domain.Directive{Expression: &ast_domain.ForInExpression{ItemVariable: item}}
+	}
+
+	category := &ast_domain.Identifier{Name: "category"}
+	item := &ast_domain.Identifier{Name: "item"}
+	shadowingCategory := &ast_domain.Identifier{Name: "category"}
+	newIndex := &ast_domain.Identifier{Name: "__pikoLoopIdx"}
+	grandchild := &ast_domain.TemplateNode{Key: keyOf(literal("r.0."), loopItem(category, 1), literal(":1:0"))}
+	nestedLoop := (&ast_domain.TemplateNode{
+		Key:      keyOf(literal("r.0."), loopItem(category, 1), literal(":2."), loopItem(item, 2)),
+		Children: []*ast_domain.TemplateNode{grandchild},
+	}).SetDirective(ast_domain.DirectiveFor, loopOver(item))
+	shadowingLoop := (&ast_domain.TemplateNode{
+		Key: keyOf(literal("r.0."), loopItem(category, 1), literal(":3."), loopItem(shadowingCategory, 2)),
+	}).SetDirective(ast_domain.DirectiveFor, loopOver(shadowingCategory))
+	heading := &ast_domain.TemplateNode{Key: keyOf(literal("r.0."), loopItem(category, 1), literal(":0"))}
+	userKeyed := &ast_domain.TemplateNode{Key: keyOf(literal("r.0."), loopItem(category, 1), literal(":4."), variable(&ast_domain.Identifier{Name: "category"}))}
+	loop := (&ast_domain.TemplateNode{
+		Key:      keyOf(literal("r.0."), loopItem(category, 1)),
+		Children: []*ast_domain.TemplateNode{heading, nestedLoop, shadowingLoop, userKeyed},
+	}).SetDirective(ast_domain.DirectiveFor, loopOver(category))
+
+	replaceItemVariableInChildKeys(loop, category, newIndex)
+
+	assert.Equal(t, []string{"__pikoLoopIdx"}, variableNames(heading.Key))
+	assert.Equal(t, []string{"__pikoLoopIdx", "item"}, variableNames(nestedLoop.Key))
+	assert.Equal(t, []string{"__pikoLoopIdx"}, variableNames(grandchild.Key))
+	assert.Equal(t, []string{"__pikoLoopIdx", "category"}, variableNames(shadowingLoop.Key), "a loop redeclaring the name keeps its own part")
+	assert.Equal(t, []string{"__pikoLoopIdx", "category"}, variableNames(userKeyed.Key), "a user-written key mentioning the name is untouched")
+
+	t.Run("ignores nil and blank item variables", func(t *testing.T) {
+		t.Parallel()
+
+		blankKeyed := &ast_domain.TemplateNode{Key: keyOf(literal("r.0."), loopItem(category, 1))}
+		parent := &ast_domain.TemplateNode{Children: []*ast_domain.TemplateNode{blankKeyed}}
+
+		replaceItemVariableInChildKeys(nil, category, newIndex)
+		replaceItemVariableInChildKeys(parent, nil, newIndex)
+		replaceItemVariableInChildKeys(parent, category, nil)
+		replaceItemVariableInChildKeys(parent, &ast_domain.Identifier{Name: "_"}, newIndex)
+
+		assert.Equal(t, []string{"category"}, variableNames(blankKeyed.Key))
+	})
+}
+
+func TestReplaceItemVariableInChildKeys_NestedLoopsReusingItemName(t *testing.T) {
+	t.Parallel()
+
+	source := `<div p-for="item in state.Groups"><section p-for="item in item.Children"><b p-key="item">x</b><i>y</i></section></div>`
+	tree, err := ast_domain.ParseAndTransform(t.Context(), source, "nested.pk")
+	require.NoError(t, err)
+	require.Len(t, tree.RootNodes, 1)
+
+	keyVariableNames := func(key ast_domain.Expression) []string {
+		literal, ok := key.(*ast_domain.TemplateLiteral)
+		require.True(t, ok, "expected a template literal key, got %T", key)
+		var names []string
+		for _, part := range literal.Parts {
+			if identifier, isIdentifier := part.Expression.(*ast_domain.Identifier); isIdentifier {
+				names = append(names, identifier.Name)
+			}
+		}
+		return names
+	}
+	itemVariableOf := func(node *ast_domain.TemplateNode) *ast_domain.Identifier {
+		forExpression, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
+		require.True(t, ok)
+		return forExpression.ItemVariable
+	}
+
+	outerLoop := tree.RootNodes[0]
+	innerLoop := outerLoop.Children[0]
+	userKeyed := innerLoop.Children[0]
+	plain := innerLoop.Children[1]
+
+	replaceItemVariableInChildKeys(outerLoop, itemVariableOf(outerLoop), &ast_domain.Identifier{Name: "__pikoLoopIdx0"})
+	replaceItemVariableInChildKeys(innerLoop, itemVariableOf(innerLoop), &ast_domain.Identifier{Name: "__pikoLoopIdx1"})
+
+	assert.Equal(t, []string{"__pikoLoopIdx0", "__pikoLoopIdx1"}, keyVariableNames(plain.Key))
+	assert.Equal(t, []string{"__pikoLoopIdx0", "__pikoLoopIdx1", "item"}, keyVariableNames(userKeyed.Key), "a user-written p-key is never rewritten")
+}
+
+func TestReplaceItemVariableInChildKeys_RewritesADeepClone(t *testing.T) {
+	t.Parallel()
+
+	source := `<ul p-for="item in state.Items"><li>{{ item }}</li></ul>`
+	tree, err := ast_domain.ParseAndTransform(t.Context(), source, "clone.pk")
+	require.NoError(t, err)
+	loop := tree.DeepClone().RootNodes[0]
+	forExpression, ok := loop.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
+	require.True(t, ok)
+
+	replaceItemVariableInChildKeys(loop, forExpression.ItemVariable, &ast_domain.Identifier{Name: "__pikoLoopIdx0"})
+
+	literal, ok := loop.Children[0].Key.(*ast_domain.TemplateLiteral)
+	require.True(t, ok)
+	var names []string
+	for _, part := range literal.Parts {
+		if identifier, isIdentifier := part.Expression.(*ast_domain.Identifier); isIdentifier {
+			names = append(names, identifier.Name)
+		}
+	}
+	assert.Equal(t, []string{"__pikoLoopIdx0"}, names, "a cloned tree's loop item parts are found by their mark, not by pointer")
+}
+
+func TestLoopKeyRewrite_KeepsConditionalChainsLinked(t *testing.T) {
+	t.Parallel()
+
+	chain := `<b p-if="state.A">a</b><i p-else-if="state.B">b</i><u p-else>c</u>`
+	testCases := []struct {
+		rewrite func(loop *ast_domain.TemplateNode, forExpression *ast_domain.ForInExpression)
+		name    string
+		loop    string
+	}{
+		{
+			name: "loop keyed by its item variable",
+			loop: `<li p-for="item in state.Items">` + chain + `</li>`,
+			rewrite: func(loop *ast_domain.TemplateNode, forExpression *ast_domain.ForInExpression) {
+				replaceItemVariableInChildKeys(loop, forExpression.ItemVariable, &ast_domain.Identifier{Name: "__pikoLoopIdx"})
+			},
+		},
+		{
+			name: "loop with a blank index variable",
+			loop: `<li p-for="(_, item) in state.Items">` + chain + `</li>`,
+			rewrite: func(loop *ast_domain.TemplateNode, _ *ast_domain.ForInExpression) {
+				newKeyAnalyser(nil).fixBlankIdentifierInChildKeys(loop, &ast_domain.Identifier{Name: "__pikoLoopIdx"})
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree, err := ast_domain.ParseAndTransform(t.Context(), testCase.loop, "chain.pk")
+			require.NoError(t, err)
+			loop := tree.RootNodes[0]
+			forExpression, ok := loop.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
+			require.True(t, ok)
+			require.Len(t, loop.Children, 3)
+			ifNode, elseIfNode, elseNode := loop.Children[0], loop.Children[1], loop.Children[2]
+			keyBefore := ifNode.Key.String()
+
+			testCase.rewrite(loop, forExpression)
+
+			require.NotEqual(t, keyBefore, ifNode.Key.String(), "the rewrite changes the p-if node's key")
+			assert.Equal(t, ifNode.Key.String(), elseIfNode.GetDirective(ast_domain.DirectiveElseIf).ChainKey.String())
+			assert.Equal(t, ifNode.Key.String(), elseNode.GetDirective(ast_domain.DirectiveElse).ChainKey.String())
+		})
+	}
 }

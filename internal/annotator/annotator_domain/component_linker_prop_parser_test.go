@@ -30,7 +30,6 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestGetValidPropsForComponent(t *testing.T) {
@@ -255,7 +254,6 @@ func createPropTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "pkg",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -267,7 +265,6 @@ func createTestPropParser() *propParser {
 		CurrentGoPackageName:     "pkg",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.piko",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 
 	return &propParser{

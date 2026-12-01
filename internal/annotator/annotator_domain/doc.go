@@ -16,35 +16,10 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package annotator_domain provides the core compilation pipeline for Piko templates.
+// Package annotator_domain parses Piko components, resolves their Go types and annotates
+// their templates.
 //
-// Implements the multi-pass compilation process that transforms .pk template files into
-// fully annotated ASTs ready for code generation. The pipeline handles parsing,
-// dependency graph building, partial expansion, type resolution, semantic analysis, and
-// CSS processing.
-//
-// # Compilation pipeline
-//
-// The annotation process runs in two steps:
-//
-// Introspection (expensive but cacheable):
-//   - Stage 1: Graph building, discovers and parses all .pk components
-//   - Stage 1.5: Collection directive expansion
-//   - Stage 1.6: Action discovery, scans for action structs
-//   - Stage 2: Module virtualisation, creates source overlays
-//   - Stage 3: Type inspection, builds Go type information via packages.Load
-//
-// Annotation (fast, uses introspection results):
-//   - Per-component semantic analysis and type checking
-//   - CSS inlining and processing
-//   - Asset aggregation and srcset annotation
-//
-// # Design rationale
-//
-// The split between introspection and annotation exists because introspection is
-// expensive. It runs packages.Load and builds the full dependency graph, but its output
-// is stable across incremental rebuilds. By caching the introspection results, only the
-// lightweight annotation step needs to re-run when a single component changes.
-// Fault-tolerant mode lets the LSP provide diagnostics for the entire project even when
-// some components have errors, while fast-fail mode keeps code generation strict.
+// Cached parsed components and completed annotation trees are shared and read-only.
+// Components can release their trees after delivery when the caller only needs their
+// annotation facts.
 package annotator_domain

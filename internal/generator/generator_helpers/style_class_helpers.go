@@ -27,6 +27,7 @@ import (
 	"sync"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/mem"
 )
 
 const (
@@ -50,6 +51,11 @@ const (
 
 	// defaultClassBufCapacity is the starting size for the class name buffer.
 	defaultClassBufCapacity = 256
+
+	// maxPooledStyleConcatCapacity is the largest style concatenation buffer returned to the
+	// pool. A larger one is left to the garbage collector so one oversized style does not
+	// stay pinned in the pool.
+	maxPooledStyleConcatCapacity = 64 * 1024
 
 	// stylePartsCount3 is the number of parts for BuildStyleStringBytes3.
 	stylePartsCount3 = 3
@@ -289,59 +295,53 @@ func ClassesFromStringBytes(class string) *[]byte {
 	return buildClassBytes(class)
 }
 
-// BuildClassBytesV builds a class string from variadic string parts without intermediate
-// string concatenation allocations. This is designed to replace patterns like
-// ClassesFromStringBytes("a " + x + " b") which allocate for each + operator.
+// BuildClassBytesV joins the parts before splitting and deduplicating CSS class names, so
+// a class name may span parts.
 //
 // Takes parts (...string) which are class string fragments to combine.
 //
-// Returns *[]byte which is a pooled buffer containing the combined class string with
-// duplicates removed, or nil if empty.
-//
-// Note: In large functions (like generated BuildAST), the variadic slice may escape to
-// heap. Use the fixed-arity variants (BuildClassBytes2, BuildClassBytes4, etc.) for truly
-// zero-allocation code generation.
+// Returns *[]byte which holds the pooled class list, or nil when no classes remain.
 func BuildClassBytesV(parts ...string) *[]byte {
 	if len(parts) == 0 {
 		return nil
 	}
-	return buildClassBytes(parts...)
+	return buildJoinedClassBytes(nil, joinClassParts(parts))
 }
 
-// BuildClassBytes2 builds a class string from exactly two parts without allocation. Uses
-// inline processing to avoid variadic slice heap escape in large functions.
+// BuildClassBytes2 joins the parts before splitting and deduplicating CSS class names, so
+// a class name may span parts.
 //
 // Takes a (string) which is the first class string part.
 // Takes b (string) which is the second class string part.
 //
-// Returns *[]byte which contains the combined class string.
+// Returns *[]byte which holds the pooled class list, or nil when no classes remain.
 func BuildClassBytes2(a, b string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	return releaseClassBuilderToBytes(builder)
+	joined := acquireStyleConcatBuf(len(a) + len(b))
+	*joined = append(*joined, a...)
+	*joined = append(*joined, b...)
+	return buildJoinedClassBytes(nil, joined)
 }
 
-// BuildClassBytes4 builds a class string from exactly four parts without allocation. Uses
-// inline processing to avoid variadic slice heap escape in large functions.
+// BuildClassBytes4 joins the parts before splitting and deduplicating CSS class names, so
+// a class name may span parts.
 //
 // Takes a (string) which is the first class part.
 // Takes b (string) which is the second class part.
 // Takes c (string) which is the third class part.
 // Takes d (string) which is the fourth class part.
 //
-// Returns *[]byte which contains the combined class string.
+// Returns *[]byte which holds the pooled class list, or nil when no classes remain.
 func BuildClassBytes4(a, b, c, d string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	processClassString(builder, c)
-	processClassString(builder, d)
-	return releaseClassBuilderToBytes(builder)
+	joined := acquireStyleConcatBuf(len(a) + len(b) + len(c) + len(d))
+	*joined = append(*joined, a...)
+	*joined = append(*joined, b...)
+	*joined = append(*joined, c...)
+	*joined = append(*joined, d...)
+	return buildJoinedClassBytes(nil, joined)
 }
 
-// BuildClassBytes6 builds a class string from exactly 6 parts without allocation. Uses
-// inline processing to avoid variadic slice heap escape in large functions.
+// BuildClassBytes6 joins the parts before splitting and deduplicating CSS class names, so
+// a class name may span parts.
 //
 // Takes a (string) which is the first class part.
 // Takes b (string) which is the second class part.
@@ -350,20 +350,13 @@ func BuildClassBytes4(a, b, c, d string) *[]byte {
 // Takes e (string) which is the fifth class part.
 // Takes f (string) which is the sixth class part.
 //
-// Returns *[]byte which contains the combined class string as bytes.
+// Returns *[]byte which holds the pooled class list, or nil when no classes remain.
 func BuildClassBytes6(a, b, c, d, e, f string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	processClassString(builder, c)
-	processClassString(builder, d)
-	processClassString(builder, e)
-	processClassString(builder, f)
-	return releaseClassBuilderToBytes(builder)
+	return buildJoinedClassBytes(nil, joinClassParts6(a, b, c, d, e, f))
 }
 
-// BuildClassBytes8 builds a class string from exactly 8 parts without allocation. Uses
-// inline processing to avoid variadic slice heap escape in large functions.
+// BuildClassBytes8 joins the parts before splitting and deduplicating CSS class names, so
+// a class name may span parts.
 //
 // Takes a (string) which is the first class part.
 // Takes b (string) which is the second class part.
@@ -374,20 +367,11 @@ func BuildClassBytes6(a, b, c, d, e, f string) *[]byte {
 // Takes g (string) which is the seventh class part.
 // Takes h (string) which is the eighth class part.
 //
-// Returns *[]byte which contains the combined class string.
+// Returns *[]byte which holds the pooled class list, or nil when no classes remain.
 //
 // revive:disable:argument-limit Fixed-arity for zero-allocation hot path
 func BuildClassBytes8(a, b, c, d, e, f, g, h string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	processClassString(builder, c)
-	processClassString(builder, d)
-	processClassString(builder, e)
-	processClassString(builder, f)
-	processClassString(builder, g)
-	processClassString(builder, h)
-	return releaseClassBuilderToBytes(builder)
+	return buildJoinedClassBytes(nil, joinClassParts8(a, b, c, d, e, f, g, h))
 }
 
 // ClassesFromSliceBytes returns a pooled byte buffer containing the combined class names.
@@ -714,6 +698,23 @@ func MergeClassesBytesArena(arena *ast_domain.RenderArena, values ...any) *[]byt
 	return result
 }
 
+// ClassIf returns class when include is true and an empty string otherwise.
+//
+// Generated code lowers a p-class object whose keys are static and whose values are
+// proven bool to fixed class parts, one ClassIf per key in sorted key order, instead of
+// building and sorting a map per element.
+//
+// Takes include (bool) which decides whether the class is present.
+// Takes class (string) which is the class text, including any leading separator.
+//
+// Returns string which is class when include is true, or an empty string.
+func ClassIf(include bool, class string) string {
+	if include {
+		return class
+	}
+	return ""
+}
+
 // ClassesFromSliceBytesArena is the arena-aware version of ClassesFromSliceBytes.
 //
 // Takes arena (*ast_domain.RenderArena) which provides memory allocation.
@@ -748,10 +749,10 @@ func ClassesFromStringBytesArena(arena *ast_domain.RenderArena, class string) *[
 //
 // Returns *[]byte which contains the combined processed class bytes.
 func BuildClassBytes2Arena(arena *ast_domain.RenderArena, a, b string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	return releaseClassBuilderToBytesArena(arena, builder)
+	joined := acquireStyleConcatBuf(len(a) + len(b))
+	*joined = append(*joined, a...)
+	*joined = append(*joined, b...)
+	return buildJoinedClassBytes(arena, joined)
 }
 
 // BuildClassBytes4Arena is the arena-aware version of BuildClassBytes4.
@@ -764,12 +765,12 @@ func BuildClassBytes2Arena(arena *ast_domain.RenderArena, a, b string) *[]byte {
 //
 // Returns *[]byte which contains the combined and processed class bytes.
 func BuildClassBytes4Arena(arena *ast_domain.RenderArena, a, b, c, d string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	processClassString(builder, c)
-	processClassString(builder, d)
-	return releaseClassBuilderToBytesArena(arena, builder)
+	joined := acquireStyleConcatBuf(len(a) + len(b) + len(c) + len(d))
+	*joined = append(*joined, a...)
+	*joined = append(*joined, b...)
+	*joined = append(*joined, c...)
+	*joined = append(*joined, d...)
+	return buildJoinedClassBytes(arena, joined)
 }
 
 // BuildClassBytes6Arena is the arena-aware version of BuildClassBytes6.
@@ -784,14 +785,7 @@ func BuildClassBytes4Arena(arena *ast_domain.RenderArena, a, b, c, d string) *[]
 //
 // Returns *[]byte which contains the combined class string allocated from the arena.
 func BuildClassBytes6Arena(arena *ast_domain.RenderArena, a, b, c, d, e, f string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	processClassString(builder, c)
-	processClassString(builder, d)
-	processClassString(builder, e)
-	processClassString(builder, f)
-	return releaseClassBuilderToBytesArena(arena, builder)
+	return buildJoinedClassBytes(arena, joinClassParts6(a, b, c, d, e, f))
 }
 
 // BuildClassBytes8Arena is the arena-aware version of BuildClassBytes8.
@@ -808,16 +802,7 @@ func BuildClassBytes6Arena(arena *ast_domain.RenderArena, a, b, c, d, e, f strin
 //
 // Returns *[]byte which contains the combined class attribute bytes.
 func BuildClassBytes8Arena(arena *ast_domain.RenderArena, a, b, c, d, e, f, g, h string) *[]byte {
-	builder := acquireClassBuilder()
-	processClassString(builder, a)
-	processClassString(builder, b)
-	processClassString(builder, c)
-	processClassString(builder, d)
-	processClassString(builder, e)
-	processClassString(builder, f)
-	processClassString(builder, g)
-	processClassString(builder, h)
-	return releaseClassBuilderToBytesArena(arena, builder)
+	return buildJoinedClassBytes(arena, joinClassParts8(a, b, c, d, e, f, g, h))
 }
 
 // BuildClassBytesVArena is the arena-aware version of BuildClassBytesV.
@@ -830,7 +815,7 @@ func BuildClassBytesVArena(arena *ast_domain.RenderArena, parts ...string) *[]by
 	if len(parts) == 0 {
 		return nil
 	}
-	return buildClassBytesArena(arena, parts...)
+	return buildJoinedClassBytes(arena, joinClassParts(parts))
 }
 
 // StylesFromStringBytesArena is the arena-aware version of StylesFromStringBytes.
@@ -896,6 +881,135 @@ func MergeStylesBytesArena(arena *ast_domain.RenderArena, values ...any) *[]byte
 	result := buildStyleBytesFromBuilderArena(arena, builder)
 	releaseStyleBuilder(builder)
 	return result
+}
+
+// StyleDeclarations2Arena writes up to two style declarations in the order given, for
+// p-style objects whose keys the generator resolved and sorted at build time.
+//
+// A declaration whose value is empty after trimming is left out, as it is when a style
+// map is merged at runtime. An empty name and value pads the fixed arity.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the result buffer.
+// Takes name1 (string) which is the first property name.
+// Takes value1 (string) which is the first property value.
+// Takes name2 (string) which is the second property name.
+// Takes value2 (string) which is the second property value.
+//
+// Returns *[]byte which holds the declarations, or nil when every value is empty.
+func StyleDeclarations2Arena(arena *ast_domain.RenderArena, name1, value1, name2, value2 string) *[]byte {
+	if styleDeclarationSize(name1, value1)+styleDeclarationSize(name2, value2) == 0 {
+		return nil
+	}
+	buffer := arena.GetByteBuf()
+	*buffer = appendStyleDeclaration(*buffer, name1, value1)
+	*buffer = appendStyleDeclaration(*buffer, name2, value2)
+	return buffer
+}
+
+// StyleDeclarations4Arena writes up to four style declarations in the order given. See
+// StyleDeclarations2Arena.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the result buffer.
+// Takes name1 (string) which is the first property name.
+// Takes value1 (string) which is the first property value.
+// Takes name2 (string) which is the second property name.
+// Takes value2 (string) which is the second property value.
+// Takes name3 (string) which is the third property name.
+// Takes value3 (string) which is the third property value.
+// Takes name4 (string) which is the fourth property name.
+// Takes value4 (string) which is the fourth property value.
+//
+// Returns *[]byte which holds the declarations, or nil when every value is empty.
+func StyleDeclarations4Arena(arena *ast_domain.RenderArena, name1, value1, name2, value2, name3, value3, name4, value4 string) *[]byte {
+	size := styleDeclarationSize(name1, value1) + styleDeclarationSize(name2, value2) +
+		styleDeclarationSize(name3, value3) + styleDeclarationSize(name4, value4)
+	if size == 0 {
+		return nil
+	}
+	buffer := arena.GetByteBuf()
+	*buffer = appendStyleDeclaration(*buffer, name1, value1)
+	*buffer = appendStyleDeclaration(*buffer, name2, value2)
+	*buffer = appendStyleDeclaration(*buffer, name3, value3)
+	*buffer = appendStyleDeclaration(*buffer, name4, value4)
+	return buffer
+}
+
+// StyleDeclarationsVArena writes style declarations given as alternating names and values
+// in the order given. See StyleDeclarations2Arena.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the result buffer.
+// Takes namesAndValues (...string) which alternates property names and values. A trailing
+// name without a value is ignored.
+//
+// Returns *[]byte which holds the declarations, or nil when every value is empty.
+func StyleDeclarationsVArena(arena *ast_domain.RenderArena, namesAndValues ...string) *[]byte {
+	size := 0
+	for i := 0; i+1 < len(namesAndValues); i += 2 {
+		size += styleDeclarationSize(namesAndValues[i], namesAndValues[i+1])
+	}
+	if size == 0 {
+		return nil
+	}
+	buffer := arena.GetByteBuf()
+	for i := 0; i+1 < len(namesAndValues); i += 2 {
+		*buffer = appendStyleDeclaration(*buffer, namesAndValues[i], namesAndValues[i+1])
+	}
+	return buffer
+}
+
+// StylePropertyName converts a style map key to the kebab-case property name used by
+// runtime style merging.
+//
+// Takes key (string) which is the style map key.
+//
+// Returns string which is the property name.
+func StylePropertyName(key string) string {
+	return toKebabCase(key)
+}
+
+// StyleDeclarationsFromString parses static style declarations. Later declarations
+// override earlier ones for the same property, and empty names or values are ignored.
+//
+// Takes style (string) which is the static style string.
+//
+// Returns map[string]string which maps property names to trimmed values.
+func StyleDeclarationsFromString(style string) map[string]string {
+	declarations := make(map[string]string)
+	parseStyleStringToMap(style, declarations)
+	return declarations
+}
+
+// styleDeclarationSize returns the bytes one declaration writes.
+//
+// Takes name (string) which is the property name.
+// Takes value (string) which is the property value before trimming.
+//
+// Returns int which is zero when the trimmed value is empty.
+func styleDeclarationSize(name, value string) int {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return 0
+	}
+	return len(name) + len(trimmed) + 2
+}
+
+// appendStyleDeclaration appends "name:value;" with the value trimmed, or nothing when
+// the trimmed value is empty.
+//
+// Takes buffer ([]byte) which receives the declaration.
+// Takes name (string) which is the property name.
+// Takes value (string) which is the property value before trimming.
+//
+// Returns []byte which is the extended buffer.
+func appendStyleDeclaration(buffer []byte, name, value string) []byte {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return buffer
+	}
+	buffer = append(buffer, name...)
+	buffer = append(buffer, ':')
+	buffer = append(buffer, trimmed...)
+	return append(buffer, ';')
 }
 
 // BuildStyleStringBytes2Arena is the arena-aware version of BuildStyleStringBytes2.
@@ -1033,11 +1147,12 @@ func acquireStyleConcatBuf(minCap int) *[]byte {
 	return ptr
 }
 
-// releaseStyleConcatBuf returns a byte buffer to the pool.
+// releaseStyleConcatBuf returns a byte buffer to the pool, dropping one larger than
+// maxPooledStyleConcatCapacity.
 //
 // Takes ptr (*[]byte) which is the buffer to return to the pool.
 func releaseStyleConcatBuf(ptr *[]byte) {
-	if ptr == nil {
+	if ptr == nil || cap(*ptr) > maxPooledStyleConcatCapacity {
 		return
 	}
 	styleConcatPool.Put(ptr)
@@ -1190,6 +1305,95 @@ func buildClassString(inputs ...string) string {
 	builder.reset()
 	classBuilderPool.Put(builder)
 
+	return result
+}
+
+// joinClassParts appends class string parts to a pooled buffer, so a class name may span
+// a part boundary (a template literal such as `theme-${name}`).
+//
+// Takes parts ([]string) which are the class string fragments in order.
+//
+// Returns *[]byte which is a pooled buffer holding the joined parts. The caller passes it
+// to buildJoinedClassBytes, which releases it.
+func joinClassParts(parts []string) *[]byte {
+	size := 0
+	for _, part := range parts {
+		size += len(part)
+	}
+	joined := acquireStyleConcatBuf(size)
+	for _, part := range parts {
+		*joined = append(*joined, part...)
+	}
+	return joined
+}
+
+// joinClassParts6 joins 6 class string parts into a pooled buffer. See joinClassParts.
+//
+// Takes a (string) which is class part 1.
+// Takes b (string) which is class part 2.
+// Takes c (string) which is class part 3.
+// Takes d (string) which is class part 4.
+// Takes e (string) which is class part 5.
+// Takes f (string) which is class part 6.
+//
+// Returns *[]byte which is the pooled buffer holding the joined parts.
+func joinClassParts6(a, b, c, d, e, f string) *[]byte {
+	joined := acquireStyleConcatBuf(len(a) + len(b) + len(c) + len(d) + len(e) + len(f))
+	*joined = append(*joined, a...)
+	*joined = append(*joined, b...)
+	*joined = append(*joined, c...)
+	*joined = append(*joined, d...)
+	*joined = append(*joined, e...)
+	*joined = append(*joined, f...)
+	return joined
+}
+
+// joinClassParts8 joins 8 class string parts into a pooled buffer. See joinClassParts.
+//
+// Takes a (string) which is class part 1.
+// Takes b (string) which is class part 2.
+// Takes c (string) which is class part 3.
+// Takes d (string) which is class part 4.
+// Takes e (string) which is class part 5.
+// Takes f (string) which is class part 6.
+// Takes g (string) which is class part 7.
+// Takes h (string) which is class part 8.
+//
+// Returns *[]byte which is the pooled buffer holding the joined parts.
+func joinClassParts8(a, b, c, d, e, f, g, h string) *[]byte {
+	joined := acquireStyleConcatBuf(len(a) + len(b) + len(c) + len(d) + len(e) + len(f) + len(g) + len(h))
+	*joined = append(*joined, a...)
+	*joined = append(*joined, b...)
+	*joined = append(*joined, c...)
+	*joined = append(*joined, d...)
+	*joined = append(*joined, e...)
+	*joined = append(*joined, f...)
+	*joined = append(*joined, g...)
+	*joined = append(*joined, h...)
+	return joined
+}
+
+// buildJoinedClassBytes splits joined class parts into class names, removes duplicates
+// and copies the result into a byte buffer, then releases the joined buffer.
+//
+// The class builder's seen map refers to the joined buffer, so the builder is reset
+// before the buffer goes back to its pool.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the result buffer, or nil to use
+// the shared byte buffer pool.
+// Takes joined (*[]byte) which holds the joined class parts and is released here.
+//
+// Returns *[]byte which holds the class string, or nil when it has no class names.
+func buildJoinedClassBytes(arena *ast_domain.RenderArena, joined *[]byte) *[]byte {
+	builder := acquireClassBuilder()
+	processClassString(builder, mem.String(*joined))
+	var result *[]byte
+	if arena == nil {
+		result = releaseClassBuilderToBytes(builder)
+	} else {
+		result = releaseClassBuilderToBytesArena(arena, builder)
+	}
+	releaseStyleConcatBuf(joined)
 	return result
 }
 

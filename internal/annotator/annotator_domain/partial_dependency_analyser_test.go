@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestExtractReloadedPartials(t *testing.T) {
@@ -165,7 +166,7 @@ func TestPartialDependencyAnalyser_DetectCycles(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			analyser := &PartialDependencyAnalyser{
 				dependencies:     tc.dependencies,
-				aliasToComponent: make(map[string]*componentInfo),
+				aliasToComponent: make(map[string]componentInfo),
 			}
 
 			cycles := analyser.detectCycles()
@@ -314,7 +315,7 @@ func TestCyclesToDiagnostics(t *testing.T) {
 		t.Parallel()
 
 		analyser := NewPartialDependencyAnalyser()
-		analyser.aliasToComponent["a"] = &componentInfo{
+		analyser.aliasToComponent["a"] = componentInfo{
 			sourcePath: "/test/a.piko",
 			location:   ast_domain.Location{Line: 5, Column: 10},
 		}
@@ -333,8 +334,8 @@ func TestCyclesToDiagnostics(t *testing.T) {
 		t.Parallel()
 
 		analyser := NewPartialDependencyAnalyser()
-		analyser.aliasToComponent["a"] = &componentInfo{sourcePath: "/test/a.piko"}
-		analyser.aliasToComponent["b"] = &componentInfo{sourcePath: "/test/b.piko"}
+		analyser.aliasToComponent["a"] = componentInfo{sourcePath: "/test/a.piko"}
+		analyser.aliasToComponent["b"] = componentInfo{sourcePath: "/test/b.piko"}
 
 		cycles := [][]string{
 			{"a", "b", "a"},
@@ -575,9 +576,9 @@ func TestRegisterImportAliases(t *testing.T) {
 
 		analyser.registerImportAliases(comp)
 
-		require.NotNil(t, analyser.aliasToComponent["card"])
+		require.Contains(t, analyser.aliasToComponent, "card")
 		assert.Equal(t, "/test/comp.piko", analyser.aliasToComponent["card"].sourcePath)
-		assert.Equal(t, 3, analyser.aliasToComponent["card"].location.Line)
+		assert.Equal(t, int32(3), analyser.aliasToComponent["card"].location.Line)
 	})
 
 	t.Run("skips empty and underscore aliases", func(t *testing.T) {
@@ -867,5 +868,25 @@ func TestNormaliseCycle_EdgeCases(t *testing.T) {
 
 		result := normaliseCycle([]string{"a"})
 		assert.Equal(t, []string{"a"}, result)
+	})
+}
+
+func TestPartialDependencyAnalyser_RecordingKnownImportAliasesAllocatesNothing(t *testing.T) {
+	analyser := NewPartialDependencyAnalyser()
+	comp := &annotator_dto.VirtualComponent{
+		Source: &annotator_dto.ParsedComponent{
+			SourcePath: "/test/page.pk",
+			PikoImports: []annotator_dto.PikoImport{
+				{Alias: "card", Path: "card.pk", Location: ast_domain.Location{Line: 3, Column: 1}},
+				{Alias: "header", Path: "header.pk", Location: ast_domain.Location{Line: 4, Column: 1}},
+				{Alias: "footer", Path: "footer.pk", Location: ast_domain.Location{Line: 5, Column: 1}},
+			},
+		},
+	}
+	analyser.registerImportAliases(comp)
+	require.Len(t, analyser.aliasToComponent, 3)
+
+	allocbudget.Assert(t, allocbudget.Budget{Allocs: 0, Bytes: 0}, func() {
+		analyser.registerImportAliases(comp)
 	})
 }

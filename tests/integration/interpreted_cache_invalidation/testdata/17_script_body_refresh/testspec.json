@@ -1,0 +1,36 @@
+{
+  "description": "A script edit inside function bodies keeps cached introspection and refreshes the body; an interface edit rebuilds",
+  "requestURL": "/main",
+  "isFragment": false,
+  "stages": [
+    {
+      "stage": 0,
+      "description": "Initial build",
+      "expectedGolden": "stage_0.html",
+      "expectTier1Miss": true,
+      "expectTier2Miss": true,
+      "expectFullBuild": true,
+      "expectFastPath": false
+    },
+    {
+      "stage": 1,
+      "description": "Function body edit - Tier 1 hits and the fast path renders the new body",
+      "expectedGolden": "stage_1.html",
+      "expectTier1Hit": true,
+      "expectTier2Miss": true,
+      "expectFullBuild": false,
+      "expectFastPath": true,
+      "expectChange": true
+    },
+    {
+      "stage": 2,
+      "description": "Struct field added - the interface changed, so Tier 1 misses and the project rebuilds",
+      "expectedGolden": "stage_2.html",
+      "expectTier1Miss": true,
+      "expectTier2Miss": true,
+      "expectFullBuild": true,
+      "expectFastPath": false,
+      "expectChange": true
+    }
+  ]
+}

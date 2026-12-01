@@ -137,7 +137,7 @@ func (b *batchedAdapter[K, V]) CommitLogBatch(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	b.maybeCheckpoint()
+	b.maybeCheckpoint(ctx)
 	return nil
 }
 
@@ -309,7 +309,7 @@ func (a *OtterAdapter[K, V]) appendEntries(ctx context.Context, entries []wal_do
 		return err
 	}
 
-	l.Warn("Transaction too large for one log record; writing its entries one by one",
+	l.Warn(ctx, "Transaction too large for one log record; writing its entries one by one",
 		logger_domain.Int("entries", len(entries)))
 	for i, entry := range entries {
 		if err := a.wal.Append(ctx, entry); err != nil {

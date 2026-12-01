@@ -61,7 +61,7 @@ func createCompressionCapability(config compressionConfig) capabilities_domain.C
 		defer span.End()
 
 		if err := ctx.Err(); err != nil {
-			l.Warn("Context cancelled before execution", logger_domain.Error(err))
+			l.Warn(ctx, "Context cancelled before execution", logger_domain.Error(err))
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "Context cancelled")
 			return nil, fmt.Errorf("context cancelled before %s: %w", config.spanName, err)
@@ -69,12 +69,12 @@ func createCompressionCapability(config compressionConfig) capabilities_domain.C
 
 		level := config.parseLevel(params, config.defaultLevel)
 		span.SetAttributes(attribute.Int("compressionLevel", level))
-		l.Trace("Using compression level", logger_domain.Int("level", level))
+		l.Trace(ctx, "Using compression level", logger_domain.Int("level", level))
 
 		outputStream := processStream(ctx, inputData, config.factory(level))
 
 		span.SetStatus(codes.Ok, config.spanName+" stream initiated")
-		l.Trace(config.spanName + " stream prepared")
+		l.Trace(ctx, config.spanName+" stream prepared")
 
 		return outputStream, nil
 	}

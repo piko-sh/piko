@@ -4,28 +4,30 @@ description: Enable the analytics frontend module for Google Analytics 4 or Goog
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 40
+    subsection: "services"
+    order: 125
 ---
 
 # How to wire frontend analytics (GA4 and GTM)
 
-This guide integrates Google Analytics 4 directly, swaps it for Google Tag Manager, and makes the Content Security Policy (CSP) accept whichever one ships. For the field-level surface of `piko.AnalyticsConfig` see [frontend analytics reference](../reference/frontend-analytics.md). For backend analytics collectors (Plausible, custom webhooks) see [how to analytics](analytics.md).
+This guide integrates Google Analytics 4 (GA4) directly, then swaps it for Google Tag Manager (GTM), and shows how to make the Content Security Policy (CSP) accept whichever one you use.
 
 ## Pick GA4 direct or GTM
 
-The two integrations share Piko's frontend module. Their CSP requirements are distinct.
+Both integrations use the same Piko frontend module, but their CSP requirements differ a great deal, as the following table shows:
 
 | Integration | When to pick | CSP cost |
 |---|---|---|
 | `GA4` direct (`TrackingIDs`) | The project only needs Google Analytics 4. No ad tech, no custom tags, no Facebook Pixel. | Small. Add `googletagmanager.com` to `script-src` and the GA4 endpoints to `connect-src`. |
 | GTM container (`GTMContainerID`) | Any mix of GA4, Facebook Pixel, Google Ads, custom event tags, or marketing tooling managed by a non-developer. | Large. GTM injects inline event handlers and uses `eval`, so the policy needs `unsafe-inline`, `unsafe-eval`, and a wide host allowlist. |
 
-If the answer is "just GA4", integrate direct. If the answer is "the marketing team has a GTM account", use GTM and accept the CSP trade-off. Mixing both is legal but rarely useful.
+If you only need GA4, integrate it directly. If the marketing team already manages tags in a GTM account, use GTM and accept the looser CSP. You can use both at once, but that is rarely useful.
 
 ## Integrate GA4 on its own
 
 ### Enable the module at bootstrap
+
+To load GA4, enable the analytics module with your measurement ID:
 
 ```go
 ssr := piko.New(
@@ -36,11 +38,11 @@ ssr := piko.New(
 )
 ```
 
-Replace `G-XXXXXXXXXX` with your GA4 Measurement ID. Multiple IDs in the slice fire the same events into multiple properties (useful during a migration between GA properties).
+Replace `G-XXXXXXXXXX` with your GA4 Measurement ID. When the slice holds several IDs, the same events go to each property, which helps while you migrate between GA properties.
 
 ### Extend the CSP for GA4
 
-GA4's loader lives at `www.googletagmanager.com/gtag/js`, and its event endpoints sit under `*.google-analytics.com` and `*.analytics.google.com`. Extend Piko's defaults to allow them:
+GA4's loader lives at `www.googletagmanager.com/gtag/js`, and its event endpoints sit under `*.google-analytics.com` and `*.analytics.google.com`, so extend Piko's default policy to allow them:
 
 ```go
 piko.WithCSP(func(b *piko.CSPBuilder) {
@@ -55,11 +57,11 @@ piko.WithCSP(func(b *piko.CSPBuilder) {
 }),
 ```
 
-`WithPikoDefaults()` keeps Piko's hardened base policy (no `unsafe-inline`, no `unsafe-eval`, restricted `default-src`). The `ScriptSrc` and `ConnectSrc` calls layer the GA4 hosts on top. The combination lets GA4 load and send events while leaving every other surface locked down.
+`WithPikoDefaults()` keeps Piko's base policy, which allows no inline or `eval` scripts and restricts `default-src` to the site itself. The `ScriptSrc` and `ConnectSrc` calls add the GA4 hosts on top, so GA4 can load and send events while everything else stays locked down.
 
 ### Verify GA4 events are firing
 
-Enable debug mode temporarily:
+To check that events arrive, turn on debug mode for a while:
 
 ```go
 piko.AnalyticsConfig{
@@ -68,11 +70,13 @@ piko.AnalyticsConfig{
 }
 ```
 
-Open the Google Analytics DebugView (`Configure` then `DebugView` in the GA4 console). Navigate to a page, click something that Piko instruments automatically (an action, a form submit). Events appear in DebugView within seconds. Switch `DebugMode: false` before deploying to production. Debug mode doubles the event volume the browser ships.
+Open DebugView in the GA4 console, under **Configure > DebugView**. Then open a page of your site and trigger something that Piko tracks automatically, such as an action or a form submission, and the events appear in DebugView within seconds. Set `DebugMode` back to `false` before you deploy, because debug events clutter DebugView and the real-time reports.
 
 ## Integrate through GTM
 
 ### Enable the module at bootstrap
+
+To load GTM instead, pass your container ID rather than tracking IDs:
 
 ```go
 ssr := piko.New(
@@ -83,17 +87,17 @@ ssr := piko.New(
 )
 ```
 
-Piko's frontend runtime injects the GTM loader and pushes `dataLayer` events for every page view and action invocation. The tags a marketer configures in the GTM console (GA4, Facebook Pixel, Google Ads, custom events) then fire based on those events.
+Piko's frontend runtime injects the GTM loader and pushes a `dataLayer` event for every page view and action call. The tags a marketer configures in the GTM console, such as GA4, Facebook Pixel, Google Ads or custom events, then fire in response to those events.
 
 ### Build the CSP from scratch
 
-GTM requires three things Piko's defaults refuse:
+GTM needs three permissions that Piko's default policy refuses:
 
-1. **`script-src 'unsafe-inline'`.** GTM's bootstrap writes inline `<script>` elements that hold the tag configuration.
-2. **`script-src 'unsafe-eval'`.** GTM built-in tags use `eval` or `new Function(...)` internally.
-3. **`script-src-attr 'unsafe-inline'`.** GTM binds inline event handlers (`onclick`, `onload`) to elements that it adds to the DOM at runtime.
+1. **`script-src 'unsafe-inline'`**, because GTM's bootstrap writes inline `<script>` elements that hold the tag configuration.
+2. **`script-src 'unsafe-eval'`**, because GTM's built-in tags use `eval` or `new Function(...)` internally.
+3. **`script-src-attr 'unsafe-inline'`**, because GTM binds inline event handlers such as `onclick` and `onload` to elements that it adds to the page at runtime.
 
-Because these conflict with `WithPikoDefaults`, build the policy from scratch. The following shape covers a typical GA4-through-GTM plus Facebook Pixel plus Google Ads deployment:
+Because these conflict with `WithPikoDefaults`, build the policy from scratch. The following policy covers a typical deployment that runs GA4, Facebook Pixel and Google Ads through GTM. It allows inline styles and fonts from Google Fonts, inline and `eval` scripts from the tag hosts, inline event handlers, images from any HTTPS host because tracking pixels come from many domains, analytics beacons, and the conversion-linker frames that Google adds for cross-domain tracking:
 
 ```go
 piko.WithCSP(func(b *piko.CSPBuilder) {
@@ -137,29 +141,11 @@ piko.WithCSP(func(b *piko.CSPBuilder) {
 }),
 ```
 
-Reasoning for each directive:
-
-- `StyleSrc` with `unsafe-inline` because GTM injects `<style>` tags for some tag templates, and Google Fonts hosts the font CSS.
-- `ScriptSrc` with `unsafe-inline`, `unsafe-eval`, and the GTM / Google Ads / Facebook hosts.
-- `ScriptSrcAttr` with `unsafe-inline` because GTM wires inline event handlers.
-- `FontSrc` accepts Google Fonts plus `data:` URIs (Google inlines small fonts).
-- `ImgSrc` is permissive because tracking pixels come from a wide and changing set of domains.
-- `ConnectSrc` covers analytics beacons (GA4, Ads, Facebook).
-- `FrameSrc` allows the conversion-linker iframes Google injects for cross-domain tracking.
-
-Treat this block as a starting template. Every time a marketer adds a new tag in the GTM console, check the browser's console for CSP violations and extend the appropriate directive.
+Treat this block as a starting point. Every time a marketer adds a new tag in the GTM console, check the browser console for CSP violations and extend the matching directive.
 
 ### Use server-side GTM to reduce third-party exposure
 
-Server-side GTM (sGTM) runs the tag container on a server you control, typically at a first-party subdomain such as `sgtm.example.com`. The browser ships events to your domain. Your sGTM container then forwards them to GA4, Facebook, and other destinations.
-
-Benefits:
-
-- **Fewer third-party hosts in CSP.** Only the sGTM subdomain needs to appear in `script-src` and `connect-src`.
-- **Harder to block.** Ad blockers and privacy tools trained on `googletagmanager.com` do not recognise your subdomain.
-- **More control over data.** You can enrich or filter events before they leave your infrastructure.
-
-CSP for sGTM:
+Server-side GTM (sGTM) runs the tag container on a server you control, usually at a first-party subdomain such as `sgtm.example.com`. The browser sends events to your domain, and your sGTM container then forwards them to GA4, Facebook and other destinations. Because of this, your CSP only needs to allow the one subdomain, and you can filter events before they leave your infrastructure. Use the following policy for server-side GTM:
 
 ```go
 piko.WithCSP(func(b *piko.CSPBuilder) {
@@ -182,37 +168,37 @@ piko.WithCSP(func(b *piko.CSPBuilder) {
 }),
 ```
 
-Point the `GTMContainerID` at the sGTM container, and configure your GTM admin to route the loader and beacons through the custom subdomain. See [Google's sGTM documentation](https://developers.google.com/tag-platform/tag-manager/server-side) for the DNS and deployment side.
+Point `GTMContainerID` at the sGTM container, and configure your GTM admin settings to route the loader and beacons through the custom subdomain. [Google's sGTM documentation](https://developers.google.com/tag-platform/tag-manager/server-side) covers the DNS and deployment steps.
 
-## Common CSP pitfalls
+## Fix common CSP errors
 
-Three mistakes come up often. All of them surface as console errors in the browser's devtools.
+Three mistakes come up often, and each one shows up as an error in the browser's devtools console:
 
-- **`Refused to execute inline script`.** GTM needs `script-src 'unsafe-inline'` and `script-src-attr 'unsafe-inline'`. Piko's defaults exclude both, so a plain `WithPikoDefaults()` plus host allowlists does not work for GTM. Build the policy from scratch.
-- **`Refused to connect to ...`.** A tag configured in GTM tries to send a beacon to a domain not in `connect-src`. The browser tells you which host. Add it and redeploy.
-- **`Refused to load the image ...`.** Tracking pixels come from varied hosts. The `ImgSrc(piko.CSPSelf, piko.CSPData, piko.CSPBlob, piko.CSPHTTPS)` block covers most cases by allowing any HTTPS image. Lock this down further if the project's policy demands it.
+- **`Refused to execute inline script`** means GTM lacks `script-src 'unsafe-inline'` or `script-src-attr 'unsafe-inline'`. Piko's defaults exclude both, so `WithPikoDefaults()` with extra hosts does not work for GTM, and you need to build the policy from scratch.
+- **`Refused to connect to ...`** means a tag configured in GTM is sending a beacon to a domain that is not in `connect-src`. The error names the host, so add it and redeploy.
+- **`Refused to load the image ...`** means a tracking pixel comes from a host the policy does not allow. `ImgSrc(piko.CSPSelf, piko.CSPData, piko.CSPBlob, piko.CSPHTTPS)` covers most cases by allowing any HTTPS image, and you can narrow it if your project's policy requires.
 
-After every change, ship to a staging environment, open devtools, and refresh the page. CSP violations print in red and the affected feature silently fails. Every red line is a lead on what to allow.
+After every change, deploy to a staging environment, open devtools and reload the page, because each CSP violation prints in red in the console while the affected feature fails without any other sign.
 
-## Privacy controls
+## Control what the browser sends
 
-`piko.AnalyticsConfig` exposes two fields that shape what leaves the browser:
+`piko.AnalyticsConfig` has two fields that control what the browser sends:
 
 ```go
 piko.AnalyticsConfig{
     TrackingIDs:     []string{"G-XXXXXXXXXX"},
-    AnonymiseIP:     true,   // strips the last octet of IPv4 addresses before sending
-    DisablePageView: false,  // suppresses the automatic page_view event on every navigation
+    AnonymiseIP:     true,  // sets gtag's anonymize_ip flag
+    DisablePageView: false, // suppresses the automatic page_view event on every navigation
 }
 ```
 
-`AnonymiseIP: true` is a GDPR-friendly default. `DisablePageView: true` helps when a single-page-app navigates between client-side routes faster than the page-view event needs to fire. The application then emits a single custom event per logical screen.
+`AnonymiseIP` only sets gtag's `anonymize_ip` option, which matters for older Universal Analytics properties. GA4 does not log or store IP addresses and ignores the option, so do not rely on it for GDPR compliance. Set `DisablePageView: true` when you want to send page views yourself, for example one custom event for each logical screen of a single-page app.
 
-For the full field surface, including `DebugMode` and the list of automatic events (`page_view`, `piko_action`, `piko_error`), see [frontend analytics reference](../reference/frontend-analytics.md).
+The [frontend analytics reference](../reference/frontend-analytics.md) lists every field, including `DebugMode`, and the automatic events `page_view`, `piko_action` and `piko_error`.
 
 ## Emit custom events
 
-From any PK or PKC template, call the runtime helper:
+To send your own event from the browser, call the runtime helper from any PK or PKC template:
 
 ```typescript
 piko.analytics.track("checkout_started", {
@@ -221,23 +207,25 @@ piko.analytics.track("checkout_started", {
 });
 ```
 
-The event reaches GA4 (direct) or lands in the `dataLayer` (GTM), where marketing tags pick it up.
+With a direct integration the event goes to GA4, and with GTM it lands in the `dataLayer`, where marketing tags pick it up.
 
-From a Go action, the backend collector path is a better fit:
+From a Go action, send the event through the backend collectors instead:
 
 ```go
 piko.TrackAnalyticsEvent(a.Ctx(), &piko.AnalyticsEvent{
-    Type: piko.EventCustom,
-    Name: "checkout_completed",
+    Type:      piko.EventCustom,
+    EventName: "checkout_completed",
 })
 ```
 
-The two channels cover different cases. See [about analytics](../explanation/about-analytics.md) for the frontend-versus-backend split and when to reach for each.
+The two channels suit different cases, and [about analytics](../explanation/about-analytics.md) discusses when to use each.
 
 ## See also
 
+The following pages cover analytics and CSP in more depth:
+
 - [Frontend analytics reference](../reference/frontend-analytics.md) for every field on `piko.AnalyticsConfig`.
-- [Bootstrap options reference](../reference/bootstrap-options.md#csp) for every CSP helper, including `WithStrictCSP`, `WithRelaxedCSP`, `WithAPICSP`, and `WithCSPString`.
-- [How to analytics](analytics.md) for backend collectors (Plausible, webhooks, custom).
+- [Bootstrap options reference](../reference/bootstrap-options.md#content-security-policy) for every CSP helper, including `WithStrictCSP`, `WithRelaxedCSP`, `WithAPICSP`, and `WithCSPString`.
+- [How to wire backend analytics](analytics.md) for backend collectors such as Plausible, webhooks and your own.
 - [About analytics](../explanation/about-analytics.md) for the design rationale behind the split.
 - [Scenario 028: analytics ecommerce](../../examples/scenarios/028_analytics_ecommerce/) for a runnable GA4 example.

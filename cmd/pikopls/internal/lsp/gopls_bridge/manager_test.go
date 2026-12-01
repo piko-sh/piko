@@ -19,7 +19,7 @@
 package gopls_bridge
 
 import (
-	"context"
+	"bytes"
 	"errors"
 	"io"
 	"log/slog"
@@ -29,6 +29,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func quietLogger() *slog.Logger {
@@ -43,7 +45,7 @@ func TestNewManager(t *testing.T) {
 
 		manager := NewManager(ManagerConfig{})
 
-		assert.False(t, manager.Enabled())
+		assert.False(t, manager.Enabled(t.Context()))
 	})
 
 	t.Run("is disabled when gopls cannot be found", func(t *testing.T) {
@@ -51,7 +53,7 @@ func TestNewManager(t *testing.T) {
 
 		manager := NewManager(ManagerConfig{GoplsPath: filepath.Join(t.TempDir(), "missing-gopls"), Allow: true})
 
-		assert.False(t, manager.Enabled())
+		assert.False(t, manager.Enabled(t.Context()))
 	})
 
 	t.Run("is enabled when an explicit executable exists", func(t *testing.T) {
@@ -62,7 +64,7 @@ func TestNewManager(t *testing.T) {
 
 		manager := NewManager(ManagerConfig{GoplsPath: executable, Allow: true})
 
-		assert.True(t, manager.Enabled())
+		assert.True(t, manager.Enabled(t.Context()))
 		assert.Equal(t, executable, manager.resolvedGoplsPath())
 	})
 }
@@ -72,7 +74,7 @@ func TestManagerAcquireWhenDisabled(t *testing.T) {
 
 	manager := NewManager(ManagerConfig{})
 
-	child, err := manager.Acquire(context.Background(), t.TempDir())
+	child, err := manager.Acquire(t.Context(), t.TempDir())
 
 	assert.Nil(t, child)
 	assert.True(t, errors.Is(err, ErrGoplsUnavailable))
@@ -83,7 +85,43 @@ func TestManagerCloseIsIdempotent(t *testing.T) {
 
 	manager := NewManager(ManagerConfig{})
 
-	require.NoError(t, manager.Close(context.Background()))
-	require.NoError(t, manager.Close(context.Background()))
-	assert.False(t, manager.Enabled())
+	require.NoError(t, manager.Close(t.Context()))
+	require.NoError(t, manager.Close(t.Context()))
+	assert.False(t, manager.Enabled(t.Context()))
+}
+
+func TestManagerEnabled_DiscoveryOutcomeLogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name        string
+		goplsPath   string
+		wantWarning bool
+	}{
+		{name: "a missing gopls is warned on the caller's context", goplsPath: filepath.Join(t.TempDir(), "missing-gopls"), wantWarning: true},
+		{name: "a found gopls warns nothing", goplsPath: executable, wantWarning: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(
+				slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			manager := NewManager(ManagerConfig{GoplsPath: tc.goplsPath, Allow: true})
+
+			manager.Enabled(ctx)
+			manager.Enabled(ctx)
+
+			if !tc.wantWarning {
+				assert.Empty(t, buffer.String())
+				return
+			}
+			assert.Equal(t, 1, bytes.Count(buffer.Bytes(), []byte("gopls was not found")))
+		})
+	}
 }

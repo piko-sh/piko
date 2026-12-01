@@ -106,6 +106,18 @@ func newDevelopmentDaemonConfig(sc *ServerConfig) daemon_domain.DaemonConfig {
 	return daemonConfig
 }
 
+// servesHTTPSOnly reports whether the site is served only over HTTPS, either because
+// WithForceHTTPS is set or because the server terminates TLS itself. The router (HSTS,
+// CORS origins, HTTP to HTTPS redirect) and the CSRF cookie writer (Secure flag) share
+// this derivation so they never disagree.
+//
+// Takes sc (*ServerConfig) which provides the network settings.
+//
+// Returns bool which is true when ForceHTTPS or TLS is enabled.
+func servesHTTPSOnly(sc *ServerConfig) bool {
+	return deref(sc.Network.ForceHTTPS, false) || deref(sc.Network.TLS.Enabled, false)
+}
+
 // NewOtelSetupConfig converts the pointer-based ServerConfig into a value-type
 // OtelSetupConfig for the OTEL setup.
 //
@@ -119,7 +131,7 @@ func NewOtelSetupConfig(sc *ServerConfig) driver_handlers.OtelSetupConfig {
 		Endpoint:        deref(sc.Otlp.Endpoint, "localhost:4317"),
 		Protocol:        deref(sc.Otlp.Protocol, "http"),
 		TraceSampleRate: deref(sc.Otlp.TraceSampleRate, defaultTraceSampleRate),
-		TLSInsecure:     deref(sc.Otlp.TLS.Insecure, true),
+		TLSInsecure:     deref(sc.Otlp.TLS.Insecure, false),
 		Headers:         sc.Otlp.Headers,
 	}
 }
@@ -155,10 +167,7 @@ func NewRouterConfig(
 	shValues security_adapters.SecurityHeadersValues,
 	reportingConfig config.ReportingConfig,
 ) *daemon_domain.RouterConfig {
-	forceHTTPS := deref(sc.Network.ForceHTTPS, false)
-	if deref(sc.Network.TLS.Enabled, false) {
-		forceHTTPS = true
-	}
+	forceHTTPS := servesHTTPSOnly(sc)
 
 	return &daemon_domain.RouterConfig{
 		Port:                      deref(sc.Network.Port, "8080"),

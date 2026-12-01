@@ -129,11 +129,12 @@ type Response struct {
 
 // decimalFloat reads a nullable decimal aggregate as a float64 for display, with
 // NULL as zero.
-func decimalFloat(value *maths.Decimal) (float64, error) {
-    if value == nil {
+func decimalFloat(value generated.Null[maths.Decimal]) (float64, error) {
+    decimal, ok := value.Get()
+    if !ok {
         return 0, nil
     }
-    return value.Float64()
+    return decimal.Float64()
 }
 
 // Render fetches analytics data from the database using read replicas and

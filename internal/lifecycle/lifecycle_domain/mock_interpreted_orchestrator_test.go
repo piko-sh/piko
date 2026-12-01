@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 )
 
@@ -38,7 +39,7 @@ func TestMockInterpretedOrchestrator_BuildRunner(t *testing.T) {
 
 		m := &MockInterpretedOrchestrator{}
 
-		runner, err := m.BuildRunner(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+		runner, err := m.BuildRunner(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 		assert.NoError(t, err)
 		assert.Nil(t, runner)
 		assert.Equal(t, int64(1), m.BuildRunnerCallCount.Load())
@@ -51,13 +52,13 @@ func TestMockInterpretedOrchestrator_BuildRunner(t *testing.T) {
 		var receivedResult *annotator_dto.ProjectAnnotationResult
 
 		m := &MockInterpretedOrchestrator{
-			BuildRunnerFunc: func(_ context.Context, result *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+			BuildRunnerFunc: func(_ context.Context, result *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 				receivedResult = result
 				return nil, nil
 			},
 		}
 
-		runner, err := m.BuildRunner(context.Background(), expectedResult)
+		runner, err := m.BuildRunner(t.Context(), expectedResult, coordinator_dto.BuildGeneration{})
 		require.NoError(t, err)
 		assert.Nil(t, runner)
 		assert.Same(t, expectedResult, receivedResult)
@@ -69,12 +70,12 @@ func TestMockInterpretedOrchestrator_BuildRunner(t *testing.T) {
 
 		expectedErr := errors.New("build runner creation failed")
 		m := &MockInterpretedOrchestrator{
-			BuildRunnerFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+			BuildRunnerFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 				return nil, expectedErr
 			},
 		}
 
-		runner, err := m.BuildRunner(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+		runner, err := m.BuildRunner(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 		assert.Nil(t, runner)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.BuildRunnerCallCount.Load())
@@ -89,7 +90,7 @@ func TestMockInterpretedOrchestrator_MarkDirty(t *testing.T) {
 
 		m := &MockInterpretedOrchestrator{}
 
-		err := m.MarkDirty(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+		err := m.MarkDirty(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.MarkDirtyCallCount.Load())
 	})
@@ -101,13 +102,13 @@ func TestMockInterpretedOrchestrator_MarkDirty(t *testing.T) {
 		var receivedResult *annotator_dto.ProjectAnnotationResult
 
 		m := &MockInterpretedOrchestrator{
-			MarkDirtyFunc: func(_ context.Context, result *annotator_dto.ProjectAnnotationResult) error {
+			MarkDirtyFunc: func(_ context.Context, result *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) error {
 				receivedResult = result
 				return nil
 			},
 		}
 
-		err := m.MarkDirty(context.Background(), expectedResult)
+		err := m.MarkDirty(t.Context(), expectedResult, coordinator_dto.BuildGeneration{})
 		assert.NoError(t, err)
 		assert.Same(t, expectedResult, receivedResult)
 		assert.Equal(t, int64(1), m.MarkDirtyCallCount.Load())
@@ -118,12 +119,12 @@ func TestMockInterpretedOrchestrator_MarkDirty(t *testing.T) {
 
 		expectedErr := errors.New("mark dirty failed")
 		m := &MockInterpretedOrchestrator{
-			MarkDirtyFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) error {
+			MarkDirtyFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) error {
 				return expectedErr
 			},
 		}
 
-		err := m.MarkDirty(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+		err := m.MarkDirty(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.MarkDirtyCallCount.Load())
 	})
@@ -176,11 +177,11 @@ func TestMockInterpretedOrchestrator_ZeroValueIsUsable(t *testing.T) {
 
 	m := &MockInterpretedOrchestrator{}
 
-	runner, err := m.BuildRunner(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+	runner, err := m.BuildRunner(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 	assert.NoError(t, err)
 	assert.Nil(t, runner)
 
-	err = m.MarkDirty(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+	err = m.MarkDirty(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 	assert.NoError(t, err)
 
 	initialised := m.IsInitialised()
@@ -197,10 +198,10 @@ func TestMockInterpretedOrchestrator_ConcurrentAccess(t *testing.T) {
 	const goroutines = 50
 
 	m := &MockInterpretedOrchestrator{
-		BuildRunnerFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+		BuildRunnerFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 			return nil, nil
 		},
-		MarkDirtyFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) error {
+		MarkDirtyFunc: func(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) error {
 			return nil
 		},
 		IsInitialisedFunc: func() bool {
@@ -212,10 +213,10 @@ func TestMockInterpretedOrchestrator_ConcurrentAccess(t *testing.T) {
 
 	for range goroutines {
 		wg.Go(func() {
-			_, _ = m.BuildRunner(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+			_, _ = m.BuildRunner(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 		})
 		wg.Go(func() {
-			_ = m.MarkDirty(context.Background(), &annotator_dto.ProjectAnnotationResult{})
+			_ = m.MarkDirty(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
 		})
 		wg.Go(func() {
 			_ = m.IsInitialised()

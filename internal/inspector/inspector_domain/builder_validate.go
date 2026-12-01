@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file is dedicated to validating the structural integrity and consistency of the
-// encoded TypeData artefact before it is cached or used.
-
 import (
 	"errors"
 	"fmt"
@@ -28,8 +25,8 @@ import (
 	"slices"
 	"strings"
 
-	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -509,7 +506,7 @@ func validatePackagePathConsistency(
 	}
 
 	baseTypeName := extractBaseTypeNameFromString(input.TypeString)
-	isConsideredNamedType := !goastutil.IsPrimitiveOrBuiltin(baseTypeName)
+	isConsideredNamedType := !typefacts.IsPredeclared(baseTypeName) && !typefacts.IsTypeExpressionKeyword(baseTypeName)
 
 	if isConsideredNamedType {
 		validateNamedTypePackagePath(input, ctx, collector)
@@ -624,13 +621,10 @@ func isCompositeTypeWithNamedComponents(typeString string) bool {
 //
 // Takes typeString (string) which is the type to check.
 //
-// Returns bool which is true if the type string contains a dot and is not a primitive or
-// built-in type.
+// Returns bool which is true if the type string contains a dot, which no predeclared or
+// built-in type name does.
 func containsNamedType(typeString string) bool {
-	if strings.Contains(typeString, ".") {
-		return !goastutil.IsPrimitiveOrBuiltin(typeString)
-	}
-	return false
+	return strings.Contains(typeString, ".")
 }
 
 // validateMethod checks that a method has all its required fields set.

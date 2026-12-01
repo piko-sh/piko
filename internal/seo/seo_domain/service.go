@@ -23,6 +23,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	"piko.sh/piko/internal/capabilities/capabilities_dto"
@@ -67,6 +68,10 @@ type seoService struct {
 
 	// config holds the SEO settings for sitemap and robots.txt generation.
 	config config.SEOConfig
+
+	// indexingPostureLogged limits the robots.txt indexing warning or notice to one per
+	// service.
+	indexingPostureLogged sync.Once
 }
 
 // GenerateArtefacts creates sitemap.xml and robots.txt files and stores them in the
@@ -83,7 +88,7 @@ type seoService struct {
 // Returns error when sitemap generation fails, robots.txt cannot be stored, or both.
 func (s *seoService) GenerateArtefacts(ctx context.Context, view *seo_dto.ProjectView) error {
 	ctx, l := logger_domain.From(ctx, log)
-	return l.RunInSpan(ctx, "GenerateArtefacts", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "GenerateArtefacts", func(spanCtx context.Context) error {
 		startTime := time.Now()
 
 		totalURLs, sitemapErr := s.generateAndStoreSitemaps(spanCtx, view)
@@ -151,7 +156,7 @@ func (s *seoService) generateAndStoreSitemaps(
 	view *seo_dto.ProjectView,
 ) (int, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Generating sitemap...")
+	l.Trace(ctx, "Generating sitemap...")
 	result, err := s.sitemapBuilder.Build(ctx, view)
 	if err != nil {
 		return 0, fmt.Errorf("building sitemap: %w", err)
@@ -181,7 +186,7 @@ func (s *seoService) storeSitemapWithIndex(
 	compressionProfiles []registry_dto.NamedProfile,
 ) (int, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Storing sitemap chunks", logger_domain.Int("chunk_count", len(result.Sitemaps)))
+	l.Trace(ctx, "Storing sitemap chunks", logger_domain.Int("chunk_count", len(result.Sitemaps)))
 
 	totalURLs := 0
 	for i := range result.Sitemaps {
@@ -193,7 +198,7 @@ func (s *seoService) storeSitemapWithIndex(
 		}
 
 		totalURLs += len(sitemap.URLs)
-		l.Trace("Stored sitemap chunk",
+		l.Trace(ctx, "Stored sitemap chunk",
 			logger_domain.String("artefact_id", artefactID),
 			logger_domain.Int("url_count", len(sitemap.URLs)))
 	}
@@ -202,7 +207,7 @@ func (s *seoService) storeSitemapWithIndex(
 		return 0, err
 	}
 
-	l.Trace("Sitemap index generated successfully",
+	l.Trace(ctx, "Sitemap index generated successfully",
 		logger_domain.Int("total_urls", totalURLs),
 		logger_domain.Int("chunk_count", len(result.Sitemaps)))
 
@@ -234,7 +239,7 @@ func (s *seoService) storeSingleSitemap(
 
 	_, l := logger_domain.From(ctx, log)
 	totalURLs := len(sitemap.URLs)
-	l.Trace("Sitemap generated successfully",
+	l.Trace(ctx, "Sitemap generated successfully",
 		logger_domain.Int("url_count", totalURLs),
 		logger_domain.Int("size_bytes", len(xmlContent)))
 
@@ -300,7 +305,8 @@ func (s *seoService) generateAndStoreRobotsTxt(
 	ctx context.Context,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Generating robots.txt...")
+	l.Trace(ctx, "Generating robots.txt...")
+	s.logIndexingPosture(ctx)
 	robotsTxt, err := s.robotsBuilder.Build(ctx, sitemapIndexURL(s.config.Sitemap.Hostname))
 	if err != nil {
 		return fmt.Errorf("building robots.txt: %w", err)
@@ -310,8 +316,26 @@ func (s *seoService) generateAndStoreRobotsTxt(
 		return fmt.Errorf("storing robots.txt: %w", err)
 	}
 
-	l.Trace("Robots.txt generated successfully", logger_domain.Int("size_bytes", len(robotsTxt)))
+	l.Trace(ctx, "Robots.txt generated successfully", logger_domain.Int("size_bytes", len(robotsTxt)))
 	return nil
+}
+
+// logIndexingPosture logs once per service whether robots.txt blocks crawlers.
+func (s *seoService) logIndexingPosture(ctx context.Context) {
+	s.indexingPostureLogged.Do(func() {
+		_, l := logger_domain.From(ctx, log)
+		hostname := logger_domain.String(logFieldHostname, s.config.Sitemap.Hostname)
+		switch {
+		case s.config.Robots.NeverIndex:
+			l.Warn(ctx, "SEO: robots.neverIndex is set - robots.txt will block all crawlers", hostname)
+		case s.robotsBuilder.blockAllIndexing:
+			l.Warn(ctx, "SEO: development build - robots.txt will block all crawlers. A production build is unaffected", hostname)
+		default:
+			l.Notice(ctx,
+				"SEO: robots.txt allows all crawlers. Set robots.neverIndex for a project that must never be indexed, or robots.previewDeployment on a deploy that is not the live one",
+				hostname)
+		}
+	})
 }
 
 // recordMetrics logs and records metrics for the generation process.
@@ -329,7 +353,7 @@ func (*seoService) recordMetrics(
 	sitemapURLCount.Add(ctx, int64(totalURLs))
 	robotsTxtGenerationCount.Add(ctx, 1)
 
-	l.Trace("SEO artefacts generated successfully",
+	l.Trace(ctx, "SEO artefacts generated successfully",
 		logger_domain.Int64("duration_ms", duration),
 		logger_domain.Int("total_urls", totalURLs))
 }
@@ -481,32 +505,15 @@ func WithRouteSources(sources []RouteSource) SEOServiceOption {
 }
 
 // resolveBlockAllIndexing decides whether the generated robots.txt replaces its
-// permissive base rule with a site-wide "Disallow: /", and logs the outcome either way so
-// the indexing posture of a build is never silent.
+// permissive base rule with a site-wide "Disallow: /".
 //
-// Takes seoConfig (config.SEOConfig) which carries the robots settings and the hostname
-// used to identify the site in the log message.
+// Takes robots (config.RobotsConfig) which carries the neverIndex setting.
 // Takes productionMode (*bool) which is the caller's production signal, or nil when none
 // was supplied.
 //
 // Returns bool which is true when every crawler should be blocked.
-func resolveBlockAllIndexing(seoConfig config.SEOConfig, productionMode *bool) bool {
-	isProduction := productionMode == nil || *productionMode
-	blockAllIndexing := seoConfig.Robots.NeverIndex || !isProduction
-
-	switch {
-	case seoConfig.Robots.NeverIndex:
-		log.Warn("SEO: robots.neverIndex is set - robots.txt will block all crawlers",
-			logger_domain.String(logFieldHostname, seoConfig.Sitemap.Hostname))
-	case blockAllIndexing:
-		log.Warn("SEO: development build - robots.txt will block all crawlers. A production build is unaffected",
-			logger_domain.String(logFieldHostname, seoConfig.Sitemap.Hostname))
-	default:
-		log.Notice("SEO: robots.txt allows all crawlers. Set robots.neverIndex for a project that must never be indexed, or robots.previewDeployment on a deploy that is not the live one",
-			logger_domain.String(logFieldHostname, seoConfig.Sitemap.Hostname))
-	}
-
-	return blockAllIndexing
+func resolveBlockAllIndexing(robots config.RobotsConfig, productionMode *bool) bool {
+	return robots.NeverIndex || (productionMode != nil && !*productionMode)
 }
 
 // NewSEOService creates a new SEO service with all required dependencies.
@@ -566,12 +573,13 @@ func NewSEOService(
 		sitemapOpts...,
 	)
 
-	robotsBuilder := newRobotsBuilder(seoConfig.Robots, resolveBlockAllIndexing(seoConfig, options.productionMode))
+	robotsBuilder := newRobotsBuilder(seoConfig.Robots, resolveBlockAllIndexing(seoConfig.Robots, options.productionMode))
 
 	return &seoService{
-		storagePort:    storagePort,
-		sitemapBuilder: sitemapBuilder,
-		robotsBuilder:  robotsBuilder,
-		config:         seoConfig,
+		storagePort:           storagePort,
+		sitemapBuilder:        sitemapBuilder,
+		robotsBuilder:         robotsBuilder,
+		config:                seoConfig,
+		indexingPostureLogged: sync.Once{},
 	}, nil
 }

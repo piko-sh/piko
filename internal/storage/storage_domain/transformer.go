@@ -37,6 +37,10 @@ const (
 	// applied to an object. The value is a JSON array of transformer names in the order they
 	// were applied.
 	metadataKeyTransformers = "x-piko-transformers"
+
+	// maxRecordedTransformers caps how many transformer names a read accepts from object
+	// metadata, so a corrupted value cannot build an arbitrarily deep reader chain.
+	maxRecordedTransformers = 64
 )
 
 var (
@@ -168,7 +172,8 @@ type TransformerChain struct {
 
 // NewTransformerChain creates and sorts a new transformer chain based on a configuration.
 //
-// When config is nil, returns an empty but valid chain.
+// When config is nil, returns an empty but valid chain. Transformers with equal priority
+// keep the order in which config lists them.
 //
 // Takes registry (*TransformerRegistry) which provides available transformers.
 // Takes config (*storage_dto.TransformConfig) which specifies which transformers to
@@ -177,6 +182,31 @@ type TransformerChain struct {
 // Returns *TransformerChain which contains the sorted transformers ready for use.
 // Returns error when the registry is nil or a transformer cannot be resolved.
 func NewTransformerChain(registry *TransformerRegistry, config *storage_dto.TransformConfig) (*TransformerChain, error) {
+	chain, err := newOrderedTransformerChain(registry, config)
+	if err != nil {
+		return nil, err
+	}
+
+	slices.SortStableFunc(chain.transformers, func(a, b StreamTransformerPort) int {
+		return cmp.Compare(a.Priority(), b.Priority())
+	})
+
+	return chain, nil
+}
+
+// newOrderedTransformerChain creates a transformer chain that keeps the exact order in
+// which config lists its transformers, without sorting by priority.
+//
+// Reads use it to replay the order recorded when an object was written, so an object
+// stays readable whatever the transformers' current priorities are.
+//
+// Takes registry (*TransformerRegistry) which provides available transformers.
+// Takes config (*storage_dto.TransformConfig) which lists the transformers in the order
+// they apply on writes.
+//
+// Returns *TransformerChain which holds the transformers in the listed order.
+// Returns error when the registry is nil or a transformer cannot be resolved.
+func newOrderedTransformerChain(registry *TransformerRegistry, config *storage_dto.TransformConfig) (*TransformerChain, error) {
 	if registry == nil {
 		return nil, errors.New("transformer registry cannot be nil")
 	}
@@ -196,10 +226,6 @@ func NewTransformerChain(registry *TransformerRegistry, config *storage_dto.Tran
 		}
 		chain.transformers = append(chain.transformers, transformer)
 	}
-
-	slices.SortFunc(chain.transformers, func(a, b StreamTransformerPort) int {
-		return cmp.Compare(a.Priority(), b.Priority())
-	})
 
 	return chain, nil
 }
@@ -232,14 +258,14 @@ func (c *TransformerChain) Transform(ctx context.Context, input io.Reader) (io.R
 			return nil, fmt.Errorf("transformer '%s' failed: %w", transformer.Name(), err)
 		}
 		current = transformed
-		l.Trace("Applied transformer", logger_domain.String(logFieldTransformer, transformer.Name()), logger_domain.Int(logFieldPriority, transformer.Priority()))
+		l.Trace(ctx, "Applied transformer", logger_domain.String(logFieldTransformer, transformer.Name()), logger_domain.Int(logFieldPriority, transformer.Priority()))
 	}
 	return current, nil
 }
 
-// Reverse applies all transformers in reverse priority order for downloads. Data flows
-// from storage through each transformer in descending priority, ending with the original
-// format.
+// Reverse applies all transformers in the reverse of the chain's order for downloads.
+// Data flows from storage through each transformer from last to first, ending with the
+// original format.
 //
 // Takes input (io.Reader) which provides the data to reverse-transform.
 //
@@ -259,9 +285,20 @@ func (c *TransformerChain) Reverse(ctx context.Context, input io.Reader) (io.Rea
 			return nil, fmt.Errorf("transformer '%s' reverse failed: %w", transformer.Name(), err)
 		}
 		current = reversed
-		l.Trace("Reversed transformer", logger_domain.String(logFieldTransformer, transformer.Name()), logger_domain.Int(logFieldPriority, transformer.Priority()))
+		l.Trace(ctx, "Reversed transformer", logger_domain.String(logFieldTransformer, transformer.Name()), logger_domain.Int(logFieldPriority, transformer.Priority()))
 	}
 	return current, nil
+}
+
+// names returns the transformer names in the order the chain applies them on writes.
+//
+// Returns []string which holds one name per transformer.
+func (c *TransformerChain) names() []string {
+	names := make([]string, len(c.transformers))
+	for i, transformer := range c.transformers {
+		names[i] = transformer.Name()
+	}
+	return names
 }
 
 // TransformerWrapper decorates a StorageProviderPort to add transparent, on-the-fly data
@@ -351,7 +388,7 @@ func (tw *TransformerWrapper) Put(ctx context.Context, params *storage_dto.PutPa
 		return tw.provider.Put(ctx, params)
 	}
 
-	l.Trace("Applying transformations before upload",
+	l.Trace(ctx, "Applying transformations before upload",
 		logger_domain.String(logFieldProvider, tw.providerName),
 		logger_domain.String(logFieldKey, params.Key),
 		logger_domain.Strings(LogFieldTransformers, config.EnabledTransformers))
@@ -369,17 +406,13 @@ func (tw *TransformerWrapper) Put(ctx context.Context, params *storage_dto.PutPa
 		modifiedParams.Metadata = make(map[string]string)
 	}
 
-	transformerNames := make([]string, len(chain.transformers))
-	for i, t := range chain.transformers {
-		transformerNames[i] = t.Name()
-	}
-	metadataJSON, err := json.Marshal(transformerNames)
+	metadataJSON, err := json.Marshal(chain.names())
 	if err != nil {
 		return fmt.Errorf("failed to encode transformer metadata: %w", err)
 	}
 	modifiedParams.Metadata[metadataKeyTransformers] = string(metadataJSON)
 
-	l.Trace("Storing transformer metadata",
+	l.Trace(ctx, "Storing transformer metadata",
 		logger_domain.String(logFieldKey, params.Key),
 		logger_domain.String("metadata", string(metadataJSON)))
 
@@ -388,17 +421,20 @@ func (tw *TransformerWrapper) Put(ctx context.Context, params *storage_dto.PutPa
 
 // Get intercepts the Get operation, first retrieving the raw data from the underlying
 // provider, then applying the reverse transformations before returning the stream to the
-// caller. It automatically detects and applies transformers from object metadata if
-// available.
+// caller.
+//
+// When the object's metadata records the transformers applied on write, they are reversed
+// in exactly that recorded order. Otherwise the configured chain is used.
 //
 // Takes params (storage_dto.GetParams) which specifies what object to retrieve.
 //
 // Returns io.ReadCloser which provides the transformed data stream.
-// Returns error when the underlying provider fails or transformation fails.
+// Returns error when the transformer chain cannot be created, the underlying provider
+// fails or transformation fails.
 func (tw *TransformerWrapper) Get(ctx context.Context, params storage_dto.GetParams) (io.ReadCloser, error) {
-	config := tw.retrieveTransformerConfig(ctx, params)
-	if config == nil {
-		config = tw.resolveConfig(params.TransformConfig)
+	chain, err := tw.readChain(ctx, params)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create transformer chain for Get: %w", err)
 	}
 
 	rawReader, err := tw.provider.Get(ctx, params)
@@ -406,11 +442,11 @@ func (tw *TransformerWrapper) Get(ctx context.Context, params storage_dto.GetPar
 		return nil, fmt.Errorf("getting object %q through transformer wrapper: %w", params.Key, err)
 	}
 
-	if config == nil || len(config.EnabledTransformers) == 0 {
+	if chain.IsEmpty() {
 		return rawReader, nil
 	}
 
-	return tw.applyReverseTransformations(ctx, params, rawReader, config)
+	return tw.applyReverseTransformations(ctx, params, rawReader, chain)
 }
 
 // transformedReadCloser wraps a transformed reader and its cleanup resources. It
@@ -587,7 +623,7 @@ func (tw *TransformerWrapper) PutMany(ctx context.Context, params *storage_dto.P
 		return tw.provider.PutMany(ctx, params)
 	}
 
-	l.Trace("Applying transformations to batch upload",
+	l.Trace(ctx, "Applying transformations to batch upload",
 		logger_domain.String(logFieldProvider, tw.providerName),
 		logger_domain.Int("object_count", len(params.Objects)),
 		logger_domain.Strings(LogFieldTransformers, config.EnabledTransformers))
@@ -691,6 +727,23 @@ func (tw *TransformerWrapper) Exists(ctx context.Context, params storage_dto.Get
 	return exists, nil
 }
 
+// readChain builds the transformer chain that reverses an object on read.
+//
+// A chain recorded in the object's metadata is replayed in its recorded order rather than
+// re-sorted by current priority, so objects written under earlier priorities still read
+// back. Without recorded metadata the configured chain is used.
+//
+// Takes params (storage_dto.GetParams) which specifies the object being read.
+//
+// Returns *TransformerChain which is the chain to reverse, possibly empty.
+// Returns error when a transformer cannot be resolved.
+func (tw *TransformerWrapper) readChain(ctx context.Context, params storage_dto.GetParams) (*TransformerChain, error) {
+	if recorded := tw.retrieveTransformerConfig(ctx, params); recorded != nil {
+		return newOrderedTransformerChain(tw.registry, recorded)
+	}
+	return NewTransformerChain(tw.registry, tw.resolveConfig(params.TransformConfig))
+}
+
 // retrieveTransformerConfig fetches transformer settings from object metadata.
 //
 // Takes params (storage_dto.GetParams) which specifies the object to query.
@@ -713,7 +766,7 @@ func (tw *TransformerWrapper) retrieveTransformerConfig(
 
 	var transformerNames []string
 	if err := json.UnmarshalString(metadataJSON, &transformerNames); err != nil {
-		l.Warn("Failed to parse transformer metadata, falling back to TransformConfig",
+		l.Warn(ctx, "Failed to parse transformer metadata, falling back to TransformConfig",
 			logger_domain.String(logFieldKey, params.Key),
 			logger_domain.Error(err))
 		return nil
@@ -723,7 +776,15 @@ func (tw *TransformerWrapper) retrieveTransformerConfig(
 		return nil
 	}
 
-	l.Trace("Using transformer chain from object metadata",
+	if len(transformerNames) > maxRecordedTransformers {
+		l.Warn(ctx, "Transformer metadata lists too many transformers, falling back to TransformConfig",
+			logger_domain.String(logFieldKey, params.Key),
+			logger_domain.Int("transformer_count", len(transformerNames)),
+			logger_domain.Int("max_transformers", maxRecordedTransformers))
+		return nil
+	}
+
+	l.Trace(ctx, "Using transformer chain from object metadata",
 		logger_domain.String(logFieldKey, params.Key),
 		logger_domain.Strings(LogFieldTransformers, transformerNames))
 
@@ -733,38 +794,26 @@ func (tw *TransformerWrapper) retrieveTransformerConfig(
 	}
 }
 
-// applyReverseTransformations creates and applies a transformer chain to reverse
-// transformations.
+// applyReverseTransformations applies a transformer chain in reverse to the raw object
+// stream.
 //
 // Takes params (storage_dto.GetParams) which provides the key and other retrieval
 // parameters.
 // Takes rawReader (io.ReadCloser) which supplies the transformed data to reverse.
-// Takes config (*storage_dto.TransformConfig) which specifies which transformations to
-// reverse.
+// Takes chain (*TransformerChain) which holds the transformers in their write order.
 //
 // Returns io.ReadCloser which provides the reversed data stream.
-// Returns error when the transformer chain cannot be created or reversal fails.
+// Returns error when reversal fails.
 func (tw *TransformerWrapper) applyReverseTransformations(
 	ctx context.Context, params storage_dto.GetParams,
-	rawReader io.ReadCloser, config *storage_dto.TransformConfig,
+	rawReader io.ReadCloser, chain *TransformerChain,
 ) (io.ReadCloser, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	chain, err := NewTransformerChain(tw.registry, config)
-	if err != nil {
-		if closeErr := rawReader.Close(); closeErr != nil {
-			l.Warn("closing raw reader after transformer chain creation failure", logger_domain.Error(closeErr))
-		}
-		return nil, fmt.Errorf("failed to create transformer chain for Get: %w", err)
-	}
 
-	if chain.IsEmpty() {
-		return rawReader, nil
-	}
-
-	l.Trace("Reversing transformations after download",
+	l.Trace(ctx, "Reversing transformations after download",
 		logger_domain.String(logFieldProvider, tw.providerName),
 		logger_domain.String(logFieldKey, params.Key),
-		logger_domain.Strings(LogFieldTransformers, config.EnabledTransformers))
+		logger_domain.Strings(LogFieldTransformers, chain.names()))
 
 	transformCtx, cancel := context.WithCancelCause(ctx)
 
@@ -772,7 +821,7 @@ func (tw *TransformerWrapper) applyReverseTransformations(
 	if err != nil {
 		cancel(fmt.Errorf("transformation failed: %w", err))
 		if closeErr := rawReader.Close(); closeErr != nil {
-			l.Warn("closing raw reader after reverse transformation failure", logger_domain.Error(closeErr))
+			l.Warn(ctx, "closing raw reader after reverse transformation failure", logger_domain.Error(closeErr))
 		}
 		return nil, fmt.Errorf("reverse transformation failed for key '%s': %w", params.Key, err)
 	}

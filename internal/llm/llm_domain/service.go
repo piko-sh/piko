@@ -166,7 +166,7 @@ func (s *service) StreamWithProvider(ctx context.Context, providerName string, r
 		return nil, fmt.Errorf("request validation failed: %w", err)
 	}
 
-	l.Debug("Starting streaming completion",
+	l.Debug(ctx, "Starting streaming completion",
 		logger_domain.String(AttrKeyProvider, providerName),
 		logger_domain.String(attributeKeyModel, request.Model),
 	)
@@ -202,7 +202,7 @@ func (s *service) RegisterProvider(ctx context.Context, name string, provider LL
 
 	s.providers[name] = provider
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered LLM provider",
+	l.Internal(ctx, "Registered LLM provider",
 		logger_domain.String(AttrKeyProvider, name),
 	)
 	return nil
@@ -225,7 +225,7 @@ func (s *service) SetDefaultProvider(ctx context.Context, name string) error {
 
 	s.defaultProvider = name
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Set default LLM provider",
+	l.Internal(ctx, "Set default LLM provider",
 		logger_domain.String(AttrKeyProvider, name),
 	)
 	return nil
@@ -291,7 +291,7 @@ func (s *service) Close(ctx context.Context) error {
 			break
 		}
 		if err := provider.Close(ctx); err != nil {
-			l.Error("Failed to close LLM provider",
+			l.Error(ctx, "Failed to close LLM provider",
 				logger_domain.String(AttrKeyProvider, name),
 				logger_domain.Error(err),
 			)
@@ -304,7 +304,7 @@ func (s *service) Close(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			errs = append(errs, err)
 		} else if err := s.vectorStore.Close(ctx); err != nil {
-			l.Error("Failed to close vector store",
+			l.Error(ctx, "Failed to close vector store",
 				logger_domain.Error(err),
 			)
 			errs = append(errs, err)
@@ -652,7 +652,7 @@ func (s *service) completeWithScope(ctx context.Context, providerName string, re
 	ctx, l := logger_domain.From(ctx, log)
 	var response *llm_dto.CompletionResponse
 
-	err := l.RunInSpan(ctx, "LLMService.Complete", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "LLMService.Complete", func(spanCtx context.Context) error {
 		start := s.clock.Now()
 		defer func() {
 			completionDuration.Record(spanCtx, float64(s.clock.Now().Sub(start).Milliseconds()))
@@ -775,7 +775,7 @@ func (s *service) executeCompletion(ctx context.Context, providerName string, re
 		return nil, fmt.Errorf("request validation failed: %w", err)
 	}
 
-	l.Debug("Sending completion request",
+	l.Debug(ctx, "Sending completion request",
 		logger_domain.String(AttrKeyProvider, providerName),
 		logger_domain.String(attributeKeyModel, request.Model),
 		logger_domain.Int("message_count", len(request.Messages)),
@@ -806,7 +806,7 @@ func (s *service) recordRateLimiterTokens(ctx context.Context, budgetScope strin
 	}
 	if rateLimitError := s.rateLimiter.AllowN(ctx, budgetScope, 0, response.Usage.TotalTokens); rateLimitError != nil {
 		_, warningLogger := logger_domain.From(ctx, nil)
-		warningLogger.Warn("failed to record rate limiter tokens",
+		warningLogger.Warn(ctx, "failed to record rate limiter tokens",
 			logger_domain.String("budgetScope", budgetScope),
 			logger_domain.Error(rateLimitError))
 	}
@@ -896,7 +896,7 @@ func (s *service) recordCostAndBudget(ctx context.Context, providerName, model s
 
 		if s.budgetManager != nil && budgetScope != "" {
 			if err := s.budgetManager.RecordUsage(ctx, budgetScope, cost); err != nil {
-				l.Error("Failed to record budget usage",
+				l.Error(ctx, "Failed to record budget usage",
 					logger_domain.String(AttrKeyProvider, providerName),
 					logger_domain.String(attributeKeyModel, model),
 					logger_domain.String("scope", budgetScope),

@@ -94,17 +94,16 @@ func TestSerialiseASTToGoFileContent(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []DynamicAttribute{
-						{
-							Name:          "title",
-							RawExpression: "pageTitle",
-							Expression:    &Identifier{Name: "pageTitle"},
-						},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{
+						Name:          "title",
+						RawExpression: "pageTitle",
+						Expression:    &Identifier{Name: "pageTitle"},
 					},
-				},
+				}),
 			},
 		}
 		result := SerialiseASTToGoFileContent(tree, "test")
@@ -119,15 +118,14 @@ func TestSerialiseASTToGoFileContent(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirIf: &Directive{
-						Type:          DirectiveIf,
-						RawExpression: "isVisible",
-						Expression:    &Identifier{Name: "isVisible"},
-					},
-				},
+				}).SetDirective(DirectiveIf, &Directive{
+					Type:          DirectiveIf,
+					RawExpression: "isVisible",
+					Expression:    &Identifier{Name: "isVisible"},
+				}),
 			},
 		}
 		result := SerialiseASTToGoFileContent(tree, "test")
@@ -171,13 +169,12 @@ func TestSerialiseASTToGoFileContent(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeText,
-					RichText: []TextPart{
-						{IsLiteral: true, Literal: "Hello "},
-						{IsLiteral: false, Expression: &Identifier{Name: "name"}},
-					},
-				},
+				}).SetRichText([]TextPart{
+					{IsLiteral: true, Literal: "Hello "},
+					{IsLiteral: false, Expression: &Identifier{Name: "name"}},
+				}),
 			},
 		}
 		result := SerialiseASTToGoFileContent(tree, "test")
@@ -192,18 +189,17 @@ func TestSerialiseASTToGoFileContent(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]Directive{
-						"click": {
-							{
-								RawExpression: "handleClick()",
-								Expression:    &CallExpression{Callee: &Identifier{Name: "handleClick"}},
-							},
+				}).SetOnEvents(map[string][]Directive{
+					"click": {
+						{
+							RawExpression: "handleClick()",
+							Expression:    &CallExpression{Callee: &Identifier{Name: "handleClick"}},
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := SerialiseASTToGoFileContent(tree, "test")
@@ -516,11 +512,10 @@ func TestSerialiseExpressionTypes(t *testing.T) {
 
 			tree := &TemplateAST{
 				RootNodes: []*TemplateNode{
-					{
+					(&TemplateNode{
 						NodeType: NodeElement,
 						TagName:  "div",
-						DirText:  &Directive{Expression: tc.expression},
-					},
+					}).SetDirective(DirectiveText, &Directive{Expression: tc.expression}),
 				},
 			}
 			result := SerialiseASTString(tree)
@@ -565,19 +560,18 @@ func TestSerialiseGoAnnotations(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirText: &Directive{
-						Expression: &Identifier{
-							Name: "value",
-							GoAnnotations: &GoGeneratorAnnotation{
-								IsStatic:      true,
-								Stringability: 2,
-							},
+				}).SetDirective(DirectiveText, &Directive{
+					Expression: &Identifier{
+						Name: "value",
+						GoAnnotations: &GoGeneratorAnnotation{
+							IsStatic:      true,
+							Stringability: 2,
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := SerialiseASTString(tree)
@@ -594,45 +588,39 @@ func TestSerialiseComplexTree(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
 					Attributes: []HTMLAttribute{
 						{Name: "class", Value: "container"},
 					},
-					DirIf: &Directive{
-						Expression: &Identifier{Name: "showContent"},
-					},
 					Children: []*TemplateNode{
-						{
+						(&TemplateNode{
 							NodeType: NodeElement,
 							TagName:  "h1",
-							DirText: &Directive{
-								Expression: &Identifier{Name: "title"},
-							},
-						},
-						{
+						}).SetDirective(DirectiveText, &Directive{
+							Expression: &Identifier{Name: "title"},
+						}),
+						(&TemplateNode{
 							NodeType: NodeElement,
 							TagName:  "ul",
-							DirFor: &Directive{
-								Expression: &ForInExpression{
-									ItemVariable: &Identifier{Name: "item"},
-									Collection:   &Identifier{Name: "items"},
-								},
-							},
 							Children: []*TemplateNode{
-								{
+								(&TemplateNode{
 									NodeType: NodeElement,
 									TagName:  "li",
-									DirText: &Directive{
-										Expression: &MemberExpression{
-											Base:     &Identifier{Name: "item"},
-											Property: &Identifier{Name: "name"},
-										},
+								}).SetDirective(DirectiveText, &Directive{
+									Expression: &MemberExpression{
+										Base:     &Identifier{Name: "item"},
+										Property: &Identifier{Name: "name"},
 									},
-								},
+								}),
 							},
-						},
+						}).SetDirective(DirectiveFor, &Directive{
+							Expression: &ForInExpression{
+								ItemVariable: &Identifier{Name: "item"},
+								Collection:   &Identifier{Name: "items"},
+							},
+						}),
 						{
 							NodeType:    NodeText,
 							TextContent: "Static text",
@@ -642,7 +630,9 @@ func TestSerialiseComplexTree(t *testing.T) {
 							TextContent: "This is a comment",
 						},
 					},
-				},
+				}).SetDirective(DirectiveIf, &Directive{
+					Expression: &Identifier{Name: "showContent"},
+				}),
 				{
 					NodeType: NodeFragment,
 					Children: []*TemplateNode{
@@ -688,13 +678,12 @@ func TestSerialiseRoundTrip(t *testing.T) {
 						{Name: "id", Value: "main"},
 					},
 					Children: []*TemplateNode{
-						{
+						(&TemplateNode{
 							NodeType: NodeElement,
 							TagName:  "p",
-							DirText: &Directive{
-								Expression: &Identifier{Name: "message"},
-							},
-						},
+						}).SetDirective(DirectiveText, &Directive{
+							Expression: &Identifier{Name: "message"},
+						}),
 					},
 				},
 			},
@@ -710,4 +699,42 @@ func TestSerialiseRoundTrip(t *testing.T) {
 		assert.Contains(t, serialised, "Identifier")
 		assert.Contains(t, serialised, `"message"`)
 	})
+}
+
+func TestSerialiseNodeStringWithoutAttributes(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		node                 *TemplateNode
+		name                 string
+		sameAsWithAttributes bool
+	}{
+		{
+			name:                 "a subtree without attributes prints as SerialiseNodeString does",
+			node:                 &TemplateNode{NodeType: NodeElement, TagName: "div", Children: []*TemplateNode{{NodeType: NodeText, TextContent: "x"}}},
+			sameAsWithAttributes: true,
+		},
+		{
+			name: "the attributes of every node are left out",
+			node: &TemplateNode{
+				NodeType:   NodeElement,
+				TagName:    "div",
+				Attributes: []HTMLAttribute{{Name: "id", Value: "outer"}},
+				Children:   []*TemplateNode{{NodeType: NodeElement, TagName: "p", Attributes: []HTMLAttribute{{Name: "id", Value: "inner"}}}},
+			},
+			sameAsWithAttributes: false,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			printed := SerialiseNodeStringWithoutAttributes(testCase.node)
+
+			assert.Equal(t, testCase.sameAsWithAttributes, printed == SerialiseNodeString(testCase.node))
+			assert.NotContains(t, printed, "Attributes")
+			assert.Contains(t, printed, `TagName: "div"`)
+		})
+	}
 }

@@ -21,6 +21,7 @@
 package release_test
 
 import (
+	"context"
 	"database/sql"
 	"embed"
 	"fmt"
@@ -108,10 +109,10 @@ func newPostgresStore(t *testing.T) registry_domain.MetadataStore {
 	require.NoError(t, err, "opening Postgres database")
 	database.SetMaxOpenConns(1)
 
-	_, err = database.Exec("CREATE SCHEMA " + schema)
+	_, err = database.ExecContext(t.Context(), "CREATE SCHEMA "+schema)
 	require.NoError(t, err, "creating test schema %q", schema)
 	t.Cleanup(func() {
-		_, _ = database.Exec("DROP SCHEMA " + schema + " CASCADE")
+		_, _ = database.ExecContext(context.Background(), "DROP SCHEMA "+schema+" CASCADE")
 		_ = database.Close()
 	})
 

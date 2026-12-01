@@ -75,7 +75,7 @@ func TestDevAPIHandler_Stats_NilProvider(t *testing.T) {
 	handler := NewDevAPIHandler(nil, nil)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/stats", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -110,7 +110,7 @@ func TestDevAPIHandler_Stats_WithProvider(t *testing.T) {
 	handler := NewDevAPIHandler(provider, nil)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/stats", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/stats", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -131,7 +131,7 @@ func TestDevAPIHandler_Build_NilOrchestrator(t *testing.T) {
 	handler := NewDevAPIHandler(nil, nil)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/build", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/build", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -162,7 +162,7 @@ func TestDevAPIHandler_Build_WithOrchestrator(t *testing.T) {
 	handler := NewDevAPIHandler(nil, inspector)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/build", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/build", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -183,7 +183,7 @@ func TestDevAPIHandler_Overview_NilDependencies(t *testing.T) {
 	handler := NewDevAPIHandler(nil, nil)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/overview", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/overview", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -221,7 +221,7 @@ func TestDevAPIHandler_Overview_WithDependencies(t *testing.T) {
 	handler := NewDevAPIHandler(provider, inspector)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/overview", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/overview", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -250,7 +250,7 @@ func TestDevAPIHandler_Build_Error_SanitisesInProduction(t *testing.T) {
 	handler := NewDevAPIHandler(nil, inspector)
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/build", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/build", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -272,7 +272,7 @@ func TestDevAPIHandler_Build_Error_RevealsInDevelopmentMode(t *testing.T) {
 	handler := NewDevAPIHandler(nil, inspector, WithDevAPIDevelopmentMode(true))
 	router := newTestRouter(handler)
 
-	req := httptest.NewRequest(http.MethodGet, "/_piko/dev/api/build", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/api/build", nil)
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -298,7 +298,7 @@ func TestDevAPIHandler_Mount_RegistersRoutes(t *testing.T) {
 	}
 
 	for _, endpoint := range endpoints {
-		req := httptest.NewRequest(http.MethodGet, endpoint, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, endpoint, nil)
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
 

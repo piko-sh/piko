@@ -215,7 +215,7 @@ func (handler *embeddedFrontendHandler) versionFor(fileName string) string {
 func (handler *embeddedFrontendHandler) rejectUnknownVersion(w http.ResponseWriter, r *http.Request, version string) {
 	ctx, l := logger_domain.From(r.Context(), log)
 	unknownRuntimeVersionCount.Add(ctx, 1)
-	l.Debug("Framework bundle requested for a runtime version this binary does not hold",
+	l.Debug(ctx, "Framework bundle requested for a runtime version this binary does not hold",
 		logger_domain.String("requested_runtime_version", version),
 		logger_domain.String("runtime_version", handler.runtimeVersion),
 	)

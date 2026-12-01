@@ -11,6 +11,8 @@
           "defined_in_file_path": "58_generic_map_type_def/src/main.go",
           "type_string": "main.MyMap[K, V]",
           "underlying_type_string": "map[K]V",
+          "canonical_type_string": "testcase_58_generic_map_type_def.MyMap[K, V]",
+          "canonical_underlying_type_string": "map[K]V",
           "fields": null,
           "methods": [
             {
@@ -28,6 +30,13 @@
                   "key"
                 ],
                 "results": [
+                  "V",
+                  "bool"
+                ],
+                "canonical_params": [
+                  "K"
+                ],
+                "canonical_results": [
                   "V",
                   "bool"
                 ]

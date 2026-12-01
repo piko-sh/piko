@@ -68,7 +68,7 @@ func (p *ollamaProvider) Stream(ctx context.Context, request *llm_dto.Completion
 		return nil, err
 	}
 
-	l.Debug("Starting Ollama streaming completion",
+	l.Debug(ctx, "Starting Ollama streaming completion",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)

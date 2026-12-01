@@ -97,7 +97,7 @@ func TestParseFragmentParam(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, "/?"+tc.rawQuery, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?"+tc.rawQuery, nil)
 			result := parseFragmentParam(request)
 			assert.Equal(t, tc.expected, result)
 		})
@@ -106,7 +106,7 @@ func TestParseFragmentParam(t *testing.T) {
 
 func TestGetMatchedPattern(t *testing.T) {
 	t.Run("returns pattern from PikoRequestCtx", func(t *testing.T) {
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 			Locale:         "en",
 			MatchedPattern: "/users/{id}",
@@ -118,14 +118,14 @@ func TestGetMatchedPattern(t *testing.T) {
 	})
 
 	t.Run("returns empty when no route data in context", func(t *testing.T) {
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 		result := getMatchedPattern(request)
 		assert.Empty(t, result)
 	})
 
 	t.Run("falls back to chi route context", func(t *testing.T) {
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		chiCtx := chi.NewRouteContext()
 		chiCtx.RoutePatterns = []string{"/api/*"}
 		ctx := context.WithValue(request.Context(), chi.RouteCtxKey, chiCtx)
@@ -136,7 +136,7 @@ func TestGetMatchedPattern(t *testing.T) {
 	})
 
 	t.Run("prefers custom pattern over chi pattern", func(t *testing.T) {
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 		chiCtx := chi.NewRouteContext()
 		chiCtx.RoutePatterns = []string{"/fallback"}
@@ -225,7 +225,7 @@ func TestE2eGuardMiddleware(t *testing.T) {
 		})
 
 		handler := e2eGuardMiddleware(inner)
-		request := httptest.NewRequest(http.MethodGet, "/e2e/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/e2e/test", nil)
 		recorder := httptest.NewRecorder()
 
 		handler.ServeHTTP(recorder, request)
@@ -245,7 +245,7 @@ func TestApplyMiddlewares(t *testing.T) {
 		entry := &templater_domain.MockPageEntryView{}
 		result := applyMiddlewares(baseHandler, entry, nil, nil)
 
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		recorder := httptest.NewRecorder()
 		result.ServeHTTP(recorder, request)
 
@@ -299,7 +299,7 @@ func TestApplyMiddlewares(t *testing.T) {
 
 		result := applyMiddlewares(baseHandler, entry, nil, nil)
 
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		recorder := httptest.NewRecorder()
 		result.ServeHTTP(recorder, request)
 
@@ -320,7 +320,7 @@ func TestHandleRedirect_ServerRedirect_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -337,7 +337,7 @@ func TestHandleRedirect_ClientRedirect_Redirects(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/old-page", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/old-page", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -356,7 +356,7 @@ func TestHandleRedirect_ClientRedirect_DefaultStatus302(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -372,7 +372,7 @@ func TestHandleRedirect_ClientRedirect_Uses302(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -388,7 +388,7 @@ func TestHandleRedirect_NoTarget_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -404,7 +404,7 @@ func TestHandleRedirect_InvalidStatusCode_Defaults302(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -423,7 +423,7 @@ func TestHandleRedirect_ClearsContentTypeHeader(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	recorder.Header().Set("Content-Type", "text/html")
 	recorder.Header().Set("X-PP-Response-Support", "fragment-patch")
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -439,7 +439,7 @@ func TestHandleRedirect_EmptyClientRedirect_ReturnsError(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -454,7 +454,7 @@ func TestHandleRedirect_SeeOtherStatus(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -471,7 +471,7 @@ func TestHandleRedirect_TemporaryRedirectStatus(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 
 	meta := &templater_dto.InternalMetadata{}
@@ -488,7 +488,7 @@ func TestHandlePageRenderError_ContextCanceled_NoHTTPError(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
@@ -501,7 +501,7 @@ func TestHandlePageRenderError_DeadlineExceeded_NoHTTPError(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
@@ -514,7 +514,7 @@ func TestHandlePageRenderError_GenericError_RecordsError(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
@@ -528,7 +528,7 @@ func TestHandlePageRenderError_RedirectError_Redirects(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/old-page", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/old-page", nil)
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
@@ -547,7 +547,7 @@ func TestHandlePageProbeError_SetsErrorStatus(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
@@ -592,7 +592,7 @@ func TestMountActionRoutes_EmptyActions_NoError(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		r := chi.NewRouter()
-		mountActionRoutes(&MountRoutesConfig{
+		mountActionRoutes(t.Context(), &MountRoutesConfig{
 			Router:          r,
 			Actions:         map[string]ActionHandlerEntry{},
 			RateLimitConfig: security_dto.RateLimitValues{},
@@ -613,13 +613,13 @@ func TestMountActionRoutes_WithActions_RegistersRoutes(t *testing.T) {
 		},
 	}
 
-	mountActionRoutes(&MountRoutesConfig{
+	mountActionRoutes(t.Context(), &MountRoutesConfig{
 		Router:          r,
 		Actions:         actions,
 		RateLimitConfig: security_dto.RateLimitValues{},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", nil)
 	recorder := httptest.NewRecorder()
 	r.ServeHTTP(recorder, request)
 
@@ -641,14 +641,14 @@ func TestMountActionRoutes_CustomBasePath(t *testing.T) {
 		},
 	}
 
-	mountActionRoutes(&MountRoutesConfig{
+	mountActionRoutes(t.Context(), &MountRoutesConfig{
 		Router:          r,
 		RouteSettings:   routeSettings,
 		Actions:         actions,
 		RateLimitConfig: security_dto.RateLimitValues{},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/api/actions/test.action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/actions/test.action", nil)
 	recorder := httptest.NewRecorder()
 	r.ServeHTTP(recorder, request)
 
@@ -661,7 +661,7 @@ func TestMountActionRoutes_CustomMaxBodyBytes(t *testing.T) {
 	r := chi.NewRouter()
 	routeSettings := RouteSettings{ActionMaxBodyBytes: 5 * 1024}
 
-	mountActionRoutes(&MountRoutesConfig{
+	mountActionRoutes(t.Context(), &MountRoutesConfig{
 		Router:        r,
 		RouteSettings: routeSettings,
 		Actions: map[string]ActionHandlerEntry{
@@ -675,7 +675,7 @@ func TestMountActionRoutes_CustomMaxBodyBytes(t *testing.T) {
 		RateLimitConfig: security_dto.RateLimitValues{},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test", nil)
 	recorder := httptest.NewRecorder()
 	r.ServeHTTP(recorder, request)
 	assert.NotEqual(t, http.StatusNotFound, recorder.Code)
@@ -698,7 +698,7 @@ func TestRegisterRoutesFromStore_EmptyStore(t *testing.T) {
 func TestExtractOTelContext_ReturnsContextExtra(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := extractOTelContext(request)
 
 	assert.NotNil(t, ctx)
@@ -707,7 +707,7 @@ func TestExtractOTelContext_ReturnsContextExtra(t *testing.T) {
 func TestExtractOTelContext_WithTraceHeaders(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01")
 
 	ctx := extractOTelContext(request)
@@ -718,7 +718,7 @@ func TestExtractOTelContext_WithTraceHeaders(t *testing.T) {
 func TestGetMatchedPattern_WithPikoRequestCtx(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		MatchedPattern: "/users/{id}",
 	})
@@ -732,7 +732,7 @@ func TestGetMatchedPattern_WithPikoRequestCtx(t *testing.T) {
 func TestGetMatchedPattern_EmptyPikoRequestCtx_FallsBackToChi(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{})
 	request = request.WithContext(ctx)
 
@@ -743,7 +743,7 @@ func TestGetMatchedPattern_EmptyPikoRequestCtx_FallsBackToChi(t *testing.T) {
 func TestGetMatchedPattern_NoContextData(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	result := getMatchedPattern(request)
 
@@ -760,7 +760,7 @@ func TestE2EGuardMiddleware_Returns404(t *testing.T) {
 
 	guarded := e2eGuardMiddleware(inner)
 
-	request := httptest.NewRequest(http.MethodGet, "/e2e/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/e2e/test", nil)
 	recorder := httptest.NewRecorder()
 
 	guarded.ServeHTTP(recorder, request)
@@ -940,7 +940,7 @@ func TestRenderErrorPage_NoErrorPageInStore(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/missing", nil)
 	store := &templater_domain.MockManifestStoreView{
 		FindErrorPageFunc: func(_ int, _ string) (templater_domain.PageEntryView, bool) {
 			return nil, false
@@ -960,7 +960,7 @@ func TestRenderErrorPage_ProbePageFails(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/broken", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/broken", nil)
 	mockEntry := &templater_domain.MockPageEntryView{
 		GetOriginalPathFunc: func() string { return "/pages/!404.pk" },
 	}
@@ -990,7 +990,7 @@ func TestRenderErrorPage_RenderPageFails(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/fail", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/fail", nil)
 	mockEntry := &templater_domain.MockPageEntryView{
 		GetOriginalPathFunc: func() string { return "/pages/!500.pk" },
 	}
@@ -1023,7 +1023,7 @@ func TestRenderErrorPage_Success(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/not-here", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/not-here", nil)
 	mockEntry := &templater_domain.MockPageEntryView{
 		GetOriginalPathFunc: func() string { return "/pages/!404.pk" },
 	}
@@ -1117,7 +1117,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 		rctx.URLParams.Add("*", "docs/get-started/introduction")
 		rctx.URLParams.Add("*", "get-started/introduction")
 
-		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil).WithContext(
 			context.WithValue(context.Background(), chi.RouteCtxKey, rctx),
 		)
 
@@ -1130,7 +1130,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 	t.Run("no-op when chi route context is absent", func(t *testing.T) {
 		t.Parallel()
 
-		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		assert.NotPanics(t, func() {
 			aliasCatchAllParam(req, "slug")
 		})
@@ -1142,7 +1142,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 		rctx := chi.NewRouteContext()
 		rctx.URLParams.Add("id", "42")
 
-		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil).WithContext(
 			context.WithValue(context.Background(), chi.RouteCtxKey, rctx),
 		)
 
@@ -1158,7 +1158,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 		rctx.URLParams.Add("*", "middle/inner")
 		rctx.URLParams.Add("*", "inner")
 
-		req := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil).WithContext(
 			context.WithValue(context.Background(), chi.RouteCtxKey, rctx),
 		)
 
@@ -1176,7 +1176,7 @@ func TestNamedStarRouteCarriesAllCapturedSegments(t *testing.T) {
 		_, _ = w.Write([]byte(chi.URLParam(r, "rest")))
 	})
 	response := httptest.NewRecorder()
-	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/bulletins/archive/2026/march", nil))
+	router.ServeHTTP(response, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/bulletins/archive/2026/march", nil))
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Equal(t, "2026/march", response.Body.String())
 }
@@ -1251,7 +1251,7 @@ func TestTranslateCatchAllForChi(t *testing.T) {
 }
 
 func newAutoHeadRequest(locale, path string, params map[string]string) *http.Request {
-	req := httptest.NewRequest(http.MethodGet, "https://example.com"+path, nil)
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "https://example.com"+path, nil)
 	ctx := daemon_dto.WithPikoRequestCtx(req.Context(), &daemon_dto.PikoRequestCtx{Locale: locale})
 	if params != nil {
 		routeCtx := chi.NewRouteContext()
@@ -1409,7 +1409,7 @@ func TestRedirectToCanonicalSlash(t *testing.T) {
 		{"/totally-unknown", "", false},
 	}
 	for _, tc := range cases {
-		req := httptest.NewRequest(http.MethodGet, "https://example.com"+tc.path, nil)
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com"+tc.path, nil)
 		rec := httptest.NewRecorder()
 		got := redirectToCanonicalSlash(router, rec, req)
 		assert.Equal(t, tc.redirect, got, "path %s", tc.path)
@@ -1426,7 +1426,7 @@ func TestRedirectToCanonicalSlash_PreservesQuery(t *testing.T) {
 	router := chi.NewRouter()
 	router.Get("/fr/articles/", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
 
-	req := httptest.NewRequest(http.MethodGet, "https://example.com/fr/articles?page=2", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/fr/articles?page=2", nil)
 	rec := httptest.NewRecorder()
 
 	assert.True(t, redirectToCanonicalSlash(router, rec, req))
@@ -1493,7 +1493,7 @@ func TestNewNotFoundHandler_AppRouterThroughCatchAll_RendersCustomPage(t *testin
 	)
 	parent := mountAppRouterUnderCatchAll(handler)
 
-	request := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-such-route", nil)
 	recorder := httptest.NewRecorder()
 	parent.ServeHTTP(recorder, request)
 
@@ -1512,7 +1512,7 @@ func TestNewNotFoundHandler_AppRouterThroughCatchAll_PlainWhenNoErrorPage(t *tes
 	)
 	parent := mountAppRouterUnderCatchAll(handler)
 
-	request := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-such-route", nil)
 	recorder := httptest.NewRecorder()
 	parent.ServeHTTP(recorder, request)
 
@@ -1533,7 +1533,7 @@ func TestMountRoutesFromManifest_NotFound_RendersCustomPage(t *testing.T) {
 		RouteSettings: RouteSettings{},
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-such-route", nil)
 	recorder := httptest.NewRecorder()
 	appRouter.ServeHTTP(recorder, request)
 
@@ -1553,7 +1553,7 @@ func TestMountRoutesFromManifest_NotFound_PlainWhenNoErrorPage(t *testing.T) {
 		RouteSettings: RouteSettings{},
 	})
 
-	request := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-such-route", nil)
 	recorder := httptest.NewRecorder()
 	appRouter.ServeHTTP(recorder, request)
 
@@ -1574,6 +1574,7 @@ func TestBuildRouter_InstallsNotFoundHandlerOnMainRouter(t *testing.T) {
 
 	builder := NewHTTPRouterBuilder(nil, "")
 	mainRouter, err := builder.BuildRouter(
+		t.Context(),
 		&daemon_domain.RouterConfig{
 			DistServePath:     "/_piko/dist",
 			ArtefactServePath: "/_piko/artefacts",
@@ -1586,7 +1587,7 @@ func TestBuildRouter_InstallsNotFoundHandlerOnMainRouter(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/no-such-route", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-such-route", nil)
 	recorder := httptest.NewRecorder()
 	mainRouter.ServeHTTP(recorder, request)
 
@@ -1616,6 +1617,7 @@ func TestBuildRouter_NotFoundNamesTheRuntimeVersion(t *testing.T) {
 
 			builder := NewHTTPRouterBuilder(nil, "")
 			mainRouter, err := builder.BuildRouter(
+				t.Context(),
 				&daemon_domain.RouterConfig{DistServePath: "/_piko/dist", ArtefactServePath: "/_piko/artefacts", CoreRuntimeBuild: testCase.build},
 				daemon_domain.RouterDependencies{NotFoundHandler: testCase.notFoundHandler},
 			)
@@ -1647,7 +1649,7 @@ func TestApplyRequestTimeoutBoundsARoute(t *testing.T) {
 			cause = context.Cause(request.Context())
 		}), 10*time.Millisecond)
 
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
 		assert.True(t, hadDeadline, "the route must carry the configured deadline")
 		require.Error(t, cause)
@@ -1662,7 +1664,7 @@ func TestApplyRequestTimeoutBoundsARoute(t *testing.T) {
 			_, hadDeadline = request.Context().Deadline()
 		}), 0)
 
-		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
 		assert.False(t, hadDeadline)
 	})
@@ -1697,7 +1699,7 @@ func TestApplyMiddlewaresEnforcesAuthPolicyWithoutAGuard(t *testing.T) {
 	handler := applyMiddlewares(base, protectedPage(), nil, nil)
 
 	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dashboard", nil))
 
 	assert.False(t, served,
 		"a page declaring AuthPolicy{Required: true} must not be served to an unauthenticated caller "+
@@ -1828,7 +1830,7 @@ func TestProductionFallbackUsesRenderedErrorStatus(t *testing.T) {
 		for _, testCase := range tests {
 			t.Run(fmt.Sprintf("%s/%d", phase, testCase.status), func(t *testing.T) {
 				page := pageErrorContext{Entry: &mockPageEntryViewWithPath{}, Store: &templater_domain.MockManifestStoreView{}, Span: newNoopSpan()}
-				request := httptest.NewRequest(http.MethodGet, "/book", nil)
+				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/book", nil)
 				recorder := httptest.NewRecorder()
 				if phase == "probe" {
 					handlePageProbeError(request.Context(), recorder, request, testCase.err, page)

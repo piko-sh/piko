@@ -227,7 +227,7 @@ func (s *service) GetObject(ctx context.Context, providerName string, params sto
 		return reader, nil
 	}
 
-	l.Trace("File exceeds singleflight threshold, streaming directly",
+	l.Trace(ctx, "File exceeds singleflight threshold, streaming directly",
 		logger_domain.String(logFieldKey, params.Key),
 		logger_domain.Int64(logFieldSize, info.Size),
 		logger_domain.Int64(logFieldThreshold, s.config.SingleflightMemoryThreshold))
@@ -636,7 +636,7 @@ func (s *service) generateFallbackPresignedDownloadURL(ctx context.Context, prov
 
 	downloadURL := s.buildPresignedDownloadURL(token, providerName)
 
-	l.Debug("Generated service-level presigned download URL",
+	l.Debug(ctx, "Generated service-level presigned download URL",
 		logger_domain.String(logFieldProvider, providerName),
 		logger_domain.String("key", params.Key),
 		logger_domain.Duration("expiry", expiry))
@@ -711,7 +711,7 @@ func (s *service) generateFallbackPresignedURL(ctx context.Context, providerName
 
 	uploadURL := s.buildPresignedUploadURL(token, providerName)
 
-	l.Debug("Generated service-level presigned URL",
+	l.Debug(ctx, "Generated service-level presigned URL",
 		logger_domain.String(logFieldProvider, providerName),
 		logger_domain.String("temp_key", tempKey),
 		logger_domain.Duration("expiry", expiry))
@@ -856,7 +856,7 @@ func (s *service) getObjectViaSingleflight(
 	}
 
 	result, err, _ := s.getGroup.Do(cacheKey, func() (any, error) {
-		l.Trace("Singleflight cache miss: fetching from underlying provider",
+		l.Trace(ctx, "Singleflight cache miss: fetching from underlying provider",
 			logger_domain.String(logFieldKey, params.Key), logger_domain.Int64(logFieldSize, size))
 
 		reader, getErr := goroutine.SafeCall1(ctx, "storage.Get", func() (io.ReadCloser, error) { return provider.Get(ctx, params) })
@@ -884,7 +884,7 @@ func (s *service) getObjectViaSingleflight(
 	if !ok {
 		return nil, fmt.Errorf("singleflight operation returned unexpected type for key '%s'", params.Key)
 	}
-	l.Trace("Singleflight cache hit: returning buffered data",
+	l.Trace(ctx, "Singleflight cache hit: returning buffered data",
 		logger_domain.String(logFieldKey, params.Key), logger_domain.Int(logFieldSize, len(data)))
 	return io.NopCloser(bytes.NewReader(data)), nil
 }
@@ -1062,7 +1062,7 @@ func newService(
 	}
 
 	if err := config.PresignConfig.EnsureSecret(); err != nil {
-		l.Warn("Failed to initialise presign secret, presigned uploads disabled",
+		l.Warn(serviceCtx, "Failed to initialise presign secret, presigned uploads disabled",
 			logger_domain.Error(err))
 	}
 	config.PresignConfig.EnsureRIDCache(serviceCtx, DefaultRIDCleanupInterval)
@@ -1114,13 +1114,13 @@ func resolveStorageTempSandbox(ctx context.Context, config *ServiceConfig) safed
 			return sandbox
 		}
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to create temp sandbox via factory, CAS operations may fail",
+		l.Warn(ctx, "Failed to create temp sandbox via factory, CAS operations may fail",
 			logger_domain.Error(err))
 	}
 	sandbox, err := safedisk.NewNoOpSandbox(os.TempDir(), safedisk.ModeReadWrite)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to create temp sandbox, CAS operations may fail",
+		l.Warn(ctx, "Failed to create temp sandbox, CAS operations may fail",
 			logger_domain.Error(err))
 		return nil
 	}
@@ -1151,7 +1151,7 @@ func enableMultipartIfNeeded(
 
 	_, l := logger_domain.From(ctx, log)
 	params.MultipartConfig = new(storage_dto.DefaultMultipartConfig())
-	l.Trace("Automatically enabling multipart upload",
+	l.Trace(ctx, "Automatically enabling multipart upload",
 		logger_domain.String(logFieldKey, params.Key),
 		logger_domain.Int64(logFieldSize, params.Size),
 		logger_domain.String(logFieldProvider, providerName))

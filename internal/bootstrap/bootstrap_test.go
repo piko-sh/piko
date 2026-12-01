@@ -28,9 +28,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 )
 
@@ -335,4 +335,57 @@ func TestBuildOtelSetupOptions_CollectsTheConfiguredComponents(t *testing.T) {
 	require.NotNil(t, opts)
 	assert.Len(t, opts.AdditionalSpanProcessors, 2)
 	assert.Len(t, opts.AdditionalMetricReaders, 2)
+}
+
+type prefixedTestResolver struct {
+	values map[string]string
+}
+
+func (*prefixedTestResolver) GetPrefix() string { return "test:" }
+
+func (r *prefixedTestResolver) Resolve(_ context.Context, value string) (string, error) {
+	return r.values[value], nil
+}
+
+func TestResolveServerConfig_ResolvesOptionPlaceholders(t *testing.T) {
+	t.Cleanup(config_domain.ResetGlobalResolverRegistry)
+
+	baseDir := t.TempDir()
+	t.Setenv("PIKO_TEST_RESOLVER_BASE_DIR", baseDir)
+
+	c := NewContainer(
+		WithBaseDir("env:PIKO_TEST_RESOLVER_BASE_DIR"),
+		WithPublicDomain("test:domain"),
+		WithConfigResolvers(&prefixedTestResolver{values: map[string]string{"domain": "example.com"}}),
+	)
+
+	_, err := resolveServerConfig(&c.serverConfig, c.configServerOverrides, c.configResolvers)
+	require.NoError(t, err)
+
+	require.NotNil(t, c.serverConfig.Paths.BaseDir)
+	assert.Equal(t, baseDir, *c.serverConfig.Paths.BaseDir)
+	require.NotNil(t, c.serverConfig.Network.PublicDomain)
+	assert.Equal(t, "example.com", *c.serverConfig.Network.PublicDomain)
+
+	assert.Equal(t, "test:domain", *c.configServerOverrides.Network.PublicDomain,
+		"the override struct must keep the raw placeholder")
+}
+
+func TestRegisterConfigResolvers_ReachesSecrets(t *testing.T) {
+	t.Cleanup(config_domain.ResetGlobalResolverRegistry)
+	t.Cleanup(config_domain.ResetSecretManager)
+
+	resolver := &prefixedTestResolver{values: map[string]string{"api-key": "s3cret"}}
+	require.NoError(t, registerConfigResolvers([]config_domain.Resolver{resolver}))
+
+	var secret config_domain.Secret[string]
+	require.NoError(t, secret.UnmarshalText([]byte("test:api-key")))
+
+	handle, err := secret.Acquire(t.Context())
+	require.NoError(t, err)
+	defer handle.Release()
+
+	value, err := handle.Value()
+	require.NoError(t, err)
+	assert.Equal(t, "s3cret", value)
 }

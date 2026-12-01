@@ -1,0 +1,5 @@
+{
+  "description": "Nested p-for loops that reuse the item variable name key each inner element by both the outer and the inner index, so rows of different outer items never share a key, and a user-written p-key that names the item variable keeps the item value rather than being rewritten to the index.",
+  "packageName": "testcase_192_nested_loops_reusing_item_name",
+  "isPage": true
+}

@@ -324,7 +324,36 @@ func (d *decoder) unpackCustomEventsMap(fb *ast_schema_gen.TemplateNodeFB) (map[
 // directives, or nil if there are no binds.
 // Returns error when a directive cannot be unpacked.
 func (d *decoder) unpackBindsMap(fb *ast_schema_gen.TemplateNodeFB) (map[string]*ast_domain.Directive, error) {
-	length := fb.BindsLength()
+	return d.unpackDirectiveMap(fb.BindsLength(), fb.Binds, "bind")
+}
+
+// unpackTimelineDirectivesMap extracts the p-timeline directives of a FlatBuffer template
+// node into a map keyed by directive argument.
+//
+// Takes fb (*ast_schema_gen.TemplateNodeFB) which is the FlatBuffer node.
+//
+// Returns map[string]*ast_domain.Directive which maps arguments to their directives, or
+// nil if there are none.
+// Returns error when a directive cannot be unpacked.
+func (d *decoder) unpackTimelineDirectivesMap(fb *ast_schema_gen.TemplateNodeFB) (map[string]*ast_domain.Directive, error) {
+	return d.unpackDirectiveMap(fb.TimelineDirectivesLength(), fb.TimelineDirectives, "timeline")
+}
+
+// unpackDirectiveMap extracts keyed directive entries into a map.
+//
+// Takes length (int) which is the number of entries.
+// Takes entryAt (func(*ast_schema_gen.BindEntryFB, int) bool) which reads the entry at an
+// index.
+// Takes kind (string) which names the map in errors.
+//
+// Returns map[string]*ast_domain.Directive which maps keys to directives, or nil when
+// there are no entries.
+// Returns error when a directive cannot be unpacked.
+func (d *decoder) unpackDirectiveMap(
+	length int,
+	entryAt func(*ast_schema_gen.BindEntryFB, int) bool,
+	kind string,
+) (map[string]*ast_domain.Directive, error) {
 	if length == 0 {
 		return nil, nil
 	}
@@ -335,11 +364,11 @@ func (d *decoder) unpackBindsMap(fb *ast_schema_gen.TemplateNodeFB) (map[string]
 	result := make(map[string]*ast_domain.Directive, length)
 	var entryFB ast_schema_gen.BindEntryFB
 	for i := range length {
-		if fb.Binds(&entryFB, i) {
+		if entryAt(&entryFB, i) {
 			key := string(entryFB.AttributeName())
 			directive, err := d.unpackDirective(entryFB.Directive(&d.dirFB))
 			if err != nil {
-				return nil, fmt.Errorf("failed to unpack directive for bind '%s': %w", key, err)
+				return nil, fmt.Errorf("failed to unpack directive for %s '%s': %w", kind, key, err)
 			}
 			result[key] = directive
 		}

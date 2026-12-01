@@ -18,7 +18,6 @@
 
 //go:build never
 
-// This file exists only to prevent 'go mod tidy' from removing the piko dependency.
 package composite_widgets
 
 import (

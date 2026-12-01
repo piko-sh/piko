@@ -136,56 +136,56 @@ func assertNodesAreEqual(t *testing.T, expected, actual *ast_domain.TemplateNode
 	for i := range expected.Attributes {
 		require.Equal(t, expected.Attributes[i], actual.Attributes[i], "Attribute mismatch at %s.Attributes[%d]", path, i)
 	}
-	require.Len(t, actual.DynamicAttributes, len(expected.DynamicAttributes), "DynamicAttributes length mismatch at %s", path)
-	for i := range expected.DynamicAttributes {
-		assertDynamicAttributesAreEqual(t, &expected.DynamicAttributes[i], &actual.DynamicAttributes[i], path+".DynamicAttributes["+strconv.Itoa(i)+"]")
+	require.Len(t, actual.DynamicAttributes(), len(expected.DynamicAttributes()), "DynamicAttributes length mismatch at %s", path)
+	for i := range expected.DynamicAttributes() {
+		assertDynamicAttributesAreEqual(t, &expected.DynamicAttributes()[i], &actual.DynamicAttributes()[i], path+".DynamicAttributes["+strconv.Itoa(i)+"]")
 	}
-	require.Len(t, actual.RichText, len(expected.RichText), "RichText length mismatch at %s", path)
-	for i := range expected.RichText {
-		assertTextPartsAreEqual(t, &expected.RichText[i], &actual.RichText[i], path+".RichText["+strconv.Itoa(i)+"]")
+	require.Len(t, actual.RichText(), len(expected.RichText()), "RichText length mismatch at %s", path)
+	for i := range expected.RichText() {
+		assertTextPartsAreEqual(t, &expected.RichText()[i], &actual.RichText()[i], path+".RichText["+strconv.Itoa(i)+"]")
 	}
-	require.Len(t, actual.Directives, len(expected.Directives), "Directives length mismatch at %s", path)
-	for i := range expected.Directives {
-		assertDirectivesAreEqual(t, &expected.Directives[i], &actual.Directives[i], path+".Directives["+strconv.Itoa(i)+"]")
+	require.Len(t, actual.Directives(), len(expected.Directives()), "Directives length mismatch at %s", path)
+	for i := range expected.Directives() {
+		assertDirectivesAreEqual(t, &expected.Directives()[i], &actual.Directives()[i], path+".Directives["+strconv.Itoa(i)+"]")
 	}
 
-	assertDirectivesAreEqual(t, expected.DirIf, actual.DirIf, path+".DirIf")
-	assertDirectivesAreEqual(t, expected.DirElseIf, actual.DirElseIf, path+".DirElseIf")
-	assertDirectivesAreEqual(t, expected.DirElse, actual.DirElse, path+".DirElse")
-	assertDirectivesAreEqual(t, expected.DirFor, actual.DirFor, path+".DirFor")
-	assertDirectivesAreEqual(t, expected.DirShow, actual.DirShow, path+".DirShow")
-	assertDirectivesAreEqual(t, expected.DirModel, actual.DirModel, path+".DirModel")
-	assertDirectivesAreEqual(t, expected.DirRef, actual.DirRef, path+".DirRef")
-	assertDirectivesAreEqual(t, expected.DirMemo, actual.DirMemo, path+".DirMemo")
-	assertDirectivesAreEqual(t, expected.DirClass, actual.DirClass, path+".DirClass")
-	assertDirectivesAreEqual(t, expected.DirStyle, actual.DirStyle, path+".DirStyle")
-	assertDirectivesAreEqual(t, expected.DirText, actual.DirText, path+".DirText")
-	assertDirectivesAreEqual(t, expected.DirHTML, actual.DirHTML, path+".DirHTML")
-	assertDirectivesAreEqual(t, expected.DirKey, actual.DirKey, path+".DirKey")
-	assertDirectivesAreEqual(t, expected.DirContext, actual.DirContext, path+".DirContext")
-	assertDirectivesAreEqual(t, expected.DirScaffold, actual.DirScaffold, path+".DirScaffold")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveIf), actual.GetDirective(ast_domain.DirectiveIf), path+".DirIf")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveElseIf), actual.GetDirective(ast_domain.DirectiveElseIf), path+".DirElseIf")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveElse), actual.GetDirective(ast_domain.DirectiveElse), path+".DirElse")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveFor), actual.GetDirective(ast_domain.DirectiveFor), path+".DirFor")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveShow), actual.GetDirective(ast_domain.DirectiveShow), path+".DirShow")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveModel), actual.GetDirective(ast_domain.DirectiveModel), path+".DirModel")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveRef), actual.GetDirective(ast_domain.DirectiveRef), path+".DirRef")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveMemo), actual.GetDirective(ast_domain.DirectiveMemo), path+".DirMemo")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveClass), actual.GetDirective(ast_domain.DirectiveClass), path+".DirClass")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveStyle), actual.GetDirective(ast_domain.DirectiveStyle), path+".DirStyle")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveText), actual.GetDirective(ast_domain.DirectiveText), path+".DirText")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveHTML), actual.GetDirective(ast_domain.DirectiveHTML), path+".DirHTML")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveKey), actual.GetDirective(ast_domain.DirectiveKey), path+".DirKey")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveContext), actual.GetDirective(ast_domain.DirectiveContext), path+".DirContext")
+	assertDirectivesAreEqual(t, expected.GetDirective(ast_domain.DirectiveScaffold), actual.GetDirective(ast_domain.DirectiveScaffold), path+".DirScaffold")
 	assertExprsAreEqual(t, expected.Key, actual.Key, path+".Key")
 
-	require.Equal(t, len(expected.OnEvents), len(actual.OnEvents), "OnEvents map length mismatch at %s", path)
-	for k, v := range expected.OnEvents {
-		require.Contains(t, actual.OnEvents, k, "Missing key '%s' in OnEvents map at %s", k, path)
-		require.Len(t, actual.OnEvents[k], len(v), "Directive slice length mismatch for OnEvents key '%s' at %s", k, path)
+	require.Equal(t, len(expected.OnEvents()), len(actual.OnEvents()), "OnEvents map length mismatch at %s", path)
+	for k, v := range expected.OnEvents() {
+		require.Contains(t, actual.OnEvents(), k, "Missing key '%s' in OnEvents map at %s", k, path)
+		require.Len(t, actual.OnEvents()[k], len(v), "Directive slice length mismatch for OnEvents key '%s' at %s", k, path)
 		for i := range v {
-			assertDirectivesAreEqual(t, &v[i], &actual.OnEvents[k][i], path+".OnEvents["+k+"]["+strconv.Itoa(i)+"]")
+			assertDirectivesAreEqual(t, &v[i], &actual.OnEvents()[k][i], path+".OnEvents["+k+"]["+strconv.Itoa(i)+"]")
 		}
 	}
-	require.Equal(t, len(expected.CustomEvents), len(actual.CustomEvents), "CustomEvents map length mismatch at %s", path)
-	for k, v := range expected.CustomEvents {
-		require.Contains(t, actual.CustomEvents, k)
-		require.Len(t, actual.CustomEvents[k], len(v))
+	require.Equal(t, len(expected.CustomEvents()), len(actual.CustomEvents()), "CustomEvents map length mismatch at %s", path)
+	for k, v := range expected.CustomEvents() {
+		require.Contains(t, actual.CustomEvents(), k)
+		require.Len(t, actual.CustomEvents()[k], len(v))
 		for i := range v {
-			assertDirectivesAreEqual(t, &v[i], &actual.CustomEvents[k][i], path+".CustomEvents["+k+"]["+strconv.Itoa(i)+"]")
+			assertDirectivesAreEqual(t, &v[i], &actual.CustomEvents()[k][i], path+".CustomEvents["+k+"]["+strconv.Itoa(i)+"]")
 		}
 	}
-	require.Equal(t, len(expected.Binds), len(actual.Binds), "Binds map length mismatch at %s", path)
-	for k, v := range expected.Binds {
-		require.Contains(t, actual.Binds, k)
-		assertDirectivesAreEqual(t, v, actual.Binds[k], path+".Binds["+k+"]")
+	require.Equal(t, len(expected.Binds()), len(actual.Binds()), "Binds map length mismatch at %s", path)
+	for k, v := range expected.Binds() {
+		require.Contains(t, actual.Binds(), k)
+		assertDirectivesAreEqual(t, v, actual.Binds()[k], path+".Binds["+k+"]")
 	}
 
 	assertGoAnnotationsAreEqual(t, expected.GoAnnotations, actual.GoAnnotations, path+".GoAnnotations")
@@ -396,7 +396,7 @@ func TestSerialisation_MemoDirectiveRoundTrip(t *testing.T) {
 			basePath, err := filepath.Abs(".")
 			require.NoError(t, err)
 			original := ast_domain.SanitiseForEncoding(mustParse(t, tc.source), basePath)
-			require.NotNil(t, original.RootNodes[0].DirMemo, "the parse must produce a memo directive to round-trip")
+			require.NotNil(t, original.RootNodes[0].GetDirective(ast_domain.DirectiveMemo), "the parse must produce a memo directive to round-trip")
 
 			data, err := ast_adapters.EncodeAST(original)
 			require.NoError(t, err)
@@ -405,7 +405,7 @@ func TestSerialisation_MemoDirectiveRoundTrip(t *testing.T) {
 			require.NoError(t, err)
 			require.NotEmpty(t, decoded.RootNodes)
 
-			require.NotNil(t, decoded.RootNodes[0].DirMemo, "DirMemo must survive the flatbuffer round-trip")
+			require.NotNil(t, decoded.RootNodes[0].GetDirective(ast_domain.DirectiveMemo), "DirMemo must survive the flatbuffer round-trip")
 			assertASTsAreEqual(t, original, decoded)
 		})
 	}
@@ -424,26 +424,10 @@ func TestSerialisation_EveryDirectiveSlotRoundTrips(t *testing.T) {
 		return &ast_domain.Directive{Type: kind, RawExpression: raw}
 	}
 
-	node := &ast_domain.TemplateNode{
-		NodeType:    ast_domain.NodeElement,
-		TagName:     "li",
-		DirIf:       directive(ast_domain.DirectiveIf, "showIf"),
-		DirElseIf:   directive(ast_domain.DirectiveElseIf, "showElseIf"),
-		DirElse:     directive(ast_domain.DirectiveElse, "showElse"),
-		DirFor:      directive(ast_domain.DirectiveFor, "rows"),
-		DirShow:     directive(ast_domain.DirectiveShow, "visible"),
-		DirKey:      directive(ast_domain.DirectiveKey, "rowID"),
-		DirMemo:     directive(ast_domain.DirectiveMemo, "row"),
-		DirContext:  directive(ast_domain.DirectiveContext, "scope"),
-		DirModel:    directive(ast_domain.DirectiveModel, "value"),
-		DirRef:      rawDirective(ast_domain.DirectiveRef, "rowRef"),
-		DirSlot:     rawDirective(ast_domain.DirectiveSlot, "header"),
-		DirClass:    directive(ast_domain.DirectiveClass, "classes"),
-		DirStyle:    directive(ast_domain.DirectiveStyle, "styles"),
-		DirText:     directive(ast_domain.DirectiveText, "label"),
-		DirHTML:     directive(ast_domain.DirectiveHTML, "body"),
-		DirScaffold: rawDirective(ast_domain.DirectiveScaffold, "true"),
-	}
+	node := (&ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "li",
+	}).SetDirective(ast_domain.DirectiveIf, directive(ast_domain.DirectiveIf, "showIf")).SetDirective(ast_domain.DirectiveElseIf, directive(ast_domain.DirectiveElseIf, "showElseIf")).SetDirective(ast_domain.DirectiveElse, directive(ast_domain.DirectiveElse, "showElse")).SetDirective(ast_domain.DirectiveFor, directive(ast_domain.DirectiveFor, "rows")).SetDirective(ast_domain.DirectiveShow, directive(ast_domain.DirectiveShow, "visible")).SetDirective(ast_domain.DirectiveKey, directive(ast_domain.DirectiveKey, "rowID")).SetDirective(ast_domain.DirectiveMemo, directive(ast_domain.DirectiveMemo, "row")).SetDirective(ast_domain.DirectiveContext, directive(ast_domain.DirectiveContext, "scope")).SetDirective(ast_domain.DirectiveModel, directive(ast_domain.DirectiveModel, "value")).SetDirective(ast_domain.DirectiveRef, rawDirective(ast_domain.DirectiveRef, "rowRef")).SetDirective(ast_domain.DirectiveSlot, rawDirective(ast_domain.DirectiveSlot, "header")).SetDirective(ast_domain.DirectiveClass, directive(ast_domain.DirectiveClass, "classes")).SetDirective(ast_domain.DirectiveStyle, directive(ast_domain.DirectiveStyle, "styles")).SetDirective(ast_domain.DirectiveText, directive(ast_domain.DirectiveText, "label")).SetDirective(ast_domain.DirectiveHTML, directive(ast_domain.DirectiveHTML, "body")).SetDirective(ast_domain.DirectiveScaffold, rawDirective(ast_domain.DirectiveScaffold, "true"))
 
 	sourcePath := "everything.pkc"
 	original := &ast_domain.TemplateAST{
@@ -463,22 +447,22 @@ func TestSerialisation_EveryDirectiveSlotRoundTrips(t *testing.T) {
 
 	decodedNode := decoded.RootNodes[0]
 	for name, got := range map[string]*ast_domain.Directive{
-		"DirIf":       decodedNode.DirIf,
-		"DirElseIf":   decodedNode.DirElseIf,
-		"DirElse":     decodedNode.DirElse,
-		"DirFor":      decodedNode.DirFor,
-		"DirShow":     decodedNode.DirShow,
-		"DirKey":      decodedNode.DirKey,
-		"DirMemo":     decodedNode.DirMemo,
-		"DirContext":  decodedNode.DirContext,
-		"DirModel":    decodedNode.DirModel,
-		"DirRef":      decodedNode.DirRef,
-		"DirSlot":     decodedNode.DirSlot,
-		"DirClass":    decodedNode.DirClass,
-		"DirStyle":    decodedNode.DirStyle,
-		"DirText":     decodedNode.DirText,
-		"DirHTML":     decodedNode.DirHTML,
-		"DirScaffold": decodedNode.DirScaffold,
+		"DirIf":       decodedNode.GetDirective(ast_domain.DirectiveIf),
+		"DirElseIf":   decodedNode.GetDirective(ast_domain.DirectiveElseIf),
+		"DirElse":     decodedNode.GetDirective(ast_domain.DirectiveElse),
+		"DirFor":      decodedNode.GetDirective(ast_domain.DirectiveFor),
+		"DirShow":     decodedNode.GetDirective(ast_domain.DirectiveShow),
+		"DirKey":      decodedNode.GetDirective(ast_domain.DirectiveKey),
+		"DirMemo":     decodedNode.GetDirective(ast_domain.DirectiveMemo),
+		"DirContext":  decodedNode.GetDirective(ast_domain.DirectiveContext),
+		"DirModel":    decodedNode.GetDirective(ast_domain.DirectiveModel),
+		"DirRef":      decodedNode.GetDirective(ast_domain.DirectiveRef),
+		"DirSlot":     decodedNode.GetDirective(ast_domain.DirectiveSlot),
+		"DirClass":    decodedNode.GetDirective(ast_domain.DirectiveClass),
+		"DirStyle":    decodedNode.GetDirective(ast_domain.DirectiveStyle),
+		"DirText":     decodedNode.GetDirective(ast_domain.DirectiveText),
+		"DirHTML":     decodedNode.GetDirective(ast_domain.DirectiveHTML),
+		"DirScaffold": decodedNode.GetDirective(ast_domain.DirectiveScaffold),
 	} {
 		require.NotNilf(t, got, "%s was dropped by the round-trip", name)
 	}
@@ -515,83 +499,115 @@ func TestSerialisation_DirectiveEncodeFailureNamesTheSlot(t *testing.T) {
 		wantSlot string
 	}{
 		{
-			name:     "DirIf",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirIf = d },
+			name: "DirIf",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveIf, d)
+			},
 			wantSlot: "DirIf",
 		},
 		{
-			name:     "DirElseIf",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirElseIf = d },
+			name: "DirElseIf",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveElseIf, d)
+			},
 			wantSlot: "DirElseIf",
 		},
 		{
-			name:     "DirElse",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirElse = d },
+			name: "DirElse",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveElse, d)
+			},
 			wantSlot: "DirElse",
 		},
 		{
-			name:     "DirFor",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirFor = d },
+			name: "DirFor",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveFor, d)
+			},
 			wantSlot: "DirFor",
 		},
 		{
-			name:     "DirShow",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirShow = d },
+			name: "DirShow",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveShow, d)
+			},
 			wantSlot: "DirShow",
 		},
 		{
-			name:     "DirKey",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirKey = d },
+			name: "DirKey",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveKey, d)
+			},
 			wantSlot: "DirKey",
 		},
 		{
-			name:     "DirMemo",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirMemo = d },
+			name: "DirMemo",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveMemo, d)
+			},
 			wantSlot: "DirMemo",
 		},
 		{
-			name:     "DirContext",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirContext = d },
+			name: "DirContext",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveContext, d)
+			},
 			wantSlot: "DirContext",
 		},
 		{
-			name:     "DirModel",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirModel = d },
+			name: "DirModel",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveModel, d)
+			},
 			wantSlot: "DirModel",
 		},
 		{
-			name:     "DirRef",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirRef = d },
+			name: "DirRef",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveRef, d)
+			},
 			wantSlot: "DirRef",
 		},
 		{
-			name:     "DirSlot",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirSlot = d },
+			name: "DirSlot",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveSlot, d)
+			},
 			wantSlot: "DirSlot",
 		},
 		{
-			name:     "DirClass",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirClass = d },
+			name: "DirClass",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveClass, d)
+			},
 			wantSlot: "DirClass",
 		},
 		{
-			name:     "DirStyle",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirStyle = d },
+			name: "DirStyle",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveStyle, d)
+			},
 			wantSlot: "DirStyle",
 		},
 		{
-			name:     "DirText",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirText = d },
+			name: "DirText",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveText, d)
+			},
 			wantSlot: "DirText",
 		},
 		{
-			name:     "DirHTML",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirHTML = d },
+			name: "DirHTML",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveHTML, d)
+			},
 			wantSlot: "DirHTML",
 		},
 		{
-			name:     "DirScaffold",
-			apply:    func(node *ast_domain.TemplateNode, d *ast_domain.Directive) { node.DirScaffold = d },
+			name: "DirScaffold",
+			apply: func(node *ast_domain.TemplateNode, d *ast_domain.Directive) {
+				node.SetDirective(ast_domain.DirectiveScaffold, d)
+			},
 			wantSlot: "DirScaffold",
 		},
 	}
