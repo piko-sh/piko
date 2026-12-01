@@ -320,3 +320,22 @@ func TestFbsFileCache_Delete_WithInjectedSandbox(t *testing.T) {
 		assert.Contains(t, err.Error(), "failed to delete cache file")
 	})
 }
+
+func TestFbsFileCache_SetDoesNotWriteTheCallersAST(t *testing.T) {
+	t.Parallel()
+
+	cache, err := newFbsFileCache(fbsFileCacheConfig{
+		BaseDir: "/cache",
+		Sandbox: safedisk.NewMockSandbox("/cache", safedisk.ModeReadWrite),
+	})
+	require.NoError(t, err)
+	defer cache.Shutdown(context.Background())
+	ast := newTestAST("caller-owned")
+
+	require.NoError(t, cache.SetWithTTL(t.Context(), "key", ast, time.Minute))
+
+	assert.Nil(t, ast.ExpiresAtUnixNano, "the expiry goes into the file, not onto an AST readers may already hold")
+	stored, err := cache.Get(t.Context(), "key")
+	require.NoError(t, err)
+	require.NotNil(t, stored.ExpiresAtUnixNano, "the stored entry still carries its expiry")
+}

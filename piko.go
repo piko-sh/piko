@@ -33,7 +33,6 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
-	"piko.sh/piko/components"
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/bootstrap/embedregistry"
 	"piko.sh/piko/internal/component/component_dto"
@@ -300,13 +299,13 @@ func (s *SSRServer) RegisterLifecycle(component LifecycleComponent) {
 //
 // Returns error when the container fails to initialise.
 func (s *SSRServer) Setup() error {
-	deps := &bootstrap.Dependencies{
+	dependencies := &bootstrap.Dependencies{
 		AppRouter:           s.AppRouter,
 		InterpreterPool:     nil,
 		InterpreterProvider: nil,
 	}
 
-	container, err := bootstrap.ConfigAndContainer(context.Background(), deps, s.options...)
+	container, err := bootstrap.ConfigAndContainer(context.Background(), dependencies, s.options...)
 	if err != nil {
 		return fmt.Errorf("failed to initialise container: %w", err)
 	}
@@ -373,32 +372,25 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 			runMode, GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL, RunModeDevInterpreted)
 	}
 
-	deps := &bootstrap.Dependencies{
+	dependencies := &bootstrap.Dependencies{
 		AppRouter:           s.AppRouter,
 		InterpreterPool:     nil,
 		InterpreterProvider: nil,
 	}
 
 	if runMode == RunModeDevInterpreted {
-		if err := s.prepareInterpretedDeps(ctx, deps); err != nil {
+		if err := s.prepareInterpretedDependencies(ctx, dependencies); err != nil {
 			return fmt.Errorf("preparing interpreted dependencies: %w", err)
 		}
 	}
 
-	container, err := s.ensureContainer(ctx, deps, runMode)
+	container, err := s.ensureContainer(ctx, dependencies, runMode)
 	if err != nil {
 		return err
 	}
 
 	if runMode == RunModeDevInterpreted {
-		s.stopPreviousDaemon(ctx, container)
-
-		daemon, daemonErr := bootstrap.Daemon(ctx, runMode, container, deps)
-		if daemonErr != nil {
-			return fmt.Errorf("failed to build daemon for dev-i mode: %w", daemonErr)
-		}
-		s.daemon = daemon
-		return nil
+		return s.replaceInterpretedDaemon(ctx, container, dependencies)
 	}
 
 	if err := bootstrap.BuildProject(ctx, runMode, container); err != nil {
@@ -418,60 +410,6 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 	return nil
 }
 
-// withEmbeddedDefaults prepends the embedded-runtime options when applicable.
-//
-// The defaults are prepended when a piko_embed-tagged build registered a payload and the
-// run mode is production. Prepending means explicit user options still win (options apply
-// in order, last writer wins), mirroring how the log-level default is applied.
-// Development modes never pick the payload up, so a tagged binary run as dev keeps
-// serving from files.
-//
-// Takes runMode (string) which is the requested run mode.
-// Takes options ([]bootstrap.Option) which are the user's options.
-//
-// Returns []bootstrap.Option with the embedded defaults prepended when applicable.
-func withEmbeddedDefaults(runMode string, options []bootstrap.Option) []bootstrap.Option {
-	if runMode != RunModeProd {
-		return options
-	}
-	fsys, manifest, ok := embedregistry.Payload()
-	if !ok {
-		return options
-	}
-	return append([]bootstrap.Option{
-		bootstrap.WithEmbeddedPikoFolder(fsys),
-		bootstrap.WithEmbeddedManifest(manifest),
-	}, options...)
-}
-
-// withCoreRuntimeBuild prepends the option that picks the core runtime build for the run
-// mode.
-//
-// It is set when the container is created, before any service exists, so the renderer and
-// the router always agree on the build and the SRI hash in each page matches the bytes
-// served.
-//
-// Takes runMode (string) which is the requested run mode.
-// Takes options ([]bootstrap.Option) which are the other container options.
-//
-// Returns []bootstrap.Option with the build option prepended.
-func withCoreRuntimeBuild(runMode string, options []bootstrap.Option) []bootstrap.Option {
-	return append([]bootstrap.Option{bootstrap.WithCoreRuntimeBuild(coreRuntimeBuildFor(runMode))}, options...)
-}
-
-// coreRuntimeBuildFor returns the core runtime build a run mode sends.
-//
-// Takes runMode (string) which is the requested run mode.
-//
-// Returns daemon_frontend.CoreRuntimeBuild which is the minified build for production and
-// the unminified build for every other mode.
-func coreRuntimeBuildFor(runMode string) daemon_frontend.CoreRuntimeBuild {
-	if build, found := coreRuntimeBuilds[runMode]; found {
-		return build
-	}
-	return daemon_frontend.CoreRuntimeBuildDevelopment
-}
-
 // Run is the high-level API for starting the Piko server. It spawns a goroutine that
 // listens for shutdown signals and runs until a shutdown signal is received.
 //
@@ -486,12 +424,12 @@ func (s *SSRServer) Run(runMode string) error {
 	ctx, l := logger_domain.From(ctx, log)
 	l = l.With(logger_domain.String(logger_domain.FieldStrContext, "piko.Run"))
 
-	deps, err := s.buildDependencies(ctx, runMode)
+	dependencies, err := s.buildDependencies(ctx, runMode)
 	if err != nil {
 		return err
 	}
 
-	container, err := bootstrap.ConfigAndContainer(ctx, deps, withCoreRuntimeBuild(runMode, withEmbeddedDefaults(runMode, s.options))...)
+	container, err := bootstrap.ConfigAndContainer(ctx, dependencies, withCoreRuntimeBuild(runMode, withEmbeddedDefaults(runMode, s.options))...)
 	if err != nil {
 		return fmt.Errorf("failed during configuration bootstrap: %w", err)
 	}
@@ -501,19 +439,8 @@ func (s *SSRServer) Run(runMode string) error {
 		return err
 	}
 
-	isDevMode := runMode == RunModeDev || runMode == RunModeDevInterpreted
-	if isDevMode {
-		if container.IsDevHotreloadEnabled() {
-			container.AddFrontendModule(daemon_frontend.ModuleDev, nil)
-		}
-		if container.IsDevWidgetEnabled() {
-			container.AddExternalComponents(components.Dev()...)
-			daemon_frontend.SetDevWidgetHTML("<piko-dev-widget></piko-dev-widget>")
-		}
-	}
-
-	if err := performGlobalSetup(ctx, container, isDevMode); err != nil {
-		return fmt.Errorf("performing global setup: %w", err)
+	if err := prepareContainerForMode(ctx, container, runMode); err != nil {
+		return err
 	}
 
 	defer func() {
@@ -538,7 +465,7 @@ func (s *SSRServer) Run(runMode string) error {
 		return fmt.Errorf("failed to start lifecycle components: %w", err)
 	}
 
-	return s.startAndRunDaemon(ctx, runMode, container, deps)
+	return s.startAndRunDaemon(ctx, runMode, container, dependencies)
 }
 
 // Close performs graceful cleanup of all services created during Generate(). Call this
@@ -595,25 +522,25 @@ func (s *SSRServer) GetHandler() http.Handler {
 //
 // Returns error when the container cannot be initialised or the retire fails.
 func (s *SSRServer) RetireRelease(ctx context.Context, release string) error {
-	deps, err := s.buildDependencies(ctx, RunModeProd)
+	dependencies, err := s.buildDependencies(ctx, RunModeProd)
 	if err != nil {
 		return fmt.Errorf("building dependencies to retire release %q: %w", release, err)
 	}
-	container, err := s.ensureContainer(ctx, deps, RunModeProd)
+	container, err := s.ensureContainer(ctx, dependencies, RunModeProd)
 	if err != nil {
 		return fmt.Errorf("initialising container to retire release %q: %w", release, err)
 	}
 	return container.RetireRegistryRelease(ctx, release)
 }
 
-// prepareInterpretedDeps configures interpreter-specific dependencies for dev-i mode. It
-// builds the interpreter pool and loads the provider's queued modules into it once, under
-// the application context, so a module that fails to load stops startup.
+// prepareInterpretedDependencies builds the interpreter pool and loads queued modules for
+// interpreted development. Module load failures prevent startup.
 //
-// Takes deps (*bootstrap.Dependencies) which receives the interpreter pool and provider.
+// Takes dependencies (*bootstrap.Dependencies) which receives the interpreter pool and
+// provider.
 //
 // Returns error when no interpreter provider has been set or a module fails to load.
-func (s *SSRServer) prepareInterpretedDeps(ctx context.Context, deps *bootstrap.Dependencies) error {
+func (s *SSRServer) prepareInterpretedDependencies(ctx context.Context, dependencies *bootstrap.Dependencies) error {
 	if s.interpreterProvider == nil {
 		return errors.New("dev-i mode requires an interpreter provider; call WithInterpreterProvider() first")
 	}
@@ -624,125 +551,84 @@ func (s *SSRServer) prepareInterpretedDeps(ctx context.Context, deps *bootstrap.
 	if err := pool.LoadModules(ctx); err != nil {
 		return fmt.Errorf("loading interpreter modules: %w", err)
 	}
-	deps.InterpreterPool = pool
-	deps.InterpreterProvider = s.interpreterProvider
+	dependencies.InterpreterPool = pool
+	dependencies.InterpreterProvider = s.interpreterProvider
 	return nil
 }
 
-// stopPreviousDaemon stops and clears the daemon from a prior dev-interpreted rebuild,
-// invalidates the coordinator service so its cached state is dropped, and runs the
-// pre-build hook. Stop and invalidate failures are logged rather than returned because a
-// rebuild should still proceed; both are best-effort teardown of the previous run.
+// replaceInterpretedDaemon stops the previous dev-i daemon, resets the services it owned
+// and builds the next one.
 //
-// Takes container (*bootstrap.Container) which provides the coordinator service.
-func (s *SSRServer) stopPreviousDaemon(ctx context.Context, container *bootstrap.Container) {
-	if s.daemon == nil {
-		return
+// Takes container (*bootstrap.Container) which owns the dev-i services.
+// Takes dependencies (*bootstrap.Dependencies) which carries the interpreter.
+//
+// Returns error when the previous daemon cannot be stopped or the next cannot be built.
+func (s *SSRServer) replaceInterpretedDaemon(ctx context.Context, container *bootstrap.Container, dependencies *bootstrap.Dependencies) error {
+	if err := s.stopPreviousDaemon(ctx, container); err != nil {
+		return err
 	}
-
-	ctx, l := logger_domain.From(ctx, log)
-	stopCtx, stopCancel := context.WithTimeoutCause(ctx, serverStopTimeout,
-		errors.New("stopping previous daemon exceeded 10s timeout"))
-	if stopErr := s.daemon.Stop(stopCtx); stopErr != nil {
-		l.Warn("Failed to stop previous daemon during dev rebuild", logger_domain.Error(stopErr))
+	daemon, err := bootstrap.Daemon(ctx, RunModeDevInterpreted, container, dependencies)
+	if err != nil {
+		return fmt.Errorf("failed to build daemon for dev-i mode: %w", err)
 	}
-	stopCancel()
-	s.daemon = nil
+	s.daemon = daemon
+	return nil
+}
 
-	if coordService, err := container.GetCoordinatorService(); err == nil {
-		if invalidateErr := coordService.Invalidate(ctx); invalidateErr != nil {
-			l.Warn("Failed to invalidate coordinator service during dev rebuild", logger_domain.Error(invalidateErr))
+// stopPreviousDaemon stops the previous interpreted daemon before resetting its services
+// and running the pre-build hook.
+//
+// A stop failure prevents the reset because the daemon may still use its services.
+//
+// Takes container (*bootstrap.Container) which owns the dev-i services.
+//
+// Returns error when the previous daemon cannot be stopped.
+func (s *SSRServer) stopPreviousDaemon(ctx context.Context, container *bootstrap.Container) error {
+	if s.daemon != nil {
+		stopCtx, stopCancel := context.WithTimeoutCause(ctx, serverStopTimeout,
+			errors.New("stopping previous daemon exceeded 10s timeout"))
+		stopErr := s.daemon.Stop(stopCtx)
+		stopCancel()
+		if stopErr != nil {
+			return fmt.Errorf("stopping the previous dev-i daemon: %w", stopErr)
 		}
+		s.daemon = nil
 	}
+
+	container.ResetInterpretedServices(ctx)
 
 	if s.PreBuildHook != nil {
 		s.PreBuildHook()
 	}
+	return nil
 }
 
 // ensureContainer creates and initialises the bootstrap Container if one has not already
 // been assigned. Dev mode front-end modules and global setup are applied on first
 // creation.
 //
-// Takes deps (*bootstrap.Dependencies) which provides the application dependencies.
+// Takes dependencies (*bootstrap.Dependencies) which provides the application
+// dependencies.
 // Takes runMode (string) which is either a run mode (prod, dev, dev-interpreted) or a
 // generate mode (all, manifest, assets, sql).
 //
 // Returns *bootstrap.Container which is the initialised container.
 // Returns error when configuration bootstrap or global setup fails.
-func (s *SSRServer) ensureContainer(ctx context.Context, deps *bootstrap.Dependencies, runMode string) (*bootstrap.Container, error) {
+func (s *SSRServer) ensureContainer(ctx context.Context, dependencies *bootstrap.Dependencies, runMode string) (*bootstrap.Container, error) {
 	if s.Container != nil {
 		return s.Container, nil
 	}
 
-	container, err := bootstrap.ConfigAndContainer(ctx, deps, withCoreRuntimeBuild(runMode, s.options)...)
+	container, err := bootstrap.ConfigAndContainer(ctx, dependencies, withCoreRuntimeBuild(runMode, s.options)...)
 	if err != nil {
 		return nil, fmt.Errorf("failed during configuration bootstrap for generate command: %w", err)
 	}
 	s.Container = container
 
-	if productionMode := seoProductionSignal(runMode); productionMode != nil {
-		container.SetSEOProductionMode(*productionMode)
+	if err := prepareContainerForMode(ctx, container, runMode); err != nil {
+		return nil, err
 	}
-
-	isDevMode := runMode == RunModeDev || runMode == RunModeDevInterpreted
-	if isDevMode {
-		if container.IsDevHotreloadEnabled() {
-			container.AddFrontendModule(daemon_frontend.ModuleDev, nil)
-		}
-		if container.IsDevWidgetEnabled() {
-			container.AddExternalComponents(components.Dev()...)
-			daemon_frontend.SetDevWidgetHTML("<piko-dev-widget></piko-dev-widget>")
-		}
-	}
-
-	if err := performGlobalSetup(ctx, container, isDevMode); err != nil {
-		return nil, fmt.Errorf("performing global setup: %w", err)
-	}
-
 	return container, nil
-}
-
-// isRunMode reports whether mode names a run mode (prod, dev, dev-interpreted) rather
-// than a generate mode (all, manifest, assets, sql).
-//
-// Takes mode (string) which is the requested run or generate mode.
-//
-// Returns bool which is true when mode is a run mode.
-func isRunMode(mode string) bool {
-	switch mode {
-	case RunModeProd, RunModeDev, RunModeDevInterpreted:
-		return true
-	default:
-		return false
-	}
-}
-
-// isGenerateMode reports whether mode names a generate mode (all, manifest, assets, sql).
-//
-// Takes mode (string) which is the requested generate mode.
-//
-// Returns bool which is true when mode is a generate mode.
-func isGenerateMode(mode string) bool {
-	switch mode {
-	case GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL:
-		return true
-	default:
-		return false
-	}
-}
-
-// seoProductionSignal reports whether a mode says the build is for production, and
-// returns nil when the mode says nothing about it.
-//
-// Takes mode (string) which is the requested run or generate mode.
-//
-// Returns *bool which is the production signal, or nil when the mode carries none.
-func seoProductionSignal(mode string) *bool {
-	if !isRunMode(mode) {
-		return nil
-	}
-	return new(mode == RunModeProd)
 }
 
 // installCrashOutput wires the runtime crash mirror into the running process.
@@ -782,19 +668,19 @@ func (*SSRServer) installCrashOutput(ctx context.Context, container *bootstrap.C
 // Returns error when dev-i mode is requested but no interpreter provider is set, or its
 // modules fail to load.
 func (s *SSRServer) buildDependencies(ctx context.Context, runMode string) (*bootstrap.Dependencies, error) {
-	deps := &bootstrap.Dependencies{
+	dependencies := &bootstrap.Dependencies{
 		AppRouter:           s.AppRouter,
 		InterpreterPool:     nil,
 		InterpreterProvider: nil,
 	}
 
 	if runMode == RunModeDevInterpreted {
-		if err := s.prepareInterpretedDeps(ctx, deps); err != nil {
+		if err := s.prepareInterpretedDependencies(ctx, dependencies); err != nil {
 			return nil, err
 		}
 	}
 
-	return deps, nil
+	return dependencies, nil
 }
 
 // startAndRunDaemon bootstraps and runs the daemon service.
@@ -802,11 +688,12 @@ func (s *SSRServer) buildDependencies(ctx context.Context, runMode string) (*boo
 // Takes runMode (string) which specifies the execution mode (prod, dev, or
 // dev-interpreted).
 // Takes container (*bootstrap.Container) which provides the application container.
-// Takes deps (*bootstrap.Dependencies) which provides the application dependencies.
+// Takes dependencies (*bootstrap.Dependencies) which provides the application
+// dependencies.
 //
 // Returns error when bootstrapping fails, the run mode is invalid, or the daemon exits
 // unexpectedly.
-func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, container *bootstrap.Container, deps *bootstrap.Dependencies) error {
+func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, container *bootstrap.Container, dependencies *bootstrap.Dependencies) error {
 	ctx, l := logger_domain.From(ctx, log)
 
 	daemonConfig := bootstrap.NewDaemonConfig(container.GetServerConfig())
@@ -846,7 +733,7 @@ func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, conta
 		daemon_domain.PrintStartupBanner(ctx, bannerEnabled, bannerInfo)
 	})
 
-	daemonService, err := bootstrap.Daemon(ctx, runMode, container, deps)
+	daemonService, err := bootstrap.Daemon(ctx, runMode, container, dependencies)
 	if err != nil {
 		return fmt.Errorf("failed to bootstrap daemon: %w", err)
 	}
@@ -1130,6 +1017,102 @@ type Translation = i18n_domain.Translation
 //   - "prefix_except_default": Only non-default locales get a prefix (e.g., /about,
 //     /fr/about).
 type I18nConfig = config.I18nConfig
+
+// withEmbeddedDefaults prepends the embedded-runtime options when applicable.
+//
+// The defaults are prepended when a piko_embed-tagged build registered a payload and the
+// run mode is production. Prepending means explicit user options still win (options apply
+// in order, last writer wins), mirroring how the log-level default is applied.
+// Development modes never pick the payload up, so a tagged binary run as dev keeps
+// serving from files.
+//
+// Takes runMode (string) which is the requested run mode.
+// Takes options ([]bootstrap.Option) which are the user's options.
+//
+// Returns []bootstrap.Option with the embedded defaults prepended when applicable.
+func withEmbeddedDefaults(runMode string, options []bootstrap.Option) []bootstrap.Option {
+	if runMode != RunModeProd {
+		return options
+	}
+	fsys, manifest, ok := embedregistry.Payload()
+	if !ok {
+		return options
+	}
+	return append([]bootstrap.Option{
+		bootstrap.WithEmbeddedPikoFolder(fsys),
+		bootstrap.WithEmbeddedManifest(manifest),
+	}, options...)
+}
+
+// withCoreRuntimeBuild prepends the option that picks the core runtime build for the run
+// mode.
+//
+// It is set when the container is created, before any service exists, so the renderer and
+// the router always agree on the build and the SRI hash in each page matches the bytes
+// served.
+//
+// Takes runMode (string) which is the requested run mode.
+// Takes options ([]bootstrap.Option) which are the other container options.
+//
+// Returns []bootstrap.Option with the build option prepended.
+func withCoreRuntimeBuild(runMode string, options []bootstrap.Option) []bootstrap.Option {
+	return append([]bootstrap.Option{bootstrap.WithCoreRuntimeBuild(coreRuntimeBuildFor(runMode))}, options...)
+}
+
+// coreRuntimeBuildFor returns the core runtime build a run mode sends.
+//
+// Takes runMode (string) which is the requested run mode.
+//
+// Returns daemon_frontend.CoreRuntimeBuild which is the minified build for production and
+// the unminified build for every other mode.
+func coreRuntimeBuildFor(runMode string) daemon_frontend.CoreRuntimeBuild {
+	if build, found := coreRuntimeBuilds[runMode]; found {
+		return build
+	}
+	return daemon_frontend.CoreRuntimeBuildDevelopment
+}
+
+// isRunMode reports whether mode names a run mode (prod, dev, dev-interpreted) rather
+// than a generate mode (all, manifest, assets, sql).
+//
+// Takes mode (string) which is the requested run or generate mode.
+//
+// Returns bool which is true when mode is a run mode.
+func isRunMode(mode string) bool {
+	switch mode {
+	case RunModeProd, RunModeDev, RunModeDevInterpreted:
+		return true
+	default:
+		return false
+	}
+}
+
+// isGenerateMode reports whether mode names a generate mode (all, manifest, assets, sql).
+//
+// Takes mode (string) which is the requested generate mode.
+//
+// Returns bool which is true when mode is a generate mode.
+func isGenerateMode(mode string) bool {
+	switch mode {
+	case GenerateModeAll, GenerateModeManifest, GenerateModeAssets, GenerateModeSQL:
+		return true
+	default:
+		return false
+	}
+}
+
+// seoProductionSignal reports whether a mode says the build is for production, and
+// returns nil when the mode says nothing about it.
+//
+// Takes mode (string) which is the requested run or generate mode.
+//
+// Returns *bool which is the production signal, or nil when the mode carries none.
+func seoProductionSignal(mode string) *bool {
+	if !isRunMode(mode) {
+		return nil
+	}
+	return new(mode == RunModeProd)
+}
 
 // New creates and sets up a new SSRServer instance.
 //

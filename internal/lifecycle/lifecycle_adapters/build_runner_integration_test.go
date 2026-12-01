@@ -25,7 +25,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,19 +58,13 @@ func TestBuildService_walkAndStreamFiles_Integration(t *testing.T) {
 			},
 		}
 
-		ctx := context.Background()
-		fileEvents := make(chan lifecycle_dto.FileEvent, 10)
-		var fileCount atomic.Int64
-		err := bs.walkAndStreamFiles(ctx, fileEvents, &fileCount)
-		close(fileEvents)
+		ctx := t.Context()
+		sink, err := walkSources(ctx, bs)
 
 		require.NoError(t, err)
-		assert.Equal(t, int64(3), fileCount.Load())
+		assert.Equal(t, int64(3), sink.files.Load())
 
-		var events []lifecycle_dto.FileEvent
-		for event := range fileEvents {
-			events = append(events, event)
-		}
+		events := append([]lifecycle_dto.FileEvent(nil), sink.events()...)
 
 		assert.Len(t, events, 3)
 		for _, event := range events {
@@ -98,18 +91,15 @@ func TestBuildService_walkAndStreamFiles_Integration(t *testing.T) {
 			},
 		}
 
-		fileEvents := make(chan lifecycle_dto.FileEvent, 10)
-		var fileCount atomic.Int64
-		err := bs.walkAndStreamFiles(context.Background(), fileEvents, &fileCount)
-		close(fileEvents)
+		sink, err := walkSources(t.Context(), bs)
 
 		require.NoError(t, err)
 		var paths []string
-		for event := range fileEvents {
+		for _, event := range sink.events() {
 			paths = append(paths, event.Path)
 		}
 		assert.Equal(t, []string{filepath.Join(libDir, "logo.svg")}, paths)
-		assert.Equal(t, int64(1), fileCount.Load())
+		assert.Equal(t, int64(1), sink.files.Load())
 	})
 
 	t.Run("skips directories - only streams files", func(t *testing.T) {
@@ -129,14 +119,11 @@ func TestBuildService_walkAndStreamFiles_Integration(t *testing.T) {
 			},
 		}
 
-		ctx := context.Background()
-		fileEvents := make(chan lifecycle_dto.FileEvent, 10)
-		var fileCount atomic.Int64
-		err := bs.walkAndStreamFiles(ctx, fileEvents, &fileCount)
-		close(fileEvents)
+		ctx := t.Context()
+		sink, err := walkSources(ctx, bs)
 
 		require.NoError(t, err)
-		assert.Equal(t, int64(1), fileCount.Load(), "Should only count files, not directories")
+		assert.Equal(t, int64(1), sink.files.Load(), "Should only count files, not directories")
 	})
 
 	t.Run("respects context cancellation", func(t *testing.T) {
@@ -161,14 +148,10 @@ func TestBuildService_walkAndStreamFiles_Integration(t *testing.T) {
 			},
 		}
 
-		ctx, cancel := context.WithCancelCause(context.Background())
-		fileEvents := make(chan lifecycle_dto.FileEvent, 1)
-		var fileCount atomic.Int64
-
+		ctx, cancel := context.WithCancelCause(t.Context())
 		cancel(fmt.Errorf("test: simulating cancelled context"))
 
-		err := bs.walkAndStreamFiles(ctx, fileEvents, &fileCount)
-		close(fileEvents)
+		_, err := walkSources(ctx, bs)
 
 		assert.ErrorIs(t, err, context.Canceled)
 	})
@@ -187,14 +170,11 @@ func TestBuildService_walkAndStreamFiles_Integration(t *testing.T) {
 			},
 		}
 
-		ctx := context.Background()
-		fileEvents := make(chan lifecycle_dto.FileEvent, 10)
-		var fileCount atomic.Int64
-		err := bs.walkAndStreamFiles(ctx, fileEvents, &fileCount)
-		close(fileEvents)
+		ctx := t.Context()
+		sink, err := walkSources(ctx, bs)
 
 		require.NoError(t, err)
-		assert.Equal(t, int64(0), fileCount.Load())
+		assert.Equal(t, int64(0), sink.files.Load())
 	})
 
 	t.Run("walks multiple directories", func(t *testing.T) {
@@ -218,18 +198,15 @@ func TestBuildService_walkAndStreamFiles_Integration(t *testing.T) {
 			},
 		}
 
-		ctx := context.Background()
-		fileEvents := make(chan lifecycle_dto.FileEvent, 10)
-		var fileCount atomic.Int64
-		err := bs.walkAndStreamFiles(ctx, fileEvents, &fileCount)
-		close(fileEvents)
+		ctx := t.Context()
+		sink, err := walkSources(ctx, bs)
 
 		require.NoError(t, err)
-		assert.Equal(t, int64(3), fileCount.Load())
+		assert.Equal(t, int64(3), sink.files.Load())
 	})
 }
 
-func TestBuildService_computeArtefactID_Integration(t *testing.T) {
+func TestBuildService_sourceArtefactIDs_Integration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("Skipping integration test in short mode")
 	}
@@ -250,20 +227,18 @@ func TestBuildService_computeArtefactID_Integration(t *testing.T) {
 		}
 		bs := &buildService{
 			pathsConfig: lifecycle_domain.LifecyclePathsConfig{
-				BaseDir: tmpDir,
+				BaseDir:         tmpDir,
+				AssetsSourceDir: "lib",
 			},
 			resolver: resolver,
 		}
 
-		ctx := context.Background()
-		_, span, _ := log.Span(ctx, "test")
-		defer span.End()
-
-		artefactID, relPath, err := bs.computeArtefactID(ctx, filePath, span)
+		sink, err := walkSources(t.Context(), bs)
 
 		require.NoError(t, err)
-		assert.Equal(t, "example.com/myproject/lib/icons/arrow.svg", artefactID)
-		assert.Equal(t, "lib/icons/arrow.svg", relPath)
+		require.Len(t, sink.seeded, 1)
+		assert.Equal(t, "example.com/myproject/lib/icons/arrow.svg", sink.seeded[0].ArtefactID)
+		assert.Equal(t, "lib/icons/arrow.svg", sink.seeded[0].SourcePath)
 	})
 }
 
@@ -282,7 +257,7 @@ func TestBuildService_openFileForProcessing_Integration(t *testing.T) {
 
 		bs := &buildService{}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		_, span, _ := log.Span(ctx, "test")
 		defer span.End()
 
@@ -313,7 +288,7 @@ func TestBuildService_openFileForProcessing_Integration(t *testing.T) {
 
 		bs := &buildService{}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		_, span, _ := log.Span(ctx, "test")
 		defer span.End()
 

@@ -19,7 +19,6 @@
 package lifecycle_adapters
 
 import (
-	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -52,7 +51,7 @@ func newManifestTestArtefact(projectRoot, moduleName, relativePath, componentTyp
 
 func newPartialProjectResult(rebuilt []*generator_dto.GeneratedArtefact, all ...*generator_dto.GeneratedArtefact) *annotator_dto.ProjectAnnotationResult {
 	result := newProjectResult(all...)
-	result.FinalGeneratedArtefacts = rebuilt
+	seedArtefacts(result, rebuilt)
 	result.ComponentResults = make(map[string]*annotator_dto.AnnotationResult, len(rebuilt))
 	for _, artefact := range rebuilt {
 		result.ComponentResults[artefact.Component.HashedName] = artefact.Result
@@ -76,12 +75,12 @@ func TestMarkDirtyMergesAPartialResultIntoTheManifest(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
 	about := newManifestTestArtefact(projectRoot, moduleName, "pages/about.pk", "page", "package about\n")
-	_, err := orchestrator.BuildRunner(context.Background(), newFullProjectResult(home, about))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home, about))
 	require.NoError(t, err)
 	require.Equal(t, []string{"pages/about.pk", "pages/home.pk"}, cachedPageKeys(orchestrator))
 
 	editedAbout := newManifestTestArtefact(projectRoot, moduleName, "pages/about.pk", "page", "package about // edited\n")
-	require.NoError(t, orchestrator.MarkDirty(context.Background(), newPartialProjectResult(
+	require.NoError(t, orchestrator.MarkDirty(t.Context(), newPartialProjectResult(
 		[]*generator_dto.GeneratedArtefact{editedAbout}, home, editedAbout)))
 
 	assert.Equal(t, []string{"pages/about.pk", "pages/home.pk"}, cachedPageKeys(orchestrator),
@@ -95,10 +94,10 @@ func TestMarkDirtyReplacesTheManifestForAFullResult(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
 	about := newManifestTestArtefact(projectRoot, moduleName, "pages/about.pk", "page", "package about\n")
-	_, err := orchestrator.BuildRunner(context.Background(), newFullProjectResult(home, about))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home, about))
 	require.NoError(t, err)
 
-	require.NoError(t, orchestrator.MarkDirty(context.Background(), newFullProjectResult(home)))
+	require.NoError(t, orchestrator.MarkDirty(t.Context(), newFullProjectResult(home)))
 
 	assert.Equal(t, []string{"pages/home.pk"}, cachedPageKeys(orchestrator),
 		"a result covering its whole virtual module is authoritative")
@@ -110,13 +109,13 @@ func TestMarkDirtyRebuildsTheReverseDependencyMap(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	card := newManifestTestArtefact(projectRoot, moduleName, "partials/card.pk", "partial", "package card\n")
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
-	_, err := orchestrator.BuildRunner(context.Background(), newFullProjectResult(card, home))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, home))
 	require.NoError(t, err)
 	require.Empty(t, orchestrator.GetAffectedComponents("partials/card.pk"))
 
 	homeImportingCard := withPikoImports(newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home // imports card\n"),
 		moduleName+"/partials/card.pk")
-	require.NoError(t, orchestrator.MarkDirty(context.Background(), newPartialProjectResult(
+	require.NoError(t, orchestrator.MarkDirty(t.Context(), newPartialProjectResult(
 		[]*generator_dto.GeneratedArtefact{homeImportingCard}, card, homeImportingCard)))
 
 	assert.Equal(t, []string{"pages/home.pk"}, orchestrator.GetAffectedComponents("partials/card.pk"),
@@ -131,12 +130,12 @@ func TestMarkComponentsDirtyKeepsPartialScriptsOfARebuiltPage(t *testing.T) {
 	newHome := func(content string) *generator_dto.GeneratedArtefact {
 		return withPikoImports(newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", content), moduleName+"/partials/card.pk")
 	}
-	_, err := orchestrator.BuildRunner(context.Background(), newFullProjectResult(card, newHome("package home\n")))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, newHome("package home\n")))
 	require.NoError(t, err)
 	require.Equal(t, []string{manifestTestCardJS}, orchestrator.cachedManifest.Pages["pages/home.pk"].JSArtefactIDs)
 
 	editedHome := newHome("package home // style edit\n")
-	require.NoError(t, orchestrator.MarkComponentsDirty(context.Background(), newPartialProjectResult(
+	require.NoError(t, orchestrator.MarkComponentsDirty(t.Context(), newPartialProjectResult(
 		[]*generator_dto.GeneratedArtefact{editedHome}, card, editedHome)))
 
 	orchestrator.stateLock.RLock()
@@ -154,11 +153,11 @@ func TestRemoveComponentDropsItsManifestEntries(t *testing.T) {
 	card := newManifestTestArtefact(projectRoot, moduleName, "partials/card.pk", "partial", "package card\n")
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
 	old := newManifestTestArtefact(projectRoot, moduleName, "pages/old.pk", "page", "package old\n")
-	_, err := orchestrator.BuildRunner(context.Background(), newFullProjectResult(card, home, old))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, home, old))
 	require.NoError(t, err)
 
-	orchestrator.RemoveComponent(context.Background(), "pages/old.pk")
-	orchestrator.RemoveComponent(context.Background(), "partials/card.pk")
+	orchestrator.RemoveComponent(t.Context(), "pages/old.pk")
+	orchestrator.RemoveComponent(t.Context(), "partials/card.pk")
 
 	assert.Equal(t, []string{"pages/home.pk"}, cachedPageKeys(orchestrator),
 		"merging partial builds never drops entries, so removal must")

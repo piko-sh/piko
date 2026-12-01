@@ -1191,11 +1191,11 @@ func TestCheck_LivenessType(t *testing.T) {
 func TestAddTransformPipelineStatus_NilTransforms(t *testing.T) {
 	ro := &RenderOrchestrator{}
 
-	deps := make([]*healthprobe_dto.Status, 0)
-	ro.addTransformPipelineStatus(&deps)
+	dependencies := make([]*healthprobe_dto.Status, 0)
+	ro.addTransformPipelineStatus(&dependencies)
 
-	assert.Len(t, deps, 1)
-	assert.Equal(t, "TransformPipeline", deps[0].Name)
+	assert.Len(t, dependencies, 1)
+	assert.Equal(t, "TransformPipeline", dependencies[0].Name)
 }
 
 func TestAddTransformPipelineStatus_WithTransforms(t *testing.T) {
@@ -1203,11 +1203,11 @@ func TestAddTransformPipelineStatus_WithTransforms(t *testing.T) {
 		transformSteps: []TransformationPort{},
 	}
 
-	deps := make([]*healthprobe_dto.Status, 0)
-	ro.addTransformPipelineStatus(&deps)
+	dependencies := make([]*healthprobe_dto.Status, 0)
+	ro.addTransformPipelineStatus(&dependencies)
 
-	assert.Len(t, deps, 1)
-	assert.Equal(t, healthprobe_dto.StateHealthy, deps[0].State)
+	assert.Len(t, dependencies, 1)
+	assert.Equal(t, healthprobe_dto.StateHealthy, dependencies[0].State)
 }
 
 func TestRenderASTToPlainText_NilAST(t *testing.T) {
@@ -1290,11 +1290,11 @@ func TestCheckRegistryHealth_NoHealthProbeInterface(t *testing.T) {
 		registry: mockReg,
 	}
 
-	deps := make([]*healthprobe_dto.Status, 0)
-	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, &deps, healthprobe_dto.StateHealthy)
+	dependencies := make([]*healthprobe_dto.Status, 0)
+	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, &dependencies, healthprobe_dto.StateHealthy)
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, result)
-	assert.Empty(t, deps)
+	assert.Empty(t, dependencies)
 }
 
 func TestCheckRegistryHealth_WithHealthProbeInterface(t *testing.T) {
@@ -1309,11 +1309,11 @@ func TestCheckRegistryHealth_WithHealthProbeInterface(t *testing.T) {
 		registry: mockReg,
 	}
 
-	deps := make([]*healthprobe_dto.Status, 0)
-	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, &deps, healthprobe_dto.StateHealthy)
+	dependencies := make([]*healthprobe_dto.Status, 0)
+	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, &dependencies, healthprobe_dto.StateHealthy)
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, result)
-	assert.Len(t, deps, 1)
+	assert.Len(t, dependencies, 1)
 }
 
 func TestCheckRegistryHealth_UnhealthyRegistry(t *testing.T) {

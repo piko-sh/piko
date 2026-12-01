@@ -22,10 +22,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -34,7 +32,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
@@ -81,7 +79,7 @@ type workspace struct {
 	conn jsonrpc2.Conn
 
 	// coordinator manages analysis across the whole project.
-	coordinator coordinator_domain.CoordinatorService
+	coordinator ProjectBuilder
 
 	// client sends diagnostics and notifications to the connected LSP client.
 	client protocol.Client
@@ -237,10 +235,10 @@ func (w *workspace) Close(ctx context.Context) error {
 	}
 }
 
-// workspaceDeps bundles dependencies for creating a [workspace].
-type workspaceDeps struct {
+// workspaceDependencies bundles dependencies for creating a [workspace].
+type workspaceDependencies struct {
 	// Coordinator manages document coordination across the workspace.
-	Coordinator coordinator_domain.CoordinatorService
+	Coordinator ProjectBuilder
 
 	// TypeInspectorManager builds and stores type inspectors for semantic analysis.
 	TypeInspectorManager *inspector_domain.TypeBuilder
@@ -561,7 +559,7 @@ func (w *workspace) runScopedAnalysis(
 		logger_domain.Int("totalEntryPoints", len(entryPoints)),
 		logger_domain.Int("affectedComponents", len(affected)+1))
 
-	targetedResult, buildErr := w.runCoordinatorAnalysis(analysisCtx, uri, targetedEntryPoints, moduleCtx.Resolver)
+	targetedResult, buildErr := w.runScopedCoordinatorAnalysis(analysisCtx, uri, targetedEntryPoints, entryPoints, moduleCtx.Resolver)
 	if buildErr != nil && (errors.Is(buildErr, context.Canceled) || errors.Is(buildErr, context.DeadlineExceeded)) {
 		return nil, buildErr
 	}
@@ -629,10 +627,10 @@ func (w *workspace) resolveAffectedEntryPoints(
 	changedRelPath = filepath.ToSlash(changedRelPath)
 
 	w.mu.RLock()
-	reverseDeps := w.reverseDependencyMap
+	reverseDependencies := w.reverseDependencyMap
 	w.mu.RUnlock()
 
-	affected := annotator_dto.GetTransitiveDependents(reverseDeps, changedRelPath)
+	affected := annotator_dto.GetTransitiveDependents(reverseDependencies, changedRelPath)
 	allAffectedRelPaths := append([]string{changedRelPath}, affected...)
 
 	targetedEntryPoints := annotator_dto.FilterEntryPointsByRelativePaths(
@@ -699,59 +697,6 @@ func (w *workspace) mergeAndCommitScopedResult(
 	}
 
 	return mergedResult
-}
-
-// mergeScopedAnnotationResults replaces cached components with their targeted rebuilds.
-//
-// Takes cached (*annotator_dto.ProjectAnnotationResult) which is the full project result
-// to merge into.
-// Takes targetedResult (*annotator_dto.ProjectAnnotationResult) which contains the
-// partial rebuild results.
-//
-// Returns *annotator_dto.ProjectAnnotationResult which is the merged result.
-func mergeScopedAnnotationResults(
-	cached *annotator_dto.ProjectAnnotationResult,
-	targetedResult *annotator_dto.ProjectAnnotationResult,
-) *annotator_dto.ProjectAnnotationResult {
-	targetedSourcePaths := make(map[string]bool)
-	if targetedResult.VirtualModule != nil && targetedResult.VirtualModule.Graph != nil {
-		for _, comp := range targetedResult.VirtualModule.Graph.Components {
-			targetedSourcePaths[comp.SourcePath] = true
-		}
-	}
-
-	mergedComponents := make(map[string]*annotator_dto.AnnotationResult, len(cached.ComponentResults))
-	maps.Copy(mergedComponents, cached.ComponentResults)
-	maps.Copy(mergedComponents, targetedResult.ComponentResults)
-
-	mergedSourceContents := make(map[string][]byte, len(cached.AllSourceContents))
-	maps.Copy(mergedSourceContents, cached.AllSourceContents)
-	maps.Copy(mergedSourceContents, targetedResult.AllSourceContents)
-
-	mergedDiagnostics := make([]*ast_domain.Diagnostic, 0, len(cached.AllDiagnostics))
-	for _, d := range cached.AllDiagnostics {
-		if d.SourcePath != "" && targetedSourcePaths[d.SourcePath] {
-			continue
-		}
-		mergedDiagnostics = append(mergedDiagnostics, d)
-	}
-	mergedDiagnostics = append(mergedDiagnostics, targetedResult.AllDiagnostics...)
-
-	virtualModule := cached.VirtualModule
-	if targetedResult.VirtualModule != nil {
-		virtualModule = targetedResult.VirtualModule
-	}
-
-	return &annotator_dto.ProjectAnnotationResult{
-		ComponentResults:        mergedComponents,
-		AllSourceContents:       mergedSourceContents,
-		AllDiagnostics:          mergedDiagnostics,
-		VirtualModule:           virtualModule,
-		FinalAssetManifest:      cached.FinalAssetManifest,
-		FinalGeneratedArtefacts: cached.FinalGeneratedArtefacts,
-		AnnotatedComponentCount: len(targetedResult.ComponentResults),
-		GeneratedArtefactCount:  targetedResult.GeneratedArtefactCount,
-	}
 }
 
 // publishDiagnosticsForAffectedPaths publishes diagnostics for a set of affected
@@ -1209,14 +1154,32 @@ func (w *workspace) runCoordinatorAnalysis(
 	resolver resolver_domain.ResolverPort,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	causationID := fmt.Sprintf("workspace-analysis-%s", uri)
+	return w.coordinator.GetOrBuildProject(ctx, coordinator_dto.NewEditorAnalysis(entryPoints, resolver, causationID))
+}
 
-	return w.coordinator.GetOrBuildProject(
-		ctx,
-		entryPoints,
-		coordinator_domain.WithCausationID(causationID),
-		coordinator_domain.WithFaultTolerance(),
-		coordinator_domain.WithResolver(resolver),
-	)
+// runScopedCoordinatorAnalysis analyses the affected entry points using types from the
+// whole module.
+//
+// A scoped analysis preserves the last full result.
+//
+// Takes uri (protocol.DocumentURI) which identifies the document that triggered the
+// analysis.
+// Takes changed ([]annotator_dto.EntryPoint) which lists the entry points to analyse.
+// Takes all ([]annotator_dto.EntryPoint) which is the module's whole entry point set.
+// Takes resolver (resolver_domain.ResolverPort) which provides path resolution for this
+// build.
+//
+// Returns *annotator_dto.ProjectAnnotationResult which contains the analysis results for
+// the subset.
+// Returns error when the coordinator fails to build.
+func (w *workspace) runScopedCoordinatorAnalysis(
+	ctx context.Context,
+	uri protocol.DocumentURI,
+	changed, all []annotator_dto.EntryPoint,
+	resolver resolver_domain.ResolverPort,
+) (*annotator_dto.ProjectAnnotationResult, error) {
+	causationID := fmt.Sprintf("workspace-scoped-analysis-%s", uri)
+	return w.coordinator.GetOrBuildProject(ctx, coordinator_dto.NewEditorTargetedAnalysis(changed, all, resolver, causationID))
 }
 
 // copyActionProviders returns a copy of the action providers map.
@@ -1548,37 +1511,73 @@ func (w *workspace) publishErrorDiagnostic(ctx context.Context, uri protocol.Doc
 	}
 }
 
-// sourceDirInfo describes a source directory for entry point discovery.
-type sourceDirInfo struct {
-	// Dir is the path relative to the project root. Empty means not set.
-	Dir string
+// mergeScopedAnnotationResults replaces cached components with their targeted rebuilds.
+//
+// Takes cached (*annotator_dto.ProjectAnnotationResult) which is the full project result
+// to merge into.
+// Takes targetedResult (*annotator_dto.ProjectAnnotationResult) which contains the
+// partial rebuild results.
+//
+// Returns *annotator_dto.ProjectAnnotationResult which is the merged result.
+func mergeScopedAnnotationResults(
+	cached *annotator_dto.ProjectAnnotationResult,
+	targetedResult *annotator_dto.ProjectAnnotationResult,
+) *annotator_dto.ProjectAnnotationResult {
+	targetedSourcePaths := make(map[string]bool)
+	if targetedResult.VirtualModule != nil && targetedResult.VirtualModule.Graph != nil {
+		for _, comp := range targetedResult.VirtualModule.Graph.Components {
+			targetedSourcePaths[comp.SourcePath] = true
+		}
+	}
 
-	// IsPage indicates whether this directory contains a page entry point.
-	IsPage bool
+	mergedComponents := make(map[string]*annotator_dto.AnnotationResult, len(cached.ComponentResults))
+	maps.Copy(mergedComponents, cached.ComponentResults)
+	maps.Copy(mergedComponents, targetedResult.ComponentResults)
 
-	// IsEmail indicates whether this directory contains email templates.
-	IsEmail bool
+	mergedSourceContents := make(map[string][]byte, len(cached.AllSourceContents))
+	maps.Copy(mergedSourceContents, cached.AllSourceContents)
+	maps.Copy(mergedSourceContents, targetedResult.AllSourceContents)
 
-	// IsPublic indicates whether the entry point serves public assets.
-	IsPublic bool
+	mergedDiagnostics := make([]*ast_domain.Diagnostic, 0, len(cached.AllDiagnostics))
+	for _, d := range cached.AllDiagnostics {
+		if d.SourcePath != "" && targetedSourcePaths[d.SourcePath] {
+			continue
+		}
+		mergedDiagnostics = append(mergedDiagnostics, d)
+	}
+	mergedDiagnostics = append(mergedDiagnostics, targetedResult.AllDiagnostics...)
+
+	virtualModule := cached.VirtualModule
+	if targetedResult.VirtualModule != nil {
+		virtualModule = targetedResult.VirtualModule
+	}
+
+	return &annotator_dto.ProjectAnnotationResult{
+		ComponentResults:        mergedComponents,
+		AllSourceContents:       mergedSourceContents,
+		AllDiagnostics:          mergedDiagnostics,
+		VirtualModule:           virtualModule,
+		FinalAssetManifest:      cached.FinalAssetManifest,
+		AnnotatedComponentCount: len(targetedResult.ComponentResults),
+	}
 }
 
 // newWorkspace creates a new workspace instance.
 //
-// Takes deps (workspaceDeps) which provides the required dependencies.
+// Takes dependencies (workspaceDependencies) which provides the required dependencies.
 // Takes rootURI (protocol.DocumentURI) which specifies the workspace root.
 //
 // Returns *workspace which is the set up workspace ready for use.
-func newWorkspace(deps workspaceDeps, rootURI protocol.DocumentURI) *workspace {
+func newWorkspace(dependencies workspaceDependencies, rootURI protocol.DocumentURI) *workspace {
 	return &workspace{
 		documents:            make(map[protocol.DocumentURI]*document),
-		coordinator:          deps.Coordinator,
-		typeInspectorManager: deps.TypeInspectorManager,
-		moduleManager:        deps.ModuleManager,
-		client:               deps.Client,
-		conn:                 deps.Conn,
+		coordinator:          dependencies.Coordinator,
+		typeInspectorManager: dependencies.TypeInspectorManager,
+		moduleManager:        dependencies.ModuleManager,
+		client:               dependencies.Client,
+		conn:                 dependencies.Conn,
 		rootURI:              rootURI,
-		docCache:             deps.DocCache,
+		docCache:             dependencies.DocCache,
 		actionProviders:      make(map[string]annotator_domain.ActionInfoProvider),
 		cancelFuncs:          make(map[protocol.DocumentURI]context.CancelCauseFunc),
 		analysisDone:         make(map[protocol.DocumentURI]chan struct{}),
@@ -1599,25 +1598,6 @@ func newWorkspace(deps workspaceDeps, rootURI protocol.DocumentURI) *workspace {
 		mu:                   sync.RWMutex{},
 		goplsDiagnosticsMu:   sync.Mutex{},
 	}
-}
-
-// isValidEntryPointFile checks if a directory entry is a valid .pk or .pkc entry point
-// file.
-//
-// Takes d (fs.DirEntry) which is the directory entry to check.
-//
-// Returns bool which is true if the entry is a non-private .pk file.
-func isValidEntryPointFile(d fs.DirEntry) bool {
-	if d.IsDir() {
-		return false
-	}
-	if !strings.HasSuffix(d.Name(), ".pk") && !strings.HasSuffix(d.Name(), pkcFileExtension) {
-		return false
-	}
-	if strings.HasPrefix(d.Name(), "_") {
-		return false
-	}
-	return true
 }
 
 // mergeDiagnostics combines diagnostic sources, dropping a diagnostic that repeats one

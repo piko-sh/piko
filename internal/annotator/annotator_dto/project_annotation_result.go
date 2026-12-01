@@ -25,17 +25,6 @@ import (
 // ProjectAnnotationResult holds the results of a full project build. It contains the
 // annotation results for each component and the overall project structure.
 type ProjectAnnotationResult struct {
-	// FinalGeneratedArtefacts holds the fully-emitted code for each component.
-	//
-	// Populated by the coordinator after code emission and contains the complete, executable
-	// Go code (including BuildAST, init(), etc.) that is either compiled (in dev/prod modes)
-	// or interpreted (in dev-i mode). Critical for interpreted mode to receive the correct
-	// code.
-	//
-	// Type: any (actual type is []*generator_dto.GeneratedArtefact). Uses any to avoid
-	// import cycles between annotator and generator.
-	FinalGeneratedArtefacts any
-
 	// ComponentResults maps each component's stable hashed name to its full annotation
 	// result. This is the main output, containing results for both pages and partials.
 	ComponentResults map[string]*AnnotationResult
@@ -60,8 +49,4 @@ type ProjectAnnotationResult struct {
 	// annotation pass. For scoped rebuilds this will be less than the total number of
 	// components in the project.
 	AnnotatedComponentCount int
-
-	// GeneratedArtefactCount tracks how many code artefacts were generated. For scoped
-	// rebuilds this matches the number of targeted components.
-	GeneratedArtefactCount int
 }

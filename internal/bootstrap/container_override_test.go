@@ -65,9 +65,6 @@ type stubAnnotatorPort struct{ annotator_domain.AnnotatorPort }
 type stubCoordinatorService struct {
 	coordinator_domain.CoordinatorService
 }
-type stubBuildResultCachePort struct {
-	coordinator_domain.BuildResultCachePort
-}
 type stubGeneratorService struct {
 	generator_domain.GeneratorService
 }
@@ -166,15 +163,6 @@ func TestServiceGetterOverrideContract(t *testing.T) {
 				return s
 			},
 			callGetter: func(c *Container) (any, error) { return c.GetCoordinatorService() },
-		},
-		{
-			name: "CoordinatorCache",
-			setup: func(c *Container) any {
-				s := &stubBuildResultCachePort{}
-				c.coordinatorCacheOverride = s
-				return s
-			},
-			callGetter: func(c *Container) (any, error) { return c.GetCoordinatorCache() },
 		},
 		{
 			name: "GeneratorService",

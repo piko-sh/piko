@@ -190,13 +190,14 @@ type TaskDispatcher interface {
 	// Returns error when the underlying store query fails.
 	FailedTasks(ctx context.Context) ([]FailedTaskSummary, error)
 
-	// SetBuildTag sets an optional tag that scopes newly dispatched tasks to a particular
-	// build run.
+	// BeginBuild tags newly dispatched tasks with the build identifier until the caller ends
+	// the scope.
 	//
-	// Pass an empty string to clear the tag.
+	// Takes tag (string) which identifies the build run.
 	//
-	// Takes tag (string) which scopes newly dispatched tasks to one build run.
-	SetBuildTag(tag string)
+	// Returns end (func()) which ends the scope. It clears the tag only if no later
+	// BeginBuild replaced it, and is safe to call more than once.
+	BeginBuild(tag string) (end func())
 
 	// BuildTag returns the current build tag, or empty if none is set.
 	//

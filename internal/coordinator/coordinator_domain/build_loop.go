@@ -20,8 +20,8 @@ package coordinator_domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -48,11 +48,17 @@ const (
 // claims each waiter exactly once, so no done channel is double-closed.
 //
 // Takes signature (string) which identifies the target set that was built.
-// Takes result (any) which is the build result to pass to waiters.
+// Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result to pass
+// to waiters, nil when the build failed.
+// Takes generation (coordinator_dto.BuildGeneration) which is the build's generation.
 // Takes err (error) which is any error that occurred during the build.
-func (s *coordinatorService) notifyWaiters(ctx context.Context, signature string, result any, err error) {
-	annotationResult, hasAnnotationResult := result.(*annotator_dto.ProjectAnnotationResult)
-
+func (s *coordinatorService) notifyWaiters(
+	ctx context.Context,
+	signature string,
+	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
+	err error,
+) {
 	notified := 0
 	s.waiters.Range(func(key, value any) bool {
 		waiter, waiterOK := value.(*buildWaiter)
@@ -67,9 +73,8 @@ func (s *coordinatorService) notifyWaiters(ctx context.Context, signature string
 		if !s.waiters.CompareAndDelete(key, value) {
 			return true
 		}
-		if hasAnnotationResult {
-			waiter.result = annotationResult
-		}
+		waiter.result = result
+		waiter.generation = generation
 		waiter.err = err
 		close(waiter.done)
 		notified++
@@ -152,6 +157,44 @@ func (s *coordinatorService) drainPendingBuilds(ctx context.Context) {
 	}
 }
 
+// inFlightBuild identifies the build the loop is running.
+type inFlightBuild struct {
+	// signature is the running request's signature.
+	signature string
+
+	// inputHash holds the running build's input hash once its sources are prepared.
+	inputHash string
+
+	// epoch is the invalidation epoch the build started in.
+	epoch uint64
+}
+
+// heldRequest is a waiter's request held while the running build hashes its sources.
+type heldRequest struct {
+	// request is the waiter's request.
+	request *coordinator_dto.BuildRequest
+
+	// prepared holds the sources the waiter prepared.
+	prepared *preparedSources
+}
+
+// isInFlight reports whether the running build matches the request, sources and
+// invalidation epoch.
+//
+// A build with an unknown input hash never matches. The loop clears its marker before
+// notifying waiters.
+//
+// Takes signature (string) which is the request's signature.
+// Takes inputHash (string) which is the request's input hash.
+//
+// Returns bool which is true when that exact build is running.
+func (s *coordinatorService) isInFlight(signature, inputHash string) bool {
+	running := s.inFlight.Load()
+	return running != nil && running.inputHash != "" &&
+		running.signature == signature && running.inputHash == inputHash &&
+		running.epoch == s.invalidationEpoch.Load()
+}
+
 // buildNextPending builds the oldest queued request and notifies its waiters.
 //
 // Returns bool which is false when the queue was empty.
@@ -163,7 +206,7 @@ func (s *coordinatorService) buildNextPending(ctx context.Context) bool {
 	s.buildMu.Lock()
 	defer s.buildMu.Unlock()
 
-	request, found := s.takeNextPendingBuild()
+	request, prepared, found := s.takeNextPendingBuild()
 	if !found {
 		return false
 	}
@@ -171,26 +214,41 @@ func (s *coordinatorService) buildNextPending(ctx context.Context) bool {
 	bl.Trace("Build loop triggered.")
 
 	if request == nil {
+		s.inFlight.Store(nil)
 		bl.Warn("Build loop triggered, but no build request was found.")
 		return true
 	}
 
-	signature := buildRequestSignature(request)
-
-	buildOpts := &buildOptions{}
-	buildOpts.Resolver = request.Resolver
-
-	inputHash, allSourceContents, err := s.calculateInputHash(ctx, request.EntryPoints, buildOpts)
+	prepared, err := s.preparedForPendingBuild(ctx, request, prepared)
 	if err != nil {
+		signature := buildRequestSignature(request)
 		bl.Error("Build loop failed to calculate input hash", logger_domain.Error(err))
 
-		s.notifyWaiters(ctx, signature, nil, fmt.Errorf("calculating build input hash: %w", err))
+		s.inFlight.Store(nil)
+		if s.releaseHeldRequests("") {
+			s.wakeBuildLoop(ctx)
+		}
+		s.notifyWaiters(ctx, signature, nil, coordinator_dto.BuildGeneration{}, fmt.Errorf("calculating build input hash: %w", err))
 		return true
 	}
+	signature := signatureOf(request, prepared)
 
-	result, buildErr := s.executeBuild(ctx, inputHash, request, allSourceContents)
+	s.inFlight.Store(&inFlightBuild{signature: signature, inputHash: prepared.inputHash, epoch: s.invalidationEpoch.Load()})
+	if s.releaseHeldRequests(prepared.inputHash) {
+		s.wakeBuildLoop(ctx)
+	}
+	generation := prepared.generation
+	buildCtx := withBuildGeneration(withBuildSnapshot(ctx, prepared.snapshot), generation)
+	result, buildErr := s.executeBuild(buildCtx, prepared.inputHash, request, prepared.loadContents)
 
-	s.notifyWaiters(ctx, signature, result, buildErr)
+	s.inFlight.Store(nil)
+	if errors.Is(buildErr, errSourceChangedDuringBuild) {
+		bl.Internal("A source changed during the build; rebuilding over fresh sources", logger_domain.Error(buildErr))
+		s.enqueuePreparedBuild(ctx, request, nil)
+		s.wakeBuildLoop(ctx)
+		return true
+	}
+	s.notifyWaiters(ctx, signature, result, generation, buildErr)
 
 	if buildErr != nil {
 		bl.Error("Asynchronous rebuild failed", logger_domain.Error(buildErr))
@@ -200,41 +258,126 @@ func (s *coordinatorService) buildNextPending(ctx context.Context) bool {
 	return true
 }
 
-// triggerBuild queues a build request and wakes the build loop. It is a convenience for
-// the immediate (non-debounced) path and for callers that want a single "build this now"
-// step; it is exactly enqueuePendingBuild followed by signalRebuild.
+// triggerBuild queues a build and wakes the loop immediately.
 //
 // Takes request (*coordinator_dto.BuildRequest) which specifies the build to queue.
 func (s *coordinatorService) triggerBuild(ctx context.Context, request *coordinator_dto.BuildRequest) {
-	s.enqueuePendingBuild(ctx, request)
+	s.enqueuePreparedBuild(ctx, request, nil)
 	s.signalRebuild(ctx)
 }
 
-// enqueuePendingBuild queues a request or replaces an existing request with the same
-// target signature.
+// enqueueUnlessInFlight queues a prepared request unless a matching build is running.
 //
-// Replacement preserves queue position. Call signalRebuild separately to wake the build
-// loop.
+// A request with matching inputs shares the running build. If the running build is still
+// hashing its sources, the request waits for the hash comparison.
+//
+// Takes request (*coordinator_dto.BuildRequest) which selects the build to queue.
+// Takes prepared (*preparedSources) which carries its input hash.
+//
+// Returns bool which reports whether the request entered the queue immediately.
+//
+// Concurrency: The queue lock protects both the duplicate check and insertion.
+func (s *coordinatorService) enqueueUnlessInFlight(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources) bool {
+	signature := signatureOf(request, prepared)
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if s.isInFlight(signature, prepared.inputHash) {
+		_, tl := logger_domain.From(ctx, log)
+		tl.Trace("This exact build is already running; the waiter will be notified by it.")
+		return false
+	}
+	if s.isUnhashedInFlight(signature) {
+		s.heldForRunning = append(s.heldForRunning, heldRequest{request: request, prepared: prepared})
+		return false
+	}
+	s.enqueuePreparedLocked(signature, request, prepared)
+	return true
+}
+
+// isUnhashedInFlight reports whether a matching build in the current epoch is still
+// hashing its sources.
+//
+// Takes signature (string) which is the request's signature.
+//
+// Returns bool which is true while such a build is preparing its sources.
+func (s *coordinatorService) isUnhashedInFlight(signature string) bool {
+	running := s.inFlight.Load()
+	return running != nil && running.inputHash == "" && running.signature == signature &&
+		running.epoch == s.invalidationEpoch.Load()
+}
+
+// releaseHeldRequests queues held requests whose inputs the running build does not cover.
+//
+// Takes inputHash (string) which is the running build's input hash, empty when hashing
+// failed (then every held request is queued).
+//
+// Returns bool which is true when any request was queued.
+//
+// Concurrency: The queue lock protects held and pending requests during transfer.
+func (s *coordinatorService) releaseHeldRequests(inputHash string) bool {
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	queued := false
+	for _, held := range s.heldForRunning {
+		if inputHash != "" && held.prepared.inputHash == inputHash {
+			continue
+		}
+		s.enqueuePreparedLocked(signatureOf(held.request, held.prepared), held.request, held.prepared)
+		queued = true
+	}
+	s.heldForRunning = nil
+	return queued
+}
+
+// enqueuePreparedBuild queues a request and its source snapshot.
+//
+// A newer request with the same signature replaces both the queued request and its
+// snapshot.
 //
 // Takes request (*coordinator_dto.BuildRequest) which specifies the build to queue.
+// Takes prepared (*preparedSources) which supplies the source snapshot, or is nil to
+// prepare sources on the build loop.
 //
-// Concurrency: acquires pendingMu while mutating the pending queue.
-func (s *coordinatorService) enqueuePendingBuild(ctx context.Context, request *coordinator_dto.BuildRequest) {
+// Concurrency: The queue lock protects the request and its snapshot during replacement.
+func (s *coordinatorService) enqueuePreparedBuild(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources) {
 	_, tl := logger_domain.From(ctx, log)
-	signature := buildRequestSignature(request)
+	signature := signatureOf(request, prepared)
 	s.pendingMu.Lock()
-	if s.pendingBuilds == nil {
-		s.pendingBuilds = make(map[string]*coordinator_dto.BuildRequest)
-	}
-	_, superseded := s.pendingBuilds[signature]
-	s.pendingBuilds[signature] = request
-	if !superseded {
-		s.pendingOrder = append(s.pendingOrder, signature)
-	}
+	superseded := s.enqueuePreparedLocked(signature, request, prepared)
 	s.pendingMu.Unlock()
 	if superseded {
 		tl.Trace("Superseded a queued build request for the same target with a newer one.")
 	}
+}
+
+// enqueuePreparedLocked queues a request, replacing a queued one with the same signature.
+//
+// Callers must hold pendingMu.
+//
+// Takes signature (string) which is the request's signature, computed before the lock.
+// Takes request (*coordinator_dto.BuildRequest) which selects the build to queue.
+// Takes prepared (*preparedSources) which the build reuses, or nil.
+//
+// Returns bool which is true when a queued request was replaced.
+func (s *coordinatorService) enqueuePreparedLocked(signature string, request *coordinator_dto.BuildRequest, prepared *preparedSources) bool {
+	if s.pendingBuilds == nil {
+		s.pendingBuilds = make(map[string]*coordinator_dto.BuildRequest)
+	}
+	if s.pendingPrepared == nil {
+		s.pendingPrepared = make(map[*coordinator_dto.BuildRequest]*preparedSources)
+	}
+	previous, superseded := s.pendingBuilds[signature]
+	if superseded {
+		delete(s.pendingPrepared, previous)
+	}
+	if prepared != nil {
+		s.pendingPrepared[request] = prepared
+	}
+	s.pendingBuilds[signature] = request
+	if !superseded {
+		s.pendingOrder = append(s.pendingOrder, signature)
+	}
+	return superseded
 }
 
 // signalRebuild wakes the build loop without blocking. The wake is coalesced (the signal
@@ -253,11 +396,13 @@ func (s *coordinatorService) signalRebuild(ctx context.Context) {
 
 // takeNextPendingBuild removes the oldest queued request, including a queued nil request.
 //
-// Returns the dequeued request (which may be nil) and whether one was present.
+// Returns *coordinator_dto.BuildRequest which is the dequeued request and may be nil.
+// Returns *preparedSources which holds its prepared sources, or is nil when none were
+// queued.
+// Returns bool which reports whether a request was dequeued.
 //
-// Concurrency: acquires pendingMu while reading the pending queue. The build loop calls
-// it with buildMu held.
-func (s *coordinatorService) takeNextPendingBuild() (*coordinator_dto.BuildRequest, bool) {
+// Concurrency: The build loop holds buildMu while this method locks the pending queue.
+func (s *coordinatorService) takeNextPendingBuild() (*coordinator_dto.BuildRequest, *preparedSources, bool) {
 	s.pendingMu.Lock()
 	defer s.pendingMu.Unlock()
 	for len(s.pendingOrder) > 0 {
@@ -268,48 +413,82 @@ func (s *coordinatorService) takeNextPendingBuild() (*coordinator_dto.BuildReque
 			continue
 		}
 		delete(s.pendingBuilds, signature)
-		return request, true
+		return s.markDequeuedLocked(signature, request)
 	}
 	for signature, request := range s.pendingBuilds {
 		delete(s.pendingBuilds, signature)
-		return request, true
+		return s.markDequeuedLocked(signature, request)
 	}
-	return nil, false
+	return nil, nil, false
 }
 
-// buildRequestSignature returns a content-independent identity for a request's target
-// set.
+// markDequeuedLocked marks the dequeued request as running with its prepared input hash,
+// if available.
 //
-// Two requests share a signature exactly when they target the same set of entry points,
-// regardless of the files' current contents, so successive edits to one file coalesce
-// while edits to different files stay distinct. A nil request maps to the empty
-// signature.
+// Callers must hold pendingMu.
 //
-// Takes request (*coordinator_dto.BuildRequest) whose target set is identified.
+// Takes signature (string) which is the request's signature.
+// Takes request (*coordinator_dto.BuildRequest) which was dequeued.
 //
-// Returns the signature string.
+// Returns *coordinator_dto.BuildRequest which is request.
+// Returns *preparedSources which is nil when the caller prepared none.
+// Returns bool which is always true.
+func (s *coordinatorService) markDequeuedLocked(signature string, request *coordinator_dto.BuildRequest) (*coordinator_dto.BuildRequest, *preparedSources, bool) {
+	prepared := s.takePreparedLocked(request)
+	inputHash := ""
+	if prepared != nil {
+		inputHash = prepared.inputHash
+	}
+	s.inFlight.Store(&inFlightBuild{signature: signature, inputHash: inputHash, epoch: s.invalidationEpoch.Load()})
+	return request, prepared, true
+}
+
+// takePreparedLocked removes and returns the sources prepared for a request, if any.
+//
+// Callers must hold pendingMu.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is the dequeued request.
+//
+// Returns *preparedSources which is nil when the caller prepared none.
+func (s *coordinatorService) takePreparedLocked(request *coordinator_dto.BuildRequest) *preparedSources {
+	prepared := s.pendingPrepared[request]
+	delete(s.pendingPrepared, request)
+	return prepared
+}
+
+// preparedForPendingBuild returns the build's prepared sources, preparing them when the
+// request arrived without any.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is the build to run.
+// Takes prepared (*preparedSources) which the caller prepared, or nil.
+//
+// Returns *preparedSources which holds the snapshot and input hash.
+// Returns error when preparing fails.
+func (s *coordinatorService) preparedForPendingBuild(
+	ctx context.Context,
+	request *coordinator_dto.BuildRequest,
+	prepared *preparedSources,
+) (*preparedSources, error) {
+	if prepared != nil {
+		return prepared, nil
+	}
+	return s.prepareSources(ctx, request)
+}
+
+// buildRequestSignature identifies equivalent build requests independently of file
+// contents.
+//
+// The signature covers targets, classification, request kind, fault tolerance and
+// resolver. A nil request has an empty signature.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is identified.
+//
+// Returns string which holds the fingerprint, or is empty for a nil request.
 func buildRequestSignature(request *coordinator_dto.BuildRequest) string {
 	if request == nil {
 		return ""
 	}
-	return entryPointsSignature(request.EntryPoints)
-}
-
-// entryPointsSignature returns the content-independent identity of an entry-point target
-// set (see buildRequestSignature). It lets a waiter record the same signature the build
-// loop derives from its request, so notification matches across coalesced same-target
-// builds.
-//
-// Takes entryPoints ([]annotator_dto.EntryPoint) whose target set is identified.
-//
-// Returns the signature string.
-func entryPointsSignature(entryPoints []annotator_dto.EntryPoint) string {
-	identities := make([]string, 0, len(entryPoints))
-	for _, entryPoint := range entryPoints {
-		identities = append(identities, entryPointIdentity(entryPoint))
-	}
-	slices.Sort(identities)
-	return strings.Join(identities, "\n")
+	return requestFingerprint(request)
 }
 
 // entryPointIdentity returns a stable, content-independent identity for one entry point.

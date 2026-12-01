@@ -303,7 +303,7 @@ func TestNewInterpretedBuildOrchestrator(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				I18nDefaultLocale: "en-GB",
 				ModuleName:        "example.com/project",
 				ProjectRoot:       "/home/user/project",
@@ -315,7 +315,7 @@ func TestNewInterpretedBuildOrchestrator(t *testing.T) {
 		assert.Equal(t, "/home/user/project", orchestrator.projectRoot)
 		assert.NotNil(t, orchestrator.progCache)
 		assert.NotNil(t, orchestrator.dirtyCodeCache)
-		assert.NotNil(t, orchestrator.reverseDepsMap)
+		assert.NotNil(t, orchestrator.reverseDependenciesMap)
 		assert.NotNil(t, orchestrator.artefactByPackagePath)
 	})
 }
@@ -327,7 +327,7 @@ func TestInterpretedBuildOrchestrator_IsInitialised(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -344,7 +344,7 @@ func TestInterpretedBuildOrchestrator_getDefaultLocale(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				I18nDefaultLocale: "de-DE",
 				ModuleName:        "module",
 				ProjectRoot:       "/root",
@@ -358,7 +358,7 @@ func TestInterpretedBuildOrchestrator_getDefaultLocale(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -372,7 +372,7 @@ func TestInterpretedBuildOrchestrator_isEmptyVirtualModule(t *testing.T) {
 	t.Parallel()
 
 	orchestrator := NewInterpretedBuildOrchestrator(
-		InterpretedBuildOrchestratorDeps{
+		InterpretedBuildOrchestratorDependencies{
 			ModuleName:  "module",
 			ProjectRoot: "/root",
 		},
@@ -420,7 +420,7 @@ func TestInterpretedBuildOrchestrator_GetCachedEntry(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -440,7 +440,7 @@ func TestInterpretedBuildOrchestrator_GetAllCachedKeys(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -459,7 +459,7 @@ func TestInterpretedBuildOrchestrator_isComponentDirty(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -472,7 +472,7 @@ func TestInterpretedBuildOrchestrator_isComponentDirty(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDeps{
+			InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},

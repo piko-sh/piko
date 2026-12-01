@@ -82,7 +82,7 @@ func TestReproduction_RealCompilerWithInvalidPKC(t *testing.T) {
 	realExecutor := orchestrator_adapters.NewCompilerExecutor(h.registryService, capService)
 	h.dispatcher.RegisterExecutor(context.Background(), "artefact.compiler", realExecutor)
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	params := registry_dto.ProfileParams{}
 	params.SetByName("sourcePath", "broken-component.pkc")
 
@@ -93,7 +93,7 @@ func TestReproduction_RealCompilerWithInvalidPKC(t *testing.T) {
 				Priority:       registry_dto.PriorityNeed,
 				CapabilityName: "compile-component",
 				Params:         params,
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 			},
 		},
 	})

@@ -318,7 +318,7 @@ func TestGenerateVariant_ReturnsError_WhenTransformFails(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -373,7 +373,7 @@ func TestGenerateVariant_GeneratesNewVariant_Successfully(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -444,7 +444,7 @@ func TestGenerateVariant_KeepsSourceOpenUntilOutputDrained(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -489,7 +489,7 @@ func TestGenerateVariant_ReturnsError_WhenBlobStoreFails(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -778,7 +778,7 @@ func createTestGeneratorWithRegistry(t *testing.T, registry *registry_domain.Moc
 	return NewOnDemandVariantGenerator(registry, mockCapability, config)
 }
 
-func createTestGeneratorWithDeps(t *testing.T, registry *registry_domain.MockRegistryService, capability *capabilities_domain.MockCapabilityService) OnDemandVariantGenerator {
+func createTestGeneratorWithDependencies(t *testing.T, registry *registry_domain.MockRegistryService, capability *capabilities_domain.MockCapabilityService) OnDemandVariantGenerator {
 	t.Helper()
 
 	config := DefaultOnDemandGeneratorConfig()
@@ -828,7 +828,7 @@ func TestGenerateVariant_ReturnsError_WhenWriteToBlobStoreFails(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -872,7 +872,7 @@ func TestGenerateVariant_ReturnsError_WhenOutputIsZeroBytes(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -924,7 +924,7 @@ func TestGenerateVariant_ReturnsError_WhenRenameBlobFails(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -976,7 +976,7 @@ func TestGenerateVariant_ReturnsError_WhenAddVariantFails(t *testing.T) {
 		},
 	}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -1047,7 +1047,7 @@ func TestGenerateVariant_ReturnsError_WhenGetVariantDataFails(t *testing.T) {
 
 	mockCapability := &capabilities_domain.MockCapabilityService{}
 
-	generator := createTestGeneratorWithDeps(t, mockRegistry, mockCapability)
+	generator := createTestGeneratorWithDependencies(t, mockRegistry, mockCapability)
 	artefact := &registry_dto.ArtefactMeta{
 		ID:         "test-artefact",
 		SourcePath: "images/test.png",
@@ -1151,7 +1151,7 @@ func TestGenerateVariant_GeneratesOncePerKey_AfterFailedAttemptUnderContention(t
 
 	for iteration := range iterations {
 		harness := newVariantRaceHarness()
-		generator := createTestGeneratorWithDeps(t, harness.registry(), harness.capability())
+		generator := createTestGeneratorWithDependencies(t, harness.registry(), harness.capability())
 		artefact := &registry_dto.ArtefactMeta{
 			ID:         fmt.Sprintf("artefact-%d", iteration),
 			SourcePath: "images/test.png",

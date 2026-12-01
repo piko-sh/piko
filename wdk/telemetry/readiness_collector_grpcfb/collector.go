@@ -63,10 +63,8 @@ const (
 	// piko's UNHEALTHY maps here deliberately: the sink keys on healthy/degraded/down.
 	statusDown = "down"
 
-	// maxDeps caps the number of dependencies emitted per sample so a pathological tree
-	// cannot flood the shared stream. Mirrors the bounding discipline of the sibling metric
-	// collector.
-	maxDeps = 256
+	// maxDependencies limits the number of dependencies emitted in one readiness sample.
+	maxDependencies = 256
 
 	// maxStringLen bounds the Name and message label bytes per sample so off-box strings
 	// stay within the wire frame's per-string budget.
@@ -188,9 +186,9 @@ func (*Runtime) Close(context.Context) error {
 	return nil
 }
 
-// collect takes one readiness sample and emits a MetricPoint per dependency child,
-// bounded by maxDeps. A panic inside the probe or the client cannot crash the host: the
-// deferred recover keeps the sampling goroutine (and any shared loop) alive.
+// collect emits one metric point per sampled dependency up to maxDependencies.
+//
+// A panic in the probe or client ends the sample and leaves the sampling loop running.
 func (r *Runtime) collect(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	defer func() {
@@ -202,15 +200,15 @@ func (r *Runtime) collect(ctx context.Context) {
 	snapshot := r.probe.CheckReadiness(ctx)
 	nowMs := r.clock.Now().UnixMilli()
 
-	deps := snapshot.Dependencies
-	if len(deps) > maxDeps {
+	dependencies := snapshot.Dependencies
+	if len(dependencies) > maxDependencies {
 		l.Warn("readiness dependencies exceed cap, truncating sample",
-			logger_domain.Int("total", len(deps)),
-			logger_domain.Int("cap", maxDeps))
+			logger_domain.Int("total", len(dependencies)),
+			logger_domain.Int("cap", maxDependencies))
 	}
-	deps = deps[:min(len(deps), maxDeps)]
-	for i := range deps {
-		r.emit(ctx, &deps[i], nowMs)
+	dependencies = dependencies[:min(len(dependencies), maxDependencies)]
+	for i := range dependencies {
+		r.emit(ctx, &dependencies[i], nowMs)
 	}
 }
 

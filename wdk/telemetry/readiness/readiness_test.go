@@ -72,13 +72,13 @@ func TestSnapshotTreeRemainsPlainStringDTO(t *testing.T) {
 	assert.Equal(t, "one dependency degraded", snapshot.Message)
 	assert.Equal(t, "1.2ms", snapshot.Duration)
 
-	deps := snapshot.Dependencies
-	assert.Len(t, deps, 1)
-	assert.Equal(t, "RegistryDatabase", deps[0].Name)
-	assert.Equal(t, readiness.StateHealthy, deps[0].State)
-	assert.Equal(t, "500us", deps[0].Duration)
+	dependencies := snapshot.Dependencies
+	assert.Len(t, dependencies, 1)
+	assert.Equal(t, "RegistryDatabase", dependencies[0].Name)
+	assert.Equal(t, readiness.StateHealthy, dependencies[0].State)
+	assert.Equal(t, "500us", dependencies[0].Duration)
 
-	info := deps[0].Info
+	info := dependencies[0].Info
 	assert.Len(t, info, 1)
 	assert.Equal(t, "Overview", info[0].Section)
 	assert.Equal(t, "Host", info[0].Key)

@@ -20,7 +20,7 @@ package templater_adapters
 
 import (
 	"cmp"
-	"maps"
+	"iter"
 	"slices"
 	"strings"
 
@@ -30,35 +30,53 @@ import (
 // interpretedManifestStoreView implements ManifestStoreView as a lightweight read-only
 // view over the InterpretedManifestRunner's cache. The RouterManager uses it in dev-i
 // mode to mount routes after each JIT build.
+//
+// When a compiler owns the cache, the view reads entries under the compiler's lock.
 type interpretedManifestStoreView struct {
 	// r references the parent runner for cache and lock access.
 	r *InterpretedManifestRunner
 }
 
-// GetKeys returns a stable, sorted list of all known component keys.
+// errorPageTier ranks error-page matches from most to least specific.
+type errorPageTier int
+
+const (
+	// tierExact is an error page for the exact status code.
+	tierExact errorPageTier = iota
+
+	// tierRange is an error page for a status range.
+	tierRange
+
+	// tierCatchAll is the catch-all error page.
+	tierCatchAll
+
+	// tierNone marks an entry that is no error page for the status.
+	tierNone
+)
+
+// GetKeys reads the sorted component keys through the runner's synchronised cache.
+//
+// The view can be read while requests update the compiler cache.
 //
 // Returns []string which contains all keys in sorted order.
-//
-// Safe for concurrent use.
 func (v *interpretedManifestStoreView) GetKeys() []string {
-	v.r.cacheLock.RLock()
-	defer v.r.cacheLock.RUnlock()
-	return slices.Sorted(maps.Keys(v.r.progCache))
+	return v.r.cachedKeys()
 }
 
-// GetPageEntry returns a snapshot view of the page entry for the given path, if present.
+// GetPageEntry looks up a page through the runner's synchronised cache.
+//
+// The view can be read while requests update the compiler cache.
 //
 // Takes path (string) which specifies the key to look up in the cache.
 //
-// Returns templater_domain.PageEntryView which is the cached page entry.
-// Returns bool which indicates whether the entry was found.
-//
-// Safe for concurrent use; protected by a read lock.
+// Returns templater_domain.PageEntryView which holds the cached entry, or nil on a miss.
+// Returns bool which reports whether the entry was found.
 func (v *interpretedManifestStoreView) GetPageEntry(path string) (templater_domain.PageEntryView, bool) {
-	v.r.cacheLock.RLock()
-	defer v.r.cacheLock.RUnlock()
-	pe, ok := v.r.progCache[path]
-	return pe, ok
+	entry, found := v.r.lookupPageEntry(path)
+	if !found {
+		return nil, false
+	}
+	return entry, true
 }
 
 // FindErrorPage looks up the most specific error page for a status code and path.
@@ -76,86 +94,76 @@ func (v *interpretedManifestStoreView) FindErrorPage(statusCode int, requestPath
 	return v.r.FindErrorPage(statusCode, requestPath)
 }
 
-// findErrorPageInEntries runs the three-tier error-page resolution over the supplied
-// entry set: exact status-code match first, then range match, then catch-all. Within each
-// tier the candidate with the longest matching ScopePath wins.
+// ListPreviewEntries reads preview entries through the runner's synchronised cache.
 //
-// Takes entries (map[string]*PageEntry) which holds the candidate entries to scan.
-// Takes statusCode (int) which is the HTTP status code to match.
-// Takes requestPath (string) which is the URL path being requested.
-//
-// Returns templater_domain.PageEntryView and true when a matching error page was found;
-// nil and false otherwise.
-func findErrorPageInEntries(
-	entries map[string]*PageEntry,
-	statusCode int,
-	requestPath string,
-) (templater_domain.PageEntryView, bool) {
-	if entry, ok := findErrorPageTier(entries, requestPath, func(d *ErrorPageDispatch) bool {
-		return !d.IsCatchAll && d.StatusCodeMin == 0 && d.StatusCodeMax == 0 && d.StatusCode == statusCode
-	}); ok {
-		return entry, true
-	}
-	if entry, ok := findErrorPageTier(entries, requestPath, func(d *ErrorPageDispatch) bool {
-		return !d.IsCatchAll && d.StatusCodeMin > 0 && d.StatusCodeMax > 0 &&
-			statusCode >= d.StatusCodeMin && statusCode <= d.StatusCodeMax
-	}); ok {
-		return entry, true
-	}
-	return findErrorPageTier(entries, requestPath, func(d *ErrorPageDispatch) bool {
-		return d.IsCatchAll
-	})
-}
-
-// findErrorPageTier scans progCache for entries whose ErrorDispatch satisfies match and
-// whose ScopePath is a prefix of requestPath, returning the entry with the longest
-// matching ScopePath.
-//
-// Takes progCache (map[string]*PageEntry) holding the compiled entries to scan.
-// Takes requestPath (string) which is the incoming request path.
-// Takes match (func(*ErrorPageDispatch) bool) which selects entries belonging to the
-// current tier.
-//
-// Returns templater_domain.PageEntryView and true when an entry was found; nil and false
-// otherwise.
-func findErrorPageTier(
-	progCache map[string]*PageEntry,
-	requestPath string,
-	match func(*ErrorPageDispatch) bool,
-) (templater_domain.PageEntryView, bool) {
-	var best *PageEntry
-	bestLen := -1
-	for _, entry := range progCache {
-		dispatch := entry.ErrorDispatch
-		if dispatch == nil || !match(dispatch) {
-			continue
-		}
-		if !strings.HasPrefix(requestPath, dispatch.ScopePath) {
-			continue
-		}
-		if len(dispatch.ScopePath) > bestLen {
-			best = entry
-			bestLen = len(dispatch.ScopePath)
-		}
-	}
-	if best == nil {
-		return nil, false
-	}
-	return best, true
-}
-
-// ListPreviewEntries returns all entries with a Preview function from the interpreted
-// runner's in-memory cache.
+// The view can be read while requests update the compiler cache.
 //
 // Returns []templater_domain.PreviewCatalogueEntry which contains preview entries sorted
 // by source path.
-//
-// Concurrency: acquires a read lock on the runner's cache.
 func (v *interpretedManifestStoreView) ListPreviewEntries() []templater_domain.PreviewCatalogueEntry {
-	v.r.cacheLock.RLock()
-	defer v.r.cacheLock.RUnlock()
+	return listPreviewEntriesFromCache(v.r.liveEntries())
+}
 
-	return listPreviewEntriesFromCache(v.r.progCache)
+// findErrorPageInEntries selects an exact status match, then a range match, then a
+// catch-all.
+//
+// Within a tier, the longest matching scope wins.
+//
+// Takes entries (iter.Seq[*PageEntry]) which yields the candidate entries without copying
+// them.
+// Takes statusCode (int) which is the HTTP status code to match.
+// Takes requestPath (string) which is the URL path being requested.
+//
+// Returns templater_domain.PageEntryView which holds the matching error page, or nil when
+// none matched.
+// Returns bool which reports whether a page matched.
+func findErrorPageInEntries(
+	entries iter.Seq[*PageEntry],
+	statusCode int,
+	requestPath string,
+) (templater_domain.PageEntryView, bool) {
+	var best [tierNone]*PageEntry
+	var bestLength [tierNone]int
+	for entry := range entries {
+		if entry == nil || entry.ErrorDispatch == nil {
+			continue
+		}
+		dispatch := entry.ErrorDispatch
+		tier := errorPageTierOf(dispatch, statusCode)
+		if tier == tierNone || !strings.HasPrefix(requestPath, dispatch.ScopePath) {
+			continue
+		}
+		if best[tier] == nil || len(dispatch.ScopePath) > bestLength[tier] {
+			best[tier] = entry
+			bestLength[tier] = len(dispatch.ScopePath)
+		}
+	}
+	for _, entry := range best {
+		if entry != nil {
+			return entry, true
+		}
+	}
+	return nil, false
+}
+
+// errorPageTierOf returns the tier an error page belongs to for a status code.
+//
+// Takes dispatch (*ErrorPageDispatch) which describes the error page.
+// Takes statusCode (int) which is the HTTP status code.
+//
+// Returns errorPageTier which is tierNone when the page does not serve the status.
+func errorPageTierOf(dispatch *ErrorPageDispatch, statusCode int) errorPageTier {
+	switch {
+	case dispatch.IsCatchAll:
+		return tierCatchAll
+	case dispatch.StatusCodeMin == 0 && dispatch.StatusCodeMax == 0 && dispatch.StatusCode == statusCode:
+		return tierExact
+	case dispatch.StatusCodeMin > 0 && dispatch.StatusCodeMax > 0 &&
+		statusCode >= dispatch.StatusCodeMin && statusCode <= dispatch.StatusCodeMax:
+		return tierRange
+	default:
+		return tierNone
+	}
 }
 
 // listPreviewEntriesFromCache builds the preview catalogue from the supplied entry set,

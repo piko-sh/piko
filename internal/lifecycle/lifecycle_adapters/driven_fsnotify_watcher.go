@@ -32,6 +32,7 @@ import (
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
 	"piko.sh/piko/wdk/goroutine"
 	"piko.sh/safedisk"
 
@@ -467,7 +468,7 @@ func (f *fsNotifyWatcher) handleFsnotifyEvent(
 // Returns bool which is true when the event should be ignored, such as editor backup or
 // swap files and vim's directory write-probe file.
 func (*fsNotifyWatcher) shouldIgnoreEvent(ctx context.Context, ev fsnotify.Event) bool {
-	if lifecycle_domain.IsTemporaryFile(ev.Name) {
+	if sourceset_domain.IsTemporaryFile(ev.Name) {
 		_, l := logger_domain.From(ctx, log)
 		l.Trace("Ignoring editor temporary file", logger_domain.String(fieldFile, ev.Name))
 		return true

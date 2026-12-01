@@ -251,7 +251,8 @@ func newPipelineHarness(t *testing.T, opts ...harnessOption) *pipelineHarness {
 	)
 	require.NotNil(t, h.dispatcher, "CreateTaskDispatcher returned nil")
 
-	h.dispatcher.SetBuildTag(harnessBuildTag)
+	endBuild := h.dispatcher.BeginBuild(harnessBuildTag)
+	t.Cleanup(endBuild)
 	for name, exec := range config.executors {
 		h.dispatcher.RegisterExecutor(context.Background(), name, exec)
 	}

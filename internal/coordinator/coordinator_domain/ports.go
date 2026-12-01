@@ -22,10 +22,10 @@ import (
 	"context"
 	"time"
 
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 // CoordinatorService is the primary driving port for the coordinator service. It defines
@@ -41,65 +41,62 @@ type CoordinatorService interface {
 	// Returns UnsubscribeFunc which must be called to prevent resource leaks.
 	Subscribe(name string) (<-chan BuildNotification, UnsubscribeFunc)
 
-	// GetResult returns the last successful build result synchronously.
+	// LastResultOrBuild returns the last successful full result or builds one on a cold
+	// start.
 	//
-	// On first run when no build has completed, blocks and triggers the initial build.
-	// Subsequent calls return the latest result from memory without triggering a new build.
-	// Simplifies downstream consumers by guaranteeing a valid result without forcing them to
-	// handle the initial cold start case.
+	// The request applies only when there is no successful result.
 	//
-	// Actions are auto-discovered from the actions/ directory during annotation.
-	//
-	// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the build entry points.
-	// Takes opts (...BuildOption) which configures build behaviour.
+	// Takes request (coordinator_dto.PreparedRequest) which specifies what to build on a
+	// cold start.
 	//
 	// Returns *annotator_dto.ProjectAnnotationResult which contains the build result.
-	// Returns error when the build fails.
-	GetResult(
-		ctx context.Context,
-		entryPoints []annotator_dto.EntryPoint,
-		opts ...BuildOption,
-	) (*annotator_dto.ProjectAnnotationResult, error)
+	// Returns error when the cold-start build fails.
+	LastResultOrBuild(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 
-	// GetOrBuildProject retrieves a cached build result or triggers a new build.
+	// GetOrBuildProject retrieves or builds annotation for the request's current sources.
 	//
-	// The primary synchronous, blocking method for consumers that need a build result to
-	// proceed with their work (e.g., a web server rendering a page). Guarantees returning a
-	// valid build result for the current state of the project's source files. First attempts
-	// to find a valid result in the cache. If a cache miss occurs (due to changed files or
-	// an empty cache), triggers a new build and blocks until that build completes.
+	// Targeted builds preserve the last full result.
 	//
-	// Actions are auto-discovered from the actions/ directory during annotation.
-	//
-	// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the files to build.
-	// Takes opts (...BuildOption) which configures build behaviour.
+	// Takes request (coordinator_dto.PreparedRequest) which describes the build.
 	//
 	// Returns *annotator_dto.ProjectAnnotationResult which contains the build output.
 	// Returns error when the build fails or is cancelled.
 	//
-	// Protected against concurrent builds for the same inputs (cache stampedes) using an
-	// internal singleflight mechanism.
-	GetOrBuildProject(
-		ctx context.Context,
-		entryPoints []annotator_dto.EntryPoint,
-		opts ...BuildOption,
-	) (*annotator_dto.ProjectAnnotationResult, error)
+	// Concurrency: Callers with matching inputs share one build.
+	GetOrBuildProject(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 
-	// RequestRebuild schedules a build to run after a short debounce period.
+	// GetOrBuildGeneration retrieves or builds the annotation result and identifies its
+	// generation.
 	//
-	// Non-blocking: completes straight away. When called many times in quick succession, the
-	// debounce timer resets, so only one build runs for a burst of events. The build runs in
-	// the background.
+	// Takes request (coordinator_dto.PreparedRequest) which describes the build.
 	//
-	// Actions are auto-discovered from the actions/ directory during annotation.
+	// Returns coordinator_dto.BuildOutcome which holds the result and its generation.
+	// Returns error when the build fails or is cancelled.
+	GetOrBuildGeneration(ctx context.Context, request coordinator_dto.PreparedRequest) (coordinator_dto.BuildOutcome, error)
+
+	// StyleImporters returns the project components that import a stylesheet.
 	//
-	// Takes entryPoints ([]annotator_dto.EntryPoint) which lists the files to build.
-	// Takes opts (...BuildOption) which configures the build behaviour.
-	RequestRebuild(
-		ctx context.Context,
-		entryPoints []annotator_dto.EntryPoint,
-		opts ...BuildOption,
-	)
+	// Takes stylesheet (string) which is the stylesheet's absolute path.
+	//
+	// Returns []string which holds the importers' absolute source paths.
+	StyleImporters(stylesheet string) []string
+
+	// ImportedStylesheets returns every stylesheet the project's components import.
+	//
+	// Returns []string which holds absolute stylesheet paths.
+	ImportedStylesheets() []string
+
+	// ForgetComponentStyles drops a removed component's stylesheet imports.
+	//
+	// Takes component (string) which is the component's absolute source path.
+	ForgetComponentStyles(component string)
+
+	// RequestRebuild queues a build without waiting for completion.
+	//
+	// Rapid requests share a debounced wakeup.
+	//
+	// Takes request (coordinator_dto.PreparedRequest) which describes the build.
+	RequestRebuild(ctx context.Context, request coordinator_dto.PreparedRequest)
 
 	// GetLastSuccessfulBuild is a fast, non-blocking, read-only method that returns the most
 	// recent successfully completed build result from memory.
@@ -194,36 +191,26 @@ type IntrospectionCachePort interface {
 	Clear(ctx context.Context) error
 }
 
-// FileHashCachePort is the driven port for caching file content hashes keyed by
-// modification time.
-//
-// This provides a persistent cache to optimise the coordinator's hash calculation logic,
-// implementing a "stat-then-read" optimisation that reduces disk I/O.
-//
-// Reading all source files to compute hashes is expensive I/O. Using os.Stat() to check
-// modification times is fast (metadata-only). This cache allows the coordinator to skip
-// reading files whose ModTime has not changed since the last hash was computed.
-//
-// For incremental builds where only 1-2 files changed out of 60+, this reduces hash
-// calculation time from 50-200ms to <5ms.
+// FileHashCachePort caches content hashes by path, modification time and size.
 type FileHashCachePort interface {
-	// Get retrieves the cached hash for a file if its modification time matches.
+	// Get retrieves the cached hash for a file if its modification time and size match.
 	//
 	// Takes path (string) which is the file path to look up in the cache.
 	// Takes modTime (time.Time) which is the expected modification time.
+	// Takes size (int64) which is the expected size in bytes.
 	//
-	// Returns hash (string) which is the cached hash value.
-	// Returns found (bool) which is true if the cache contains an entry with a matching
-	// modification time, or false if not found or the time differs.
-	Get(ctx context.Context, path string, modTime time.Time) (hash string, found bool)
+	// Returns hash (string) which holds the cached hash on a hit.
+	// Returns found (bool) which reports whether the path, size and modification time match.
+	Get(ctx context.Context, path string, modTime time.Time, size int64) (hash string, found bool)
 
-	// Set stores or updates the hash for a file with its change time. Call this after you
-	// have calculated a new hash from the file's content.
+	// Set stores or updates the hash for a file with its modification time and size. Call
+	// this after you have calculated a new hash from the file's content.
 	//
 	// Takes path (string) which is the file path to store the hash for.
 	// Takes modTime (time.Time) which is when the file was last changed.
+	// Takes size (int64) which is the file size in bytes.
 	// Takes hash (string) which is the hash value to store.
-	Set(ctx context.Context, path string, modTime time.Time, hash string)
+	Set(ctx context.Context, path string, modTime time.Time, size int64, hash string)
 
 	// Load reads the cache from persistent storage into memory. This should be called during
 	// coordinator initialisation and should handle a missing cache file gracefully.
@@ -241,91 +228,6 @@ type FileHashCachePort interface {
 // UnsubscribeFunc is a function that stops receiving build notifications.
 type UnsubscribeFunc func()
 
-// BuildOption configures how a build is started.
-type BuildOption func(*buildOptions)
-
-// buildOptions configures build behaviour. Fields are ordered for optimal memory
-// alignment.
-type buildOptions struct {
-	// Resolver overrides the coordinator's default resolver for this build, enabling
-	// per-module resolution in LSP contexts where files from different modules may be
-	// analysed.
-	Resolver resolver_domain.ResolverPort
-
-	// InspectionCacheHints maps file paths to script hashes for cache checking.
-	InspectionCacheHints map[string]string
-
-	// CausationID links related build operations for tracing.
-	CausationID string
-
-	// ChangedFiles lists the files that have changed; used with SkipInspection.
-	ChangedFiles []string
-
-	// AllEntryPoints is the project's full entry point set for a targeted build, set by
-	// WithTargeted; nil for a full build.
-	AllEntryPoints []annotator_dto.EntryPoint
-
-	// SkipInspection skips full inspection when true, checking only changed files.
-	SkipInspection bool
-
-	// FaultTolerant allows annotation to continue despite errors when true.
-	FaultTolerant bool
-}
-
-// CodeEmitterPort is the driven port for code emission.
-//
-// It generates executable Go code from annotations, used in dev-i mode where the
-// coordinator must provide fully-emitted artefacts to the interpreted build orchestrator.
-// In other modes (dev/prod), code emission is handled externally by the generator CLI
-// tool.
-type CodeEmitterPort interface {
-	// EmitCode creates Go code from an annotation result.
-	//
-	// Takes annotationResult (*annotator_dto.AnnotationResult) which holds the parsed
-	// annotation data.
-	// Takes request (generator_dto.GenerateRequest) which specifies what to generate.
-	//
-	// Returns []byte which contains the generated Go code.
-	// Returns []*ast_domain.Diagnostic which lists any warnings or issues found.
-	// Returns error when code generation fails.
-	EmitCode(
-		ctx context.Context,
-		annotationResult *annotator_dto.AnnotationResult,
-		request generator_dto.GenerateRequest,
-	) ([]byte, []*ast_domain.Diagnostic, error)
-}
-
-// ClientScriptEmitterPort is the driven port for transpiling and storing the <script
-// lang="ts"> block of a .pk file as a client-side JavaScript artefact.
-type ClientScriptEmitterPort interface {
-	// EmitJS transpiles and stores a client-side script for a .pk component, returning the
-	// artefact ID used to build the script URL on the rendered page.
-	//
-	// Takes source (string) which is the TypeScript/JavaScript source from the <script>
-	// block.
-	// Takes pagePath (string) which is the project-relative path of the component without
-	// its .pk extension (e.g. "partials/header").
-	// Takes target (generator_dto.ClientScriptTarget) which says whether the script belongs
-	// to a page or a partial, and names the partial.
-	// Takes moduleName (string) which is the Go module name used for @/ alias resolution in
-	// imports.
-	// Takes outputDir (string) which is ignored; the registry handles storage.
-	// Takes minify (bool) which is ignored; the capabilities pipeline handles minification.
-	//
-	// Returns artefactID (string) which identifies the stored artefact.
-	// Returns error when the target is not valid, or transpilation or registry storage
-	// fails.
-	EmitJS(
-		ctx context.Context,
-		source string,
-		pagePath string,
-		target generator_dto.ClientScriptTarget,
-		moduleName string,
-		outputDir string,
-		minify bool,
-	) (artefactID string, err error)
-}
-
 // DiagnosticOutputPort defines the driven port for diagnostic output. Following hexagonal
 // architecture, it lets the coordinator emit diagnostics without knowing the context (CLI
 // outputs ANSI to stderr; LSP is a no-op).
@@ -342,88 +244,11 @@ type DiagnosticOutputPort interface {
 	OutputDiagnostics(diagnostics []*ast_domain.Diagnostic, sourceContents map[string][]byte, isError bool)
 }
 
-// WithCausationID sets a causation identifier on a build request, letting a trigger tag
-// the request with its own identity.
-//
-// Takes id (string) which specifies the causation identifier.
-//
-// Returns BuildOption which sets the causation ID on the build options.
-func WithCausationID(id string) BuildOption {
-	return func(o *buildOptions) {
-		o.CausationID = id
-	}
-}
-
-// WithTargeted restricts annotation and generation to entryPoints while retaining
-// introspection for the full project.
-//
-// Targeted results leave the last full-build result unchanged and produce notifications
-// marked Targeted.
-//
-// Takes allEntryPoints ([]annotator_dto.EntryPoint) which is the project's full entry
-// point set; an empty set leaves the build untargeted.
-//
-// Returns BuildOption which marks the build as targeted.
-func WithTargeted(allEntryPoints []annotator_dto.EntryPoint) BuildOption {
-	return func(o *buildOptions) {
-		o.AllEntryPoints = allEntryPoints
-	}
-}
-
-// WithFaultTolerance enables fault-tolerant mode where annotation continues even when
-// errors occur, so LSP features can work on the valid parts of the code.
-//
-// Returns BuildOption which sets the builder to fault-tolerant mode.
-func WithFaultTolerance() BuildOption {
-	return func(o *buildOptions) {
-		o.FaultTolerant = true
-	}
-}
-
-// WithResolver sets a custom resolver for path resolution during the build. This enables
-// per-module resolution in LSP contexts where files from different Go modules may be
-// analysed.
-//
-// Takes resolver (ResolverPort) which provides path resolution for this build.
-//
-// Returns BuildOption which sets the resolver override.
-func WithResolver(resolver resolver_domain.ResolverPort) BuildOption {
-	return func(o *buildOptions) {
-		o.Resolver = resolver
-	}
-}
-
-// withSkipInspection enables the fast rebuild path that reuses cached inspection results.
-// Use this when only template, style, or i18n blocks have changed, not script blocks.
-//
-// Takes changedFiles ([]string) which lists the files that have changed.
-//
-// Returns BuildOption which sets up the build to skip inspection.
-func withSkipInspection(changedFiles []string) BuildOption {
-	return func(o *buildOptions) {
-		o.SkipInspection = true
-		o.ChangedFiles = changedFiles
-	}
-}
-
-// withInspectionCacheHints sets script hashes for files to enable cache lookups during
-// inspection.
-//
-// Takes hints (map[string]string) which maps file paths to their script hashes.
-//
-// Returns BuildOption which applies the inspection cache hints to the build.
-func withInspectionCacheHints(hints map[string]string) BuildOption {
-	return func(o *buildOptions) {
-		o.InspectionCacheHints = hints
-	}
-}
-
-// withFullInspection requests a full inspection, which is the default behaviour. Use it
-// when the caller wants to be explicit about their intent.
-//
-// Returns BuildOption which sets the build to perform full inspection.
-func withFullInspection() BuildOption {
-	return func(o *buildOptions) {
-		o.SkipInspection = false
-	}
+// TypeUniverseFingerprintPort hashes external inputs to Go type resolution.
+type TypeUniverseFingerprintPort interface {
+	// TypeUniverseFingerprint returns the current digest.
+	//
+	// Returns string which is the digest.
+	// Returns error when the inputs cannot be read.
+	TypeUniverseFingerprint(ctx context.Context) (string, error)
 }

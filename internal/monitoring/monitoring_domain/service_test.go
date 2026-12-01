@@ -101,7 +101,7 @@ func newTestFactories(spanProcessor SpanProcessor, metricsAdapter *mockMetricsCo
 }
 
 func newMockTransportFactory(transport *mockTransportServer) TransportFactory {
-	return func(_ MonitoringDeps, _ TransportConfig) (TransportServer, error) {
+	return func(_ MonitoringDependencies, _ TransportConfig) (TransportServer, error) {
 		return transport, nil
 	}
 }
@@ -336,9 +336,9 @@ func TestNewService_DefaultConfig(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories)
+	service := NewService(dependencies, factories)
 
 	require.NotNil(t, service)
 	assert.Equal(t, ":9091", service.config.Address)
@@ -361,9 +361,9 @@ func TestNewService_WithOptions(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories,
+	service := NewService(dependencies, factories,
 		WithServiceAddress(":7777"),
 		WithServiceBindAddress("0.0.0.0"),
 		WithServiceMaxSpans(500),
@@ -388,9 +388,9 @@ func TestNewService_FullAddressWithoutColon(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories,
+	service := NewService(dependencies, factories,
 		WithServiceAddress("10.0.0.1:9091"),
 	)
 
@@ -405,9 +405,9 @@ func TestService_SpanProcessor(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories)
+	service := NewService(dependencies, factories)
 
 	result := service.SpanProcessor()
 	assert.Equal(t, spanProc, result)
@@ -420,9 +420,9 @@ func TestService_MetricsReader(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories)
+	service := NewService(dependencies, factories)
 
 	reader := service.MetricsReader()
 	assert.NotNil(t, reader)
@@ -466,9 +466,9 @@ func TestService_Address_BeforeStart(t *testing.T) {
 			metricsAdapter := &mockMetricsCollectorAdapter{}
 			factories := newTestFactories(spanProc, metricsAdapter)
 
-			deps := MonitoringDeps{}
+			dependencies := MonitoringDependencies{}
 
-			service := NewService(deps, factories,
+			service := NewService(dependencies, factories,
 				WithServiceAddress(tt.address),
 				WithServiceBindAddress(tt.bind),
 			)
@@ -485,9 +485,9 @@ func TestService_SetInspectors(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories)
+	service := NewService(dependencies, factories)
 
 	assert.Nil(t, service.orchestratorInspector)
 	assert.Nil(t, service.registryInspector)
@@ -511,9 +511,9 @@ func TestService_SetProviderInfoInspector(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories)
+	service := NewService(dependencies, factories)
 
 	assert.Nil(t, service.providerInfoInspector)
 
@@ -546,9 +546,9 @@ func TestService_StartAndStop_WithTransport(t *testing.T) {
 
 	mockTransport := &mockTransportServer{address: "127.0.0.1:9999"}
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories,
+	service := NewService(dependencies, factories,
 		WithServiceAddress(":9091"),
 		WithServiceBindAddress("127.0.0.1"),
 		WithServiceTransportFactory(newMockTransportFactory(mockTransport)),
@@ -580,9 +580,9 @@ func TestService_Stop_BeforeStart(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories)
+	service := NewService(dependencies, factories)
 
 	service.Stop(context.Background())
 
@@ -596,9 +596,9 @@ func TestService_StartAndStop_LocalOnly(t *testing.T) {
 	metricsAdapter := &mockMetricsCollectorAdapter{}
 	factories := newTestFactories(spanProc, metricsAdapter)
 
-	deps := MonitoringDeps{}
+	dependencies := MonitoringDependencies{}
 
-	service := NewService(deps, factories,
+	service := NewService(dependencies, factories,
 		WithServiceAddress(":0"),
 		WithServiceBindAddress("127.0.0.1"),
 	)

@@ -84,13 +84,14 @@ type HTTPRouterBuilder struct {
 //
 // Takes routerConfig (*daemon_domain.RouterConfig) which provides the router-specific
 // settings.
-// Takes deps (daemon_domain.RouterDependencies) which groups all router dependencies.
+// Takes dependencies (daemon_domain.RouterDependencies) which groups all router
+// dependencies.
 //
 // Returns http.Handler which is the fully configured router ready to serve.
 // Returns error when router construction fails.
 func (builder *HTTPRouterBuilder) BuildRouter(
 	routerConfig *daemon_domain.RouterConfig,
-	deps daemon_domain.RouterDependencies,
+	dependencies daemon_domain.RouterDependencies,
 ) (http.Handler, error) {
 	ctx, span, l := log.Span(context.Background(), "BuildRouter",
 		logger_domain.String("port", routerConfig.Port),
@@ -100,25 +101,22 @@ func (builder *HTTPRouterBuilder) BuildRouter(
 	l.Internal("Building router")
 	mainRouter := chi.NewRouter()
 
-	builder.setupBaseMiddleware(mainRouter, routerConfig, deps.CSPConfig)
-	builder.setupStaticRoutes(mainRouter, routerConfig, deps.RegistryService, deps.VariantGenerator, deps.PublicDownloadHandler)
-	if err := builder.setupDynamicRoutes(ctx, mainRouter, routerConfig, deps); err != nil {
+	builder.setupBaseMiddleware(mainRouter, routerConfig, dependencies.CSPConfig)
+	builder.setupStaticRoutes(mainRouter, routerConfig, dependencies.RegistryService, dependencies.VariantGenerator, dependencies.PublicDownloadHandler)
+	if err := builder.setupDynamicRoutes(ctx, mainRouter, routerConfig, dependencies); err != nil {
 		span.SetStatus(codes.Error, err.Error())
 		return nil, fmt.Errorf("setting up dynamic routes: %w", err)
 	}
 
-	mainRouter.NotFound(notFoundWithRuntimeVersion(deps.NotFoundHandler, routerConfig.CoreRuntimeBuild).ServeHTTP)
+	mainRouter.NotFound(notFoundWithRuntimeVersion(dependencies.NotFoundHandler, routerConfig.CoreRuntimeBuild).ServeHTTP)
 
 	span.SetStatus(codes.Ok, "Router built successfully")
 	return mainRouter, nil
 }
 
-// Close releases resources held by the builder, such as the artefact metadata cache. Call
-// when the router is no longer needed.
+// Close drops the builder's reference to the caller-owned metadata cache.
 func (builder *HTTPRouterBuilder) Close() {
-	if builder.metadataCache != nil {
-		builder.metadataCache.Close(context.Background())
-	}
+	builder.metadataCache = nil
 }
 
 // setupBaseMiddleware adds middleware that applies to all routes.
@@ -214,8 +212,8 @@ func (builder *HTTPRouterBuilder) setupStaticRoutes(
 // Takes router (*chi.Mux) which is the router to configure.
 // Takes routerConfig (*daemon_domain.RouterConfig) which provides timeout and CORS
 // settings.
-// Takes deps (daemon_domain.RouterDependencies) which groups all router dependencies
-// including auth, rate limiting, and user routes.
+// Takes dependencies (daemon_domain.RouterDependencies) which groups all router
+// dependencies including auth, rate limiting, and user routes.
 //
 // Returns error when the trusted proxy configuration is invalid, or rate limiting is
 // enabled without a rate limit service.
@@ -223,7 +221,7 @@ func (builder *HTTPRouterBuilder) setupDynamicRoutes(
 	ctx context.Context,
 	router *chi.Mux,
 	routerConfig *daemon_domain.RouterConfig,
-	deps daemon_domain.RouterDependencies,
+	dependencies daemon_domain.RouterDependencies,
 ) error {
 	var setupErr error
 	router.Group(func(r chi.Router) {
@@ -234,17 +232,17 @@ func (builder *HTTPRouterBuilder) setupDynamicRoutes(
 			return
 		}
 
-		if deps.AuthProvider != nil {
-			authMiddleware := security_adapters.NewAuthMiddleware(deps.AuthProvider)
+		if dependencies.AuthProvider != nil {
+			authMiddleware := security_adapters.NewAuthMiddleware(dependencies.AuthProvider)
 			r.Use(authMiddleware.Handler)
 		}
 
-		if deps.AnalyticsService != nil {
-			analyticsMw := analytics_adapters.NewAnalyticsMiddleware(deps.AnalyticsService)
+		if dependencies.AnalyticsService != nil {
+			analyticsMw := analytics_adapters.NewAnalyticsMiddleware(dependencies.AnalyticsService)
 			r.Use(analyticsMw.Handler)
 		}
 
-		if err := builder.setupRateLimiting(r, routerConfig, deps.RateLimitService); err != nil {
+		if err := builder.setupRateLimiting(r, routerConfig, dependencies.RateLimitService); err != nil {
 			setupErr = err
 			return
 		}
@@ -255,12 +253,12 @@ func (builder *HTTPRouterBuilder) setupDynamicRoutes(
 			time.Duration(routerConfig.RequestTimeoutSeconds)*time.Second,
 		))
 
-		builder.setupPresignRoutes(r, deps)
+		builder.setupPresignRoutes(r, dependencies)
 
-		builder.setupAuthGuard(ctx, r, deps)
+		builder.setupAuthGuard(ctx, r, dependencies)
 
-		if deps.UserRouter != nil {
-			r.Handle("/*", deps.UserRouter)
+		if dependencies.UserRouter != nil {
+			r.Handle("/*", dependencies.UserRouter)
 		}
 	})
 	return setupErr
@@ -881,6 +879,32 @@ func (*HTTPRouterBuilder) serveVideoChunk(
 
 		streamChunkToResponse(ctx, w, chunkData, chunk)
 	}
+}
+
+// setupPresignRoutes registers token-authenticated upload and download endpoints.
+//
+// These routes use the client IP, rate-limit and CORS middleware. They accept preflight
+// requests and use the URL token for authentication. A nested group lets the caller add
+// its auth middleware after registering the routes.
+//
+// Takes router (chi.Router) which is the middleware group to register on.
+// Takes dependencies (daemon_domain.RouterDependencies) which supplies the handlers.
+func (*HTTPRouterBuilder) setupPresignRoutes(router chi.Router, dependencies daemon_domain.RouterDependencies) {
+	if dependencies.PresignUploadHandler == nil && dependencies.PresignDownloadHandler == nil {
+		return
+	}
+
+	router.Group(func(presign chi.Router) {
+		if dependencies.PresignUploadHandler != nil {
+			presign.Put(presignUploadPath, dependencies.PresignUploadHandler.ServeHTTP)
+			presign.Post(presignUploadPath, dependencies.PresignUploadHandler.ServeHTTP)
+		}
+
+		if dependencies.PresignDownloadHandler != nil {
+			presign.Get(presignDownloadPath, dependencies.PresignDownloadHandler.ServeHTTP)
+			presign.Head(presignDownloadPath, dependencies.PresignDownloadHandler.ServeHTTP)
+		}
+	})
 }
 
 // NewHTTPRouterBuilder creates a new HTTP router builder.
@@ -1536,39 +1560,6 @@ func findChunkByID(variant *registry_dto.Variant, chunkID string) *registry_dto.
 		}
 	}
 	return nil
-}
-
-// setupPresignRoutes registers the presigned upload and download routes.
-//
-// They sit inside the middleware group so they receive real client IPs, rate limiting and
-// CORS, and above the auth guard because the presigned token in the URL is the
-// credential: putting them behind the guard would redirect an upload to a login page.
-//
-// The routes go on a nested group of their own. Registering a route directly on the
-// caller's group would fix that group's handler, and chi then panics on the next Use,
-// which is exactly what installing the auth guard does straight afterwards.
-//
-// Each route gets an explicit OPTIONS handler so a preflight is answered by the CORS
-// middleware in this group rather than falling through to the catch-all route.
-//
-// Takes router (chi.Router) which is the middleware group to register on.
-// Takes deps (daemon_domain.RouterDependencies) which supplies the handlers.
-func (*HTTPRouterBuilder) setupPresignRoutes(router chi.Router, deps daemon_domain.RouterDependencies) {
-	if deps.PresignUploadHandler == nil && deps.PresignDownloadHandler == nil {
-		return
-	}
-
-	router.Group(func(presign chi.Router) {
-		if deps.PresignUploadHandler != nil {
-			presign.Put(presignUploadPath, deps.PresignUploadHandler.ServeHTTP)
-			presign.Post(presignUploadPath, deps.PresignUploadHandler.ServeHTTP)
-		}
-
-		if deps.PresignDownloadHandler != nil {
-			presign.Get(presignDownloadPath, deps.PresignDownloadHandler.ServeHTTP)
-			presign.Head(presignDownloadPath, deps.PresignDownloadHandler.ServeHTTP)
-		}
-	})
 }
 
 // notFoundWithRuntimeVersion builds the handler for requests that match no route.

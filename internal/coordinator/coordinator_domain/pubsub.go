@@ -68,23 +68,6 @@ type notificationPump struct {
 	stopped bool
 }
 
-// newNotificationPump creates a pump that delivers to out.
-//
-// Takes out (chan BuildNotification) which is the subscriber's channel.
-//
-// Returns *notificationPump which is idle until a notification is pushed.
-func newNotificationPump(out chan BuildNotification) *notificationPump {
-	return &notificationPump{
-		out:     out,
-		done:    make(chan struct{}),
-		queue:   nil,
-		wg:      sync.WaitGroup{},
-		mu:      sync.Mutex{},
-		active:  false,
-		stopped: false,
-	}
-}
-
 // push queues a notification for delivery after every notification pushed before it.
 //
 // When nothing is queued and the subscriber's channel has room, the notification is
@@ -241,5 +224,22 @@ func (s *coordinatorService) stopNotificationPumps() {
 	defer s.subMutex.RUnlock()
 	for _, sub := range s.subscribers {
 		sub.pump.stop()
+	}
+}
+
+// newNotificationPump creates a pump that delivers to out.
+//
+// Takes out (chan BuildNotification) which is the subscriber's channel.
+//
+// Returns *notificationPump which is idle until a notification is pushed.
+func newNotificationPump(out chan BuildNotification) *notificationPump {
+	return &notificationPump{
+		out:     out,
+		done:    make(chan struct{}),
+		queue:   nil,
+		wg:      sync.WaitGroup{},
+		mu:      sync.Mutex{},
+		active:  false,
+		stopped: false,
 	}
 }

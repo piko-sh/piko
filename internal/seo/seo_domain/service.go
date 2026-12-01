@@ -347,15 +347,15 @@ func (*seoService) buildCompressionProfiles() []registry_dto.NamedProfile {
 		tags.SetByName("mimeType", sitemapMimeType)
 		tags.SetByName("fileExtension", ext)
 
-		var deps registry_dto.Dependencies
-		deps.Add(sourceVariant)
+		var dependencies registry_dto.Dependencies
+		dependencies.Add(sourceVariant)
 
 		return registry_dto.NamedProfile{
 			Name: name,
 			Profile: registry_dto.DesiredProfile{
 				Priority:       registry_dto.PriorityWant,
 				CapabilityName: capability,
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 				ResultingTags:  tags,
 				Params:         registry_dto.ProfileParams{},
 			},

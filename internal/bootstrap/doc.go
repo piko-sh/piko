@@ -29,18 +29,20 @@
 // templates with AST caching), dev (file watching with hot reload), and dev-i
 // (development with Go interpretation).
 //
+// Each interpreted daemon owns its annotator, coordinator and generator.
+//
 // # Usage
 //
 // Bootstrap is typically invoked in two phases:
 //
 //	// Phase 1: Create container and load configuration
-//	container, err := bootstrap.ConfigAndContainer(ctx, deps,
+//	container, err := bootstrap.ConfigAndContainer(ctx, dependencies,
 //	    bootstrap.WithMemoryRegistryCache(),
 //	    bootstrap.WithFrontendModule(daemon_frontend.ModuleAnalytics, config),
 //	)
 //
 //	// Phase 2: Assemble the daemon for the chosen run mode
-//	daemon, err := bootstrap.Daemon(ctx, piko.RunModeProd, container, deps)
+//	daemon, err := bootstrap.Daemon(ctx, piko.RunModeProd, container, dependencies)
 //
 // # Global service access
 //
@@ -53,7 +55,7 @@
 //
 // # Thread safety
 //
-// The Container uses sync.Once guards for lazy initialisation, so each service is created
-// exactly once even under concurrent access. The global service getters are safe for
-// concurrent use from multiple goroutines.
+// The container serialises lazy service initialisation. Call ResetInterpretedServices
+// only while no daemon uses the interpreted services. Global service getters are safe for
+// concurrent use.
 package bootstrap

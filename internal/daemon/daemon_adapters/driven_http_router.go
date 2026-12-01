@@ -136,8 +136,8 @@ type MountRoutesConfig struct {
 	// Actions maps action names to their handler entries for route registration.
 	Actions map[string]ActionHandlerEntry
 
-	// Deps holds shared dependencies used by HTTP route handlers.
-	Deps *daemon_domain.HTTPHandlerDependencies
+	// Dependencies holds shared dependencies used by HTTP route handlers.
+	Dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// RouteSettings holds the server settings used when setting up routes.
 	RouteSettings RouteSettings
@@ -146,13 +146,13 @@ type MountRoutesConfig struct {
 	RateLimitConfig security_dto.RateLimitValues
 }
 
-// routeRegistrationDeps holds the dependencies needed to register routes.
-type routeRegistrationDeps struct {
+// routeRegistrationDependencies holds the dependencies needed to register routes.
+type routeRegistrationDependencies struct {
 	// router registers GET and POST handlers for page and partial routes.
 	router chi.Router
 
-	// deps holds shared dependencies for page and partial request handlers.
-	deps *daemon_domain.HTTPHandlerDependencies
+	// dependencies holds shared dependencies for page and partial request handlers.
+	dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// store provides access to manifest data for rendering partial pages.
 	store templater_domain.ManifestStoreView
@@ -177,8 +177,8 @@ type routeRegistrationDeps struct {
 
 // renderRespondParams groups the parameters for renderAndRespond.
 type renderRespondParams struct {
-	// Deps holds shared dependencies for templating and rendering.
-	Deps *daemon_domain.HTTPHandlerDependencies
+	// Dependencies holds shared dependencies for templating and rendering.
+	Dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// PageDef is the page definition describing the page to render.
 	PageDef *templater_dto.PageDefinition
@@ -192,18 +192,18 @@ type renderRespondParams struct {
 	// Config holds the website configuration settings for rendering.
 	Config *config.WebsiteConfig
 
-	// PageProbe is the probe result containing page data and link headers.
-	PageProbe *templater_dto.PageProbeResult
-
 	// Span is the tracing span for the current request.
 	Span trace.Span
+
+	// PageProbe is the probe result containing page data and link headers.
+	PageProbe templater_dto.PageProbeResult
 }
 
 // pageErrorContext groups the shared dependencies needed when handling a page error
 // response.
 type pageErrorContext struct {
-	// Deps holds shared dependencies for templating and error page rendering.
-	Deps *daemon_domain.HTTPHandlerDependencies
+	// Dependencies holds shared dependencies for templating and error page rendering.
+	Dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// Store provides manifest data for error page lookup.
 	Store templater_domain.ManifestStoreView
@@ -289,9 +289,9 @@ func MountRoutesFromManifest(ctx context.Context, mountConfig *MountRoutesConfig
 	span.SetAttributes(attribute.Int("actionCount", len(mountConfig.Actions)))
 
 	e2eModeEnabled := mountConfig.RouteSettings.E2EMode
-	regDeps := &routeRegistrationDeps{
+	regDependencies := &routeRegistrationDependencies{
 		router:          mountConfig.Router,
-		deps:            mountConfig.Deps,
+		dependencies:    mountConfig.Dependencies,
 		store:           mountConfig.Store,
 		siteSettings:    mountConfig.SiteSettings,
 		cacheMiddleware: mountConfig.CacheMiddleware,
@@ -300,7 +300,7 @@ func MountRoutesFromManifest(ctx context.Context, mountConfig *MountRoutesConfig
 		e2eModeEnabled:  e2eModeEnabled,
 	}
 
-	pageCount, partialCount := registerRoutesFromStore(ctx, regDeps, mountConfig.Store)
+	pageCount, partialCount := registerRoutesFromStore(ctx, regDependencies, mountConfig.Store)
 
 	span.SetAttributes(
 		attribute.Int("pageCount", pageCount),
@@ -315,7 +315,7 @@ func MountRoutesFromManifest(ctx context.Context, mountConfig *MountRoutesConfig
 	mountActionRoutes(mountConfig)
 
 	mountConfig.Router.NotFound(createNotFoundHandler(mountConfig.Router, pageErrorContext{
-		Deps:          mountConfig.Deps,
+		Dependencies:  mountConfig.Dependencies,
 		Store:         mountConfig.Store,
 		WebsiteConfig: mountConfig.SiteSettings,
 		Entry:         nil,
@@ -360,10 +360,10 @@ func createNotFoundHandler(router chi.Router, pageCtx pageErrorContext) http.Han
 
 // NewNotFoundHandler builds the shared not-found handler from its public ingredients.
 //
-// Takes router (chi.Router) whose registered routes are consulted for the canonical
-// trailing-slash redirect.
-// Takes deps (*daemon_domain.HTTPHandlerDependencies) which supplies the templater used
-// to render a custom error page.
+// Takes router (chi.Router) which supplies the registered routes for canonical
+// trailing-slash redirects.
+// Takes dependencies (*daemon_domain.HTTPHandlerDependencies) which supplies the
+// templater used to render a custom error page.
 // Takes store (templater_domain.ManifestStoreView) which provides the error page lookup.
 // Takes websiteConfig (*config.WebsiteConfig) which holds the site settings used during
 // error page rendering.
@@ -371,12 +371,12 @@ func createNotFoundHandler(router chi.Router, pageCtx pageErrorContext) http.Han
 // Returns http.Handler which serves the not-found response chain.
 func NewNotFoundHandler(
 	router chi.Router,
-	deps *daemon_domain.HTTPHandlerDependencies,
+	dependencies *daemon_domain.HTTPHandlerDependencies,
 	store templater_domain.ManifestStoreView,
 	websiteConfig *config.WebsiteConfig,
 ) http.Handler {
 	return createNotFoundHandler(router, pageErrorContext{
-		Deps:          deps,
+		Dependencies:  dependencies,
 		Store:         store,
 		WebsiteConfig: websiteConfig,
 		Entry:         nil,
@@ -387,10 +387,10 @@ func NewNotFoundHandler(
 // registerPageRoute registers GET and POST routes with middleware for every locale
 // variant.
 //
-// Takes regDeps (*routeRegistrationDeps) which provides the router and middleware
-// dependencies.
+// Takes regDependencies (*routeRegistrationDependencies) which provides the router and
+// middleware dependencies.
 // Takes entry (templater_domain.PageEntryView) which is the page to register.
-func registerPageRoute(ctx context.Context, regDeps *routeRegistrationDeps, entry templater_domain.PageEntryView) {
+func registerPageRoute(ctx context.Context, regDependencies *routeRegistrationDependencies, entry templater_domain.PageEntryView) {
 	ctx, l := logger_domain.From(ctx, log)
 	routePatterns := entry.GetRoutePatterns()
 	if len(routePatterns) == 0 {
@@ -401,21 +401,21 @@ func registerPageRoute(ctx context.Context, regDeps *routeRegistrationDeps, entr
 
 	i18nStrategy := entry.GetI18nStrategy()
 	for locale, routePattern := range routePatterns {
-		registerPageRouteForLocale(ctx, regDeps, entry, locale, routePattern, i18nStrategy)
+		registerPageRouteForLocale(ctx, regDependencies, entry, locale, routePattern, i18nStrategy)
 	}
 }
 
 // registerPageRouteForLocale registers a single locale variant of a page route.
 //
-// Takes regDeps (*routeRegistrationDeps) which provides the router and middleware
-// dependencies.
+// Takes regDependencies (*routeRegistrationDependencies) which provides the router and
+// middleware dependencies.
 // Takes entry (templater_domain.PageEntryView) which is the page being registered.
 // Takes locale (string) which is the locale variant being registered.
 // Takes routePattern (string) which is the pre-translation route pattern.
 // Takes i18nStrategy (string) which is the strategy name used for logging.
 func registerPageRouteForLocale(
 	ctx context.Context,
-	regDeps *routeRegistrationDeps,
+	regDependencies *routeRegistrationDependencies,
 	entry templater_domain.PageEntryView,
 	locale, routePattern, i18nStrategy string,
 ) {
@@ -430,15 +430,15 @@ func registerPageRouteForLocale(
 		logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()),
 		logger_domain.Bool(logFieldIsE2EOnly, entry.GetIsE2EOnly()))
 
-	baseHandler := buildPageRouteHandler(regDeps, entry, locale, routePattern, aliasedParamName)
-	finalHandler := applyMiddlewares(baseHandler, entry, regDeps.cacheMiddleware, regDeps.authGuardConfig)
-	finalHandler = applyRequestTimeout(finalHandler, regDeps.requestTimeout)
-	if entry.GetIsE2EOnly() && !regDeps.e2eModeEnabled {
+	baseHandler := buildPageRouteHandler(regDependencies, entry, locale, routePattern, aliasedParamName)
+	finalHandler := applyMiddlewares(baseHandler, entry, regDependencies.cacheMiddleware, regDependencies.authGuardConfig)
+	finalHandler = applyRequestTimeout(finalHandler, regDependencies.requestTimeout)
+	if entry.GetIsE2EOnly() && !regDependencies.e2eModeEnabled {
 		finalHandler = e2eGuardMiddleware(finalHandler)
 	}
 
-	regDeps.router.Method(methodGET, chiPattern, finalHandler)
-	regDeps.router.Method(methodPOST, chiPattern, finalHandler)
+	regDependencies.router.Method(methodGET, chiPattern, finalHandler)
+	regDependencies.router.Method(methodPOST, chiPattern, finalHandler)
 }
 
 // buildPageRouteHandler builds the base http.Handler for a page route.
@@ -446,8 +446,8 @@ func registerPageRouteForLocale(
 // When the route had a named catch-all, the handler copies chi's wildcard capture back
 // under the original parameter name so generated code can read it via r.PathParam.
 //
-// Takes regDeps (*routeRegistrationDeps) which provides the dependencies the page handler
-// needs.
+// Takes regDependencies (*routeRegistrationDependencies) which provides the dependencies
+// the page handler needs.
 // Takes entry (templater_domain.PageEntryView) which is the page being served.
 // Takes locale (string) which is set on the request context.
 // Takes routePattern (string) which is set as the matched pattern on the request context.
@@ -456,7 +456,7 @@ func registerPageRouteForLocale(
 //
 // Returns http.Handler which is the assembled base handler.
 func buildPageRouteHandler(
-	regDeps *routeRegistrationDeps,
+	regDependencies *routeRegistrationDependencies,
 	entry templater_domain.PageEntryView,
 	locale, routePattern, aliasedParamName string,
 ) http.Handler {
@@ -467,7 +467,7 @@ func buildPageRouteHandler(
 		pctx := daemon_dto.PikoRequestCtxFromContext(request.Context())
 		pctx.Locale = locale
 		pctx.MatchedPattern = routePattern
-		handlePageRequest(w, request, regDeps.deps, entry, regDeps.siteSettings, regDeps.store)
+		handlePageRequest(w, request, regDependencies.dependencies, entry, regDependencies.siteSettings, regDependencies.store)
 	})
 }
 
@@ -520,11 +520,11 @@ func translateCatchAllForChi(pattern string) (chiPattern string, aliasedName str
 
 // registerPartialRoute registers a route for a partial page entry.
 //
-// Takes regDeps (*routeRegistrationDeps) which provides the router and middleware needed
-// for route setup.
+// Takes regDependencies (*routeRegistrationDependencies) which provides the router and
+// middleware needed for route setup.
 // Takes entry (templater_domain.PageEntryView) which specifies the partial page entry to
 // register.
-func registerPartialRoute(ctx context.Context, regDeps *routeRegistrationDeps, entry templater_domain.PageEntryView) {
+func registerPartialRoute(ctx context.Context, regDependencies *routeRegistrationDependencies, entry templater_domain.PageEntryView) {
 	_, l := logger_domain.From(ctx, log)
 	routePattern := entry.GetRoutePattern()
 	if routePattern == "" {
@@ -539,18 +539,18 @@ func registerPartialRoute(ctx context.Context, regDeps *routeRegistrationDeps, e
 		logger_domain.Bool("isE2EOnly", entry.GetIsE2EOnly()))
 
 	var baseHandler http.Handler = http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		handlePartialRequest(w, request, regDeps.deps, regDeps.store, entry, regDeps.siteSettings)
+		handlePartialRequest(w, request, regDependencies.dependencies, regDependencies.store, entry, regDependencies.siteSettings)
 	})
 
-	finalHandler := applyMiddlewares(baseHandler, entry, regDeps.cacheMiddleware, regDeps.authGuardConfig)
-	finalHandler = applyRequestTimeout(finalHandler, regDeps.requestTimeout)
+	finalHandler := applyMiddlewares(baseHandler, entry, regDependencies.cacheMiddleware, regDependencies.authGuardConfig)
+	finalHandler = applyRequestTimeout(finalHandler, regDependencies.requestTimeout)
 
-	if entry.GetIsE2EOnly() && !regDeps.e2eModeEnabled {
+	if entry.GetIsE2EOnly() && !regDependencies.e2eModeEnabled {
 		finalHandler = e2eGuardMiddleware(finalHandler)
 	}
 
-	regDeps.router.Method(methodGET, routePattern, finalHandler)
-	regDeps.router.Method(methodPOST, routePattern, finalHandler)
+	regDependencies.router.Method(methodGET, routePattern, finalHandler)
+	regDependencies.router.Method(methodPOST, routePattern, finalHandler)
 }
 
 // routeRequestTimeout reads the per-route request timeout from the route settings.
@@ -577,9 +577,9 @@ func applyRequestTimeout(handler http.Handler, timeout time.Duration) http.Handl
 		return handler
 	}
 
+	timeoutCause := fmt.Errorf("request exceeded %s timeout", timeout)
 	return http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		ctx, cancel := context.WithTimeoutCause(request.Context(), timeout,
-			fmt.Errorf("request exceeded %s timeout", timeout))
+		ctx, cancel := context.WithTimeoutCause(request.Context(), timeout, timeoutCause)
 		defer cancel()
 
 		handler.ServeHTTP(writer, request.WithContext(ctx))
@@ -719,7 +719,14 @@ func resolveAuthContext(request *http.Request) daemon_dto.AuthContext {
 //
 // Returns bool which is true when the user holds at least one required role.
 func authHasRequiredRole(auth daemon_dto.AuthContext, requiredRoles []string) bool {
-	return hasAnyRole(rolesFromAuthValue(auth.Get(authRolesKey)), requiredRoles)
+	switch claim := auth.Get(authRolesKey).(type) {
+	case string:
+		return slices.Contains(requiredRoles, claim)
+	case []string:
+		return hasAnyRole(claim, requiredRoles)
+	default:
+		return hasAnyRole(rolesFromAuthValue(claim), requiredRoles)
+	}
 }
 
 // rolesFromAuthValue reads a role claim into a list of role names.
@@ -777,8 +784,8 @@ func e2eGuardMiddleware(next http.Handler) http.Handler {
 // registerRoutesFromStore iterates through store entries and registers page and partial
 // routes.
 //
-// Takes regDeps (*routeRegistrationDeps) which provides dependencies for route
-// registration.
+// Takes regDependencies (*routeRegistrationDependencies) which provides dependencies for
+// route registration.
 // Takes store (templater_domain.ManifestStoreView) which contains the manifest entries to
 // process.
 //
@@ -786,7 +793,7 @@ func e2eGuardMiddleware(next http.Handler) http.Handler {
 // Returns partialCount (int) which is the number of partial routes registered.
 func registerRoutesFromStore(
 	ctx context.Context,
-	regDeps *routeRegistrationDeps,
+	regDependencies *routeRegistrationDependencies,
 	store templater_domain.ManifestStoreView,
 ) (pageCount, partialCount int) {
 	keys := store.GetKeys()
@@ -801,12 +808,12 @@ func registerRoutesFromStore(
 			if entry.GetRoutePattern() == "" {
 				continue
 			}
-			registerPartialRoute(ctx, regDeps, entry)
+			registerPartialRoute(ctx, regDependencies, entry)
 			partialCount++
 			continue
 		}
 
-		registerPageRoute(ctx, regDeps, entry)
+		registerPageRoute(ctx, regDependencies, entry)
 		pageCount++
 	}
 
@@ -937,14 +944,14 @@ func handlePageRenderError(
 //
 // Takes w (http.ResponseWriter) which receives the rendered page response.
 // Takes request (*http.Request) which contains the incoming HTTP request.
-// Takes deps (*daemon_domain.HTTPHandlerDependencies) which provides shared services for
-// templating and other tasks.
+// Takes dependencies (*daemon_domain.HTTPHandlerDependencies) which provides shared
+// services for templating and other tasks.
 // Takes entry (templater_domain.PageEntryView) which specifies which page to render.
 // Takes websiteConfig (*config.WebsiteConfig) which provides site settings.
 // Takes store (templater_domain.ManifestStoreView) which provides error page lookup for
 // rendering custom error pages.
 func handlePageRequest(
-	w http.ResponseWriter, request *http.Request, deps *daemon_domain.HTTPHandlerDependencies,
+	w http.ResponseWriter, request *http.Request, dependencies *daemon_domain.HTTPHandlerDependencies,
 	entry templater_domain.PageEntryView, websiteConfig *config.WebsiteConfig,
 	store templater_domain.ManifestStoreView,
 ) {
@@ -975,12 +982,13 @@ func handlePageRequest(
 		)
 	}()
 
+	ctx = dependencies.Templater.PinRunner(ctx)
 	probeStartTime := time.Now()
-	pageProbe, err := deps.Templater.ProbePage(ctx, *pageDef, request, websiteConfig)
+	pageProbe, err := dependencies.Templater.ProbePage(ctx, *pageDef, request, websiteConfig)
 	probeDurMs = time.Since(probeStartTime).Milliseconds()
 	if err != nil {
 		handlePageProbeError(ctx, w, request, err, pageErrorContext{
-			Deps:          deps,
+			Dependencies:  dependencies,
 			Store:         store,
 			WebsiteConfig: websiteConfig,
 			Entry:         entry,
@@ -990,13 +998,13 @@ func handlePageRequest(
 	}
 
 	renderDurMs = renderAndRespond(ctx, w, request, renderRespondParams{
-		Deps:      deps,
-		PageDef:   pageDef,
-		Entry:     entry,
-		Store:     store,
-		Config:    websiteConfig,
-		PageProbe: pageProbe,
-		Span:      span,
+		Dependencies: dependencies,
+		PageDef:      pageDef,
+		Entry:        entry,
+		Store:        store,
+		Config:       websiteConfig,
+		PageProbe:    pageProbe,
+		Span:         span,
 	})
 }
 
@@ -1044,7 +1052,7 @@ func renderAndRespond(
 
 	tracker := &responseTracker{ResponseWriter: w, started: false}
 	renderStartTime := time.Now()
-	err := p.Deps.Templater.RenderPage(ctx, templater_domain.RenderRequest{
+	err := p.Dependencies.Templater.RenderPage(ctx, templater_domain.RenderRequest{
 		Page:           *p.PageDef,
 		Writer:         tracker,
 		Response:       tracker,
@@ -1057,7 +1065,7 @@ func renderAndRespond(
 	renderDurMs := time.Since(renderStartTime).Milliseconds()
 	if err != nil {
 		handlePageRenderError(ctx, w, request, err, pageErrorContext{
-			Deps:          p.Deps,
+			Dependencies:  p.Dependencies,
 			Store:         p.Store,
 			WebsiteConfig: p.Config,
 			Entry:         p.Entry,
@@ -1193,13 +1201,13 @@ func handleRedirect(
 //
 // Takes w (http.ResponseWriter) which receives the rendered response.
 // Takes request (*http.Request) which is the incoming HTTP request.
-// Takes deps (*daemon_domain.HTTPHandlerDependencies) which provides shared handler
-// dependencies.
+// Takes dependencies (*daemon_domain.HTTPHandlerDependencies) which provides shared
+// handler dependencies.
 // Takes entry (templater_domain.PageEntryView) which describes the partial route being
 // served.
 // Takes websiteConfig (*config.WebsiteConfig) which provides website configuration.
 func handlePartialRequest(
-	w http.ResponseWriter, request *http.Request, deps *daemon_domain.HTTPHandlerDependencies,
+	w http.ResponseWriter, request *http.Request, dependencies *daemon_domain.HTTPHandlerDependencies,
 	_ templater_domain.ManifestStoreView, entry templater_domain.PageEntryView, websiteConfig *config.WebsiteConfig,
 ) {
 	setDefaultCacheControl(w.Header(), headerValCachePrivateNoCache)
@@ -1229,8 +1237,9 @@ func handlePartialRequest(
 		)
 	}()
 
+	ctx = dependencies.Templater.PinRunner(ctx)
 	probeStartTime := time.Now()
-	partialProbe, err := deps.Templater.ProbePartial(ctx, *partialDef, request, websiteConfig)
+	partialProbe, err := dependencies.Templater.ProbePartial(ctx, *partialDef, request, websiteConfig)
 	probeDurMs = time.Since(probeStartTime).Milliseconds()
 	if err != nil {
 		handlePartialProbeError(ctx, w, err, entry, span)
@@ -1240,7 +1249,7 @@ func handlePartialRequest(
 	writePartialResponseHeaders(w, request, partialProbe.LinkHeaders)
 
 	renderStartTime := time.Now()
-	err = deps.Templater.RenderPartial(ctx, templater_domain.RenderRequest{
+	err = dependencies.Templater.RenderPartial(ctx, templater_domain.RenderRequest{
 		Page:           *partialDef,
 		Writer:         w,
 		Response:       w,
@@ -1513,7 +1522,7 @@ func renderErrorPage(
 	if isDevelopmentModeFromContext(ctx) {
 		epc.InternalMessage = errPageReq.InternalMessage
 	}
-	errCtx := daemon_dto.WithErrorPageContext(ctx, epc)
+	errCtx := pageCtx.Dependencies.Templater.PinRunner(daemon_dto.WithErrorPageContext(ctx, epc))
 	errReq := request.WithContext(errCtx)
 
 	errPageDef := templater_dto.PageDefinition{
@@ -1522,7 +1531,7 @@ func renderErrorPage(
 		TemplateHTML:   "",
 	}
 
-	probe, err := pageCtx.Deps.Templater.ProbePage(errCtx, errPageDef, errReq, pageCtx.WebsiteConfig)
+	probe, err := pageCtx.Dependencies.Templater.ProbePage(errCtx, errPageDef, errReq, pageCtx.WebsiteConfig)
 	if err != nil {
 		l.Warn("Failed to probe error page",
 			logger_domain.String("errorPage", errEntry.GetOriginalPath()),
@@ -1533,7 +1542,7 @@ func renderErrorPage(
 	w.Header()[headerContentType] = headerValContentTypeHTML
 	w.WriteHeader(errPageReq.StatusCode)
 
-	err = pageCtx.Deps.Templater.RenderPage(errCtx, templater_domain.RenderRequest{
+	err = pageCtx.Dependencies.Templater.RenderPage(errCtx, templater_domain.RenderRequest{
 		Page:           errPageDef,
 		Writer:         w,
 		Response:       w,

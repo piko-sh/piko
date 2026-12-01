@@ -19,7 +19,6 @@
 package coordinator_domain
 
 import (
-	"context"
 	"fmt"
 	"strconv"
 	"testing"
@@ -50,7 +49,7 @@ func TestPublish_DeliversEveryNotificationInOrder(t *testing.T) {
 
 	const published = 20
 	for index := range published {
-		service.publish(context.Background(), BuildNotification{CausationID: strconv.Itoa(index)})
+		service.publish(t.Context(), BuildNotification{CausationID: strconv.Itoa(index)})
 	}
 
 	for index := range published {
@@ -69,7 +68,7 @@ func TestPublish_OrderIsKeptAcrossTheDirectAndQueuedPaths(t *testing.T) {
 	next := 0
 	for round := range 5 {
 		for range round + 1 {
-			service.publish(context.Background(), BuildNotification{CausationID: strconv.Itoa(next)})
+			service.publish(t.Context(), BuildNotification{CausationID: strconv.Itoa(next)})
 			next++
 		}
 		for expected := next - round - 1; expected < next; expected++ {
@@ -84,7 +83,7 @@ func TestUnsubscribe_StopsAPumpWithQueuedNotifications(t *testing.T) {
 	service := newTargetedTestService(&mockAnnotator{})
 	notifications, unsubscribe := service.Subscribe("abandoned")
 	for index := range 10 {
-		service.publish(context.Background(), BuildNotification{CausationID: fmt.Sprint(index)})
+		service.publish(t.Context(), BuildNotification{CausationID: fmt.Sprint(index)})
 	}
 
 	unsubscribe()
@@ -96,7 +95,7 @@ func TestUnsubscribe_StopsAPumpWithQueuedNotifications(t *testing.T) {
 	assert.LessOrEqual(t, drained, 1, "only the notification already in the channel survives unsubscribing")
 
 	assert.NotPanics(t, func() {
-		service.publish(context.Background(), BuildNotification{CausationID: "after"})
+		service.publish(t.Context(), BuildNotification{CausationID: "after"})
 	})
 }
 
@@ -107,7 +106,7 @@ func TestShutdown_StopsNotificationPumps(t *testing.T) {
 	_, unsubscribe := service.Subscribe("never-reads")
 	t.Cleanup(unsubscribe)
 	for index := range 10 {
-		service.publish(context.Background(), BuildNotification{CausationID: fmt.Sprint(index)})
+		service.publish(t.Context(), BuildNotification{CausationID: fmt.Sprint(index)})
 	}
 
 	service.stopNotificationPumps()

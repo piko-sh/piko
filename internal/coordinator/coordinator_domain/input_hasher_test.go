@@ -21,6 +21,7 @@ package coordinator_domain
 import (
 	"context"
 	"encoding/hex"
+	"fmt"
 	"io/fs"
 	"sync"
 	"testing"
@@ -32,7 +33,9 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
@@ -48,6 +51,7 @@ type mockFileHashCache struct {
 type fileHashCacheEntry struct {
 	modTime time.Time
 	hash    string
+	size    int64
 }
 
 func newMockFileHashCache() *mockFileHashCache {
@@ -56,7 +60,7 @@ func newMockFileHashCache() *mockFileHashCache {
 	}
 }
 
-func (m *mockFileHashCache) Get(_ context.Context, path string, modTime time.Time) (string, bool) {
+func (m *mockFileHashCache) Get(_ context.Context, path string, modTime time.Time, size int64) (string, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.getCalls++
@@ -64,17 +68,17 @@ func (m *mockFileHashCache) Get(_ context.Context, path string, modTime time.Tim
 	if !ok {
 		return "", false
 	}
-	if !entry.modTime.Equal(modTime) {
+	if !entry.modTime.Equal(modTime) || entry.size != size {
 		return "", false
 	}
 	return entry.hash, true
 }
 
-func (m *mockFileHashCache) Set(_ context.Context, path string, modTime time.Time, hash string) {
+func (m *mockFileHashCache) Set(_ context.Context, path string, modTime time.Time, size int64, hash string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.setCalls++
-	m.entries[path] = fileHashCacheEntry{hash: hash, modTime: modTime}
+	m.entries[path] = fileHashCacheEntry{hash: hash, modTime: modTime, size: size}
 }
 
 func (m *mockFileHashCache) Load(_ context.Context) error {
@@ -255,195 +259,13 @@ func TestGetEffectiveResolver(t *testing.T) {
 	})
 
 	t.Run("build options without resolver returns default", func(t *testing.T) {
-		result := s.getEffectiveResolver(&buildOptions{})
+		result := s.getEffectiveResolver(&coordinator_dto.BuildRequest{})
 		assert.Same(t, defaultResolver, result)
 	})
 
 	t.Run("build options with resolver override", func(t *testing.T) {
-		result := s.getEffectiveResolver(&buildOptions{Resolver: overrideResolver})
+		result := s.getEffectiveResolver(&coordinator_dto.BuildRequest{Resolver: overrideResolver})
 		assert.Same(t, overrideResolver, result)
-	})
-}
-
-func TestCollectHashResults(t *testing.T) {
-	t.Run("empty results channel", func(t *testing.T) {
-		results := make(chan fileHashResult)
-		close(results)
-
-		hashes, contents, err := collectHashResults(results, 0)
-		require.NoError(t, err)
-		assert.Empty(t, hashes)
-		assert.Empty(t, contents)
-	})
-
-	t.Run("single result", func(t *testing.T) {
-		results := make(chan fileHashResult, 1)
-		results <- fileHashResult{
-			path:    "/test/file.go",
-			hash:    "abc123",
-			content: []byte("package main"),
-		}
-		close(results)
-
-		hashes, contents, err := collectHashResults(results, 1)
-		require.NoError(t, err)
-		require.Len(t, hashes, 1)
-		require.Len(t, contents, 1)
-		assert.Equal(t, "abc123", hashes["/test/file.go"])
-		assert.Equal(t, []byte("package main"), contents["/test/file.go"])
-	})
-
-	t.Run("multiple results", func(t *testing.T) {
-		results := make(chan fileHashResult, 3)
-		results <- fileHashResult{path: "/a.go", hash: "hash1", content: []byte("a")}
-		results <- fileHashResult{path: "/b.go", hash: "hash2", content: []byte("b")}
-		results <- fileHashResult{path: "/c.go", hash: "hash3", content: []byte("c")}
-		close(results)
-
-		hashes, contents, err := collectHashResults(results, 3)
-		require.NoError(t, err)
-		require.Len(t, hashes, 3)
-		require.Len(t, contents, 3)
-		assert.Equal(t, "hash1", hashes["/a.go"])
-		assert.Equal(t, "hash2", hashes["/b.go"])
-		assert.Equal(t, "hash3", hashes["/c.go"])
-	})
-}
-
-func TestExtractScriptBlockContent(t *testing.T) {
-	t.Run("pk file with script block", func(t *testing.T) {
-		content := []byte(`<script lang="go">
-package main
-
-func Handler() {}
-</script>
-
-<template>
-<div>Hello</div>
-</template>`)
-
-		scriptContent, scriptHash, err := extractScriptBlockContent("/test.pk", content)
-		require.NoError(t, err)
-		assert.Contains(t, scriptContent, "package main")
-		assert.Contains(t, scriptContent, "func Handler()")
-		assert.NotEmpty(t, scriptHash)
-	})
-
-	t.Run("pk file without script block", func(t *testing.T) {
-		content := []byte(`<template>
-<div>Hello</div>
-</template>`)
-
-		scriptContent, scriptHash, err := extractScriptBlockContent("/test.pk", content)
-		require.NoError(t, err)
-		assert.Empty(t, scriptContent)
-		assert.Empty(t, scriptHash)
-	})
-
-	t.Run("hash is deterministic", func(t *testing.T) {
-		content := []byte(`<script lang="go">
-package main
-</script>`)
-
-		_, hash1, err1 := extractScriptBlockContent("/test.pk", content)
-		_, hash2, err2 := extractScriptBlockContent("/test.pk", content)
-
-		require.NoError(t, err1)
-		require.NoError(t, err2)
-		assert.Equal(t, hash1, hash2, "Same content should produce same hash")
-	})
-
-	t.Run("different paths produce different hashes", func(t *testing.T) {
-		content := []byte(`<script lang="go">
-package main
-</script>`)
-
-		_, hash1, err1 := extractScriptBlockContent("/path/a.pk", content)
-		_, hash2, err2 := extractScriptBlockContent("/path/b.pk", content)
-
-		require.NoError(t, err1)
-		require.NoError(t, err2)
-		assert.NotEqual(t, hash1, hash2, "Different paths should produce different hashes")
-	})
-}
-
-func TestHashIntrospectionContent(t *testing.T) {
-	t.Run("pk files hash only script content", func(t *testing.T) {
-		hasher := xxhash.New()
-		paths := []string{"/test.pk"}
-		contents := map[string][]byte{
-			"/test.pk": []byte(`<script lang="go">
-package main
-</script>
-<template>
-<div>This should not affect hash</div>
-</template>`),
-		}
-
-		scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-		require.NoError(t, err)
-		assert.Len(t, scriptHashes, 1)
-		assert.Contains(t, scriptHashes, "/test.pk")
-	})
-
-	t.Run("go files hash entire content", func(t *testing.T) {
-		hasher := xxhash.New()
-		paths := []string{"/main.go"}
-		contents := map[string][]byte{
-			"/main.go": []byte("package main\n\nfunc main() {}"),
-		}
-
-		scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-		require.NoError(t, err)
-		assert.Empty(t, scriptHashes, "Go files should not produce script hashes")
-
-		hash := hex.EncodeToString(hasher.Sum(nil))
-		assert.NotEmpty(t, hash)
-	})
-
-	t.Run("mixed pk and go files", func(t *testing.T) {
-		hasher := xxhash.New()
-		paths := []string{"/main.go", "/page.pk"}
-		contents := map[string][]byte{
-			"/main.go": []byte("package main"),
-			"/page.pk": []byte(`<script lang="go">
-package page
-</script>`),
-		}
-
-		scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-		require.NoError(t, err)
-		assert.Len(t, scriptHashes, 1)
-		assert.Contains(t, scriptHashes, "/page.pk")
-	})
-
-	t.Run("pk file without script block", func(t *testing.T) {
-		hasher := xxhash.New()
-		paths := []string{"/template-only.pk"}
-		contents := map[string][]byte{
-			"/template-only.pk": []byte(`<template>
-<div>No script</div>
-</template>`),
-		}
-
-		scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-		require.NoError(t, err)
-		assert.Empty(t, scriptHashes)
-	})
-
-	t.Run("case insensitive file extension", func(t *testing.T) {
-		hasher := xxhash.New()
-		paths := []string{"/Page.PK", "/Main.GO"}
-		contents := map[string][]byte{
-			"/Page.PK": []byte(`<script lang="go">
-package page
-</script>`),
-			"/Main.GO": []byte("package main"),
-		}
-
-		scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-		require.NoError(t, err)
-		assert.Len(t, scriptHashes, 1)
 	})
 }
 
@@ -484,10 +306,10 @@ func TestHashDeterminism(t *testing.T) {
 func TestFileHashCacheIntegration(t *testing.T) {
 	t.Run("cache miss triggers file read", func(t *testing.T) {
 		cache := newMockFileHashCache()
-		ctx := context.Background()
+		ctx := t.Context()
 		modTime := time.Now()
 
-		hash, found := cache.Get(ctx, "/test.go", modTime)
+		hash, found := cache.Get(ctx, "/test.go", modTime, 0)
 		assert.False(t, found)
 		assert.Empty(t, hash)
 		assert.Equal(t, 1, cache.getCalls)
@@ -495,11 +317,11 @@ func TestFileHashCacheIntegration(t *testing.T) {
 
 	t.Run("cache hit returns stored hash", func(t *testing.T) {
 		cache := newMockFileHashCache()
-		ctx := context.Background()
+		ctx := t.Context()
 		modTime := time.Now()
 
-		cache.Set(ctx, "/test.go", modTime, "cached_hash")
-		hash, found := cache.Get(ctx, "/test.go", modTime)
+		cache.Set(ctx, "/test.go", modTime, 0, "cached_hash")
+		hash, found := cache.Get(ctx, "/test.go", modTime, 0)
 
 		assert.True(t, found)
 		assert.Equal(t, "cached_hash", hash)
@@ -507,12 +329,12 @@ func TestFileHashCacheIntegration(t *testing.T) {
 
 	t.Run("cache miss when modtime differs", func(t *testing.T) {
 		cache := newMockFileHashCache()
-		ctx := context.Background()
+		ctx := t.Context()
 		originalTime := time.Now()
 		newTime := originalTime.Add(time.Second)
 
-		cache.Set(ctx, "/test.go", originalTime, "cached_hash")
-		hash, found := cache.Get(ctx, "/test.go", newTime)
+		cache.Set(ctx, "/test.go", originalTime, 0, "cached_hash")
+		hash, found := cache.Get(ctx, "/test.go", newTime, 0)
 
 		assert.False(t, found)
 		assert.Empty(t, hash)
@@ -544,11 +366,11 @@ package pages
 		}
 
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: fsReader,
+			resolver:  resolver,
+			importsOf: importsFromReader(fsReader),
 		}
 
-		paths, err := discoverer.Discover(context.Background(), []string{"test-module/pages/index.pk"})
+		paths, err := discoverer.Discover(t.Context(), []string{"test-module/pages/index.pk"})
 		require.NoError(t, err)
 		assert.Len(t, paths, 1)
 	})
@@ -582,11 +404,11 @@ package components
 		}
 
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: fsReader,
+			resolver:  resolver,
+			importsOf: importsFromReader(fsReader),
 		}
 
-		paths, err := discoverer.Discover(context.Background(), []string{"test-module/pages/index.pk"})
+		paths, err := discoverer.Discover(t.Context(), []string{"test-module/pages/index.pk"})
 		require.NoError(t, err)
 		assert.Len(t, paths, 2)
 	})
@@ -617,11 +439,11 @@ import "github.com/some/package"
 		}
 
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: fsReader,
+			resolver:  resolver,
+			importsOf: importsFromReader(fsReader),
 		}
 
-		paths, err := discoverer.Discover(context.Background(), []string{"test-module/pages/index.pk"})
+		paths, err := discoverer.Discover(t.Context(), []string{"test-module/pages/index.pk"})
 		require.NoError(t, err)
 		assert.Len(t, paths, 1, "Should only include the entry point, not non-pk imports")
 	})
@@ -649,97 +471,59 @@ import "github.com/some/package"
 		}
 
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: fsReader,
+			resolver:  resolver,
+			importsOf: importsFromReader(fsReader),
 		}
 
-		paths, err := discoverer.Discover(context.Background(), []string{"test-module/pages/index.pk"})
+		paths, err := discoverer.Discover(t.Context(), []string{"test-module/pages/index.pk"})
 		require.NoError(t, err)
 		assert.Len(t, paths, 1)
 	})
 }
 
-func TestExtractPKImports(t *testing.T) {
-	t.Run("extracts pk imports", func(t *testing.T) {
-		fsReader := &mockFSReader{
-			Files: map[string][]byte{
-				"/test.pk": []byte(`<script lang="go">
-package test
-
-import (
-	"fmt"
-	"test-module/components/header.pk"
-	"test-module/components/footer.pk"
-)
-</script>`),
-			},
+func importsFromReader(reader annotator_domain.FSReaderPort) func(ctx context.Context, path string) ([]string, error) {
+	return func(ctx context.Context, path string) ([]string, error) {
+		content, err := reader.ReadFile(ctx, path)
+		if err != nil {
+			return nil, fmt.Errorf("failed to read file during hash discovery '%s': %w", path, err)
 		}
-
-		discoverer := &hasherDependencyDiscoverer{
-			fsReader: fsReader,
+		facts, err := computeScriptFacts(ctx, path, content)
+		if err != nil {
+			return nil, err
 		}
+		return facts.pkImports, nil
+	}
+}
 
-		imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-		require.NoError(t, err)
-		assert.Len(t, imports, 2)
-		assert.Contains(t, imports, "test-module/components/header.pk")
-		assert.Contains(t, imports, "test-module/components/footer.pk")
-	})
+func requestWithEntryPoints(request *coordinator_dto.BuildRequest, entryPoints []annotator_dto.EntryPoint) *coordinator_dto.BuildRequest {
+	request.EntryPoints = entryPoints
+	return request
+}
 
-	t.Run("returns empty for no imports", func(t *testing.T) {
-		fsReader := &mockFSReader{
-			Files: map[string][]byte{
-				"/test.pk": []byte(`<script lang="go">
-package test
-</script>`),
-			},
-		}
+func TestRelativeToBase(t *testing.T) {
+	t.Parallel()
 
-		discoverer := &hasherDependencyDiscoverer{
-			fsReader: fsReader,
-		}
+	relPath, inside := relativeToBase("/project", "/project/pages/index.pk")
+	assert.True(t, inside)
+	assert.Equal(t, "pages/index.pk", relPath)
 
-		imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-		require.NoError(t, err)
-		assert.Empty(t, imports)
-	})
+	_, inside = relativeToBase("/project", "/project-other/pages/index.pk")
+	assert.False(t, inside, "a sibling sharing the prefix is outside the base")
 
-	t.Run("returns nil for no script block", func(t *testing.T) {
-		fsReader := &mockFSReader{
-			Files: map[string][]byte{
-				"/test.pk": []byte(`<template>
-<div>No script</div>
-</template>`),
-			},
-		}
+	_, inside = relativeToBase("/project", "/project")
+	assert.False(t, inside)
 
-		discoverer := &hasherDependencyDiscoverer{
-			fsReader: fsReader,
-		}
+	relPath, inside = relativeToBase("/project/", "/project/a.go")
+	assert.True(t, inside)
+	assert.Equal(t, "a.go", relPath)
+}
 
-		imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-		require.NoError(t, err)
-		assert.Nil(t, imports)
-	})
+func TestHexDigest_MatchesTheHasherSum(t *testing.T) {
+	t.Parallel()
 
-	t.Run("case insensitive pk extension matching", func(t *testing.T) {
-		fsReader := &mockFSReader{
-			Files: map[string][]byte{
-				"/test.pk": []byte(`<script lang="go">
-package test
+	content := []byte("<template><p>hello</p></template>")
+	hasher := xxhash.New()
+	_, _ = hasher.Write(content)
 
-import "test-module/Component.PK"
-</script>`),
-			},
-		}
-
-		discoverer := &hasherDependencyDiscoverer{
-			fsReader: fsReader,
-		}
-
-		imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-		require.NoError(t, err)
-		assert.Len(t, imports, 1)
-		assert.Contains(t, imports, "test-module/Component.PK")
-	})
+	assert.Equal(t, hex.EncodeToString(hasher.Sum(nil)), hashBytes(content), "cache keys are unchanged")
 }

@@ -20,15 +20,12 @@ package coordinator_domain
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
-	"fmt"
 	"io/fs"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -42,213 +39,6 @@ import (
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
 )
-
-func TestHashAndReadFile_WithoutCache(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/file.go": []byte("package main"),
-		},
-	}
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: nil,
-	}
-
-	hash, content, err := service.hashAndReadFile(context.Background(), "/project/file.go", time.Now())
-	require.NoError(t, err)
-	assert.NotEmpty(t, hash)
-	assert.Equal(t, []byte("package main"), content)
-
-	hash2, content2, err2 := service.hashAndReadFile(context.Background(), "/project/file.go", time.Now())
-	require.NoError(t, err2)
-	assert.Equal(t, hash, hash2)
-	assert.Equal(t, content, content2)
-}
-
-func TestHashAndReadFile_WithCacheHit(t *testing.T) {
-	t.Parallel()
-
-	modTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	cache := newMockFileHashCache()
-	cache.Set(context.Background(), "/project/file.go", modTime, "cached-hash-value")
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/file.go": []byte("package main"),
-		},
-	}
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: cache,
-	}
-
-	hash, content, err := service.hashAndReadFile(context.Background(), "/project/file.go", modTime)
-	require.NoError(t, err)
-
-	assert.NotEqual(t, "cached-hash-value", hash, "stale cached hash should be replaced")
-	assert.NotEmpty(t, hash, "a valid hash should be computed from content")
-	assert.Equal(t, []byte("package main"), content)
-}
-
-func TestHashAndReadFile_WithCacheMiss(t *testing.T) {
-	t.Parallel()
-
-	modTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	cache := newMockFileHashCache()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/file.go": []byte("package main"),
-		},
-	}
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: cache,
-	}
-
-	hash, content, err := service.hashAndReadFile(context.Background(), "/project/file.go", modTime)
-	require.NoError(t, err)
-	assert.NotEmpty(t, hash)
-	assert.Equal(t, []byte("package main"), content)
-
-	assert.Equal(t, 1, cache.setCalls)
-
-	cachedHash, found := cache.Get(context.Background(), "/project/file.go", modTime)
-	assert.True(t, found)
-	assert.Equal(t, hash, cachedHash)
-}
-
-func TestHashAndReadFile_FileReadError(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{},
-	}
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: nil,
-	}
-
-	hash, content, err := service.hashAndReadFile(context.Background(), "/nonexistent.go", time.Now())
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read file")
-	assert.Empty(t, hash)
-	assert.Nil(t, content)
-}
-
-func TestHashAndReadFile_CacheHitButReadFails(t *testing.T) {
-	t.Parallel()
-
-	modTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	cache := newMockFileHashCache()
-	cache.Set(context.Background(), "/project/file.go", modTime, "cached-hash")
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{},
-	}
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: cache,
-	}
-
-	hash, content, err := service.hashAndReadFile(context.Background(), "/project/file.go", modTime)
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to read cached file")
-	assert.Empty(t, hash)
-	assert.Nil(t, content)
-}
-
-func TestHashAndReadFile_ProducesCorrectXXHash(t *testing.T) {
-	t.Parallel()
-
-	fileContent := []byte("package main\n\nfunc hello() {}\n")
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/file.go": fileContent,
-		},
-	}
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: nil,
-	}
-
-	hash, _, err := service.hashAndReadFile(context.Background(), "/project/file.go", time.Now())
-	require.NoError(t, err)
-
-	h := xxhash.New()
-	_, _ = h.Write(fileContent)
-	expected := hex.EncodeToString(h.Sum(nil))
-
-	assert.Equal(t, expected, hash)
-}
-
-func TestProcessFileForHash_Success(t *testing.T) {
-	t.Parallel()
-
-	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-	sandbox.AddFile("file.go", []byte("package main"))
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/file.go": []byte("package main"),
-		},
-	}
-	service := &coordinatorService{
-		fsReader:       fsReader,
-		fileHashCache:  nil,
-		baseDirSandbox: sandbox,
-		resolver: &resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-	}
-
-	result, err := service.processFileForHash(context.Background(), "/project/file.go")
-	require.NoError(t, err)
-	assert.Equal(t, "/project/file.go", result.path)
-	assert.NotEmpty(t, result.hash)
-	assert.Equal(t, []byte("package main"), result.content)
-}
-
-func TestProcessFileForHash_StatError(t *testing.T) {
-	t.Parallel()
-
-	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-	sandbox.StatErr = errors.New("stat error")
-
-	service := &coordinatorService{
-		baseDirSandbox: sandbox,
-		resolver: &resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-	}
-
-	result, err := service.processFileForHash(context.Background(), "/project/file.go")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "failed to stat file")
-	assert.Equal(t, fileHashResult{}, result)
-}
 
 func TestStatFile_WithBaseDirSandbox(t *testing.T) {
 	t.Parallel()
@@ -273,7 +63,7 @@ func TestStatFile_WithBaseDirSandbox(t *testing.T) {
 		},
 	}
 
-	info, err := service.statFile(context.Background(), "/project/main.go")
+	info, err := service.statFile(t.Context(), "/project/main.go")
 	require.NoError(t, err)
 	require.NotNil(t, info)
 	assert.Equal(t, "main.go", info.Name())
@@ -301,7 +91,7 @@ func TestStatFile_WithBaseDirSandbox_OutsideBaseDir(t *testing.T) {
 		},
 	}
 
-	_, err := service.statFile(context.Background(), "/other/path/file.go")
+	_, err := service.statFile(t.Context(), "/other/path/file.go")
 
 	assert.Error(t, err)
 }
@@ -326,7 +116,7 @@ func TestStatFile_WithoutBaseDirSandbox(t *testing.T) {
 		},
 	}
 
-	_, err := service.statFile(context.Background(), "/nonexistent/path/file.go")
+	_, err := service.statFile(t.Context(), "/nonexistent/path/file.go")
 	assert.Error(t, err)
 }
 
@@ -340,7 +130,7 @@ func TestStatFile_EmptyBaseDir(t *testing.T) {
 		resolver:       &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "" }},
 	}
 
-	_, err := service.statFile(context.Background(), "/some/file.go")
+	_, err := service.statFile(t.Context(), "/some/file.go")
 	assert.Error(t, err)
 }
 
@@ -421,7 +211,7 @@ func TestCollectOriginalGoFilePaths_EmptyBaseDir(t *testing.T) {
 	service := &coordinatorService{}
 	resolver := &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "" }}
 
-	paths, err := service.collectOriginalGoFilePaths(context.Background(), resolver)
+	paths, err := service.collectOriginalGoFilePaths(t.Context(), resolver)
 	require.NoError(t, err)
 	assert.Nil(t, paths)
 }
@@ -450,7 +240,7 @@ func TestCollectOriginalGoFilePaths_WithSandbox(t *testing.T) {
 		ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 	}
 
-	paths, err := service.collectOriginalGoFilePaths(context.Background(), resolver)
+	paths, err := service.collectOriginalGoFilePaths(t.Context(), resolver)
 	require.NoError(t, err)
 
 	assert.Nil(t, paths)
@@ -480,185 +270,9 @@ func TestCollectOriginalGoFilePaths_StatDotFails(t *testing.T) {
 		ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 	}
 
-	paths, err := service.collectOriginalGoFilePaths(context.Background(), resolver)
+	paths, err := service.collectOriginalGoFilePaths(t.Context(), resolver)
 	require.NoError(t, err)
 	assert.Nil(t, paths)
-}
-
-func TestCollectHashResults_EmptyChannel(t *testing.T) {
-	t.Parallel()
-
-	resultChannel := make(chan fileHashResult)
-	close(resultChannel)
-
-	hashes, contents, err := collectHashResults(resultChannel, 0)
-	require.NoError(t, err)
-	assert.Empty(t, hashes)
-	assert.Empty(t, contents)
-}
-
-func TestCollectHashResults_SingleResult(t *testing.T) {
-	t.Parallel()
-
-	resultChannel := make(chan fileHashResult, 1)
-	resultChannel <- fileHashResult{
-		path:    "/test.go",
-		hash:    "abc",
-		content: []byte("hello"),
-	}
-	close(resultChannel)
-
-	hashes, contents, err := collectHashResults(resultChannel, 1)
-	require.NoError(t, err)
-	assert.Equal(t, "abc", hashes["/test.go"])
-	assert.Equal(t, []byte("hello"), contents["/test.go"])
-}
-
-func TestCollectHashResults_NilContent(t *testing.T) {
-	t.Parallel()
-
-	resultChannel := make(chan fileHashResult, 1)
-	resultChannel <- fileHashResult{
-		path:    "/test.go",
-		hash:    "abc",
-		content: nil,
-	}
-	close(resultChannel)
-
-	hashes, contents, err := collectHashResults(resultChannel, 1)
-	require.NoError(t, err)
-	assert.Equal(t, "abc", hashes["/test.go"])
-	assert.Nil(t, contents["/test.go"])
-}
-
-func TestHashIntrospectionContent_GoFileOnly(t *testing.T) {
-	t.Parallel()
-
-	hasher := xxhash.New()
-	paths := []string{"/main.go"}
-	contents := map[string][]byte{
-		"/main.go": []byte("package main\nfunc main() {}"),
-	}
-
-	scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-	require.NoError(t, err)
-	assert.Empty(t, scriptHashes, "Go files should not produce script hashes")
-
-	hash := hex.EncodeToString(hasher.Sum(nil))
-	assert.NotEmpty(t, hash)
-}
-
-func TestHashIntrospectionContent_PKWithScript(t *testing.T) {
-	t.Parallel()
-
-	hasher := xxhash.New()
-	paths := []string{"/comp.pk"}
-	contents := map[string][]byte{
-		"/comp.pk": []byte(`<script lang="go">
-package comp
-
-func Handler() {}
-</script>
-<template><div>Hello</div></template>`),
-	}
-
-	scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-	require.NoError(t, err)
-	assert.Len(t, scriptHashes, 1)
-	assert.Contains(t, scriptHashes, "/comp.pk")
-	assert.NotEmpty(t, scriptHashes["/comp.pk"])
-}
-
-func TestHashIntrospectionContent_PKWithoutScript(t *testing.T) {
-	t.Parallel()
-
-	hasher := xxhash.New()
-	paths := []string{"/template.pk"}
-	contents := map[string][]byte{
-		"/template.pk": []byte(`<template><div>Hello</div></template>`),
-	}
-
-	scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-	require.NoError(t, err)
-	assert.Empty(t, scriptHashes)
-}
-
-func TestHashIntrospectionContent_DifferentGoContentProducesDifferentHash(t *testing.T) {
-	t.Parallel()
-
-	hasher1 := xxhash.New()
-	paths := []string{"/main.go"}
-	contents1 := map[string][]byte{"/main.go": []byte("package main\nfunc a() {}")}
-	_, err1 := hashIntrospectionContent(hasher1, paths, contents1)
-	require.NoError(t, err1)
-	hash1 := hex.EncodeToString(hasher1.Sum(nil))
-
-	hasher2 := xxhash.New()
-	contents2 := map[string][]byte{"/main.go": []byte("package main\nfunc b() {}")}
-	_, err2 := hashIntrospectionContent(hasher2, paths, contents2)
-	require.NoError(t, err2)
-	hash2 := hex.EncodeToString(hasher2.Sum(nil))
-
-	assert.NotEqual(t, hash1, hash2)
-}
-
-func TestExtractScriptBlockContent_WithValidScript(t *testing.T) {
-	t.Parallel()
-
-	content := []byte(`<script lang="go">
-package test
-
-import "fmt"
-
-func Handler() {
-	fmt.Println("hello")
-}
-</script>
-<template><div>Hello</div></template>`)
-
-	scriptContent, scriptHash, err := extractScriptBlockContent("/test.pk", content)
-	require.NoError(t, err)
-	assert.Contains(t, scriptContent, "package test")
-	assert.Contains(t, scriptContent, `import "fmt"`)
-	assert.NotEmpty(t, scriptHash)
-}
-
-func TestExtractScriptBlockContent_DifferentPathsSameContent(t *testing.T) {
-	t.Parallel()
-
-	content := []byte(`<script lang="go">
-package test
-</script>`)
-
-	_, hash1, err1 := extractScriptBlockContent("/a.pk", content)
-	_, hash2, err2 := extractScriptBlockContent("/b.pk", content)
-	require.NoError(t, err1)
-	require.NoError(t, err2)
-	assert.NotEqual(t, hash1, hash2, "different paths should yield different script hashes")
-}
-
-func TestExtractScriptBlockContent_SamePathSameContent(t *testing.T) {
-	t.Parallel()
-
-	content := []byte(`<script lang="go">
-package test
-</script>`)
-
-	_, hash1, err1 := extractScriptBlockContent("/same.pk", content)
-	_, hash2, err2 := extractScriptBlockContent("/same.pk", content)
-	require.NoError(t, err1)
-	require.NoError(t, err2)
-	assert.Equal(t, hash1, hash2, "same path and content should yield same hash")
-}
-
-func TestExtractScriptBlockContent_TemplateOnly(t *testing.T) {
-	t.Parallel()
-
-	content := []byte(`<template><div>Hello World</div></template>`)
-	scriptContent, scriptHash, err := extractScriptBlockContent("/test.pk", content)
-	require.NoError(t, err)
-	assert.Empty(t, scriptContent)
-	assert.Empty(t, scriptHash)
 }
 
 func TestSubscribeConcurrent(t *testing.T) {
@@ -739,7 +353,7 @@ func TestPublishConcurrent(t *testing.T) {
 
 	for range 10 {
 		wg.Go(func() {
-			service.publish(context.Background(), BuildNotification{CausationID: "test"})
+			service.publish(t.Context(), BuildNotification{CausationID: "test"})
 		})
 	}
 	wg.Wait()
@@ -777,9 +391,9 @@ func TestGetResult_FastPath(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	service.status.Result = expected
+	service.updateStatus(t.Context(), stateReady, expected, nil, "seed")
 
-	result, err := service.GetResult(context.Background(), nil)
+	result, err := service.LastResultOrBuild(t.Context(), coordinator_dto.NewFullBuild(nil, ""))
 	require.NoError(t, err)
 	assert.Same(t, expected, result)
 }
@@ -812,52 +426,13 @@ func TestInvalidateConcurrent(t *testing.T) {
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			_ = service.Invalidate(context.Background())
+			_ = service.Invalidate(t.Context())
 		})
 	}
 	wg.Wait()
 
 	assert.Equal(t, 10, cache.clearCalls)
 	assert.Nil(t, service.status.Result)
-}
-
-func TestSetLastBuildRequestConcurrent(t *testing.T) {
-	t.Parallel()
-
-	service := newCoordinatorService(
-		&mockAnnotator{},
-		newMockCache(),
-		newMockIntrospectionCache(),
-		&mockFSReader{Files: make(map[string][]byte)},
-		&resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-		applyCoordinatorOptions(),
-	)
-
-	var wg sync.WaitGroup
-	for range 20 {
-		wg.Go(func() {
-			eps := []annotator_dto.EntryPoint{{Path: "/file.pk"}}
-			opts := &buildOptions{CausationID: "cause"}
-			service.setLastBuildRequest(context.Background(), eps, opts)
-		})
-	}
-	wg.Wait()
-
-	service.mu.RLock()
-	defer service.mu.RUnlock()
-	require.NotNil(t, service.lastBuildRequest)
 }
 
 func TestShutdown_WithFileHashCache(t *testing.T) {
@@ -891,9 +466,9 @@ func TestShutdown_WithFileHashCache(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
-	service.Shutdown(context.Background())
+	service.Shutdown(t.Context())
 
 }
 
@@ -929,10 +504,10 @@ func TestShutdown_WithFileHashCachePersistError(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	assert.NotPanics(t, func() {
-		service.Shutdown(context.Background())
+		service.Shutdown(t.Context())
 	})
 }
 
@@ -965,10 +540,10 @@ func TestShutdown_WithoutFileHashCache(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	assert.NotPanics(t, func() {
-		service.Shutdown(context.Background())
+		service.Shutdown(t.Context())
 	})
 }
 
@@ -1001,7 +576,7 @@ func TestShutdown_WithDebounceTimer(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	service.debounceMutex.Lock()
 	service.debounceTimer = service.clock.AfterFunc(10*time.Second, func() {
@@ -1010,7 +585,7 @@ func TestShutdown_WithDebounceTimer(t *testing.T) {
 	service.debounceMutex.Unlock()
 
 	assert.NotPanics(t, func() {
-		service.Shutdown(context.Background())
+		service.Shutdown(t.Context())
 	})
 }
 
@@ -1039,7 +614,7 @@ func TestInitPostCreation_WithFileHashCacheLoadError(t *testing.T) {
 	}
 
 	assert.NotPanics(t, func() {
-		service.initialisePostCreation(context.Background())
+		service.initialisePostCreation(t.Context())
 	})
 }
 
@@ -1053,7 +628,7 @@ func TestInitPostCreation_WithNilCacheAndEmptyBaseDir(t *testing.T) {
 	}
 
 	assert.NotPanics(t, func() {
-		service.initialisePostCreation(context.Background())
+		service.initialisePostCreation(t.Context())
 	})
 	assert.Nil(t, service.baseDirSandbox)
 }
@@ -1080,7 +655,7 @@ func TestInitPostCreation_WithExistingSandbox(t *testing.T) {
 		},
 	}
 
-	service.initialisePostCreation(context.Background())
+	service.initialisePostCreation(t.Context())
 
 	assert.Same(t, sandbox, service.baseDirSandbox)
 	assert.Equal(t, "/project", service.baseDirSandboxPath)
@@ -1091,12 +666,12 @@ type failingFileHashCache struct {
 	persistErr error
 }
 
-func (f *failingFileHashCache) Get(_ context.Context, _ string, _ time.Time) (string, bool) {
+func (f *failingFileHashCache) Get(_ context.Context, _ string, _ time.Time, _ int64) (string, bool) {
 	return "", false
 }
-func (f *failingFileHashCache) Set(_ context.Context, _ string, _ time.Time, _ string) {}
-func (f *failingFileHashCache) Load(_ context.Context) error                           { return f.loadErr }
-func (f *failingFileHashCache) Persist(_ context.Context) error                        { return f.persistErr }
+func (f *failingFileHashCache) Set(_ context.Context, _ string, _ time.Time, _ int64, _ string) {}
+func (f *failingFileHashCache) Load(_ context.Context) error                                    { return f.loadErr }
+func (f *failingFileHashCache) Persist(_ context.Context) error                                 { return f.persistErr }
 
 func TestDiscoverImportsFromFile_ReadError(t *testing.T) {
 	t.Parallel()
@@ -1115,13 +690,13 @@ func TestDiscoverImportsFromFile_ReadError(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{Files: map[string][]byte{}},
+		importsOf: importsFromReader(&mockFSReader{Files: map[string][]byte{}}),
 	}
 
 	queue := []string{"/project/pages/index.pk"}
 	visited := map[string]bool{"/project/pages/index.pk": true}
 
-	err := discoverer.discoverImportsFromFile(context.Background(), "/project/pages/index.pk", &queue, visited)
+	err := discoverer.discoverImportsFromFile(t.Context(), "/project/pages/index.pk", &queue, visited)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "extracting imports from")
 }
@@ -1143,19 +718,19 @@ func TestDiscoverImportsFromFile_NoImports(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{
+		importsOf: importsFromReader(&mockFSReader{
 			Files: map[string][]byte{
 				"/project/pages/index.pk": []byte(`<script lang="go">
 package pages
 </script>`),
 			},
-		},
+		}),
 	}
 
 	queue := []string{"/project/pages/index.pk"}
 	visited := map[string]bool{"/project/pages/index.pk": true}
 
-	err := discoverer.discoverImportsFromFile(context.Background(), "/project/pages/index.pk", &queue, visited)
+	err := discoverer.discoverImportsFromFile(t.Context(), "/project/pages/index.pk", &queue, visited)
 	require.NoError(t, err)
 	assert.Len(t, queue, 1, "queue should not grow without imports")
 }
@@ -1177,7 +752,7 @@ func TestDiscoverImportsFromFile_WithPKImports(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{
+		importsOf: importsFromReader(&mockFSReader{
 			Files: map[string][]byte{
 				"/project/pages/index.pk": []byte(`<script lang="go">
 package pages
@@ -1185,13 +760,13 @@ package pages
 import "test-module/components/header.pk"
 </script>`),
 			},
-		},
+		}),
 	}
 
 	queue := []string{"/project/pages/index.pk"}
 	visited := map[string]bool{"/project/pages/index.pk": true}
 
-	err := discoverer.discoverImportsFromFile(context.Background(), "/project/pages/index.pk", &queue, visited)
+	err := discoverer.discoverImportsFromFile(t.Context(), "/project/pages/index.pk", &queue, visited)
 	require.NoError(t, err)
 	assert.Len(t, queue, 2)
 	assert.True(t, visited["/project/components/header.pk"])
@@ -1214,7 +789,7 @@ func TestDiscoverImportsFromFile_SkipsDuplicate(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{
+		importsOf: importsFromReader(&mockFSReader{
 			Files: map[string][]byte{
 				"/project/pages/index.pk": []byte(`<script lang="go">
 package pages
@@ -1222,7 +797,7 @@ package pages
 import "test-module/components/header.pk"
 </script>`),
 			},
-		},
+		}),
 	}
 
 	queue := []string{"/project/pages/index.pk"}
@@ -1231,7 +806,7 @@ import "test-module/components/header.pk"
 		"/project/components/header.pk": true,
 	}
 
-	err := discoverer.discoverImportsFromFile(context.Background(), "/project/pages/index.pk", &queue, visited)
+	err := discoverer.discoverImportsFromFile(t.Context(), "/project/pages/index.pk", &queue, visited)
 	require.NoError(t, err)
 	assert.Len(t, queue, 1, "should not add already visited import")
 }
@@ -1253,10 +828,10 @@ func TestDiscover_EmptyEntryPoints(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{Files: map[string][]byte{}},
+		importsOf: importsFromReader(&mockFSReader{Files: map[string][]byte{}}),
 	}
 
-	paths, err := discoverer.Discover(context.Background(), nil)
+	paths, err := discoverer.Discover(t.Context(), nil)
 	require.NoError(t, err)
 	assert.Empty(t, paths)
 }
@@ -1278,14 +853,14 @@ func TestDiscover_SingleEntryNoImports(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{
+		importsOf: importsFromReader(&mockFSReader{
 			Files: map[string][]byte{
 				"/project/pages/index.pk": []byte(`<template><div>Hello</div></template>`),
 			},
-		},
+		}),
 	}
 
-	paths, err := discoverer.Discover(context.Background(), []string{"test-module/pages/index.pk"})
+	paths, err := discoverer.Discover(t.Context(), []string{"test-module/pages/index.pk"})
 	require.NoError(t, err)
 	assert.Len(t, paths, 1)
 }
@@ -1307,7 +882,7 @@ func TestDiscover_ChainedImports(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{
+		importsOf: importsFromReader(&mockFSReader{
 			Files: map[string][]byte{
 				"/project/pages/index.pk": []byte(`<script lang="go">
 package pages
@@ -1321,10 +896,10 @@ import "test-module/components/logo.pk"
 package components
 </script>`),
 			},
-		},
+		}),
 	}
 
-	paths, err := discoverer.Discover(context.Background(), []string{"test-module/pages/index.pk"})
+	paths, err := discoverer.Discover(t.Context(), []string{"test-module/pages/index.pk"})
 	require.NoError(t, err)
 	assert.Len(t, paths, 3)
 }
@@ -1346,7 +921,7 @@ func TestDiscover_CircularImports(t *testing.T) {
 			},
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		},
-		fsReader: &mockFSReader{
+		importsOf: importsFromReader(&mockFSReader{
 			Files: map[string][]byte{
 				"/project/a.pk": []byte(`<script lang="go">
 package a
@@ -1357,10 +932,10 @@ package b
 import "test-module/a.pk"
 </script>`),
 			},
-		},
+		}),
 	}
 
-	paths, err := discoverer.Discover(context.Background(), []string{"test-module/a.pk"})
+	paths, err := discoverer.Discover(t.Context(), []string{"test-module/a.pk"})
 	require.NoError(t, err)
 	assert.Len(t, paths, 2, "circular imports should be handled via visited set")
 }
@@ -1370,11 +945,11 @@ func TestResolveEntryPoint_ErrorFromResolver(t *testing.T) {
 
 	resolver := &errorResolver{err: errors.New("resolve failed")}
 	discoverer := &hasherDependencyDiscoverer{
-		resolver: resolver,
-		fsReader: &mockFSReader{Files: map[string][]byte{}},
+		resolver:  resolver,
+		importsOf: importsFromReader(&mockFSReader{Files: map[string][]byte{}}),
 	}
 
-	_, err := discoverer.resolveEntryPoint(context.Background(), "pages/index.pk", "test-module")
+	_, err := discoverer.resolveEntryPoint(t.Context(), "pages/index.pk", "test-module")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "cannot resolve entry point")
 }
@@ -1407,88 +982,16 @@ func TestEnqueueEntryPoints_ResolveError(t *testing.T) {
 	t.Parallel()
 
 	discoverer := &hasherDependencyDiscoverer{
-		resolver: &errorResolver{err: errors.New("resolve failed")},
-		fsReader: &mockFSReader{Files: map[string][]byte{}},
+		resolver:  &errorResolver{err: errors.New("resolve failed")},
+		importsOf: importsFromReader(&mockFSReader{Files: map[string][]byte{}}),
 	}
 
 	var queue []string
 	visited := make(map[string]bool)
 
-	err := discoverer.enqueueEntryPoints(context.Background(), []string{"pages/index.pk"}, &queue, visited)
+	err := discoverer.enqueueEntryPoints(t.Context(), []string{"pages/index.pk"}, &queue, visited)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "resolving entry point")
-}
-
-func TestExtractPKImports_NoScriptBlock(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/template.pk": []byte(`<template><div>Hello</div></template>`),
-		},
-	}
-
-	discoverer := &hasherDependencyDiscoverer{
-		fsReader: fsReader,
-	}
-
-	imports, err := discoverer.extractPKImports(context.Background(), "/template.pk")
-	require.NoError(t, err)
-	assert.Nil(t, imports)
-}
-
-func TestExtractPKImports_MixedImports(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/test.pk": []byte(`<script lang="go">
-package test
-
-import (
-	"fmt"
-	"net/http"
-	"test-module/components/header.pk"
-	"github.com/some/lib"
-)
-</script>`),
-		},
-	}
-
-	discoverer := &hasherDependencyDiscoverer{
-		fsReader: fsReader,
-	}
-
-	imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-	require.NoError(t, err)
-	assert.Len(t, imports, 1)
-	assert.Equal(t, "test-module/components/header.pk", imports[0])
-}
-
-func TestExtractPKImports_MultiplePKImports(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/test.pk": []byte(`<script lang="go">
-package test
-
-import (
-	"test-module/a.pk"
-	"test-module/b.pk"
-	"test-module/c.pk"
-)
-</script>`),
-		},
-	}
-
-	discoverer := &hasherDependencyDiscoverer{
-		fsReader: fsReader,
-	}
-
-	imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-	require.NoError(t, err)
-	assert.Len(t, imports, 3)
 }
 
 func TestGetEffectiveResolver_NilBuildOpts(t *testing.T) {
@@ -1507,7 +1010,7 @@ func TestGetEffectiveResolver_NilResolver(t *testing.T) {
 	defaultResolver := &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "/default" }}
 	service := &coordinatorService{resolver: defaultResolver}
 
-	result := service.getEffectiveResolver(&buildOptions{})
+	result := service.getEffectiveResolver(&coordinator_dto.BuildRequest{})
 	assert.Same(t, defaultResolver, result)
 }
 
@@ -1518,7 +1021,7 @@ func TestGetEffectiveResolver_WithOverride(t *testing.T) {
 	overrideResolver := &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "/override" }}
 	service := &coordinatorService{resolver: defaultResolver}
 
-	result := service.getEffectiveResolver(&buildOptions{Resolver: overrideResolver})
+	result := service.getEffectiveResolver(&coordinator_dto.BuildRequest{Resolver: overrideResolver})
 	assert.Same(t, overrideResolver, result)
 }
 
@@ -1614,7 +1117,7 @@ func TestTriggerBuild_EmptyRequest(t *testing.T) {
 
 	request := &coordinator_dto.BuildRequest{}
 	assert.NotPanics(t, func() {
-		service.triggerBuild(context.Background(), request)
+		service.triggerBuild(t.Context(), request)
 	})
 
 	select {
@@ -1623,7 +1126,7 @@ func TestTriggerBuild_EmptyRequest(t *testing.T) {
 		t.Fatal("expected the build loop to be signalled")
 	}
 
-	queued, found := service.takeNextPendingBuild()
+	queued, _, found := service.takeNextPendingBuild()
 	require.True(t, found, "expected a queued build request")
 	assert.Same(t, request, queued)
 }
@@ -1652,7 +1155,7 @@ func TestUpdateStatus_IdleState(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	service.updateStatus(context.Background(), stateIdle, nil, nil, "")
+	service.updateStatus(t.Context(), stateIdle, nil, nil, "")
 
 	status := service.GetStatus()
 	assert.Equal(t, stateIdle, status.State)
@@ -1689,7 +1192,7 @@ func TestUpdateStatus_ReadyWithResult_PublishesNotification(t *testing.T) {
 	defer unsub()
 
 	result := &annotator_dto.ProjectAnnotationResult{}
-	service.updateStatus(context.Background(), stateReady, result, nil, "cause-123")
+	service.updateStatus(t.Context(), stateReady, result, nil, "cause-123")
 
 	select {
 	case n := <-notificationChannel:
@@ -1727,7 +1230,7 @@ func TestUpdateStatus_FailedDoesNotPublish(t *testing.T) {
 	notificationChannel, unsub := service.Subscribe("test")
 	defer unsub()
 
-	service.updateStatus(context.Background(), stateFailed, &annotator_dto.ProjectAnnotationResult{}, errors.New("fail"), "cause")
+	service.updateStatus(t.Context(), stateFailed, &annotator_dto.ProjectAnnotationResult{}, errors.New("fail"), "cause")
 
 	select {
 	case <-notificationChannel:
@@ -1766,7 +1269,7 @@ func TestNotifyWaiters_ResultAndError(t *testing.T) {
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 	expectedErr := errors.New("partial failure")
-	service.notifyWaiters(context.Background(), "hash-both", result, expectedErr)
+	service.notifyWaiters(t.Context(), "hash-both", result, coordinator_dto.BuildGeneration{}, expectedErr)
 
 	select {
 	case <-waiter.done:
@@ -1792,7 +1295,7 @@ func TestCacheIntrospectionResults_Success(t *testing.T) {
 	}
 
 	service.cacheIntrospectionResults(
-		context.Background(),
+		t.Context(),
 		tier1Result,
 		&annotator_dto.ComponentGraph{},
 		&annotator_dto.VirtualModule{},
@@ -1801,69 +1304,11 @@ func TestCacheIntrospectionResults_Success(t *testing.T) {
 
 	assert.Equal(t, 1, cache.setCalls)
 
-	entry, err := cache.Get(context.Background(), "hash123")
+	entry, err := cache.Get(t.Context(), "hash123")
 	require.NoError(t, err)
 	require.NotNil(t, entry)
 	assert.Equal(t, CurrentIntrospectionCacheVersion, entry.Version)
 	assert.Equal(t, map[string]string{"file.pk": "scripthash"}, entry.ScriptHashes)
-}
-
-func TestComputeFileHashesWithCache_Success(t *testing.T) {
-	t.Parallel()
-
-	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-	sandbox.AddFile("a.go", []byte("package main"))
-	sandbox.AddFile("b.go", []byte("package main\nfunc b() {}"))
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/a.go": []byte("package main"),
-			"/project/b.go": []byte("package main\nfunc b() {}"),
-		},
-	}
-
-	service := &coordinatorService{
-		fsReader:       fsReader,
-		fileHashCache:  nil,
-		baseDirSandbox: sandbox,
-		resolver: &resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-	}
-
-	paths := []string{"/project/a.go", "/project/b.go"}
-	hashes, contents, err := service.computeFileHashesWithCache(context.Background(), paths)
-	require.NoError(t, err)
-	assert.Len(t, hashes, 2)
-	assert.Len(t, contents, 2)
-	assert.NotEmpty(t, hashes["/project/a.go"])
-	assert.NotEmpty(t, hashes["/project/b.go"])
-	assert.Equal(t, []byte("package main"), contents["/project/a.go"])
-	assert.Equal(t, []byte("package main\nfunc b() {}"), contents["/project/b.go"])
-}
-
-func TestComputeFileHashesWithCache_EmptyPaths(t *testing.T) {
-	t.Parallel()
-
-	service := &coordinatorService{
-		fsReader:      &mockFSReader{Files: make(map[string][]byte)},
-		fileHashCache: nil,
-	}
-
-	hashes, contents, err := service.computeFileHashesWithCache(context.Background(), nil)
-	require.NoError(t, err)
-	assert.Empty(t, hashes)
-	assert.Empty(t, contents)
 }
 
 func TestNewCoordinatorService_ChannelCapacity(t *testing.T) {
@@ -1925,7 +1370,7 @@ func TestOutputDiagnosticsIfPresent_NilBuildResult(t *testing.T) {
 	t.Parallel()
 
 	service := &coordinatorService{}
-	result := service.outputDiagnosticsIfPresent(context.Background(), nil, nil, nil)
+	result := service.outputDiagnosticsIfPresent(t.Context(), nil, nil, nil)
 	assert.False(t, result)
 }
 
@@ -1947,7 +1392,7 @@ func TestOutputDiagnosticsIfPresent_WithDiagnosticsAndError(t *testing.T) {
 		"/b.pk": []byte("content b"),
 	}
 
-	result := service.outputDiagnosticsIfPresent(context.Background(), buildResult, buildErr, sourceContents)
+	result := service.outputDiagnosticsIfPresent(t.Context(), buildResult, buildErr, sourceContents)
 	assert.True(t, result)
 	assert.Equal(t, 1, diagOut.Calls)
 	assert.True(t, diagOut.IsError)
@@ -1966,7 +1411,7 @@ func TestOutputDiagnosticsIfPresent_WithDiagnosticsNoError(t *testing.T) {
 		},
 	}
 
-	result := service.outputDiagnosticsIfPresent(context.Background(), buildResult, nil, nil)
+	result := service.outputDiagnosticsIfPresent(t.Context(), buildResult, nil, nil)
 	assert.True(t, result)
 	assert.Equal(t, 1, diagOut.Calls)
 	assert.False(t, diagOut.IsError)
@@ -1976,106 +1421,28 @@ func TestMockFileHashCache_GetSet_ModTimeMatching(t *testing.T) {
 	t.Parallel()
 
 	cache := newMockFileHashCache()
-	ctx := context.Background()
+	ctx := t.Context()
 	t1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	t2 := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
 
-	cache.Set(ctx, "/file.go", t1, "hash1")
+	cache.Set(ctx, "/file.go", t1, 0, "hash1")
 
-	hash, found := cache.Get(ctx, "/file.go", t1)
+	hash, found := cache.Get(ctx, "/file.go", t1, 0)
 	assert.True(t, found)
 	assert.Equal(t, "hash1", hash)
 
-	hash, found = cache.Get(ctx, "/file.go", t2)
+	hash, found = cache.Get(ctx, "/file.go", t2, 0)
 	assert.False(t, found)
 	assert.Empty(t, hash)
 
-	hash, found = cache.Get(ctx, "/other.go", t1)
+	hash, found = cache.Get(ctx, "/other.go", t1, 0)
 	assert.False(t, found)
 	assert.Empty(t, hash)
 
-	cache.Set(ctx, "/file.go", t2, "hash2")
-	hash, found = cache.Get(ctx, "/file.go", t2)
+	cache.Set(ctx, "/file.go", t2, 0, "hash2")
+	hash, found = cache.Get(ctx, "/file.go", t2, 0)
 	assert.True(t, found)
 	assert.Equal(t, "hash2", hash)
-}
-
-func TestEnqueueHashJobs_ContextCancelled(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(fmt.Errorf("test: simulating cancelled context"))
-
-	service := &coordinatorService{}
-
-	paths := []string{"/a.go", "/b.go", "/c.go"}
-	jobs := make(chan string, 1)
-
-	service.enqueueHashJobs(ctx, jobs, paths)
-
-	time.Sleep(50 * time.Millisecond)
-
-	count := 0
-	for range jobs {
-		count++
-	}
-
-	assert.True(t, count <= len(paths))
-}
-
-func TestHashWorkerLoop_ContextCancelled(t *testing.T) {
-	t.Parallel()
-
-	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-	sandbox.AddFile("a.go", []byte("package main"))
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/a.go": []byte("package main"),
-		},
-	}
-
-	service := &coordinatorService{
-		fsReader:       fsReader,
-		fileHashCache:  nil,
-		baseDirSandbox: sandbox,
-		resolver: &resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-	}
-
-	ctx, cancel := context.WithCancelCause(context.Background())
-	jobs := make(chan string, 1)
-	results := make(chan fileHashResult, 1)
-
-	jobs <- "/project/a.go"
-	close(jobs)
-
-	cancel(fmt.Errorf("test: simulating cancelled context"))
-
-	err := service.hashWorkerLoop(ctx, jobs, results)
-
-	_ = err
-}
-
-func TestApplyBuildOptions_NilSlice(t *testing.T) {
-	t.Parallel()
-
-	opts := applyBuildOptions(nil)
-	require.NotNil(t, opts)
-	assert.Empty(t, opts.CausationID)
-	assert.False(t, opts.FaultTolerant)
-	assert.False(t, opts.SkipInspection)
 }
 
 func TestApplyCoordinatorOptions_NoOptions(t *testing.T) {
@@ -2085,7 +1452,6 @@ func TestApplyCoordinatorOptions_NoOptions(t *testing.T) {
 	assert.NotNil(t, opts.clock)
 	assert.Equal(t, defaultDebounceDuration, opts.debounceDuration)
 	assert.Nil(t, opts.fileHashCache)
-	assert.Nil(t, opts.codeEmitter)
 	assert.Nil(t, opts.diagnosticOutput)
 	assert.Nil(t, opts.baseDirSandbox)
 }
@@ -2159,20 +1525,13 @@ func TestBuildWaiter_ZeroValue(t *testing.T) {
 	assert.Nil(t, w.done)
 }
 
-func TestFileHashResult_ZeroValue(t *testing.T) {
-	t.Parallel()
-
-	var r fileHashResult
-	assert.Empty(t, r.path)
-	assert.Empty(t, r.hash)
-	assert.Nil(t, r.content)
-}
-
 func TestDiscoverAndSortAllSourcePaths_SortedOutput(t *testing.T) {
 	t.Parallel()
 
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
 	sandbox.AddFile("main.go", []byte("package main"))
+	sandbox.AddFile("pages/z.pk", nil)
+	sandbox.AddFile("pages/a.pk", nil)
 
 	fsReader := &mockFSReader{
 		Files: map[string][]byte{
@@ -2211,7 +1570,8 @@ package pages
 	}
 
 	paths, err := service.discoverAndSortAllSourcePaths(
-		context.Background(),
+		t.Context(),
+		newSourceSnapshot(service.fsReader, time.Now()),
 		entryPoints,
 		service.resolver,
 	)
@@ -2256,7 +1616,7 @@ func TestHandleSemanticError_NilDiagnosticOutput(t *testing.T) {
 	partialResult := &annotator_dto.ProjectAnnotationResult{}
 
 	result, err := service.handleSemanticError(
-		context.Background(),
+		t.Context(),
 		semErr,
 		partialResult,
 		nil,
@@ -2293,7 +1653,7 @@ func TestBuildLoop_ShutdownStops(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	close(service.shutdown)
 	service.wg.Wait()
@@ -2333,40 +1693,13 @@ func TestConcurrentStatusAndBuild(t *testing.T) {
 		})
 		wg.Go(func() {
 			if i%2 == 0 {
-				service.updateStatus(context.Background(), stateReady, &annotator_dto.ProjectAnnotationResult{}, nil, "c")
+				service.updateStatus(t.Context(), stateReady, &annotator_dto.ProjectAnnotationResult{}, nil, "c")
 			} else {
-				service.updateStatus(context.Background(), stateFailed, nil, errors.New("err"), "c")
+				service.updateStatus(t.Context(), stateFailed, nil, errors.New("err"), "c")
 			}
 		})
 	}
 	wg.Wait()
-}
-
-func TestHashAndReadFile_SetsCache(t *testing.T) {
-	t.Parallel()
-
-	modTime := time.Date(2026, 6, 15, 12, 0, 0, 0, time.UTC)
-	cache := newMockFileHashCache()
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/file.go": []byte("package main"),
-		},
-	}
-
-	service := &coordinatorService{
-		fsReader:      fsReader,
-		fileHashCache: cache,
-	}
-
-	hash, _, err := service.hashAndReadFile(context.Background(), "/project/file.go", modTime)
-	require.NoError(t, err)
-	assert.NotEmpty(t, hash)
-
-	assert.Equal(t, 1, cache.setCalls)
-
-	cachedHash, found := cache.Get(context.Background(), "/project/file.go", modTime)
-	assert.True(t, found)
-	assert.Equal(t, hash, cachedHash)
 }
 
 func TestOutputInternalCompilerLogs_WithMatchingFile(t *testing.T) {
@@ -2485,49 +1818,6 @@ func TestNewIntrospectionCacheEntry_TimestampIsRecent(t *testing.T) {
 
 	assert.False(t, entry.Timestamp.Before(before))
 	assert.False(t, entry.Timestamp.After(after))
-}
-
-func TestComputeFileHashesWithCache_WithCacheEnabled(t *testing.T) {
-	t.Parallel()
-
-	fileHashCache := newMockFileHashCache()
-
-	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
-	sandbox.AddFile("a.go", []byte("package main"))
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/project/a.go": []byte("package main"),
-		},
-	}
-
-	service := &coordinatorService{
-		fsReader:       fsReader,
-		fileHashCache:  fileHashCache,
-		baseDirSandbox: sandbox,
-		resolver: &resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-	}
-
-	hashes, contents, err := service.computeFileHashesWithCache(context.Background(), []string{"/project/a.go"})
-	require.NoError(t, err)
-	assert.Len(t, hashes, 1)
-	assert.Len(t, contents, 1)
-	assert.NotEmpty(t, hashes["/project/a.go"])
-	assert.Equal(t, []byte("package main"), contents["/project/a.go"])
-
-	assert.True(t, fileHashCache.setCalls > 0, "cache should have been populated")
 }
 
 func TestErrors_AreDistinct(t *testing.T) {

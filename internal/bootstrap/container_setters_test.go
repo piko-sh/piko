@@ -637,21 +637,6 @@ func TestSetStorageDispatcherConfig(t *testing.T) {
 	assert.Same(t, dispatcherConfig, c.storageDispatcherConfig)
 }
 
-func TestSetCoordinatorCodeEmitterOverride(t *testing.T) {
-	t.Parallel()
-	c := NewContainer()
-
-	assert.Nil(t, c.coordinatorCodeEmitterOverride)
-
-	type emitter struct {
-		coordinator_domain.CodeEmitterPort
-	}
-	e := &emitter{}
-	c.SetCoordinatorCodeEmitterOverride(e)
-
-	assert.Same(t, e, c.coordinatorCodeEmitterOverride)
-}
-
 func TestSetCoordinatorDiagnosticOutputOverride(t *testing.T) {
 	t.Parallel()
 	c := NewContainer()

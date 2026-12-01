@@ -13,7 +13,7 @@
     {
       "stage": 1,
       "description": "Simultaneous template change to home.pk AND blog.pk - only those 2 should be annotated, NOT about or contact",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["pages/home.pk", "pages/blog.pk"],
       "expectTier1Hit": true,
       "expectFastPath": true,

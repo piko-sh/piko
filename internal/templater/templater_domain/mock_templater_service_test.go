@@ -32,6 +32,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -47,7 +48,7 @@ func TestMockTemplaterService_ZeroValueIsUsable(t *testing.T) {
 	websiteConfig := &config.WebsiteConfig{}
 
 	result, err := m.ProbePage(ctx, page, request, websiteConfig)
-	assert.Nil(t, result)
+	assert.Zero(t, result)
 	assert.NoError(t, err)
 
 	err = m.RenderPage(ctx, templater_domain.RenderRequest{
@@ -61,7 +62,7 @@ func TestMockTemplaterService_ZeroValueIsUsable(t *testing.T) {
 	assert.NoError(t, err)
 
 	result2, err2 := m.ProbePartial(ctx, page, request, websiteConfig)
-	assert.Nil(t, result2)
+	assert.Zero(t, result2)
 	assert.NoError(t, err2)
 
 	err = m.RenderPartial(ctx, templater_domain.RenderRequest{
@@ -81,14 +82,14 @@ func TestMockTemplaterService_ConcurrentAccess(t *testing.T) {
 	t.Parallel()
 
 	m := &templater_domain.MockTemplaterService{
-		ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-			return nil, nil
+		ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+			return templater_dto.PageProbeResult{}, nil
 		},
 		RenderPageFunc: func(_ context.Context, _ templater_domain.RenderRequest) error {
 			return nil
 		},
-		ProbePartialFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-			return nil, nil
+		ProbePartialFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+			return templater_dto.PageProbeResult{}, nil
 		},
 		RenderPartialFunc: func(_ context.Context, _ templater_domain.RenderRequest) error {
 			return nil
@@ -149,23 +150,23 @@ func TestMockTemplaterService_ProbePage(t *testing.T) {
 		websiteConfig := &config.WebsiteConfig{}
 
 		result, err := m.ProbePage(ctx, page, request, websiteConfig)
-		assert.Nil(t, result)
+		assert.Zero(t, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePageCallCount.Load())
 	})
 
 	t.Run("delegates to ProbePageFunc", func(t *testing.T) {
 		t.Parallel()
-		expected := &templater_dto.PageProbeResult{}
+		expected := templater_dto.PageProbeResult{LinkHeaders: []render_dto.LinkHeader{{}}}
 		m := &templater_domain.MockTemplaterService{
-			ProbePageFunc: func(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
+			ProbePageFunc: func(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
 				require.NotNil(t, ctx)
 				return expected, nil
 			},
 		}
 		ctx := context.Background()
 		result, err := m.ProbePage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
-		assert.Same(t, expected, result)
+		assert.Equal(t, expected, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePageCallCount.Load())
 	})
@@ -174,13 +175,13 @@ func TestMockTemplaterService_ProbePage(t *testing.T) {
 		t.Parallel()
 		expectedErr := errors.New("probe failed")
 		m := &templater_domain.MockTemplaterService{
-			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-				return nil, expectedErr
+			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+				return templater_dto.PageProbeResult{}, expectedErr
 			},
 		}
 		ctx := context.Background()
 		result, err := m.ProbePage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
-		assert.Nil(t, result)
+		assert.Zero(t, result)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.ProbePageCallCount.Load())
 	})
@@ -258,22 +259,22 @@ func TestMockTemplaterService_ProbePartial(t *testing.T) {
 		m := &templater_domain.MockTemplaterService{}
 		ctx := context.Background()
 		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
-		assert.Nil(t, result)
+		assert.Zero(t, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePartialCallCount.Load())
 	})
 
 	t.Run("delegates to ProbePartialFunc", func(t *testing.T) {
 		t.Parallel()
-		expected := &templater_dto.PageProbeResult{}
+		expected := templater_dto.PageProbeResult{LinkHeaders: []render_dto.LinkHeader{{}}}
 		m := &templater_domain.MockTemplaterService{
-			ProbePartialFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
+			ProbePartialFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
 				return expected, nil
 			},
 		}
 		ctx := context.Background()
 		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
-		assert.Same(t, expected, result)
+		assert.Equal(t, expected, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePartialCallCount.Load())
 	})
@@ -282,13 +283,13 @@ func TestMockTemplaterService_ProbePartial(t *testing.T) {
 		t.Parallel()
 		expectedErr := errors.New("partial probe failed")
 		m := &templater_domain.MockTemplaterService{
-			ProbePartialFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-				return nil, expectedErr
+			ProbePartialFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+				return templater_dto.PageProbeResult{}, expectedErr
 			},
 		}
 		ctx := context.Background()
 		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
-		assert.Nil(t, result)
+		assert.Zero(t, result)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.ProbePartialCallCount.Load())
 	})

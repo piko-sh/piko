@@ -69,6 +69,10 @@ var (
 
 	// errNoInterpreterPool reports a build attempted without an interpreter pool.
 	errNoInterpreterPool = errors.New("no interpreter pool is configured")
+
+	// errNoEmission reports an orchestrator built without the emitter that turns build
+	// results into code.
+	errNoEmission = errors.New("no artefact emitter is configured")
 )
 
 // InterpretedBuildOrchestrator handles the conversion of build artefacts into a runnable
@@ -90,8 +94,9 @@ type InterpretedBuildOrchestrator struct {
 	// compilation.
 	dirtyCodeCache map[string][]byte
 
-	// reverseDepsMap maps component paths to the list of components that depend on them.
-	reverseDepsMap map[string][]string
+	// reverseDependenciesMap maps component paths to the list of components that depend on
+	// them.
+	reverseDependenciesMap map[string][]string
 
 	// interpreterPool holds reusable interpreters for template processing. Replaced by a
 	// fresh pool when user Go packages change, guarded by stateLock.
@@ -109,6 +114,9 @@ type InterpretedBuildOrchestrator struct {
 
 	// sandboxFactory creates sandboxes for filesystem access within the orchestrator.
 	sandboxFactory safedisk.Factory
+
+	// emission emits the artefacts of each build result.
+	emission ArtefactEmitter
 
 	// pathsConfig holds the resolved path settings for the generator.
 	pathsConfig generator_domain.GeneratorPathsConfig
@@ -147,12 +155,60 @@ type InterpretedBuildOrchestrator struct {
 	stateLock sync.RWMutex
 }
 
-// InterpretedBuildOrchestratorDeps holds the dependencies required to construct an
-// InterpretedBuildOrchestrator.
-type InterpretedBuildOrchestratorDeps struct {
+// NewInterpretedBuildOrchestrator creates a new orchestrator for building interpreted
+// runners.
+//
+// Takes dependencies (InterpretedBuildOrchestratorDependencies) which provides all
+// required dependencies for the orchestrator.
+//
+// Returns *InterpretedBuildOrchestrator which is ready for use.
+func NewInterpretedBuildOrchestrator(
+	dependencies InterpretedBuildOrchestratorDependencies,
+) *InterpretedBuildOrchestrator {
+	jitCompileTimeout := dependencies.JITCompileTimeout
+	if jitCompileTimeout <= 0 {
+		jitCompileTimeout = defaultJITCompileTimeout
+	}
+	orchestratorClock := dependencies.Clock
+	if orchestratorClock == nil {
+		orchestratorClock = clock.RealClock()
+	}
+	return &InterpretedBuildOrchestrator{
+		compileGroup:           singleflight.Group{},
+		i18nService:            dependencies.I18nService,
+		cachedManifest:         nil,
+		progCache:              make(map[string]*templater_adapters.PageEntry),
+		dirtyCodeCache:         make(map[string][]byte),
+		reverseDependenciesMap: make(map[string][]string),
+		interpreterPool:        dependencies.InterpreterPool,
+		interpreterProvider:    dependencies.InterpreterProvider,
+		clock:                  orchestratorClock,
+		artefactByPackagePath:  make(map[string]*generator_dto.GeneratedArtefact),
+		sandboxFactory:         dependencies.SandboxFactory,
+		emission:               dependencies.Emission,
+		pathsConfig:            dependencies.PathsConfig,
+		i18nDefaultLocale:      dependencies.I18nDefaultLocale,
+		projectRoot:            dependencies.ProjectRoot,
+		moduleName:             dependencies.ModuleName,
+		jitCompileTimeout:      jitCompileTimeout,
+		freshPoolRequested:     0,
+		freshPoolBuilt:         0,
+		hostImports:            nil,
+		packageStateWarned:     sync.Map{},
+		hostImportsOnce:        sync.Once{},
+		stateLock:              sync.RWMutex{},
+	}
+}
+
+// InterpretedBuildOrchestratorDependencies holds the dependencies required to construct
+// an InterpretedBuildOrchestrator.
+type InterpretedBuildOrchestratorDependencies struct {
 	// InterpreterPool provides pooled interpreters for template execution. Its modules must
 	// already be loaded.
 	InterpreterPool templater_domain.InterpreterPoolPort
+
+	// Emission emits the artefacts of each build result.
+	Emission ArtefactEmitter
 
 	// InterpreterProvider rebuilds the interpreter pool after Go package changes. A nil
 	// provider disables the refresh.
@@ -195,58 +251,14 @@ type orchestratorBuildState struct {
 	// manifest is the build manifest.
 	manifest *generator_dto.Manifest
 
-	// reverseDepsMap maps component paths to their dependents.
-	reverseDepsMap map[string][]string
+	// reverseDependenciesMap maps component paths to their dependents.
+	reverseDependenciesMap map[string][]string
 
 	// artefactByPackagePath maps package paths to generated artefacts.
 	artefactByPackagePath map[string]*generator_dto.GeneratedArtefact
 
 	// poolGeneration is the fresh-pool request count the build satisfied.
 	poolGeneration uint64
-}
-
-// NewInterpretedBuildOrchestrator creates a new orchestrator for building interpreted
-// runners.
-//
-// Takes deps (InterpretedBuildOrchestratorDeps) which provides all required dependencies
-// for the orchestrator.
-//
-// Returns *InterpretedBuildOrchestrator which is ready for use.
-func NewInterpretedBuildOrchestrator(
-	deps InterpretedBuildOrchestratorDeps,
-) *InterpretedBuildOrchestrator {
-	jitCompileTimeout := deps.JITCompileTimeout
-	if jitCompileTimeout <= 0 {
-		jitCompileTimeout = defaultJITCompileTimeout
-	}
-	orchestratorClock := deps.Clock
-	if orchestratorClock == nil {
-		orchestratorClock = clock.RealClock()
-	}
-	return &InterpretedBuildOrchestrator{
-		compileGroup:          singleflight.Group{},
-		i18nService:           deps.I18nService,
-		cachedManifest:        nil,
-		progCache:             make(map[string]*templater_adapters.PageEntry),
-		dirtyCodeCache:        make(map[string][]byte),
-		reverseDepsMap:        make(map[string][]string),
-		interpreterPool:       deps.InterpreterPool,
-		interpreterProvider:   deps.InterpreterProvider,
-		clock:                 orchestratorClock,
-		artefactByPackagePath: make(map[string]*generator_dto.GeneratedArtefact),
-		sandboxFactory:        deps.SandboxFactory,
-		pathsConfig:           deps.PathsConfig,
-		i18nDefaultLocale:     deps.I18nDefaultLocale,
-		projectRoot:           deps.ProjectRoot,
-		moduleName:            deps.ModuleName,
-		jitCompileTimeout:     jitCompileTimeout,
-		freshPoolRequested:    0,
-		freshPoolBuilt:        0,
-		hostImports:           nil,
-		packageStateWarned:    sync.Map{},
-		hostImportsOnce:       sync.Once{},
-		stateLock:             sync.RWMutex{},
-	}
 }
 
 // BuildRunner compiles build artefacts and constructs an interpreted manifest runner.
@@ -303,12 +315,12 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 	}
 
 	o.updateOrchestratorState(orchestratorBuildState{
-		progCache:             progCache,
-		manifest:              manifest,
-		reverseDepsMap:        o.buildReverseDependencyMap(sortedArtefacts),
-		artefactByPackagePath: o.buildArtefactLookupMap(sortedArtefacts),
-		pool:                  pool,
-		poolGeneration:        generation,
+		progCache:              progCache,
+		manifest:               manifest,
+		reverseDependenciesMap: o.buildReverseDependencyMap(sortedArtefacts),
+		artefactByPackagePath:  o.buildArtefactLookupMap(sortedArtefacts),
+		pool:                   pool,
+		poolGeneration:         generation,
 	})
 
 	l.Internal("[JIT-BUILD] ========== Interpreted Runner Build Complete ==========",
@@ -483,7 +495,7 @@ func (o *InterpretedBuildOrchestrator) GetAffectedComponents(relPath string) []s
 		current := queue[0]
 		queue = queue[1:]
 
-		for _, dep := range o.reverseDepsMap[current] {
+		for _, dep := range o.reverseDependenciesMap[current] {
 			if visited[dep] {
 				continue
 			}
@@ -523,19 +535,6 @@ func (o *InterpretedBuildOrchestrator) MarkComponentsDirty(
 	}
 
 	return o.markArtefactsDirty(ctx, artefacts)
-}
-
-// resultCoversVirtualModule reports whether a build result annotated every component of
-// its virtual module, as a full build does, rather than a subset.
-//
-// Takes result (*annotator_dto.ProjectAnnotationResult) which is the result to check.
-//
-// Returns bool which is true when no component of the virtual module is missing a result.
-func resultCoversVirtualModule(result *annotator_dto.ProjectAnnotationResult) bool {
-	if result == nil || result.VirtualModule == nil {
-		return true
-	}
-	return len(result.ComponentResults) >= len(result.VirtualModule.ComponentsByHash)
 }
 
 // ProactiveRecompile JIT-compiles all components currently in the dirty code cache.
@@ -709,39 +708,28 @@ func (o *InterpretedBuildOrchestrator) getDefaultLocale() string {
 	return "en"
 }
 
-// extractArtefacts gets and checks the artefacts from a build result.
+// extractArtefacts emits the artefacts of a build result.
 //
-// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the build output with
-// the generated artefacts.
+// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the annotated build.
 //
-// Returns []*generator_dto.GeneratedArtefact which holds the checked artefacts ready for
-// use.
-// Returns error when FinalGeneratedArtefacts is nil, has the wrong type, or is empty.
-func (*InterpretedBuildOrchestrator) extractArtefacts(
+// Returns []*generator_dto.GeneratedArtefact which holds the artefacts ready for use.
+// Returns error when emission fails or produces no artefacts.
+func (o *InterpretedBuildOrchestrator) extractArtefacts(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
 ) ([]*generator_dto.GeneratedArtefact, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	if result.FinalGeneratedArtefacts == nil {
-		l.Error("[JIT-BUILD] CRITICAL: FinalGeneratedArtefacts is empty. The coordinator did not populate this field.")
-		return nil, errors.New("build result missing FinalGeneratedArtefacts - coordinator pipeline may be broken")
+	if o.emission == nil {
+		return nil, errNoEmission
 	}
-
-	artefacts, ok := result.FinalGeneratedArtefacts.([]*generator_dto.GeneratedArtefact)
-	if !ok {
-		l.Error("[JIT-BUILD] CRITICAL: FinalGeneratedArtefacts has wrong type")
-		return nil, errors.New("finalGeneratedArtefacts type assertion failed")
+	artefacts, err := o.emission.Emit(ctx, result)
+	if err != nil {
+		return nil, fmt.Errorf("emitting artefacts to build the runner: %w", err)
 	}
-
 	if len(artefacts) == 0 {
-		l.Warn("[JIT-BUILD] Build result contained no generated artefacts")
-		l.Error("[JIT-BUILD] CRITICAL: FinalGeneratedArtefacts is empty. The coordinator did not populate this field.")
-		return nil, errors.New("build result missing FinalGeneratedArtefacts - coordinator pipeline may be broken")
+		return nil, errors.New("build result produced no artefacts")
 	}
-
-	l.Internal("[JIT-BUILD] Using final generated artefacts from build result",
-		logger_domain.Int("artefact_count", len(artefacts)))
-
+	l.Internal("[JIT-BUILD] Emitted artefacts for the build result", logger_domain.Int("artefact_count", len(artefacts)))
 	return artefacts, nil
 }
 
@@ -1181,7 +1169,7 @@ func (o *InterpretedBuildOrchestrator) buildReverseDependencyMap(
 	sortedArtefacts []*generator_dto.GeneratedArtefact,
 ) map[string][]string {
 	resolver := newImportResolver(o.projectRoot, o.moduleName, slices.Values(sortedArtefacts))
-	reverseDepsMap := make(map[string][]string)
+	reverseDependenciesMap := make(map[string][]string)
 	for _, artefact := range sortedArtefacts {
 		component, _ := generator_domain.GetMainComponent(artefact.Result)
 		if component == nil {
@@ -1192,12 +1180,12 @@ func (o *InterpretedBuildOrchestrator) buildReverseDependencyMap(
 		for _, pikoImport := range component.Source.PikoImports {
 			for _, dependencyPath := range resolver.matches(pikoImport.Path) {
 				if dependencyPath != relativePath {
-					reverseDepsMap[dependencyPath] = append(reverseDepsMap[dependencyPath], relativePath)
+					reverseDependenciesMap[dependencyPath] = append(reverseDependenciesMap[dependencyPath], relativePath)
 				}
 			}
 		}
 	}
-	return reverseDepsMap
+	return reverseDependenciesMap
 }
 
 // rebuildReverseDependencyMapFromState rebuilds the reverse dependency map from the
@@ -1209,7 +1197,7 @@ func (o *InterpretedBuildOrchestrator) rebuildReverseDependencyMapFromState() {
 	for _, artefact := range o.artefactByPackagePath {
 		allArtefacts = append(allArtefacts, artefact)
 	}
-	o.reverseDepsMap = o.buildReverseDependencyMap(allArtefacts)
+	o.reverseDependenciesMap = o.buildReverseDependencyMap(allArtefacts)
 }
 
 // buildArtefactLookupMap builds a map from canonical package paths to artefacts.
@@ -1242,43 +1230,41 @@ func (o *InterpretedBuildOrchestrator) updateOrchestratorState(state orchestrato
 	defer o.stateLock.Unlock()
 	o.progCache = state.progCache
 	o.cachedManifest = state.manifest
-	o.reverseDepsMap = state.reverseDepsMap
+	o.reverseDependenciesMap = state.reverseDependenciesMap
 	o.artefactByPackagePath = state.artefactByPackagePath
 	o.dirtyCodeCache = make(map[string][]byte)
 	o.interpreterPool = state.pool
 	o.freshPoolBuilt = max(o.freshPoolBuilt, state.poolGeneration)
 }
 
-// extractMarkDirtyArtefacts gets artefacts from the annotation result for the MarkDirty
-// operation.
+// extractMarkDirtyArtefacts emits the artefacts of a targeted build result for the
+// MarkDirty operation.
 //
-// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the annotation result
-// with its generated artefacts.
+// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the targeted build.
 //
-// Returns []*generator_dto.GeneratedArtefact which holds the extracted artefacts, or nil
-// if there are none.
-// Returns error when FinalGeneratedArtefacts has an unexpected type.
-func (*InterpretedBuildOrchestrator) extractMarkDirtyArtefacts(
+// Returns []*generator_dto.GeneratedArtefact which holds the artefacts, or nil if there
+// are none.
+// Returns error when emission fails.
+func (o *InterpretedBuildOrchestrator) extractMarkDirtyArtefacts(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
 ) ([]*generator_dto.GeneratedArtefact, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	if result.FinalGeneratedArtefacts == nil {
+	if result.VirtualModule == nil {
 		l.Warn("[JIT-MARK-DIRTY] No artefacts to mark dirty")
 		return nil, nil
 	}
-
-	artefacts, ok := result.FinalGeneratedArtefacts.([]*generator_dto.GeneratedArtefact)
-	if !ok {
-		l.Error("[JIT-MARK-DIRTY] CRITICAL: FinalGeneratedArtefacts has wrong type")
-		return nil, errors.New("finalGeneratedArtefacts type assertion failed")
+	if o.emission == nil {
+		return nil, errNoEmission
 	}
-
+	artefacts, err := o.emission.Emit(ctx, result)
+	if err != nil {
+		return nil, fmt.Errorf("emitting artefacts to mark dirty: %w", err)
+	}
 	if len(artefacts) == 0 {
 		l.Warn("[JIT-MARK-DIRTY] No artefacts to mark dirty")
 		return nil, nil
 	}
-
 	l.Internal("[JIT-MARK-DIRTY] Processing artefacts", logger_domain.Int("artefact_count", len(artefacts)))
 	return artefacts, nil
 }
@@ -1363,7 +1349,7 @@ func (o *InterpretedBuildOrchestrator) propagateDirtyFlags(
 		currentPath := queue[0]
 		queue = queue[1:]
 
-		for _, dependent := range o.reverseDepsMap[currentPath] {
+		for _, dependent := range o.reverseDependenciesMap[currentPath] {
 			if allDirty[dependent] {
 				continue
 			}
@@ -1439,6 +1425,19 @@ func (o *InterpretedBuildOrchestrator) mergeManifest(newManifest *generator_dto.
 		o.cachedManifest.PartialScripts = make(map[string]string, len(newManifest.PartialScripts))
 	}
 	maps.Copy(o.cachedManifest.PartialScripts, newManifest.PartialScripts)
+}
+
+// resultCoversVirtualModule reports whether a build result annotated every component of
+// its virtual module, as a full build does, rather than a subset.
+//
+// Takes result (*annotator_dto.ProjectAnnotationResult) which is the result to check.
+//
+// Returns bool which is true when no component of the virtual module is missing a result.
+func resultCoversVirtualModule(result *annotator_dto.ProjectAnnotationResult) bool {
+	if result == nil || result.VirtualModule == nil {
+		return true
+	}
+	return len(result.ComponentResults) >= len(result.VirtualModule.ComponentsByHash)
 }
 
 // getInterpreterFromPool retrieves a pre-warmed interpreter from a pool.

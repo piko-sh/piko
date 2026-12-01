@@ -19,7 +19,6 @@
 package coordinator_domain
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -46,12 +45,12 @@ func TestPendingBuildsAreServedFirstInFirstOut(t *testing.T) {
 		request("pages/a.pk", "a-second"),
 		request("pages/d.pk", "d"),
 	} {
-		service.enqueuePendingBuild(context.Background(), queued)
+		service.enqueuePreparedBuild(t.Context(), queued, nil)
 	}
 
 	var served []string
 	for {
-		next, found := service.takeNextPendingBuild()
+		next, _, found := service.takeNextPendingBuild()
 		if !found {
 			break
 		}
@@ -61,8 +60,8 @@ func TestPendingBuildsAreServedFirstInFirstOut(t *testing.T) {
 	assert.Equal(t, []string{"a-second", "b", "c", "d"}, served,
 		"requests are served in arrival order; a newer request for a queued target replaces it in place")
 
-	service.enqueuePendingBuild(context.Background(), request("pages/e.pk", "e"))
-	service.drainRebuildTrigger(context.Background())
-	_, found := service.takeNextPendingBuild()
+	service.enqueuePreparedBuild(t.Context(), request("pages/e.pk", "e"), nil)
+	service.drainRebuildTrigger(t.Context())
+	_, _, found := service.takeNextPendingBuild()
 	require.False(t, found, "invalidation discards the queue and its order")
 }

@@ -19,7 +19,6 @@
 package coordinator_domain
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -66,6 +65,7 @@ func TestBuildRequest_IntrospectionEntryPoints(t *testing.T) {
 	targeted := &coordinator_dto.BuildRequest{
 		EntryPoints:    append([]annotator_dto.EntryPoint{extra}, targetedTestSubset...),
 		AllEntryPoints: targetedTestAll,
+		Kind:           coordinator_dto.RequestTargeted,
 	}
 	require.True(t, targeted.IsTargeted())
 	assert.Equal(t, append(append([]annotator_dto.EntryPoint{}, targetedTestAll...), extra), targeted.IntrospectionEntryPoints(),
@@ -85,8 +85,9 @@ func TestExecuteSlowPathBuild_TargetedIntrospectsTheUnion(t *testing.T) {
 		CausationID:    "targeted:pages/about.pk",
 		EntryPoints:    targetedTestSubset,
 		AllEntryPoints: targetedTestAll,
+		Kind:           coordinator_dto.RequestTargeted,
 	}
-	_, err := service.executeSlowPathBuild(context.Background(), noopSpan(), request, nil, "input-hash", tier1CacheResult{}, 0)
+	_, err := service.executeSlowPathBuild(t.Context(), noopSpan(), request, nil, "input-hash", tier1CacheResult{}, 0)
 	require.NoError(t, err)
 
 	entryPoints, optionCount := annotator.lastPhase1Call()
@@ -95,7 +96,7 @@ func TestExecuteSlowPathBuild_TargetedIntrospectsTheUnion(t *testing.T) {
 	assert.Equal(t, 1, optionCount, "annotation must be scoped to the requested entry points")
 
 	untargeted := &coordinator_dto.BuildRequest{EntryPoints: targetedTestSubset}
-	_, err = service.executeSlowPathBuild(context.Background(), noopSpan(), untargeted, nil, "input-hash-2", tier1CacheResult{}, 0)
+	_, err = service.executeSlowPathBuild(t.Context(), noopSpan(), untargeted, nil, "input-hash-2", tier1CacheResult{}, 0)
 	require.NoError(t, err)
 
 	entryPoints, optionCount = annotator.lastPhase1Call()
@@ -111,11 +112,11 @@ func TestMarkReady_TargetedBuildKeepsTheLastFullResult(t *testing.T) {
 	t.Cleanup(unsubscribe)
 
 	full := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 3}
-	service.markReady(context.Background(), full, "full-build", false)
+	service.markReady(t.Context(), full, "full-build", false)
 	require.Same(t, full, (<-notifications).Result)
 
 	subset := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 1}
-	service.markReady(context.Background(), subset, "targeted:pages/about.pk", true)
+	service.markReady(t.Context(), subset, "targeted:pages/about.pk", true)
 
 	status := service.GetStatus()
 	assert.Equal(t, stateReady, status.State)
@@ -134,15 +135,36 @@ func TestCheckCacheHit_TargetedHitKeepsTheLastFullResult(t *testing.T) {
 
 	service := newTargetedTestService(&mockAnnotator{})
 	full := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 3}
-	service.markReady(context.Background(), full, "full-build", false)
+	service.markReady(t.Context(), full, "full-build", false)
 
 	subset := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 1}
 	cache, ok := service.cache.(*mockCache)
 	require.True(t, ok)
-	require.NoError(t, cache.Set(context.Background(), "subset-hash", subset))
+	require.NoError(t, cache.Set(t.Context(), "subset-hash", subset))
 
-	hit := service.checkCacheHit(context.Background(), noopSpan(), "subset-hash", applyBuildOptions([]BuildOption{WithTargeted(targetedTestAll)}))
+	hit, _ := service.checkCacheHit(t.Context(), noopSpan(), &preparedSources{inputHash: "subset-hash", generation: coordinator_dto.BuildGeneration{Seq: 1, Kind: coordinator_dto.RequestFull}}, coordinator_dto.NewTargetedBuild(targetedTestSubset, targetedTestAll, "").BuildRequest())
 
-	assert.Same(t, subset, hit)
+	assert.Same(t, subset, hit.Result)
 	assert.Same(t, full, service.GetStatus().Result)
+}
+
+func TestEditorTargetedAnalysisLeavesTheLastSuccessfulResult(t *testing.T) {
+	t.Parallel()
+
+	service := newTargetedTestService(&mockAnnotator{})
+	full := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 3}
+	service.updateStatus(t.Context(), stateReady, full, nil, "full-build")
+
+	subset := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 1}
+	cache, ok := service.cache.(*mockCache)
+	require.True(t, ok)
+	require.NoError(t, cache.Set(t.Context(), "editor-subset-hash", subset))
+
+	request := coordinator_dto.NewEditorTargetedAnalysis(targetedTestSubset, targetedTestAll, nil, "editor").BuildRequest()
+	hit, _ := service.checkCacheHit(t.Context(), noopSpan(), &preparedSources{inputHash: "editor-subset-hash", generation: coordinator_dto.BuildGeneration{Seq: 1, Kind: coordinator_dto.RequestFull}}, request)
+
+	assert.Same(t, subset, hit.Result)
+	last, found := service.GetLastSuccessfulBuild()
+	require.True(t, found)
+	assert.Same(t, full, last, "a scoped editor analysis must not replace the last full result")
 }

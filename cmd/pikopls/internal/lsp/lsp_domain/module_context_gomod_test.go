@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/config"
 	"piko.sh/safedisk"
 )
 
@@ -97,7 +97,7 @@ func TestTryReadGoMod(t *testing.T) {
 				factory = restricted
 			}
 
-			found, err := tryReadGoMod(context.Background(), directory, factory)
+			found, err := tryReadGoMod(t.Context(), directory, factory)
 
 			if tc.expectErr {
 				require.Error(t, err)
@@ -110,7 +110,7 @@ func TestTryReadGoMod(t *testing.T) {
 	}
 }
 
-func TestSourceDirectoryExists(t *testing.T) {
+func TestDiscoverEntryPointsRespectsTheModuleSandbox(t *testing.T) {
 	testCases := []struct {
 		name         string
 		relDir       string
@@ -119,13 +119,13 @@ func TestSourceDirectoryExists(t *testing.T) {
 		expected     bool
 	}{
 		{
-			name:         "existing source directory is reported",
+			name:         "an existing source directory is discovered",
 			relDir:       "pages",
 			createSource: true,
 			expected:     true,
 		},
 		{
-			name:     "missing source directory is skipped",
+			name:     "a missing source directory is skipped",
 			relDir:   "pages",
 			expected: false,
 		},
@@ -143,10 +143,13 @@ func TestSourceDirectoryExists(t *testing.T) {
 			moduleRoot := t.TempDir()
 			if tc.createSource {
 				require.NoError(t, os.Mkdir(filepath.Join(moduleRoot, tc.relDir), 0o750))
+				require.NoError(t, os.WriteFile(filepath.Join(moduleRoot, tc.relDir, "index.pk"), nil, 0o600))
 			}
 
 			mc := &ModuleContext{}
 			mc.ModuleRoot = moduleRoot
+			mc.ModuleName = "example.org/site"
+			mc.PathsConfig = &config.PathsConfig{}
 			if tc.restrict {
 				otherRoot := t.TempDir()
 				factory, err := safedisk.NewFactory(safedisk.FactoryConfig{
@@ -158,9 +161,10 @@ func TestSourceDirectoryExists(t *testing.T) {
 				mc.sandboxFactory = factory
 			}
 
-			exists := mc.sourceDirectoryExists(context.Background(), tc.relDir, filepath.Join(moduleRoot, tc.relDir))
+			entryPoints, err := mc.discoverEntryPoints(t.Context())
 
-			assert.Equal(t, tc.expected, exists)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, len(entryPoints) == 1)
 		})
 	}
 }

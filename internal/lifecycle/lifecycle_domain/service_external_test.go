@@ -27,7 +27,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -110,7 +109,7 @@ func TestSeedExternalComponentFilesSeedsComponentsAndAssets(t *testing.T) {
 	recorder := &seedRecorder{seeded: map[string]string{}}
 	service := newExternalSeedService(t, recorder, nil)
 
-	service.seedExternalComponentFiles(t.Context(), make(chan struct{}, 2))
+	seedExternalAtStartup(t.Context(), service)
 
 	assert.Equal(t, map[string]string{
 		"example.org/lib/components/card.pkc":         "card.pkc=card",
@@ -126,7 +125,7 @@ func TestSeedExternalComponentFilesKeepsGoingWhenAnUpsertFails(t *testing.T) {
 	recorder := &seedRecorder{seeded: map[string]string{}, err: errors.New("registry unavailable")}
 	service := newExternalSeedService(t, recorder, nil)
 
-	service.seedExternalComponentFiles(t.Context(), make(chan struct{}, 1))
+	seedExternalAtStartup(t.Context(), service)
 
 	assert.Empty(t, recorder.seeded)
 	assert.Equal(t, 4, recorder.attempt, "every file is attempted even when the registry refuses them")
@@ -138,7 +137,7 @@ func TestSeedExternalComponentFilesSkipsUnresolvableModules(t *testing.T) {
 	recorder := &seedRecorder{seeded: map[string]string{}}
 	service := newExternalSeedService(t, recorder, errors.New("module not downloaded"))
 
-	service.seedExternalComponentFiles(t.Context(), make(chan struct{}, 1))
+	seedExternalAtStartup(t.Context(), service)
 
 	assert.Empty(t, recorder.seeded)
 	assert.Zero(t, recorder.attempt)
@@ -152,7 +151,7 @@ func TestSeedExternalComponentFilesStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(errors.New("shutting down"))
 
-	service.seedExternalComponentFiles(ctx, make(chan struct{}, 1))
+	seedExternalAtStartup(ctx, service)
 
 	assert.Zero(t, recorder.attempt)
 }
@@ -164,36 +163,41 @@ func TestSeedExternalComponentFilesSkipsReadOnlyRegistryBlobs(t *testing.T) {
 	service := newExternalSeedService(t, recorder, nil)
 	service.registryBlobsReadOnly = true
 
-	service.seedExternalComponentFiles(t.Context(), make(chan struct{}, 1))
+	seedExternalAtStartup(t.Context(), service)
 
 	assert.Zero(t, recorder.attempt)
 }
 
-func TestWalkAndSeedExternalDirsReportMissingDirectories(t *testing.T) {
+func TestRuntimeSeedSinkReportsAMissingExternalDirectory(t *testing.T) {
+	t.Parallel()
+
+	recorder := &seedRecorder{seeded: map[string]string{}}
+	service := newExternalSeedService(t, recorder, nil)
+	seeder := service.assetSeeder()
+
+	seeder.walkAndSeed(t.Context(), "/modules/absent", SeedPlan{Workers: 1}, runtimeSeedSink{ls: service},
+		seeder.externalComponentMapper(t.Context(), "/modules/absent", "example.org/lib/absent"))
+
+	assert.Zero(t, recorder.attempt)
+}
+
+func TestRuntimeSeedSinkReportsAFileThatCannotBeOpened(t *testing.T) {
 	t.Parallel()
 
 	recorder := &seedRecorder{seeded: map[string]string{}}
 	service := newExternalSeedService(t, recorder, nil)
 
-	service.walkAndSeedExternalDir(t.Context(), "/modules/absent", "example.org/lib/absent", make(chan struct{}, 1))
-	service.walkAndSeedExternalAssetDir(t.Context(), "/modules/absent", "example.org/lib/absent", make(chan struct{}, 1))
+	runtimeSeedSink{ls: service}.SeedFile(t.Context(), SeedFile{
+		AbsPath:    "/modules/lib/missing.pkc",
+		ArtefactID: "example.org/lib/missing.pkc",
+		SourcePath: "missing.pkc",
+		Origin:     SeedOriginExternalComponent,
+	})
 
 	assert.Zero(t, recorder.attempt)
 }
 
-func TestSeedArtefactAsyncReportsAFileThatCannotBeOpened(t *testing.T) {
-	t.Parallel()
-
-	recorder := &seedRecorder{seeded: map[string]string{}}
-	service := newExternalSeedService(t, recorder, nil)
-	limiter := make(chan struct{}, 1)
-	var wg sync.WaitGroup
-
-	wg.Add(1)
-	limiter <- struct{}{}
-	service.seedArtefactAsync(t.Context(), &wg, limiter, "/modules/lib/missing.pkc", "example.org/lib/missing.pkc", "missing.pkc", "component")
-	wg.Wait()
-
-	require.Empty(t, limiter, "the limiter slot is released")
-	assert.Zero(t, recorder.attempt)
+func seedExternalAtStartup(ctx context.Context, service *lifecycleService) {
+	plan := SeedPlan{ExternalSources: service.runtimeSeedPlan().ExternalSources, Workers: 2}
+	_ = service.assetSeeder().seedForRuntime(ctx, plan, runtimeSeedSink{ls: service})
 }

@@ -151,10 +151,10 @@ func TestRemoveComponentPurgesCaches(t *testing.T) {
 	t.Parallel()
 
 	orchestrator := &InterpretedBuildOrchestrator{
-		projectRoot:    t.TempDir(),
-		progCache:      map[string]*templater_adapters.PageEntry{"pages/old.pk": {}, "pages/keep.pk": {}},
-		dirtyCodeCache: map[string][]byte{"pages/old.pk": []byte("code")},
-		reverseDepsMap: map[string][]string{},
+		projectRoot:            t.TempDir(),
+		progCache:              map[string]*templater_adapters.PageEntry{"pages/old.pk": {}, "pages/keep.pk": {}},
+		dirtyCodeCache:         map[string][]byte{"pages/old.pk": []byte("code")},
+		reverseDependenciesMap: map[string][]string{},
 	}
 
 	orchestrator.RemoveComponent(t.Context(), "pages/old.pk")

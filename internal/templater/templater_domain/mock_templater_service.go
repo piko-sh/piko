@@ -31,13 +31,13 @@ import (
 // from nil function fields and tracks call counts atomically.
 type MockTemplaterService struct {
 	// ProbePageFunc is the function called by ProbePage.
-	ProbePageFunc func(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (*templater_dto.PageProbeResult, error)
+	ProbePageFunc func(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (templater_dto.PageProbeResult, error)
 
 	// RenderPageFunc is the function called by RenderPage.
 	RenderPageFunc func(ctx context.Context, request RenderRequest) error
 
 	// ProbePartialFunc is the function called by ProbePartial.
-	ProbePartialFunc func(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (*templater_dto.PageProbeResult, error)
+	ProbePartialFunc func(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (templater_dto.PageProbeResult, error)
 
 	// RenderPartialFunc is the function called by RenderPartial.
 	RenderPartialFunc func(ctx context.Context, request RenderRequest) error
@@ -65,24 +65,33 @@ var (
 	_ TemplaterService = (*MockTemplaterService)(nil)
 )
 
+// PinRunner returns the supplied context unchanged.
+//
+// Returns context.Context which is ctx.
+func (*MockTemplaterService) PinRunner(ctx context.Context) context.Context {
+	return ctx
+}
+
 // ProbePage probes a page to gather metadata and validation information.
 //
 // Takes page (templater_dto.PageDefinition) which describes the page to probe.
 // Takes request (*http.Request) which is the incoming HTTP request.
 // Takes websiteConfig (*config.WebsiteConfig) which provides the website configuration.
 //
-// Returns (*PageProbeResult, error), or (nil, nil) if ProbePageFunc is nil.
+// Returns templater_dto.PageProbeResult which holds the page probe result, or the zero
+// result without a callback.
+// Returns error when the page probe callback fails.
 func (m *MockTemplaterService) ProbePage(
 	ctx context.Context,
 	page templater_dto.PageDefinition,
 	request *http.Request,
 	websiteConfig *config.WebsiteConfig,
-) (*templater_dto.PageProbeResult, error) {
+) (templater_dto.PageProbeResult, error) {
 	m.ProbePageCallCount.Add(1)
 	if m.ProbePageFunc != nil {
 		return m.ProbePageFunc(ctx, page, request, websiteConfig)
 	}
-	return nil, nil
+	return templater_dto.PageProbeResult{}, nil
 }
 
 // RenderPage renders a page template to the given writer.
@@ -104,18 +113,20 @@ func (m *MockTemplaterService) RenderPage(ctx context.Context, request RenderReq
 // Takes request (*http.Request) which is the incoming HTTP request.
 // Takes websiteConfig (*config.WebsiteConfig) which provides the website configuration.
 //
-// Returns (*PageProbeResult, error), or (nil, nil) if ProbePartialFunc is nil.
+// Returns templater_dto.PageProbeResult which holds the partial probe result, or the zero
+// result without a callback.
+// Returns error when the partial probe callback fails.
 func (m *MockTemplaterService) ProbePartial(
 	ctx context.Context,
 	page templater_dto.PageDefinition,
 	request *http.Request,
 	websiteConfig *config.WebsiteConfig,
-) (*templater_dto.PageProbeResult, error) {
+) (templater_dto.PageProbeResult, error) {
 	m.ProbePartialCallCount.Add(1)
 	if m.ProbePartialFunc != nil {
 		return m.ProbePartialFunc(ctx, page, request, websiteConfig)
 	}
-	return nil, nil
+	return templater_dto.PageProbeResult{}, nil
 }
 
 // RenderPartial renders a partial page template to the provided writer.

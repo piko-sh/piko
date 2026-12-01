@@ -74,10 +74,10 @@ func (a *HealthProbeAdapter) CheckReadiness(ctx context.Context) monitoring_doma
 //
 // Returns monitoring_domain.HealthProbeStatus which is the domain model representation.
 func convertDTOStatus(status healthprobe_dto.Status) monitoring_domain.HealthProbeStatus {
-	deps := make([]monitoring_domain.HealthProbeStatus, len(status.Dependencies))
+	dependencies := make([]monitoring_domain.HealthProbeStatus, len(status.Dependencies))
 	for i, dependency := range status.Dependencies {
 		if dependency != nil {
-			deps[i] = convertDTOStatus(*dependency)
+			dependencies[i] = convertDTOStatus(*dependency)
 		}
 	}
 
@@ -87,6 +87,6 @@ func convertDTOStatus(status healthprobe_dto.Status) monitoring_domain.HealthPro
 		Message:      status.Message,
 		Timestamp:    status.Timestamp.UnixMilli(),
 		Duration:     status.Duration,
-		Dependencies: deps,
+		Dependencies: dependencies,
 	}
 }

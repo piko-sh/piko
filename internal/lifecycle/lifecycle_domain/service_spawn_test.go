@@ -31,25 +31,26 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 func newSpawnTestService(t *testing.T, coordinator *coordinator_domain.MockCoordinatorService) *lifecycleService {
 	t.Helper()
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.PathsConfig.BaseDir = "/project"
-	deps.PathsConfig.PagesSourceDir = "pages"
-	deps.InterpretedOrchestrator = &MockInterpretedOrchestrator{IsInitialisedFunc: func() bool { return true }}
-	deps.CoordinatorService = coordinator
-	deps.Resolver = &resolver_domain.MockResolver{
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.PathsConfig.BaseDir = "/project"
+	dependencies.PathsConfig.PagesSourceDir = "pages"
+	dependencies.InterpretedOrchestrator = &MockInterpretedOrchestrator{IsInitialisedFunc: func() bool { return true }}
+	dependencies.CoordinatorService = coordinator
+	dependencies.Resolver = &resolver_domain.MockResolver{
 		GetModuleNameFunc: func() string { return "test-module" },
 		GetBaseDirFunc:    func() string { return "/project" },
 	}
-	deps.FileSystem = NewMockFileSystem()
-	service := mustBuildLifecycleService(t, deps)
+	dependencies.FileSystem = NewMockFileSystem()
+	service := mustBuildLifecycleService(t, dependencies)
 	for index := range 4 {
-		service.addEntryPointIfNotExists(context.Background(), fmt.Sprintf("test-module/pages/page%d.pk", index), componentType{isPage: true})
+		service.addEntryPointIfNotExists(context.Background(), annotator_dto.EntryPoint{Path: fmt.Sprintf("test-module/pages/page%d.pk", index), IsPage: true, IsPublic: true})
 	}
 	return service
 }
@@ -68,7 +69,7 @@ func TestStop_ConcurrentChangesNeverRaceTheDrain(t *testing.T) {
 
 	for range 20 {
 		coordinator := &coordinator_domain.MockCoordinatorService{
-			GetOrBuildProjectFunc: func(ctx context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+			GetOrBuildProjectFunc: func(ctx context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 				select {
 				case <-ctx.Done():
 					return nil, ctx.Err()
@@ -90,17 +91,17 @@ func TestStop_ConcurrentChangesNeverRaceTheDrain(t *testing.T) {
 					default:
 					}
 					service.handleCoreSourceChange(t.Context(), pageChange(index), false)
-					service.registerInitialStyleDeps(context.Background(), nil)
+					service.registerInitialStyleDependencies(t.Context(), nil)
 				}
 			})
 		}
 
 		time.Sleep(5 * time.Millisecond)
-		require.NoError(t, service.Stop(context.Background()), "Stop must drain without racing new work")
+		require.NoError(t, service.Stop(t.Context()), "Stop must drain without racing new work")
 		close(stop)
 		producers.Wait()
 
-		assert.False(t, service.trySpawn(context.Background(), "after-stop", func(context.Context) {
+		assert.False(t, service.trySpawn(t.Context(), "after-stop", func(context.Context) {
 			t.Error("no work may start after Stop")
 		}))
 	}
@@ -111,7 +112,7 @@ func TestStop_CancelsARunningTargetedRebuild(t *testing.T) {
 
 	started := make(chan struct{})
 	coordinator := &coordinator_domain.MockCoordinatorService{
-		GetOrBuildProjectFunc: func(ctx context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+		GetOrBuildProjectFunc: func(ctx context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 			close(started)
 			<-ctx.Done()
 			return nil, context.Cause(ctx)
@@ -126,7 +127,7 @@ func TestStop_CancelsARunningTargetedRebuild(t *testing.T) {
 		t.Fatal("the targeted rebuild did not start")
 	}
 
-	require.NoError(t, service.Stop(context.Background()), "a running rebuild must be cancelled, not waited out")
+	require.NoError(t, service.Stop(t.Context()), "a running rebuild must be cancelled, not waited out")
 	assert.Zero(t, coordinator.RequestRebuildCallCount.Load(), "a rebuild cancelled by Stop must not fall back to a full rebuild")
 }
 
@@ -148,13 +149,13 @@ func TestRunTargetedRebuild_AbandonsAnInvalidatedBuild(t *testing.T) {
 			t.Parallel()
 
 			coordinator := &coordinator_domain.MockCoordinatorService{
-				GetOrBuildProjectFunc: func(context.Context, []annotator_dto.EntryPoint, ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+				GetOrBuildProjectFunc: func(context.Context, coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 					return nil, testCase.err
 				},
 			}
 			service := newSpawnTestService(t, coordinator)
 
-			service.runTargetedRebuild(context.Background(), "pages/page0.pk", []string{"pages/page0.pk"}, false)
+			service.runTargetedRebuild(t.Context(), "pages/page0.pk", []string{"pages/page0.pk"}, false)
 
 			assert.Equal(t, testCase.wantFallback, coordinator.RequestRebuildCallCount.Load() == 1)
 		})

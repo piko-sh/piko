@@ -189,8 +189,9 @@ type MetricsExporter interface {
 	Handler() http.Handler
 }
 
-// MonitoringDeps holds all dependencies required by the monitoring transport services.
-type MonitoringDeps struct {
+// MonitoringDependencies holds all dependencies required by the monitoring transport
+// services.
+type MonitoringDependencies struct {
 	// OrchestratorInspector provides read-only access to orchestrator state. May be nil if
 	// orchestrator is not available.
 	OrchestratorInspector orchestrator_domain.OrchestratorInspector
@@ -334,7 +335,7 @@ type ProviderProbeResolver interface {
 }
 
 // TransportServer is the port interface for a monitoring transport layer that handles
-// network serving and delegates to domain dependencies via MonitoringDeps.
+// network serving and delegates to domain dependencies via MonitoringDependencies.
 type TransportServer interface {
 	// Start begins serving on the configured address. Blocks until the context is cancelled
 	// or an error occurs.
@@ -356,7 +357,7 @@ type TransportServer interface {
 //
 // Transport adapters (e.g. wdk/monitoring/monitoring_transport_grpc) provide
 // implementations of the function type.
-type TransportFactory func(deps MonitoringDeps, config TransportConfig) (TransportServer, error)
+type TransportFactory func(dependencies MonitoringDependencies, config TransportConfig) (TransportServer, error)
 
 // TransportConfig holds transport-agnostic server settings passed from the domain to the
 // transport factory.

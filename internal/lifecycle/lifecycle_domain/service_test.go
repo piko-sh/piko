@@ -29,7 +29,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,6 +41,7 @@ import (
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
@@ -56,9 +56,9 @@ import (
 	"piko.sh/piko/wdk/clock"
 )
 
-func mustBuildLifecycleService(t *testing.T, deps *LifecycleServiceDeps) *lifecycleService {
+func mustBuildLifecycleService(t *testing.T, dependencies *LifecycleServiceDependencies) *lifecycleService {
 	t.Helper()
-	service := NewLifecycleService(deps)
+	service := NewLifecycleService(dependencies)
 	ls, ok := service.(*lifecycleService)
 	require.True(t, ok, "expected *lifecycleService")
 	return ls
@@ -82,28 +82,28 @@ func TestNewLifecycleService(t *testing.T) {
 	t.Run("defaults to OS filesystem when nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := &LifecycleServiceDeps{
+		dependencies := &LifecycleServiceDependencies{
 			PathsConfig: LifecyclePathsConfig{
 				BaseDir: "/test",
 			},
 			FileSystem: nil,
 		}
 
-		service := NewLifecycleService(deps)
+		service := NewLifecycleService(dependencies)
 		require.NotNil(t, service)
 	})
 
 	t.Run("defaults to real clock when nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := &LifecycleServiceDeps{
+		dependencies := &LifecycleServiceDependencies{
 			PathsConfig: LifecyclePathsConfig{
 				BaseDir: "/test",
 			},
 			Clock: nil,
 		}
 
-		service := NewLifecycleService(deps)
+		service := NewLifecycleService(dependencies)
 		require.NotNil(t, service)
 	})
 }
@@ -146,9 +146,9 @@ func TestLifecycleTestBuilder(t *testing.T) {
 		t.Parallel()
 
 		builder := newLifecycleTestBuilder()
-		deps := builder.GetDeps()
+		dependencies := builder.GetDependencies()
 
-		deps.PathsConfig.BaseDir = "/modified"
+		dependencies.PathsConfig.BaseDir = "/modified"
 
 		service := builder.Build()
 		require.NotNil(t, service)
@@ -190,18 +190,8 @@ func TestLifecycleTestBuilder(t *testing.T) {
 		mockPipeline := &daemon_domain.MockAssetPipeline{}
 		builder := newLifecycleTestBuilder().WithAssetPipeline(mockPipeline)
 
-		deps := builder.GetDeps()
-		assert.Equal(t, mockPipeline, deps.AssetPipeline)
-	})
-
-	t.Run("builder with build cache invalidator", func(t *testing.T) {
-		t.Parallel()
-
-		mockInvalidator := &daemon_domain.MockBuildCacheInvalidator{}
-		builder := newLifecycleTestBuilder().WithBuildCacheInvalidator(mockInvalidator)
-
-		deps := builder.GetDeps()
-		assert.Equal(t, mockInvalidator, deps.BuildCacheInvalidator)
+		dependencies := builder.GetDependencies()
+		assert.Equal(t, mockPipeline, dependencies.AssetPipeline)
 	})
 
 	t.Run("builder with interpreted orchestrator", func(t *testing.T) {
@@ -210,28 +200,8 @@ func TestLifecycleTestBuilder(t *testing.T) {
 		mockOrchestrator := &MockInterpretedOrchestrator{}
 		builder := newLifecycleTestBuilder().WithInterpretedOrchestrator(mockOrchestrator)
 
-		deps := builder.GetDeps()
-		assert.Equal(t, mockOrchestrator, deps.InterpretedOrchestrator)
-	})
-
-	t.Run("builder with templater service", func(t *testing.T) {
-		t.Parallel()
-
-		mockTemplater := &mockTemplaterRunnerSwapper{}
-		builder := newLifecycleTestBuilder().WithTemplaterService(mockTemplater)
-
-		deps := builder.GetDeps()
-		assert.Equal(t, mockTemplater, deps.TemplaterService)
-	})
-
-	t.Run("builder with router manager", func(t *testing.T) {
-		t.Parallel()
-
-		mockRouter := &mockRouterReloadNotifier{}
-		builder := newLifecycleTestBuilder().WithRouterManager(mockRouter)
-
-		deps := builder.GetDeps()
-		assert.Equal(t, mockRouter, deps.RouterManager)
+		dependencies := builder.GetDependencies()
+		assert.Equal(t, mockOrchestrator, dependencies.InterpretedOrchestrator)
 	})
 
 	t.Run("builder with clock", func(t *testing.T) {
@@ -240,8 +210,8 @@ func TestLifecycleTestBuilder(t *testing.T) {
 		mockClk := clock.NewMockClock(time.Now())
 		builder := newLifecycleTestBuilder().WithClock(mockClk)
 
-		deps := builder.GetDeps()
-		assert.Equal(t, mockClk, deps.Clock)
+		dependencies := builder.GetDependencies()
+		assert.Equal(t, mockClk, dependencies.Clock)
 	})
 
 	t.Run("GetMockClock returns nil when not set", func(t *testing.T) {
@@ -269,8 +239,8 @@ func TestLifecycleService_GetEntryPoints(t *testing.T) {
 
 		service := newLifecycleTestBuilder().BuildInternal(t)
 
-		service.addEntryPointIfNotExists(context.Background(), "pages/home.pk", componentType{isPage: true})
-		service.addEntryPointIfNotExists(context.Background(), "pages/about.pk", componentType{isPage: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "pages/home.pk", IsPage: true, IsPublic: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "pages/about.pk", IsPage: true, IsPublic: true})
 
 		result := service.GetEntryPoints()
 		assert.Len(t, result, 2)
@@ -290,7 +260,7 @@ func TestLifecycleService_RequestRebuild(t *testing.T) {
 		service := newLifecycleTestBuilder().BuildInternal(t)
 		service.coordinatorService = nil
 
-		service.RequestRebuild(context.Background(), "test-causation")
+		service.RequestRebuild(t.Context(), "test-causation")
 	})
 
 	t.Run("calls coordinator with entry points", func(t *testing.T) {
@@ -298,19 +268,19 @@ func TestLifecycleService_RequestRebuild(t *testing.T) {
 
 		mockCoordinator := &mockTrackingCoordinatorService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.CoordinatorService = mockCoordinator
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.CoordinatorService = mockCoordinator
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		service.addEntryPointIfNotExists(context.Background(), "pages/home.pk", componentType{isPage: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "pages/home.pk", IsPage: true, IsPublic: true})
 
-		service.RequestRebuild(context.Background(), "test-causation")
+		service.RequestRebuild(t.Context(), "test-causation")
 
 		assert.True(t, mockCoordinator.rebuildCalled)
 	})
@@ -329,7 +299,7 @@ func TestLifecycleService_Stop(t *testing.T) {
 
 		service.stopChan = make(chan struct{})
 
-		err := service.Stop(context.Background())
+		err := service.Stop(t.Context())
 		assert.NoError(t, err)
 	})
 
@@ -343,10 +313,10 @@ func TestLifecycleService_Stop(t *testing.T) {
 
 		service.stopChan = make(chan struct{})
 
-		err := service.Stop(context.Background())
+		err := service.Stop(t.Context())
 		assert.NoError(t, err)
 
-		err = service.Stop(context.Background())
+		err = service.Stop(t.Context())
 		assert.NoError(t, err)
 	})
 
@@ -358,7 +328,7 @@ func TestLifecycleService_Stop(t *testing.T) {
 		service.stopChan = make(chan struct{})
 		service.watcherAdapter = nil
 
-		err := service.Stop(context.Background())
+		err := service.Stop(t.Context())
 		assert.NoError(t, err)
 	})
 }
@@ -369,14 +339,14 @@ func TestLifecycleService_getAssetSourceDirs(t *testing.T) {
 	t.Run("returns all configured asset dirs", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.AssetsSourceDir = "assets"
-		deps.PathsConfig.PagesSourceDir = "pages"
-		deps.PathsConfig.ComponentsSourceDir = "components"
-		deps.PathsConfig.PartialsSourceDir = "partials"
-		deps.PathsConfig.I18nSourceDir = "i18n"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
+		dependencies.PathsConfig.PartialsSourceDir = "partials"
+		dependencies.PathsConfig.I18nSourceDir = "i18n"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		dirs := service.getAssetSourceDirs()
 
@@ -386,118 +356,17 @@ func TestLifecycleService_getAssetSourceDirs(t *testing.T) {
 	t.Run("skips empty directory configs", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.AssetsSourceDir = "assets"
-		deps.PathsConfig.PagesSourceDir = ""
-		deps.PathsConfig.ComponentsSourceDir = ""
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.PagesSourceDir = ""
+		dependencies.PathsConfig.ComponentsSourceDir = ""
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		dirs := service.getAssetSourceDirs()
 
 		assert.Len(t, dirs, 1)
 		assert.Contains(t, dirs[0], "assets")
-	})
-}
-
-func TestLifecycleService_getStaticWatchDirs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil without resolver", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		dirs := service.getStaticWatchDirs()
-		assert.Nil(t, dirs)
-	})
-
-	t.Run("returns dirs with resolver", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.PathsConfig.PagesSourceDir = "pages"
-		deps.PathsConfig.PartialsSourceDir = "partials"
-		deps.PathsConfig.ComponentsSourceDir = ""
-		deps.FileSystem = NewMockFileSystem()
-
-		service := mustBuildLifecycleService(t, deps)
-
-		dirs := service.getStaticWatchDirs()
-		assert.NotNil(t, dirs)
-
-		assert.GreaterOrEqual(t, len(dirs), 1)
-	})
-}
-
-func TestLifecycleService_determineComponentType(t *testing.T) {
-	t.Parallel()
-
-	t.Run("identifies page component", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.PagesSourceDir = "pages"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		ct := service.determineComponentType("pages/home.pk")
-
-		assert.True(t, ct.isPage)
-		assert.False(t, ct.isPartial)
-		assert.False(t, ct.isEmail)
-	})
-
-	t.Run("identifies partial component", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.PartialsSourceDir = "partials"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		ct := service.determineComponentType("partials/header.pk")
-
-		assert.False(t, ct.isPage)
-		assert.True(t, ct.isPartial)
-		assert.False(t, ct.isEmail)
-	})
-
-	t.Run("identifies email component", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.EmailsSourceDir = "emails"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		ct := service.determineComponentType("emails/welcome.pk")
-
-		assert.False(t, ct.isPage)
-		assert.False(t, ct.isPartial)
-		assert.True(t, ct.isEmail)
-	})
-
-	t.Run("returns false for unknown component", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.PagesSourceDir = "pages"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		ct := service.determineComponentType("other/file.pk")
-
-		assert.False(t, ct.isPage)
-		assert.False(t, ct.isPartial)
-		assert.False(t, ct.isEmail)
 	})
 }
 
@@ -507,10 +376,10 @@ func TestLifecycleService_addEntryPointIfNotExists(t *testing.T) {
 	t.Run("adds new entry point", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		service := mustBuildLifecycleService(t, dependencies)
 
-		service.addEntryPointIfNotExists(context.Background(), "module/pages/home.pk", componentType{isPage: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "module/pages/home.pk", IsPage: true, IsPublic: true})
 
 		assert.Len(t, service.entryPoints, 1)
 		assert.Equal(t, "module/pages/home.pk", service.entryPoints[0].Path)
@@ -520,11 +389,11 @@ func TestLifecycleService_addEntryPointIfNotExists(t *testing.T) {
 	t.Run("does not add duplicate entry point", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		service := mustBuildLifecycleService(t, dependencies)
 
-		service.addEntryPointIfNotExists(context.Background(), "module/pages/home.pk", componentType{isPage: true})
-		service.addEntryPointIfNotExists(context.Background(), "module/pages/home.pk", componentType{isPage: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "module/pages/home.pk", IsPage: true, IsPublic: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "module/pages/home.pk", IsPage: true, IsPublic: true})
 
 		assert.Len(t, service.entryPoints, 1)
 	})
@@ -536,11 +405,11 @@ func TestLifecycleService_removeEntryPoint(t *testing.T) {
 	t.Run("removes existing entry point", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		service := mustBuildLifecycleService(t, dependencies)
 
-		service.addEntryPointIfNotExists(context.Background(), "module/pages/home.pk", componentType{isPage: true})
-		service.addEntryPointIfNotExists(context.Background(), "module/pages/about.pk", componentType{isPage: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "module/pages/home.pk", IsPage: true, IsPublic: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "module/pages/about.pk", IsPage: true, IsPublic: true})
 
 		service.removeEntryPoint("module/pages/home.pk")
 
@@ -551,10 +420,10 @@ func TestLifecycleService_removeEntryPoint(t *testing.T) {
 	t.Run("does nothing for non-existent entry point", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		service := mustBuildLifecycleService(t, dependencies)
 
-		service.addEntryPointIfNotExists(context.Background(), "module/pages/home.pk", componentType{isPage: true})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "module/pages/home.pk", IsPage: true, IsPublic: true})
 		service.removeEntryPoint("module/pages/nonexistent.pk")
 
 		assert.Len(t, service.entryPoints, 1)
@@ -569,10 +438,10 @@ func TestLifecycleService_clearSvgCacheIfNeeded(t *testing.T) {
 
 		mockRenderRegistry := &mockRenderRegistryPort{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = mockRenderRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = mockRenderRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			event:      lifecycle_dto.FileEvent{Path: "/test/icons/logo.svg"},
@@ -589,10 +458,10 @@ func TestLifecycleService_clearSvgCacheIfNeeded(t *testing.T) {
 
 		mockRenderRegistry := &mockRenderRegistryPort{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = mockRenderRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = mockRenderRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			event:      lifecycle_dto.FileEvent{Path: "/test/images/logo.png"},
@@ -607,10 +476,10 @@ func TestLifecycleService_clearSvgCacheIfNeeded(t *testing.T) {
 	t.Run("no-op when render registry nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = nil
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = nil
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			event:      lifecycle_dto.FileEvent{Path: "/test/icons/logo.svg"},
@@ -618,81 +487,6 @@ func TestLifecycleService_clearSvgCacheIfNeeded(t *testing.T) {
 		}
 
 		service.clearSvgCacheIfNeeded(t.Context(), change)
-	})
-}
-
-func TestInterpretedManifestStoreViewAdapter(t *testing.T) {
-	t.Parallel()
-
-	t.Run("delegates GetKeys to runner", func(t *testing.T) {
-		t.Parallel()
-
-		runner := &mockInterpretedRunner{
-			keys: []string{"page1", "page2"},
-		}
-
-		adapter := &interpretedManifestStoreViewAdapter{runner: runner}
-
-		keys := adapter.GetKeys()
-		assert.Equal(t, []string{"page1", "page2"}, keys)
-	})
-
-	t.Run("delegates GetPageEntry to runner", func(t *testing.T) {
-		t.Parallel()
-
-		mockEntry := &templater_domain.MockPageEntryView{}
-		runner := &mockInterpretedRunner{
-			entries: map[string]templater_domain.PageEntryView{
-				"page1": mockEntry,
-			},
-		}
-
-		adapter := &interpretedManifestStoreViewAdapter{runner: runner}
-
-		entry, found := adapter.GetPageEntry("page1")
-		assert.True(t, found)
-		assert.Equal(t, mockEntry, entry)
-	})
-
-	t.Run("returns false for missing entry", func(t *testing.T) {
-		t.Parallel()
-
-		runner := &mockInterpretedRunner{
-			entries: map[string]templater_domain.PageEntryView{},
-		}
-
-		adapter := &interpretedManifestStoreViewAdapter{runner: runner}
-
-		_, found := adapter.GetPageEntry("missing")
-		assert.False(t, found)
-	})
-}
-
-func TestNewInterpretedManifestStoreView(t *testing.T) {
-	t.Parallel()
-
-	t.Run("creates adapter for interpreted runner", func(t *testing.T) {
-		t.Parallel()
-
-		runner := &mockInterpretedRunner{
-			keys: []string{"page1"},
-		}
-
-		view := newInterpretedManifestStoreView(runner)
-		require.NotNil(t, view)
-
-		keys := view.GetKeys()
-		assert.Equal(t, []string{"page1"}, keys)
-	})
-
-	t.Run("panics for non-interpreted runner", func(t *testing.T) {
-		t.Parallel()
-
-		nonInterpretedRunner := &mockNonInterpretedRunner{}
-
-		assert.Panics(t, func() {
-			newInterpretedManifestStoreView(nonInterpretedRunner)
-		})
 	})
 }
 
@@ -727,154 +521,6 @@ func (m *mockRenderRegistryPort) UpsertArtefact(_ context.Context, _ string, _ s
 	return nil, nil
 }
 
-type mockInterpretedRunner struct {
-	entries map[string]templater_domain.PageEntryView
-	keys    []string
-}
-
-func (m *mockInterpretedRunner) GetKeys() []string {
-	return m.keys
-}
-
-func (m *mockInterpretedRunner) GetPageEntryByPath(path string) (templater_domain.PageEntryView, bool) {
-	entry, ok := m.entries[path]
-	return entry, ok
-}
-
-func (*mockInterpretedRunner) FindErrorPage(_ int, _ string) (templater_domain.PageEntryView, bool) {
-	return nil, false
-}
-
-func (*mockInterpretedRunner) ListPreviewEntries() []templater_domain.PreviewCatalogueEntry {
-	return nil
-}
-
-func (m *mockInterpretedRunner) RunPage(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	return nil, templater_dto.InternalMetadata{}, "", nil
-}
-
-func (m *mockInterpretedRunner) RunPartial(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	return nil, templater_dto.InternalMetadata{}, "", nil
-}
-
-func (m *mockInterpretedRunner) RunPartialWithProps(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	return nil, templater_dto.InternalMetadata{}, "", nil
-}
-
-func (m *mockInterpretedRunner) GetPageEntry(_ context.Context, _ string) (templater_domain.PageEntryView, error) {
-	return nil, nil
-}
-
-type mockTemplaterRunnerSwapper struct{}
-
-func (m *mockTemplaterRunnerSwapper) SetRunner(_ templater_domain.ManifestRunnerPort) {}
-
-type mockRouterReloadNotifier struct{}
-
-func (*mockRouterReloadNotifier) ReloadRoutes(_ context.Context, _ templater_domain.ManifestStoreView) error {
-	return nil
-}
-
-type mockNonInterpretedRunner struct{}
-
-func (m *mockNonInterpretedRunner) RunPage(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	return nil, templater_dto.InternalMetadata{}, "", nil
-}
-
-func (m *mockNonInterpretedRunner) RunPartial(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	return nil, templater_dto.InternalMetadata{}, "", nil
-}
-
-func (m *mockNonInterpretedRunner) RunPartialWithProps(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	return nil, templater_dto.InternalMetadata{}, "", nil
-}
-
-func (m *mockNonInterpretedRunner) GetPageEntry(_ context.Context, _ string) (templater_domain.PageEntryView, error) {
-	return nil, nil
-}
-
-func TestLifecycleService_discoverAssetFiles(t *testing.T) {
-	t.Parallel()
-
-	t.Run("discovers files in asset directories", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddFile("/project/assets/logo.png", []byte("png data"))
-		mockFS.AddFile("/project/assets/style.css", []byte("css data"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		files := service.discoverAssetFiles(context.Background(), []string{"/project/assets"})
-
-		assert.GreaterOrEqual(t, len(files), 2)
-	})
-
-	t.Run("returns empty for non-existent directory", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-
-		service := mustBuildLifecycleService(t, deps)
-
-		files := service.discoverAssetFiles(context.Background(), []string{"/nonexistent"})
-
-		assert.Empty(t, files)
-	})
-
-	t.Run("returns empty for empty dirs list", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
-
-		files := service.discoverAssetFiles(context.Background(), []string{})
-
-		assert.Empty(t, files)
-	})
-
-	t.Run("ctx cancellation does not deadlock walkers", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		for i := range fileEventChannelBuffer * 4 {
-			mockFS.AddFile(fmt.Sprintf("/project/assets/file-%05d.css", i), []byte("body{}"))
-		}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		ctx, cancel := context.WithCancelCause(context.Background())
-		cancel(errors.New("test triggered cancellation before discovery completes"))
-
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			service.discoverAssetFiles(ctx, []string{"/project/assets"})
-		}()
-
-		select {
-		case <-done:
-		case <-time.After(2 * time.Second):
-			t.Fatal("discoverAssetFiles deadlocked when context was cancelled before consumer started")
-		}
-	})
-}
-
 func TestLifecycleService_buildFileEventContext(t *testing.T) {
 	t.Parallel()
 
@@ -883,16 +529,16 @@ func TestLifecycleService_buildFileEventContext(t *testing.T) {
 
 		mockFS := NewMockFileSystem()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/assets/logo.png",
@@ -911,11 +557,11 @@ func TestLifecycleService_buildFileEventContext(t *testing.T) {
 
 		mockFS := NewMockFileSystem()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/node_modules/package.json",
@@ -928,279 +574,27 @@ func TestLifecycleService_buildFileEventContext(t *testing.T) {
 	})
 }
 
-func TestLifecycleService_discoverInitialEntryPoints(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns error without resolver", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		_, err := service.discoverInitialEntryPoints(context.Background())
-		assert.Error(t, err)
-		assert.Contains(t, err.Error(), "no resolver provided")
-	})
-
-	t.Run("discovers pk files in pages directory", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/pages")
-		mockFS.AddFile("/project/pages/home.pk", []byte("home page"))
-		mockFS.AddFile("/project/pages/about.pk", []byte("about page"))
-		mockFS.AddFile("/project/pages/nested/deep.pk", []byte("nested page"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.PagesSourceDir = "pages"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		entryPoints, err := service.discoverInitialEntryPoints(context.Background())
-
-		require.NoError(t, err)
-		assert.GreaterOrEqual(t, len(entryPoints), 3)
-
-		for _, ep := range entryPoints {
-			assert.True(t, ep.IsPage)
-		}
-	})
-
-	t.Run("skips files starting with underscore", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/pages")
-		mockFS.AddFile("/project/pages/home.pk", []byte("home page"))
-		mockFS.AddFile("/project/pages/_partial.pk", []byte("partial"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.PagesSourceDir = "pages"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		entryPoints, err := service.discoverInitialEntryPoints(context.Background())
-
-		require.NoError(t, err)
-
-		assert.Len(t, entryPoints, 1)
-	})
-
-	t.Run("discovers partials when directory exists", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/pages")
-		mockFS.AddFile("/project/pages/home.pk", []byte("home page"))
-		mockFS.AddDir("/project/partials")
-		mockFS.AddFile("/project/partials/header.pk", []byte("header"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.PagesSourceDir = "pages"
-		deps.PathsConfig.PartialsSourceDir = "partials"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		entryPoints, err := service.discoverInitialEntryPoints(context.Background())
-
-		require.NoError(t, err)
-		assert.Len(t, entryPoints, 2)
-
-		hasPage := false
-		hasPartial := false
-		for _, ep := range entryPoints {
-			if ep.IsPage {
-				hasPage = true
-			} else {
-				hasPartial = true
-			}
-		}
-		assert.True(t, hasPage)
-		assert.True(t, hasPartial)
-	})
-}
-
-func TestLifecycleService_discoverEntryPointsInDir(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil for empty directory path", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
-
-		entryPoints, err := service.discoverEntryPointsInDir(context.Background(), "", entryPointDiscoveryConfig{})
-
-		assert.NoError(t, err)
-		assert.Nil(t, entryPoints)
-	})
-
-	t.Run("discovers files in directory", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/pages")
-		mockFS.AddFile("/project/pages/home.pk", []byte("home"))
-		mockFS.AddFile("/project/pages/about.pk", []byte("about"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		discoveryConfig := entryPointDiscoveryConfig{
-			baseDir:    "/project",
-			moduleName: "test-module",
-			isPage:     true,
-			isPublic:   true,
-		}
-
-		entryPoints, err := service.discoverEntryPointsInDir(context.Background(), "pages", discoveryConfig)
-
-		require.NoError(t, err)
-		assert.Len(t, entryPoints, 2)
-	})
-}
-
-func TestLifecycleService_tryCreateEntryPoint(t *testing.T) {
-	t.Parallel()
-
-	t.Run("creates entry point for pk file", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		discoveryConfig := entryPointDiscoveryConfig{
-			baseDir:    "/project",
-			moduleName: "test-module",
-			isPage:     true,
-			isPublic:   true,
-		}
-
-		entry := &mockDirEntry{name: "home.pk", isDir: false}
-		ep := service.tryCreateEntryPoint("/project/pages/home.pk", entry, discoveryConfig)
-
-		require.NotNil(t, ep)
-		assert.True(t, ep.IsPage)
-		assert.True(t, ep.IsPublic)
-		assert.Contains(t, ep.Path, "home.pk")
-	})
-
-	t.Run("returns nil for directory", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-
-		service := mustBuildLifecycleService(t, deps)
-
-		discoveryConfig := entryPointDiscoveryConfig{
-			baseDir:    "/project",
-			moduleName: "test-module",
-			isPage:     true,
-		}
-
-		entry := &mockDirEntry{name: "subdir", isDir: true}
-		ep := service.tryCreateEntryPoint("/project/pages/subdir", entry, discoveryConfig)
-
-		assert.Nil(t, ep)
-	})
-
-	t.Run("returns nil for non-pk file", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-
-		service := mustBuildLifecycleService(t, deps)
-
-		discoveryConfig := entryPointDiscoveryConfig{
-			baseDir:    "/project",
-			moduleName: "test-module",
-			isPage:     true,
-		}
-
-		entry := &mockDirEntry{name: "readme.md", isDir: false}
-		ep := service.tryCreateEntryPoint("/project/pages/readme.md", entry, discoveryConfig)
-
-		assert.Nil(t, ep)
-	})
-
-	t.Run("returns nil for underscore prefixed file", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-
-		service := mustBuildLifecycleService(t, deps)
-
-		discoveryConfig := entryPointDiscoveryConfig{
-			baseDir:    "/project",
-			moduleName: "test-module",
-			isPage:     true,
-		}
-
-		entry := &mockDirEntry{name: "_partial.pk", isDir: false}
-		ep := service.tryCreateEntryPoint("/project/pages/_partial.pk", entry, discoveryConfig)
-
-		assert.Nil(t, ep)
-	})
-}
-
 func TestLifecycleService_updateBuildContext(t *testing.T) {
 	t.Parallel()
 
 	t.Run("adds entry point on create event", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/pages/new.pk",
 			Type: lifecycle_dto.FileEventTypeCreate,
 		}
 
-		service.updateBuildContext(context.Background(), event, "pages/new.pk")
+		service.updateBuildContext(t.Context(), event, "pages/new.pk")
 
 		assert.Len(t, service.entryPoints, 1)
 	})
@@ -1208,24 +602,24 @@ func TestLifecycleService_updateBuildContext(t *testing.T) {
 	t.Run("removes entry point on remove event", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/pages/old.pk",
 			Type: lifecycle_dto.FileEventTypeCreate,
 		}
-		service.updateBuildContext(context.Background(), event, "pages/old.pk")
+		service.updateBuildContext(t.Context(), event, "pages/old.pk")
 		assert.Len(t, service.entryPoints, 1)
 
 		event.Type = lifecycle_dto.FileEventTypeRemove
-		service.updateBuildContext(context.Background(), event, "pages/old.pk")
+		service.updateBuildContext(t.Context(), event, "pages/old.pk")
 
 		assert.Empty(t, service.entryPoints)
 	})
@@ -1233,17 +627,17 @@ func TestLifecycleService_updateBuildContext(t *testing.T) {
 	t.Run("no-op without resolver", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = nil
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.Resolver = nil
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/pages/new.pk",
 			Type: lifecycle_dto.FileEventTypeCreate,
 		}
 
-		service.updateBuildContext(context.Background(), event, "pages/new.pk")
+		service.updateBuildContext(t.Context(), event, "pages/new.pk")
 
 		assert.Empty(t, service.entryPoints)
 	})
@@ -1251,21 +645,21 @@ func TestLifecycleService_updateBuildContext(t *testing.T) {
 	t.Run("no-op for non-pk file", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/pages/style.css",
 			Type: lifecycle_dto.FileEventTypeCreate,
 		}
 
-		service.updateBuildContext(context.Background(), event, "pages/style.css")
+		service.updateBuildContext(t.Context(), event, "pages/style.css")
 
 		assert.Empty(t, service.entryPoints)
 	})
@@ -1274,20 +668,20 @@ func TestLifecycleService_updateBuildContext(t *testing.T) {
 func TestLifecycleService_handleCoreSourceChange(t *testing.T) {
 	t.Parallel()
 
-	t.Run("invalidates cache when invalidator present", func(t *testing.T) {
+	t.Run("requests a rebuild when a coordinator is present", func(t *testing.T) {
 		t.Parallel()
 
-		mockInvalidator := &mockTrackingBuildCacheInvalidator{}
+		mockCoordinator := &mockTrackingCoordinatorService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.BuildCacheInvalidator = mockInvalidator
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.CoordinatorService = mockCoordinator
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "pages/home.pk",
@@ -1300,23 +694,23 @@ func TestLifecycleService_handleCoreSourceChange(t *testing.T) {
 
 		service.handleCoreSourceChange(t.Context(), change, false)
 
-		assert.True(t, mockInvalidator.invalidated)
+		assert.True(t, mockCoordinator.rebuildCalled)
 	})
 
-	t.Run("skips invalidation on initial seed", func(t *testing.T) {
+	t.Run("skips the rebuild on initial seed", func(t *testing.T) {
 		t.Parallel()
 
-		mockInvalidator := &mockTrackingBuildCacheInvalidator{}
+		mockCoordinator := &mockTrackingCoordinatorService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.BuildCacheInvalidator = mockInvalidator
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.CoordinatorService = mockCoordinator
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath: "pages/home.pk",
@@ -1328,16 +722,8 @@ func TestLifecycleService_handleCoreSourceChange(t *testing.T) {
 
 		service.handleCoreSourceChange(t.Context(), change, true)
 
-		assert.False(t, mockInvalidator.invalidated)
+		assert.False(t, mockCoordinator.rebuildCalled)
 	})
-}
-
-type mockTrackingBuildCacheInvalidator struct {
-	invalidated bool
-}
-
-func (m *mockTrackingBuildCacheInvalidator) InvalidateBuildCache() {
-	m.invalidated = true
 }
 
 func TestLifecycleService_handleFileEvent(t *testing.T) {
@@ -1347,28 +733,28 @@ func TestLifecycleService_handleFileEvent(t *testing.T) {
 		t.Parallel()
 
 		mockFS := NewMockFileSystem()
-		mockInvalidator := &mockTrackingBuildCacheInvalidator{}
+		mockCoordinator := &mockTrackingCoordinatorService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.BuildCacheInvalidator = mockInvalidator
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.CoordinatorService = mockCoordinator
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/pages/home.pk",
 			Type: lifecycle_dto.FileEventTypeWrite,
 		}
 
-		service.handleFileEvent(context.Background(), event, false)
+		service.handleFileEvent(t.Context(), event, false)
 
-		assert.True(t, mockInvalidator.invalidated)
+		assert.True(t, mockCoordinator.rebuildCalled)
 	})
 
 	t.Run("routes asset files to handleAssetChange", func(t *testing.T) {
@@ -1379,24 +765,24 @@ func TestLifecycleService_handleFileEvent(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/assets/logo.png",
 			Type: lifecycle_dto.FileEventTypeCreate,
 		}
 
-		service.handleFileEvent(context.Background(), event, false)
+		service.handleFileEvent(t.Context(), event, false)
 
 		assert.Len(t, mockRegistry.upsertedArtefacts, 1)
 	})
@@ -1407,19 +793,19 @@ func TestLifecycleService_handleFileEvent(t *testing.T) {
 		mockFS := NewMockFileSystem()
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/node_modules/package.json",
 			Type: lifecycle_dto.FileEventTypeCreate,
 		}
 
-		service.handleFileEvent(context.Background(), event, false)
+		service.handleFileEvent(t.Context(), event, false)
 
 		assert.Empty(t, mockRegistry.upsertedArtefacts)
 	})
@@ -1436,11 +822,11 @@ func TestLifecycleService_handleAssetChange(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/logo.png",
@@ -1465,11 +851,11 @@ func TestLifecycleService_handleAssetChange(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/style.css",
@@ -1490,10 +876,10 @@ func TestLifecycleService_handleAssetChange(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/old.png",
@@ -1515,10 +901,10 @@ func TestLifecycleService_handleAssetChange(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/renamed.png",
@@ -1546,11 +932,11 @@ func TestLifecycleService_upsertAssetArtefact(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/logo.png",
@@ -1576,14 +962,14 @@ func TestLifecycleService_upsertAssetArtefact(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		logOutput := new(bytes.Buffer)
-		ctx := logger_domain.WithLogger(context.Background(),
+		ctx := logger_domain.WithLogger(t.Context(),
 			logger_domain.New(slog.New(slog.NewTextHandler(logOutput, nil)), "lifecycle-test"))
 
 		change := fileEvent{
@@ -1612,11 +998,11 @@ func TestLifecycleService_upsertAssetArtefact(t *testing.T) {
 			upsertError: errors.New("registry error"),
 		}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/logo.png",
@@ -1639,10 +1025,10 @@ func TestLifecycleService_deleteAssetArtefact(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			artefactID: "test-module/assets/old.png",
@@ -1661,10 +1047,10 @@ func TestLifecycleService_deleteAssetArtefact(t *testing.T) {
 			deleteError: registry_domain.ErrArtefactNotFound,
 		}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			artefactID: "test-module/assets/nonexistent.png",
@@ -1680,10 +1066,10 @@ func TestLifecycleService_deleteAssetArtefact(t *testing.T) {
 			deleteError: errors.New("storage error"),
 		}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = mockRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = mockRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			artefactID: "test-module/assets/problematic.png",
@@ -1699,15 +1085,15 @@ func TestLifecycleService_processBuildNotification(t *testing.T) {
 	t.Run("handles nil result gracefully", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		service := mustBuildLifecycleService(t, dependencies)
 
 		notification := coordinator_domain.BuildNotification{
 			CausationID: "test-123",
 			Result:      nil,
 		}
 
-		service.processBuildNotification(context.Background(), notification)
+		service.processBuildNotification(t.Context(), notification)
 	})
 
 	t.Run("processes asset manifest when pipeline present", func(t *testing.T) {
@@ -1715,10 +1101,10 @@ func TestLifecycleService_processBuildNotification(t *testing.T) {
 
 		mockPipeline := &mockTrackingAssetPipeline{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.AssetPipeline = mockPipeline
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.AssetPipeline = mockPipeline
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		notification := coordinator_domain.BuildNotification{
 			CausationID: "test-123",
@@ -1729,7 +1115,7 @@ func TestLifecycleService_processBuildNotification(t *testing.T) {
 			},
 		}
 
-		service.processBuildNotification(context.Background(), notification)
+		service.processBuildNotification(t.Context(), notification)
 
 		assert.True(t, mockPipeline.processed)
 	})
@@ -1741,10 +1127,10 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 	t.Run("no-op when pipeline is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.AssetPipeline = nil
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.AssetPipeline = nil
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -1752,7 +1138,7 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 			},
 		}
 
-		service.processAssetManifest(context.Background(), result)
+		service.processAssetManifest(t.Context(), result)
 	})
 
 	t.Run("no-op when manifest is empty", func(t *testing.T) {
@@ -1760,16 +1146,16 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 
 		mockPipeline := &mockTrackingAssetPipeline{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.AssetPipeline = mockPipeline
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.AssetPipeline = mockPipeline
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{},
 		}
 
-		service.processAssetManifest(context.Background(), result)
+		service.processAssetManifest(t.Context(), result)
 
 		assert.False(t, mockPipeline.processed)
 	})
@@ -1779,10 +1165,10 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 
 		mockPipeline := &mockTrackingAssetPipeline{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.AssetPipeline = mockPipeline
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.AssetPipeline = mockPipeline
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -1790,7 +1176,7 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 			},
 		}
 
-		service.processAssetManifest(context.Background(), result)
+		service.processAssetManifest(t.Context(), result)
 
 		assert.True(t, mockPipeline.processed)
 	})
@@ -1802,10 +1188,10 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 			processError: errors.New("pipeline error"),
 		}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.AssetPipeline = mockPipeline
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.AssetPipeline = mockPipeline
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -1813,272 +1199,9 @@ func TestLifecycleService_processAssetManifest(t *testing.T) {
 			},
 		}
 
-		service.processAssetManifest(context.Background(), result)
+		service.processAssetManifest(t.Context(), result)
 
 		assert.True(t, mockPipeline.processed)
-	})
-}
-
-func TestLifecycleService_handleInterpretedBuild(t *testing.T) {
-	t.Parallel()
-
-	t.Run("no-op when orchestrator is nil", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInterpretedBuild(context.Background(), result)
-	})
-
-	t.Run("no-op when templater service is nil", func(t *testing.T) {
-		t.Parallel()
-
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.TemplaterService = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInterpretedBuild(context.Background(), result)
-
-		assert.False(t, mockOrchestrator.buildCalled)
-	})
-
-	t.Run("calls handleInitialBuild when not initialised", func(t *testing.T) {
-		t.Parallel()
-
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{}
-		mockTemplater := &mockTrackingTemplaterSwapper{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.TemplaterService = mockTemplater
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInterpretedBuild(context.Background(), result)
-
-		assert.True(t, mockOrchestrator.buildCalled)
-	})
-
-	t.Run("calls handleIncrementalBuild when already initialised", func(t *testing.T) {
-		t.Parallel()
-
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{
-			initialised: true,
-		}
-		mockTemplater := &mockTrackingTemplaterSwapper{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.TemplaterService = mockTemplater
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInterpretedBuild(context.Background(), result)
-
-		assert.True(t, mockOrchestrator.markDirtyCalled)
-	})
-}
-
-func TestLifecycleService_handleInitialBuild(t *testing.T) {
-	t.Parallel()
-
-	t.Run("builds and sets runner successfully", func(t *testing.T) {
-		t.Parallel()
-
-		mockRunner := &mockInterpretedRunner{
-			keys: []string{"page1"},
-			entries: map[string]templater_domain.PageEntryView{
-				"page1": &templater_domain.MockPageEntryView{},
-			},
-		}
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{
-			runner: mockRunner,
-		}
-		mockTemplater := &mockTrackingTemplaterSwapper{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.TemplaterService = mockTemplater
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInitialBuild(context.Background(), result)
-
-		assert.True(t, mockOrchestrator.buildCalled)
-		assert.True(t, mockTemplater.setRunnerCalled)
-	})
-
-	t.Run("logs error when build fails", func(t *testing.T) {
-		t.Parallel()
-
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{
-			buildError: errors.New("build failed"),
-		}
-		mockTemplater := &mockTrackingTemplaterSwapper{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.TemplaterService = mockTemplater
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInitialBuild(context.Background(), result)
-
-		assert.True(t, mockOrchestrator.buildCalled)
-		assert.False(t, mockTemplater.setRunnerCalled)
-	})
-
-	t.Run("reloads routes when router manager present", func(t *testing.T) {
-		t.Parallel()
-
-		mockRunner := &mockInterpretedRunner{
-			keys: []string{"page1"},
-			entries: map[string]templater_domain.PageEntryView{
-				"page1": &templater_domain.MockPageEntryView{},
-			},
-		}
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{
-			runner: mockRunner,
-		}
-		mockTemplater := &mockTrackingTemplaterSwapper{}
-		mockRouter := &mockTrackingRouterManager{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.TemplaterService = mockTemplater
-		deps.RouterManager = mockRouter
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleInitialBuild(context.Background(), result)
-
-		assert.True(t, mockRouter.reloadCalled)
-	})
-}
-
-func TestLifecycleService_handleIncrementalBuild(t *testing.T) {
-	t.Parallel()
-
-	t.Run("marks components dirty", func(t *testing.T) {
-		t.Parallel()
-
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleIncrementalBuild(context.Background(), result)
-
-		assert.True(t, mockOrchestrator.markDirtyCalled)
-	})
-
-	t.Run("logs error when mark dirty fails", func(t *testing.T) {
-		t.Parallel()
-
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{
-			markDirtyError: errors.New("mark dirty failed"),
-		}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.InterpretedOrchestrator = mockOrchestrator
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := &annotator_dto.ProjectAnnotationResult{}
-
-		service.handleIncrementalBuild(context.Background(), result)
-
-		assert.True(t, mockOrchestrator.markDirtyCalled)
-	})
-}
-
-func TestLifecycleService_reloadRoutesIfNeeded(t *testing.T) {
-	t.Parallel()
-
-	t.Run("no-op when router manager is nil", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RouterManager = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		mockRunner := &mockInterpretedRunner{
-			keys: []string{"page1"},
-		}
-
-		service.reloadRoutesIfNeeded(context.Background(), mockRunner)
-	})
-
-	t.Run("reloads routes successfully", func(t *testing.T) {
-		t.Parallel()
-
-		mockRouter := &mockTrackingRouterManager{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RouterManager = mockRouter
-
-		service := mustBuildLifecycleService(t, deps)
-
-		mockRunner := &mockInterpretedRunner{
-			keys: []string{"page1"},
-			entries: map[string]templater_domain.PageEntryView{
-				"page1": &templater_domain.MockPageEntryView{},
-			},
-		}
-
-		service.reloadRoutesIfNeeded(context.Background(), mockRunner)
-
-		assert.True(t, mockRouter.reloadCalled)
-	})
-
-	t.Run("logs error when reload fails", func(t *testing.T) {
-		t.Parallel()
-
-		mockRouter := &mockTrackingRouterManager{
-			reloadError: errors.New("reload failed"),
-		}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RouterManager = mockRouter
-
-		service := mustBuildLifecycleService(t, deps)
-
-		mockRunner := &mockInterpretedRunner{
-			keys: []string{"page1"},
-			entries: map[string]templater_domain.PageEntryView{
-				"page1": &templater_domain.MockPageEntryView{},
-			},
-		}
-
-		service.reloadRoutesIfNeeded(context.Background(), mockRunner)
-
-		assert.True(t, mockRouter.reloadCalled)
 	})
 }
 
@@ -2225,26 +1348,6 @@ func (m *mockTrackingInterpretedOrchestrator) RemoveComponent(_ context.Context,
 	m.removedComponentPath = relPath
 }
 
-type mockTrackingTemplaterSwapper struct {
-	setRunnerCalled bool
-}
-
-func (m *mockTrackingTemplaterSwapper) SetRunner(_ templater_domain.ManifestRunnerPort) {
-	m.setRunnerCalled = true
-}
-
-type mockTrackingRouterManager struct {
-	reloadError  error
-	reloadCount  int
-	reloadCalled bool
-}
-
-func (m *mockTrackingRouterManager) ReloadRoutes(_ context.Context, _ templater_domain.ManifestStoreView) error {
-	m.reloadCalled = true
-	m.reloadCount++
-	return m.reloadError
-}
-
 type mockTrackingCoordinatorService struct {
 	rebuildCalled bool
 }
@@ -2253,15 +1356,15 @@ func (m *mockTrackingCoordinatorService) Subscribe(_ string) (<-chan coordinator
 	return make(chan coordinator_domain.BuildNotification), func() {}
 }
 
-func (m *mockTrackingCoordinatorService) GetResult(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+func (m *mockTrackingCoordinatorService) LastResultOrBuild(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 	return nil, nil
 }
 
-func (m *mockTrackingCoordinatorService) GetOrBuildProject(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
-	return nil, nil
+func (m *mockTrackingCoordinatorService) GetOrBuildGeneration(_ context.Context, _ coordinator_dto.PreparedRequest) (coordinator_dto.BuildOutcome, error) {
+	return coordinator_dto.BuildOutcome{}, nil
 }
 
-func (m *mockTrackingCoordinatorService) RequestRebuild(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) {
+func (m *mockTrackingCoordinatorService) RequestRebuild(_ context.Context, _ coordinator_dto.PreparedRequest) {
 	m.rebuildCalled = true
 }
 
@@ -2285,7 +1388,7 @@ func TestLifecycleService_watchLoop(t *testing.T) {
 		service := newLifecycleTestBuilder().BuildInternal(t)
 		service.stopChan = make(chan struct{})
 
-		ctx, cancel := context.WithCancelCause(context.Background())
+		ctx, cancel := context.WithCancelCause(t.Context())
 
 		done := make(chan struct{})
 		go func() {
@@ -2310,7 +1413,7 @@ func TestLifecycleService_watchLoop(t *testing.T) {
 		service := newLifecycleTestBuilder().BuildInternal(t)
 		service.stopChan = make(chan struct{})
 
-		ctx := context.Background()
+		ctx := t.Context()
 
 		done := make(chan struct{})
 		go func() {
@@ -2335,7 +1438,7 @@ func TestLifecycleService_watchLoop(t *testing.T) {
 		service := newLifecycleTestBuilder().BuildInternal(t)
 		service.stopChan = make(chan struct{})
 
-		ctx := context.Background()
+		ctx := t.Context()
 
 		done := make(chan struct{})
 		go func() {
@@ -2363,20 +1466,20 @@ func TestLifecycleService_watchLoop(t *testing.T) {
 		events := make(chan lifecycle_dto.FileEvent, 10)
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 		service.stopChan = make(chan struct{})
 
-		ctx, cancel := context.WithCancelCause(context.Background())
+		ctx, cancel := context.WithCancelCause(t.Context())
 
 		done := make(chan struct{})
 		go func() {
@@ -2398,306 +1501,6 @@ func TestLifecycleService_watchLoop(t *testing.T) {
 	})
 }
 
-func TestLifecycleService_walkAssetDir(t *testing.T) {
-	t.Parallel()
-
-	t.Run("walks and collects files from directory", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddFile("/project/assets/image.png", []byte("png data"))
-		mockFS.AddFile("/project/assets/style.css", []byte("css data"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		var wg sync.WaitGroup
-		wg.Add(1)
-
-		go service.walkAssetDir(context.Background(), "/project/assets", fileChan, &wg)
-
-		wg.Wait()
-		close(fileChan)
-
-		var events []lifecycle_dto.FileEvent
-		for event := range fileChan {
-			events = append(events, event)
-		}
-
-		assert.GreaterOrEqual(t, len(events), 2)
-	})
-
-	t.Run("handles non-existent directory gracefully", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		var wg sync.WaitGroup
-		wg.Add(1)
-
-		go service.walkAssetDir(context.Background(), "/nonexistent", fileChan, &wg)
-
-		wg.Wait()
-		close(fileChan)
-
-		var events []lifecycle_dto.FileEvent
-		for event := range fileChan {
-			events = append(events, event)
-		}
-
-		assert.Empty(t, events)
-	})
-
-	t.Run("skips directories and only collects files", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddDir("/project/assets/subdir")
-		mockFS.AddFile("/project/assets/file.css", []byte("css"))
-		mockFS.AddFile("/project/assets/subdir/nested.css", []byte("nested css"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		var wg sync.WaitGroup
-		wg.Add(1)
-
-		go service.walkAssetDir(context.Background(), "/project/assets", fileChan, &wg)
-
-		wg.Wait()
-		close(fileChan)
-
-		var events []lifecycle_dto.FileEvent
-		for event := range fileChan {
-			events = append(events, event)
-		}
-
-		for _, event := range events {
-			assert.False(t, strings.HasSuffix(event.Path, "/"))
-		}
-		assert.GreaterOrEqual(t, len(events), 2)
-	})
-
-	t.Run("handles nested directory structure", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddDir("/project/assets/images")
-		mockFS.AddDir("/project/assets/images/icons")
-		mockFS.AddFile("/project/assets/style.css", []byte("css"))
-		mockFS.AddFile("/project/assets/images/logo.png", []byte("logo"))
-		mockFS.AddFile("/project/assets/images/icons/menu.svg", []byte("svg"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		var wg sync.WaitGroup
-		wg.Add(1)
-
-		go service.walkAssetDir(context.Background(), "/project/assets", fileChan, &wg)
-
-		wg.Wait()
-		close(fileChan)
-
-		var events []lifecycle_dto.FileEvent
-		for event := range fileChan {
-			events = append(events, event)
-		}
-
-		assert.GreaterOrEqual(t, len(events), 3)
-	})
-}
-
-func TestLifecycleService_processFilesWithLimiter(t *testing.T) {
-	t.Parallel()
-
-	t.Run("handles empty file list", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		service := mustBuildLifecycleService(t, deps)
-
-		limiter := make(chan struct{}, 4)
-
-		service.processFilesWithLimiter(context.Background(), []lifecycle_dto.FileEvent{}, limiter)
-	})
-
-	t.Run("processes all files concurrently", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddFile("/project/assets/file1.css", []byte("css1"))
-		mockFS.AddFile("/project/assets/file2.css", []byte("css2"))
-		mockFS.AddFile("/project/assets/file3.css", []byte("css3"))
-
-		mockRegistry := &mockTrackingRegistryService{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		files := []lifecycle_dto.FileEvent{
-			{Path: "/project/assets/file1.css", Type: lifecycle_dto.FileEventTypeCreate},
-			{Path: "/project/assets/file2.css", Type: lifecycle_dto.FileEventTypeCreate},
-			{Path: "/project/assets/file3.css", Type: lifecycle_dto.FileEventTypeCreate},
-		}
-
-		limiter := make(chan struct{}, 4)
-
-		service.processFilesWithLimiter(context.Background(), files, limiter)
-
-		assert.Len(t, mockRegistry.upsertedArtefacts, 3)
-	})
-
-	t.Run("respects limiter capacity", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		for i := range 10 {
-			mockFS.AddFile(fmt.Sprintf("/project/assets/file%d.css", i), []byte("css"))
-		}
-
-		mockRegistry := &mockCountingRegistryService{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		files := make([]lifecycle_dto.FileEvent, 0, 10)
-		for i := range 10 {
-			files = append(files, lifecycle_dto.FileEvent{
-				Path: fmt.Sprintf("/project/assets/file%d.css", i),
-				Type: lifecycle_dto.FileEventTypeCreate,
-			})
-		}
-
-		limiter := make(chan struct{}, 2)
-
-		service.processFilesWithLimiter(context.Background(), files, limiter)
-
-		assert.Equal(t, int64(10), mockRegistry.upsertCount.Load())
-	})
-}
-
-func TestLifecycleService_seedThemeArtefact(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil when renderer is nil", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Renderer = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		err := service.seedThemeArtefact(context.Background())
-		assert.NoError(t, err)
-	})
-
-	t.Run("returns error when BuildThemeCSS fails", func(t *testing.T) {
-		t.Parallel()
-
-		mockRenderer := &mockTrackingRenderer{
-			buildThemeCSSError: errors.New("failed to build theme CSS"),
-		}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Renderer = mockRenderer
-
-		service := mustBuildLifecycleService(t, deps)
-
-		err := service.seedThemeArtefact(context.Background())
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to build theme CSS")
-	})
-
-	t.Run("returns error when UpsertArtefact fails", func(t *testing.T) {
-		t.Parallel()
-
-		mockRenderer := &mockTrackingRenderer{
-			buildThemeCSSResult: []byte("body { color: black; }"),
-		}
-		mockRegistry := &mockTrackingRegistryService{
-			upsertError: errors.New("failed to upsert"),
-		}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Renderer = mockRenderer
-		deps.RegistryService = mockRegistry
-
-		service := mustBuildLifecycleService(t, deps)
-
-		err := service.seedThemeArtefact(context.Background())
-
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "failed to create theme artefact")
-	})
-
-	t.Run("succeeds when all operations complete", func(t *testing.T) {
-		t.Parallel()
-
-		mockRenderer := &mockTrackingRenderer{
-			buildThemeCSSResult: []byte("body { color: black; }"),
-		}
-		mockRegistry := &mockTrackingRegistryService{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Renderer = mockRenderer
-		deps.RegistryService = mockRegistry
-
-		service := mustBuildLifecycleService(t, deps)
-
-		err := service.seedThemeArtefact(context.Background())
-
-		require.NoError(t, err)
-		assert.Contains(t, mockRegistry.upsertedArtefacts, "theme.css")
-	})
-}
-
 func TestLifecycleService_buildFileEventContext_pathConversion(t *testing.T) {
 	t.Parallel()
 
@@ -2710,16 +1513,16 @@ func TestLifecycleService_buildFileEventContext_pathConversion(t *testing.T) {
 		mockFS.AddDir("/project/assets/nested/deep")
 		mockFS.AddFile("/project/assets/nested/deep/file.css", []byte("css"))
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/assets/nested/deep/file.css",
@@ -2741,16 +1544,16 @@ func TestLifecycleService_buildFileEventContext_pathConversion(t *testing.T) {
 		mockFS.AddDir("/project/assets")
 		mockFS.AddFile("/project/assets/logo.png", []byte("png"))
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.AssetsSourceDir = "assets"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/project/assets/logo.png",
@@ -2768,11 +1571,11 @@ func TestLifecycleService_buildFileEventContext_pathConversion(t *testing.T) {
 
 		mockFS := &mockFailingRelFileSystem{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		event := lifecycle_dto.FileEvent{
 			Path: "/completely/different/path/file.css",
@@ -2782,81 +1585,6 @@ func TestLifecycleService_buildFileEventContext_pathConversion(t *testing.T) {
 		_, ok := service.buildFileEvent(t.Context(), event)
 
 		assert.False(t, ok)
-	})
-}
-
-func TestLifecycleService_processWalkedFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("sends event for relevant file", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddFile("/project/assets/style.css", []byte("css"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		paths := &deps.PathsConfig
-
-		err := service.processWalkedFile(context.Background(), "/project/assets/style.css", paths, fileChan)
-
-		require.NoError(t, err)
-		assert.Len(t, fileChan, 1)
-
-		event := <-fileChan
-		assert.Equal(t, "/project/assets/style.css", event.Path)
-		assert.Equal(t, lifecycle_dto.FileEventTypeCreate, event.Type)
-	})
-
-	t.Run("skips irrelevant files", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		paths := &deps.PathsConfig
-
-		err := service.processWalkedFile(context.Background(), "/project/node_modules/package.json", paths, fileChan)
-
-		require.NoError(t, err)
-		assert.Empty(t, fileChan)
-	})
-
-	t.Run("converts path separators to forward slashes", func(t *testing.T) {
-		t.Parallel()
-
-		mockFS := NewMockFileSystem()
-		mockFS.AddDir("/project/assets")
-		mockFS.AddDir("/project/assets/images")
-		mockFS.AddFile("/project/assets/images/logo.png", []byte("png"))
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.AssetsSourceDir = "assets"
-
-		service := mustBuildLifecycleService(t, deps)
-
-		fileChan := make(chan lifecycle_dto.FileEvent, 10)
-		paths := &deps.PathsConfig
-
-		err := service.processWalkedFile(context.Background(), "/project/assets/images/logo.png", paths, fileChan)
-
-		require.NoError(t, err)
-		assert.Len(t, fileChan, 1)
 	})
 }
 
@@ -3109,10 +1837,10 @@ func TestLifecycleService_clearComponentCacheIfNeeded(t *testing.T) {
 
 		mockRenderRegistry := &mockTrackingClearComponentRenderRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = mockRenderRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = mockRenderRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "components/my-button.pkc",
@@ -3134,10 +1862,10 @@ func TestLifecycleService_clearComponentCacheIfNeeded(t *testing.T) {
 
 		mockRenderRegistry := &mockTrackingClearComponentRenderRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = mockRenderRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = mockRenderRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "assets/style.css",
@@ -3156,10 +1884,10 @@ func TestLifecycleService_clearComponentCacheIfNeeded(t *testing.T) {
 	t.Run("no-op when render registry is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = nil
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = nil
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "components/my-button.pkc",
@@ -3178,10 +1906,10 @@ func TestLifecycleService_clearComponentCacheIfNeeded(t *testing.T) {
 
 		mockRenderRegistry := &mockTrackingClearComponentRenderRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RenderRegistryPort = mockRenderRegistry
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RenderRegistryPort = mockRenderRegistry
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "components/nested/fancy-card.pkc",
@@ -3207,15 +1935,15 @@ func TestLifecycleService_extractAssetPathsFromManifest(t *testing.T) {
 
 		mockFS := NewMockFileSystem()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -3244,12 +1972,12 @@ func TestLifecycleService_extractAssetPathsFromManifest(t *testing.T) {
 
 		mockFS := NewMockFileSystem()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.Resolver = nil
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = nil
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -3270,9 +1998,9 @@ func TestLifecycleService_extractAssetPathsFromManifest(t *testing.T) {
 	t.Run("returns empty for empty manifest", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
+		dependencies := newLifecycleTestBuilder().GetDependencies()
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{},
@@ -3290,10 +2018,10 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 	t.Run("no-op when watcher is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.WatcherAdapter = nil
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.WatcherAdapter = nil
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -3301,7 +2029,7 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 			},
 		}
 
-		service.updateWatchedFilesFromBuild(context.Background(), result)
+		service.updateWatchedFilesFromBuild(t.Context(), result)
 	})
 
 	t.Run("no-op when manifest is nil", func(t *testing.T) {
@@ -3309,14 +2037,14 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 
 		mockWatcher := &MockFileSystemWatcher{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.WatcherAdapter = mockWatcher
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.WatcherAdapter = mockWatcher
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{}
 
-		service.updateWatchedFilesFromBuild(context.Background(), result)
+		service.updateWatchedFilesFromBuild(t.Context(), result)
 	})
 
 	t.Run("updates watcher with asset paths", func(t *testing.T) {
@@ -3327,16 +2055,16 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 		}
 		mockFS := NewMockFileSystem()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.WatcherAdapter = mockWatcher
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.WatcherAdapter = mockWatcher
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -3344,7 +2072,7 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 			},
 		}
 
-		service.updateWatchedFilesFromBuild(context.Background(), result)
+		service.updateWatchedFilesFromBuild(t.Context(), result)
 
 		assert.True(t, mockWatcher.updateCalled)
 		require.Len(t, mockWatcher.updatedFiles, 1)
@@ -3359,16 +2087,16 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 		}
 		mockFS := NewMockFileSystem()
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.WatcherAdapter = mockWatcher
-		deps.FileSystem = mockFS
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.WatcherAdapter = mockWatcher
+		dependencies.FileSystem = mockFS
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		result := &annotator_dto.ProjectAnnotationResult{
 			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
@@ -3376,7 +2104,7 @@ func TestLifecycleService_updateWatchedFilesFromBuild(t *testing.T) {
 			},
 		}
 
-		service.updateWatchedFilesFromBuild(context.Background(), result)
+		service.updateWatchedFilesFromBuild(t.Context(), result)
 		assert.True(t, mockWatcher.updateCalled)
 	})
 }
@@ -3393,18 +2121,18 @@ func TestLifecycleService_handleCoreSourceChange_pkcFile(t *testing.T) {
 		mockRegistry := &mockTrackingRegistryService{}
 		mockRenderRegistry := &mockTrackingClearComponentRenderRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.RenderRegistryPort = mockRenderRegistry
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
+		dependencies.RenderRegistryPort = mockRenderRegistry
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = "components"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "components/my-comp.pkc",
@@ -3430,17 +2158,17 @@ func TestLifecycleService_handleCoreSourceChange_pkcFile(t *testing.T) {
 
 		mockRegistry := &mockTrackingRegistryService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = "components"
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "components/my-comp.pkc",
@@ -3456,21 +2184,20 @@ func TestLifecycleService_handleCoreSourceChange_pkcFile(t *testing.T) {
 		assert.Empty(t, mockRegistry.upsertedArtefacts)
 	})
 
-	t.Run("requests rebuild when no invalidator but coordinator present", func(t *testing.T) {
+	t.Run("requests rebuild when a coordinator is present", func(t *testing.T) {
 		t.Parallel()
 
 		mockCoordinator := &mockTrackingCoordinatorService{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.CoordinatorService = mockCoordinator
-		deps.BuildCacheInvalidator = nil
-		deps.Resolver = &resolver_domain.MockResolver{
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.CoordinatorService = mockCoordinator
+		dependencies.Resolver = &resolver_domain.MockResolver{
 			GetModuleNameFunc: func() string { return "test-module" },
 			GetBaseDirFunc:    func() string { return "/test" },
 		}
-		deps.PathsConfig.PagesSourceDir = "pages"
+		dependencies.PathsConfig.PagesSourceDir = "pages"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "pages/home.pk",
@@ -3500,15 +2227,15 @@ func TestLifecycleService_discoverAndRegisterComponents(t *testing.T) {
 
 		mockComponentRegistry := &mockTrackingComponentRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = "components"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		err := service.discoverAndRegisterComponents(context.Background())
+		err := service.discoverAndRegisterComponents(t.Context())
 
 		assert.NoError(t, err)
 		assert.Len(t, mockComponentRegistry.registeredComponents, 2)
@@ -3521,15 +2248,15 @@ func TestLifecycleService_discoverAndRegisterComponents(t *testing.T) {
 
 		mockComponentRegistry := &mockTrackingComponentRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = "components"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		err := service.discoverAndRegisterComponents(context.Background())
+		err := service.discoverAndRegisterComponents(t.Context())
 
 		assert.NoError(t, err)
 		assert.Empty(t, mockComponentRegistry.registeredComponents)
@@ -3546,15 +2273,15 @@ func TestLifecycleService_discoverAndRegisterComponents(t *testing.T) {
 
 		mockComponentRegistry := &mockTrackingComponentRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = "components"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		err := service.discoverAndRegisterComponents(context.Background())
+		err := service.discoverAndRegisterComponents(t.Context())
 
 		assert.NoError(t, err)
 		assert.Len(t, mockComponentRegistry.registeredComponents, 1)
@@ -3567,15 +2294,15 @@ func TestLifecycleService_discoverAndRegisterComponents(t *testing.T) {
 		mockFS := NewMockFileSystem()
 		mockComponentRegistry := &mockTrackingComponentRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = ""
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = ""
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		err := service.discoverAndRegisterComponents(context.Background())
+		err := service.discoverAndRegisterComponents(t.Context())
 
 		assert.NoError(t, err)
 		assert.Empty(t, mockComponentRegistry.registeredComponents)
@@ -3592,15 +2319,15 @@ func TestLifecycleService_discoverAndRegisterComponents(t *testing.T) {
 			registerError: errors.New("duplicate tag name"),
 		}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
-		deps.PathsConfig.ComponentsSourceDir = "components"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
+		dependencies.PathsConfig.ComponentsSourceDir = "components"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		err := service.discoverAndRegisterComponents(context.Background())
+		err := service.discoverAndRegisterComponents(t.Context())
 
 		assert.NoError(t, err)
 	})
@@ -3619,14 +2346,14 @@ func TestLifecycleService_walkAndRegisterLocalComponents(t *testing.T) {
 
 		mockComponentRegistry := &mockTrackingComponentRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		registered, regErrors, err := service.walkAndRegisterLocalComponents(context.Background(), "/project/components", "/project")
+		registered, regErrors, err := service.walkAndRegisterLocalComponents(t.Context(), "/project/components", "/project")
 
 		assert.NoError(t, err)
 		assert.Equal(t, 2, registered)
@@ -3639,14 +2366,14 @@ func TestLifecycleService_walkAndRegisterLocalComponents(t *testing.T) {
 		mockFS := NewMockFileSystem()
 		mockComponentRegistry := &mockTrackingComponentRegistry{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		_, _, err := service.walkAndRegisterLocalComponents(context.Background(), "/project/nonexistent", "/project")
+		_, _, err := service.walkAndRegisterLocalComponents(t.Context(), "/project/nonexistent", "/project")
 
 		assert.Error(t, err)
 	})
@@ -3662,208 +2389,18 @@ func TestLifecycleService_walkAndRegisterLocalComponents(t *testing.T) {
 			registerError: errors.New("registration failed"),
 		}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = mockFS
-		deps.ComponentRegistry = mockComponentRegistry
-		deps.PathsConfig.BaseDir = "/project"
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.FileSystem = mockFS
+		dependencies.ComponentRegistry = mockComponentRegistry
+		dependencies.PathsConfig.BaseDir = "/project"
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
-		registered, regErrors, err := service.walkAndRegisterLocalComponents(context.Background(), "/project/components", "/project")
+		registered, regErrors, err := service.walkAndRegisterLocalComponents(t.Context(), "/project/components", "/project")
 
 		assert.NoError(t, err)
 		assert.Equal(t, 0, registered)
 		assert.Len(t, regErrors, 1)
-	})
-}
-
-func TestLifecycleService_resolveExternalComponentDirs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil when resolver is nil", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalComponentDirs(context.Background())
-
-		assert.Nil(t, result)
-	})
-
-	t.Run("returns nil when no external components", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.ExternalComponents = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalComponentDirs(context.Background())
-
-		assert.Nil(t, result)
-	})
-
-	t.Run("skips components with empty module path", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.ExternalComponents = []component_dto.ComponentDefinition{
-			{
-				TagName:    "empty-module",
-				SourcePath: "test.pkc",
-				ModulePath: "",
-				AssetPaths: nil,
-				IsExternal: true,
-			},
-		}
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalComponentDirs(context.Background())
-
-		assert.Empty(t, result)
-	})
-
-	t.Run("deduplicates module paths", func(t *testing.T) {
-		t.Parallel()
-
-		mockResolver := &mockTrackingResolver{
-			moduleName: "test-module",
-			moduleBoundaries: map[string]moduleBoundaryResult{
-				"github.com/ext/ui": {
-					moduleBase: "github.com/ext/ui",
-					subpath:    "",
-					err:        nil,
-				},
-			},
-			moduleDirs: map[string]moduleDirResult{
-				"github.com/ext/ui": {
-					directory: "/go/pkg/mod/github.com/ext/ui",
-					err:       nil,
-				},
-			},
-		}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.FileSystem = NewMockFileSystem()
-		deps.Resolver = mockResolver
-		deps.ExternalComponents = []component_dto.ComponentDefinition{
-			{
-				TagName:    "ext-button",
-				SourcePath: "button.pkc",
-				ModulePath: "github.com/ext/ui",
-				AssetPaths: nil,
-				IsExternal: true,
-			},
-			{
-				TagName:    "ext-card",
-				SourcePath: "card.pkc",
-				ModulePath: "github.com/ext/ui",
-				AssetPaths: nil,
-				IsExternal: true,
-			},
-		}
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalComponentDirs(context.Background())
-
-		assert.Len(t, result, 1)
-	})
-}
-
-func TestLifecycleService_resolveExternalAssetDirs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil when resolver is nil", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalAssetDirs(context.Background())
-
-		assert.Nil(t, result)
-	})
-
-	t.Run("returns nil when no external components", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.ExternalComponents = nil
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalAssetDirs(context.Background())
-
-		assert.Nil(t, result)
-	})
-
-	t.Run("skips components without asset paths", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.ExternalComponents = []component_dto.ComponentDefinition{
-			{
-				TagName:    "ext-comp",
-				SourcePath: "test.pkc",
-				ModulePath: "github.com/ext/ui",
-				AssetPaths: nil,
-				IsExternal: true,
-			},
-		}
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalAssetDirs(context.Background())
-
-		assert.Empty(t, result)
-	})
-
-	t.Run("skips components with empty module path", func(t *testing.T) {
-		t.Parallel()
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/test" },
-		}
-		deps.ExternalComponents = []component_dto.ComponentDefinition{
-			{
-				TagName:    "ext-comp",
-				SourcePath: "test.pkc",
-				ModulePath: "",
-				AssetPaths: []string{"lib/icons"},
-				IsExternal: true,
-			},
-		}
-
-		service := mustBuildLifecycleService(t, deps)
-
-		result := service.resolveExternalAssetDirs(context.Background())
-
-		assert.Empty(t, result)
 	})
 }
 
@@ -3914,147 +2451,95 @@ func TestSandboxedFileSystem_IsNotExist(t *testing.T) {
 	})
 }
 
-func TestGetStaticWatchDirsIncludesAssetsDir(t *testing.T) {
-	t.Parallel()
-
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.Resolver = &resolver_domain.MockResolver{
-		GetModuleNameFunc: func() string { return "test-module" },
-		GetBaseDirFunc:    func() string { return "/test" },
+func newPublishingService(t *testing.T, orchestrator *mockTrackingInterpretedOrchestrator, withRoutes bool) (*lifecycleService, *publisherFakes) {
+	t.Helper()
+	fakes := &publisherFakes{}
+	publisherDependencies := GenerationPublisherDependencies{
+		Orchestrator: orchestrator,
+		Runners:      fakes,
+		Routes:       nil,
+		Views:        fakes,
+		Notifier:     fakes,
 	}
-	deps.PathsConfig.AssetsSourceDir = "assets"
-	deps.PathsConfig.PagesSourceDir = "pages"
-	deps.FileSystem = NewMockFileSystem()
-
-	service := mustBuildLifecycleService(t, deps)
-
-	dirs := service.getStaticWatchDirs()
-
-	assert.Contains(t, dirs, "/test/assets")
-}
-
-func TestGetStaticWatchDirsOmitsAssetsDirWhenUnset(t *testing.T) {
-	t.Parallel()
-
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.Resolver = &resolver_domain.MockResolver{
-		GetModuleNameFunc: func() string { return "test-module" },
-		GetBaseDirFunc:    func() string { return "/test" },
+	if withRoutes {
+		publisherDependencies.Routes = fakes
 	}
-	deps.PathsConfig.AssetsSourceDir = ""
-	deps.PathsConfig.PagesSourceDir = "pages"
-	deps.FileSystem = NewMockFileSystem()
 
-	service := mustBuildLifecycleService(t, deps)
-
-	dirs := service.getStaticWatchDirs()
-
-	assert.NotContains(t, dirs, "/test/assets")
-	assert.Contains(t, dirs, "/test/pages")
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.PathsConfig.BaseDir = "/proj"
+	dependencies.InterpretedOrchestrator = orchestrator
+	dependencies.FileSystem = NewMockFileSystem()
+	dependencies.Publisher = NewGenerationPublisher(publisherDependencies)
+	return mustBuildLifecycleService(t, dependencies), fakes
 }
 
-func TestHandleIncrementalBuildReloadsRoutes(t *testing.T) {
+func TestFullBuildNotificationReloadsRoutes(t *testing.T) {
 	t.Parallel()
 
-	mockRunner := &mockInterpretedRunner{
-		keys: []string{"pages/new.pk"},
-		entries: map[string]templater_domain.PageEntryView{
-			"pages/new.pk": &templater_domain.MockPageEntryView{},
-		},
-	}
-	mockOrchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
-	mockRouter := &mockTrackingRouterManager{}
+	orchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
+	service, fakes := newPublishingService(t, orchestrator, true)
+	service.publisher.runner = &fakeRunner{name: "runner"}
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.InterpretedOrchestrator = mockOrchestrator
-	deps.RouterManager = mockRouter
+	service.processBuildNotification(t.Context(), coordinator_domain.BuildNotification{Result: &annotator_dto.ProjectAnnotationResult{}})
 
-	service := mustBuildLifecycleService(t, deps)
-	service.currentRunner = mockRunner
-
-	service.handleIncrementalBuild(context.Background(), &annotator_dto.ProjectAnnotationResult{})
-
-	assert.True(t, mockOrchestrator.markDirtyCalled)
-	assert.True(t, mockRouter.reloadCalled)
+	assert.True(t, orchestrator.markDirtyCalled)
+	assert.Len(t, fakes.committed, 1)
 }
 
-func TestHandleIncrementalBuildSkipsReloadWithoutRouter(t *testing.T) {
+func TestFullBuildNotificationSkipsReloadWithoutRouter(t *testing.T) {
 	t.Parallel()
 
-	mockRunner := &mockInterpretedRunner{keys: []string{"pages/new.pk"}}
-	mockOrchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
+	orchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
+	service, fakes := newPublishingService(t, orchestrator, false)
+	service.publisher.runner = &fakeRunner{name: "runner"}
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.InterpretedOrchestrator = mockOrchestrator
-	deps.RouterManager = nil
+	service.processBuildNotification(t.Context(), coordinator_domain.BuildNotification{Result: &annotator_dto.ProjectAnnotationResult{}})
 
-	service := mustBuildLifecycleService(t, deps)
-	service.currentRunner = mockRunner
-
-	service.handleIncrementalBuild(context.Background(), &annotator_dto.ProjectAnnotationResult{})
-
-	assert.True(t, mockOrchestrator.markDirtyCalled)
+	assert.True(t, orchestrator.markDirtyCalled)
+	assert.Empty(t, fakes.committed)
 }
 
-func TestHandleInitialBuildCapturesCurrentRunner(t *testing.T) {
+func TestFirstFullBuildNotificationInstallsTheRunner(t *testing.T) {
 	t.Parallel()
 
-	mockRunner := &mockInterpretedRunner{
-		keys: []string{"pages/index.pk"},
-		entries: map[string]templater_domain.PageEntryView{
-			"pages/index.pk": &templater_domain.MockPageEntryView{},
-		},
-	}
-	mockOrchestrator := &mockTrackingInterpretedOrchestrator{runner: mockRunner}
-	mockTemplater := &mockTrackingTemplaterSwapper{}
+	runner := &fakeRunner{name: "initial"}
+	orchestrator := &mockTrackingInterpretedOrchestrator{runner: runner}
+	service, fakes := newPublishingService(t, orchestrator, true)
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.InterpretedOrchestrator = mockOrchestrator
-	deps.TemplaterService = mockTemplater
+	service.processBuildNotification(t.Context(), coordinator_domain.BuildNotification{Result: &annotator_dto.ProjectAnnotationResult{}})
 
-	service := mustBuildLifecycleService(t, deps)
-
-	service.handleInitialBuild(context.Background(), &annotator_dto.ProjectAnnotationResult{})
-
-	assert.Same(t, mockRunner, service.currentRunner)
+	assert.Same(t, runner, service.publisher.Runner())
+	assert.Equal(t, []templater_domain.ManifestRunnerPort{runner}, fakes.installed)
+	assert.Len(t, fakes.committed, 1)
 }
 
-func TestHandlePageRemovalCleansDepsAndReloadsRoutes(t *testing.T) {
+func TestHandlePageRemovalCleansDependenciesAndReloadsRoutes(t *testing.T) {
 	t.Parallel()
 
-	mockRunner := &mockInterpretedRunner{keys: []string{"pages/index.pk"}}
-	mockOrchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
-	mockRouter := &mockTrackingRouterManager{}
+	orchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
+	service, fakes := newPublishingService(t, orchestrator, true)
+	service.publisher.runner = &fakeRunner{name: "runner"}
+	withStyleImports(service, "/proj/pages/old.pk", "/proj/lib/theme.css")
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.PathsConfig.BaseDir = "/proj"
-	deps.InterpretedOrchestrator = mockOrchestrator
-	deps.RouterManager = mockRouter
-	deps.FileSystem = NewMockFileSystem()
-
-	service := mustBuildLifecycleService(t, deps)
-	service.currentRunner = mockRunner
-	service.updateStyleDepsFromBuild(styleBuildResult("hashA", "/proj/pages/old.pk", "/proj/lib/theme.css"))
-
-	service.handlePageRemoval(context.Background(), "pages/old.pk")
+	service.handlePageRemoval(t.Context(), "pages/old.pk")
 
 	assert.Nil(t, service.importersOfStyle("/proj/lib/theme.css"))
-	assert.True(t, mockOrchestrator.removeComponentCalled)
-	assert.Equal(t, "pages/old.pk", mockOrchestrator.removedComponentPath)
-	assert.True(t, mockRouter.reloadCalled)
+	assert.True(t, orchestrator.removeComponentCalled)
+	assert.Equal(t, "pages/old.pk", orchestrator.removedComponentPath)
+	assert.Len(t, fakes.committed, 1)
 }
 
-func TestHandlePageRemovalCleansDepsWithoutRouterReload(t *testing.T) {
+func TestHandlePageRemovalCleansDependenciesWithoutRouterReload(t *testing.T) {
 	t.Parallel()
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.PathsConfig.BaseDir = "/proj"
-	deps.FileSystem = NewMockFileSystem()
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.PathsConfig.BaseDir = "/proj"
+	dependencies.FileSystem = NewMockFileSystem()
 
-	service := mustBuildLifecycleService(t, deps)
-	service.updateStyleDepsFromBuild(styleBuildResult("hashA", "/proj/pages/old.pk", "/proj/lib/theme.css"))
+	service := mustBuildLifecycleService(t, dependencies)
+	withStyleImports(service, "/proj/pages/old.pk", "/proj/lib/theme.css")
 
-	service.handlePageRemoval(context.Background(), "pages/old.pk")
+	service.handlePageRemoval(t.Context(), "pages/old.pk")
 
 	assert.Nil(t, service.importersOfStyle("/proj/lib/theme.css"))
 }
@@ -4068,12 +2553,12 @@ func TestHandleAssetChangeReregistersUpdatedSvg(t *testing.T) {
 	mockRegistry := &mockTrackingRegistryService{}
 	mockRenderRegistry := &mockRenderRegistryPort{}
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.FileSystem = mockFS
-	deps.RegistryService = mockRegistry
-	deps.RenderRegistryPort = mockRenderRegistry
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.FileSystem = mockFS
+	dependencies.RegistryService = mockRegistry
+	dependencies.RenderRegistryPort = mockRenderRegistry
 
-	service := mustBuildLifecycleService(t, deps)
+	service := mustBuildLifecycleService(t, dependencies)
 
 	change := fileEvent{
 		relPath:    "assets/icon.svg",
@@ -4100,12 +2585,12 @@ func TestHandleAssetChangeRegistersNewSvg(t *testing.T) {
 	mockRegistry := &mockTrackingRegistryService{}
 	mockRenderRegistry := &mockRenderRegistryPort{}
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.FileSystem = mockFS
-	deps.RegistryService = mockRegistry
-	deps.RenderRegistryPort = mockRenderRegistry
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.FileSystem = mockFS
+	dependencies.RegistryService = mockRegistry
+	dependencies.RenderRegistryPort = mockRenderRegistry
 
-	service := mustBuildLifecycleService(t, deps)
+	service := mustBuildLifecycleService(t, dependencies)
 
 	change := fileEvent{
 		relPath:    "assets/new.svg",
@@ -4151,14 +2636,14 @@ func TestHandleAssetChangeNotifiesReload(t *testing.T) {
 		mockRegistry := &mockTrackingRegistryService{}
 		mockNotifier := &mockTrackingDevEventNotifier{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.BaseDir = "/proj"
-		deps.PathsConfig.AssetsSourceDir = "lib"
-		deps.FileSystem = mockFS
-		deps.RegistryService = mockRegistry
-		deps.DevEventNotifier = mockNotifier
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.PathsConfig.BaseDir = "/proj"
+		dependencies.PathsConfig.AssetsSourceDir = "lib"
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = mockRegistry
+		dependencies.DevEventNotifier = mockNotifier
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "lib/icon.svg",
@@ -4183,11 +2668,11 @@ func TestHandleAssetChangeNotifiesReload(t *testing.T) {
 		mockRegistry := &mockTrackingRegistryService{}
 		mockNotifier := &mockTrackingDevEventNotifier{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = mockRegistry
-		deps.DevEventNotifier = mockNotifier
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = mockRegistry
+		dependencies.DevEventNotifier = mockNotifier
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "lib/icon.svg",
@@ -4209,11 +2694,11 @@ func TestHandleAssetChangeNotifiesReload(t *testing.T) {
 
 		mockNotifier := &mockTrackingDevEventNotifier{}
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.RegistryService = &mockTrackingRegistryService{}
-		deps.DevEventNotifier = mockNotifier
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.RegistryService = &mockTrackingRegistryService{}
+		dependencies.DevEventNotifier = mockNotifier
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "lib/icon.svg",
@@ -4235,14 +2720,14 @@ func TestHandleAssetChangeNotifiesReload(t *testing.T) {
 		mockFS := NewMockFileSystem()
 		mockFS.AddFile("/proj/lib/icon.svg", []byte("<svg>icon</svg>"))
 
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.BaseDir = "/proj"
-		deps.PathsConfig.AssetsSourceDir = "lib"
-		deps.FileSystem = mockFS
-		deps.RegistryService = &mockTrackingRegistryService{}
-		deps.DevEventNotifier = nil
+		dependencies := newLifecycleTestBuilder().GetDependencies()
+		dependencies.PathsConfig.BaseDir = "/proj"
+		dependencies.PathsConfig.AssetsSourceDir = "lib"
+		dependencies.FileSystem = mockFS
+		dependencies.RegistryService = &mockTrackingRegistryService{}
+		dependencies.DevEventNotifier = nil
 
-		service := mustBuildLifecycleService(t, deps)
+		service := mustBuildLifecycleService(t, dependencies)
 
 		change := fileEvent{
 			relPath:    "lib/icon.svg",
@@ -4259,23 +2744,23 @@ func TestHandleAssetChangeNotifiesReload(t *testing.T) {
 	})
 }
 
-func TestHandleCoreSourceChangePageRemovalNonInterpretedInvalidatesCache(t *testing.T) {
+func TestHandleCoreSourceChangePageRemovalNonInterpretedRequestsRebuild(t *testing.T) {
 	t.Parallel()
 
-	mockInvalidator := &mockTrackingBuildCacheInvalidator{}
+	mockCoordinator := &mockTrackingCoordinatorService{}
 
-	deps := newLifecycleTestBuilder().GetDeps()
-	deps.PathsConfig.BaseDir = "/proj"
-	deps.PathsConfig.PagesSourceDir = "pages"
-	deps.BuildCacheInvalidator = mockInvalidator
-	deps.Resolver = &resolver_domain.MockResolver{
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.PathsConfig.BaseDir = "/proj"
+	dependencies.PathsConfig.PagesSourceDir = "pages"
+	dependencies.CoordinatorService = mockCoordinator
+	dependencies.Resolver = &resolver_domain.MockResolver{
 		GetModuleNameFunc: func() string { return "test-module" },
 		GetBaseDirFunc:    func() string { return "/proj" },
 	}
-	deps.FileSystem = NewMockFileSystem()
+	dependencies.FileSystem = NewMockFileSystem()
 
-	service := mustBuildLifecycleService(t, deps)
-	service.updateStyleDepsFromBuild(styleBuildResult("hashA", "/proj/pages/old.pk", "/proj/lib/theme.css"))
+	service := mustBuildLifecycleService(t, dependencies)
+	withStyleImports(service, "/proj/pages/old.pk", "/proj/lib/theme.css")
 
 	change := fileEvent{
 		relPath:    "pages/old.pk",
@@ -4288,46 +2773,52 @@ func TestHandleCoreSourceChangePageRemovalNonInterpretedInvalidatesCache(t *test
 
 	service.handleCoreSourceChange(t.Context(), change, false)
 
-	assert.True(t, mockInvalidator.invalidated)
+	assert.True(t, mockCoordinator.rebuildCalled)
 	assert.Nil(t, service.importersOfStyle("/proj/lib/theme.css"))
 }
 
 type mockRecompilingCoordinatorService struct {
-	runner      *mockInterpretedRunner
-	addedKey    string
 	buildCalled bool
 }
 
-func (m *mockRecompilingCoordinatorService) GetOrBuildProject(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+func (m *mockRecompilingCoordinatorService) GetOrBuildGeneration(_ context.Context, _ coordinator_dto.PreparedRequest) (coordinator_dto.BuildOutcome, error) {
 	m.buildCalled = true
-	if m.runner != nil && m.addedKey != "" {
-		m.runner.keys = append(m.runner.keys, m.addedKey)
-		if m.runner.entries == nil {
-			m.runner.entries = map[string]templater_domain.PageEntryView{}
-		}
-		m.runner.entries[m.addedKey] = &templater_domain.MockPageEntryView{}
-	}
-	return &annotator_dto.ProjectAnnotationResult{}, nil
+	return coordinator_dto.BuildOutcome{
+		Result:     &annotator_dto.ProjectAnnotationResult{},
+		Generation: coordinator_dto.BuildGeneration{Seq: 1, Kind: coordinator_dto.RequestTargeted},
+	}, nil
 }
 
 func (m *mockRecompilingCoordinatorService) Subscribe(_ string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc) {
 	return make(chan coordinator_domain.BuildNotification), func() {}
 }
 
-func (m *mockRecompilingCoordinatorService) GetResult(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+func (m *mockRecompilingCoordinatorService) LastResultOrBuild(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 	return nil, nil
 }
 
-func (m *mockRecompilingCoordinatorService) RequestRebuild(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) {
+func (m *mockRecompilingCoordinatorService) RequestRebuild(_ context.Context, _ coordinator_dto.PreparedRequest) {
 }
 
-func (m *mockRecompilingCoordinatorService) GetLastSuccessfulBuild() (*annotator_dto.ProjectAnnotationResult, bool) {
-	return nil, false
+func newRouteCountingService(t *testing.T, coordinator CoordinatorPort, configure func(*LifecycleServiceDependencies)) (*lifecycleService, *publisherFakes) {
+	t.Helper()
+	fakes := &publisherFakes{initialised: true}
+	publisher := newTestPublisher(fakes)
+	publisher.runner = &fakeRunner{name: "runner"}
+
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.PathsConfig.BaseDir = "/proj"
+	dependencies.InterpretedOrchestrator = &mockTrackingInterpretedOrchestrator{initialised: true}
+	dependencies.CoordinatorService = coordinator
+	dependencies.Publisher = publisher
+	dependencies.Resolver = &resolver_domain.MockResolver{
+		GetModuleNameFunc: func() string { return "test-module" },
+		GetBaseDirFunc:    func() string { return "/proj" },
+	}
+	dependencies.FileSystem = NewMockFileSystem()
+	configure(dependencies)
+	return mustBuildLifecycleService(t, dependencies), fakes
 }
-
-func (m *mockRecompilingCoordinatorService) Invalidate(_ context.Context) error { return nil }
-
-func (m *mockRecompilingCoordinatorService) Shutdown(_ context.Context) {}
 
 func TestHandleCoreSourceChangePageCreateReloadsRoutes(t *testing.T) {
 	t.Parallel()
@@ -4335,33 +2826,10 @@ func TestHandleCoreSourceChangePageCreateReloadsRoutes(t *testing.T) {
 	t.Run("new page reloads routes exactly once", func(t *testing.T) {
 		t.Parallel()
 
-		mockRunner := &mockInterpretedRunner{
-			keys: []string{"test-module/pages/home.pk"},
-			entries: map[string]templater_domain.PageEntryView{
-				"test-module/pages/home.pk": &templater_domain.MockPageEntryView{},
-			},
-		}
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
-		mockCoordinator := &mockRecompilingCoordinatorService{
-			runner:   mockRunner,
-			addedKey: "test-module/pages/new.pk",
-		}
-		mockRouter := &mockTrackingRouterManager{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.BaseDir = "/proj"
-		deps.PathsConfig.PagesSourceDir = "pages"
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.CoordinatorService = mockCoordinator
-		deps.RouterManager = mockRouter
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/proj" },
-		}
-		deps.FileSystem = NewMockFileSystem()
-
-		service := mustBuildLifecycleService(t, deps)
-		service.currentRunner = mockRunner
+		mockCoordinator := &mockRecompilingCoordinatorService{}
+		service, fakes := newRouteCountingService(t, mockCoordinator, func(dependencies *LifecycleServiceDependencies) {
+			dependencies.PathsConfig.PagesSourceDir = "pages"
+		})
 
 		change := fileEvent{
 			relPath:    "pages/new.pk",
@@ -4376,33 +2844,17 @@ func TestHandleCoreSourceChangePageCreateReloadsRoutes(t *testing.T) {
 		service.rebuildWG.Wait()
 
 		assert.True(t, mockCoordinator.buildCalled)
-		assert.Equal(t, 1, mockRouter.reloadCount)
-		assert.Contains(t, mockRunner.keys, "test-module/pages/new.pk")
+		assert.Len(t, fakes.committed, 1)
+		assert.Equal(t, [][]string{{"pages/new.pk"}}, fakes.notified, "browsers hear about the page once it is routed")
 	})
 
 	t.Run("pkc change does not reload routes", func(t *testing.T) {
 		t.Parallel()
 
-		mockRunner := &mockInterpretedRunner{keys: []string{"test-module/pages/home.pk"}}
-		mockOrchestrator := &mockTrackingInterpretedOrchestrator{initialised: true}
-		mockCoordinator := &mockRecompilingCoordinatorService{}
-		mockRouter := &mockTrackingRouterManager{}
-
-		deps := newLifecycleTestBuilder().GetDeps()
-		deps.PathsConfig.BaseDir = "/proj"
-		deps.PathsConfig.ComponentsSourceDir = "components"
-		deps.InterpretedOrchestrator = mockOrchestrator
-		deps.CoordinatorService = mockCoordinator
-		deps.RouterManager = mockRouter
-		deps.Resolver = &resolver_domain.MockResolver{
-			GetModuleNameFunc: func() string { return "test-module" },
-			GetBaseDirFunc:    func() string { return "/proj" },
-		}
-		deps.FileSystem = NewMockFileSystem()
-
-		service := mustBuildLifecycleService(t, deps)
-		service.currentRunner = mockRunner
-		service.addEntryPointIfNotExists(context.Background(), "test-module/components/button.pkc", componentType{})
+		service, fakes := newRouteCountingService(t, &mockRecompilingCoordinatorService{}, func(dependencies *LifecycleServiceDependencies) {
+			dependencies.PathsConfig.ComponentsSourceDir = "components"
+		})
+		service.addEntryPointIfNotExists(t.Context(), annotator_dto.EntryPoint{Path: "test-module/components/button.pkc"})
 
 		change := fileEvent{
 			relPath:    "components/button.pkc",
@@ -4416,7 +2868,7 @@ func TestHandleCoreSourceChangePageCreateReloadsRoutes(t *testing.T) {
 		service.handleCoreSourceChange(t.Context(), change, false)
 		service.rebuildWG.Wait()
 
-		assert.Equal(t, 0, mockRouter.reloadCount)
+		assert.Empty(t, fakes.committed)
 	})
 }
 
@@ -4439,5 +2891,35 @@ func TestIsRemovalEvent(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, testCase.want, isRemovalEvent(testCase.eventType))
 		})
+	}
+}
+
+func TestSourceClassifier_WatchesEveryDirectoryDiscoveryReads(t *testing.T) {
+	paths := LifecyclePathsConfig{
+		BaseDir:             "/project",
+		PagesSourceDir:      "pages",
+		PartialsSourceDir:   "partials",
+		ComponentsSourceDir: "components",
+		EmailsSourceDir:     "emails",
+		PdfsSourceDir:       "pdfs",
+		AssetsSourceDir:     "lib",
+		I18nSourceDir:       "i18n",
+		E2ESourceDir:        "e2e",
+		E2EEnabled:          true,
+	}
+	service := &lifecycleService{
+		pathsConfig: paths,
+		fs:          newOSFileSystem(),
+		resolver:    &resolver_domain.MockResolver{GetModuleNameFunc: func() string { return "example.org/site" }},
+	}
+	classifier := service.sourceClassifier()
+
+	roots := classifier.WatchRoots()
+	for _, directory := range []string{"pages", "partials", "components", "emails", "pdfs", "lib", "i18n", "e2e/pages", "e2e/partials"} {
+		assert.Contains(t, roots, filepath.Join("/project", directory), "the watcher must watch %s", directory)
+	}
+	for _, relPath := range []string{"emails/welcome.pk", "pdfs/invoice.pk", "e2e/pages/test.pk"} {
+		assert.True(t, classifier.IsRelevant(relPath), "%s must be relevant", relPath)
+		assert.True(t, classifier.IsCoreSource(relPath), "an edit to %s must trigger a rebuild", relPath)
 	}
 }

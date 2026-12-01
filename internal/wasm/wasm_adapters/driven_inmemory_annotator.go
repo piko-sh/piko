@@ -19,13 +19,9 @@
 package wasm_adapters
 
 import (
-	"log/slog"
-
 	"piko.sh/piko/internal/annotator/annotator_domain"
-	esbuildconfig "piko.sh/piko/internal/esbuild/config"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 // NewInMemoryAnnotatorService creates an AnnotatorService set up for in-memory use in
@@ -56,7 +52,7 @@ func NewInMemoryAnnotatorService(
 		inspector_domain.WithLiteMode(stdlibData),
 	)
 
-	cssProcessor := createMinimalCSSProcessor(resolver)
+	profile := annotator_domain.PlaygroundAnnotatorProfile()
 
 	return annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
 		Resolver:          resolver,
@@ -64,7 +60,7 @@ func NewInMemoryAnnotatorService(
 		Cache:             cache,
 		CollectionService: nil,
 		TypeInspector:     annotator_domain.NewTypeInspectorBuilderAdapter(typeBuilder),
-		CSSProcessor:      cssProcessor,
+		CSSProcessor:      profile.NewCSSProcessor(resolver),
 		PathsConfig: annotator_domain.AnnotatorPathsConfig{
 			PagesSourceDir:    "pages",
 			PartialsSourceDir: "partials",
@@ -75,25 +71,12 @@ func NewInMemoryAnnotatorService(
 			PartialServePath:  "",
 			ArtefactServePath: "",
 		},
-		CompilationLogLevel:   slog.LevelWarn,
+		CompilationLogLevel:   profile.CompilationLogLevel,
 		ComponentRegistry:     nil,
 		InMemoryMode:          true,
 		AssetsConfig:          nil,
 		GlobalTranslationKeys: nil,
-		DebugLogDir:           "",
-		EnableDebugLogFiles:   false,
+		DebugLogDir:           profile.DebugLogDir,
+		EnableDebugLogFiles:   profile.EnableDebugLogFiles,
 	})
-}
-
-// createMinimalCSSProcessor creates a CSS processor with minimal configuration.
-//
-// Takes resolver (resolver_domain.ResolverPort) which handles path resolution.
-//
-// Returns *annotator_domain.CSSProcessor which is ready for processing CSS.
-func createMinimalCSSProcessor(resolver resolver_domain.ResolverPort) *annotator_domain.CSSProcessor {
-	return annotator_domain.NewCSSProcessor(
-		esbuildconfig.LoaderCSS,
-		nil,
-		resolver,
-	)
 }

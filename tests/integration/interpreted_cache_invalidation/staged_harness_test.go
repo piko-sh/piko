@@ -35,7 +35,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/wdk/interp/interp_provider_pipit"
 	"piko.sh/piko/wdk/json"
 )
@@ -61,7 +65,7 @@ type Stage struct {
 	TargetedEntryPoints  []string `json:"targetedEntryPoints,omitempty"`
 	Stage                int      `json:"stage"`
 	ExpectCacheHit       bool     `json:"expectCacheHit,omitempty"`
-	UseTargetedRebuild   bool     `json:"useTargetedRebuild,omitempty"`
+	UseSubsetBuild       bool     `json:"useSubsetBuild,omitempty"`
 	ExpectChange         bool     `json:"expectChange,omitempty"`
 }
 
@@ -86,6 +90,12 @@ func setupStagedServer(t *testing.T, tc testCase) stagedServerResult {
 	copyDirRecursive(t, origSrcDir, tmpSrcDir)
 
 	fixGoModReplace(t, origSrcDir, tmpSrcDir)
+
+	return startStagedServer(t, tmpSrcDir, absTestCasePath)
+}
+
+func startStagedServer(t *testing.T, tmpSrcDir, absTestCasePath string) stagedServerResult {
+	t.Helper()
 
 	originalWd, err := os.Getwd()
 	require.NoError(t, err)
@@ -155,7 +165,7 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 
 		var buildResult *annotator_dto.ProjectAnnotationResult
 
-		if stage.UseTargetedRebuild {
+		if stage.UseSubsetBuild {
 			coordinatorService, coordErr := result.server.Container.GetCoordinatorService()
 			require.NoError(t, coordErr, "Failed to get coordinator service for stage %d", stage.Stage)
 
@@ -171,8 +181,8 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 			}
 
 			var err error
-			buildResult, err = coordinatorService.GetOrBuildProject(context.Background(), entryPoints)
-			require.NoError(t, err, "Failed targeted rebuild for stage %d", stage.Stage)
+			buildResult, err = coordinatorService.GetOrBuildProject(context.Background(), coordinator_dto.NewFullBuild(entryPoints, "staged-subset-build"))
+			require.NoError(t, err, "Failed subset build for stage %d", stage.Stage)
 		} else {
 
 			result.server.PreBuildHook = func() {
@@ -197,7 +207,7 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 			assertComponentCounts(t, stage, buildResult)
 		}
 
-		if stage.UseTargetedRebuild {
+		if stage.UseSubsetBuild {
 			continue
 		}
 
@@ -422,10 +432,31 @@ func assertComponentCounts(t *testing.T, stage Stage, result *annotator_dto.Proj
 	}
 
 	if stage.ExpectGeneratedCount != nil {
-		assert.Equal(t, *stage.ExpectGeneratedCount, result.GeneratedArtefactCount,
+		emittable := emittedArtefactCount(t, result)
+		assert.Equal(t, *stage.ExpectGeneratedCount, emittable,
 			"%s: expected %d generated artefacts, got %d",
-			prefix, *stage.ExpectGeneratedCount, result.GeneratedArtefactCount)
+			prefix, *stage.ExpectGeneratedCount, emittable)
 	}
+}
+
+type countingCodeEmitter struct{}
+
+func (countingCodeEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+	return []byte("package " + request.PackageName), nil, nil
+}
+
+type countingCodeEmitterFactory struct{}
+
+func (countingCodeEmitterFactory) NewEmitter() generator_domain.CodeEmitterPort {
+	return countingCodeEmitter{}
+}
+
+func emittedArtefactCount(t *testing.T, result *annotator_dto.ProjectAnnotationResult) int {
+	t.Helper()
+	builder := generator_domain.NewComponentArtefactBuilder(countingCodeEmitterFactory{}, nil, "/project", "example.org/site", "")
+	artefacts, _, err := builder.Build(t.Context(), result, generator_dto.EmissionPolicy{})
+	require.NoError(t, err, "emitting the stage's build result")
+	return len(artefacts)
 }
 
 func assertStagedGoldenFile(t *testing.T, goldenPath string, actualBytes []byte, msgAndArgs ...any) {

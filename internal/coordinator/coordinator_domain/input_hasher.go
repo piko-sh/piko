@@ -22,24 +22,19 @@ package coordinator_domain
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"go/parser"
-	"go/token"
 	"io/fs"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
-	"golang.org/x/sync/errgroup"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pathutil"
 	"piko.sh/piko/internal/resolver/resolver_domain"
-	"piko.sh/piko/internal/sfcparser"
 	"piko.sh/safedisk"
 )
 
@@ -48,88 +43,6 @@ const (
 	// time.
 	hashingFileReadWorkers = 16
 )
-
-// fileHashResult holds the path, hash, and content of a single hashed file.
-type fileHashResult struct {
-	// path is the file path used as a key for storing hash and content results.
-	path string
-
-	// hash is the computed hash value for the file.
-	hash string
-
-	// content holds the raw file bytes for content-based analysis.
-	content []byte
-}
-
-// hashAndReadFile reads a file and computes its xxhash, using a cached hash when
-// available and valid but still reading the file content in all cases.
-//
-// Takes path (string) which specifies the file path to read and hash.
-// Takes modTime (time.Time) which is the file modification time used for cache lookups.
-//
-// Returns hash (string) which is the hex-encoded xxhash digest.
-// Returns content ([]byte) which contains the raw file bytes.
-// Returns err (error) when the file cannot be read.
-func (s *coordinatorService) hashAndReadFile(
-	ctx context.Context,
-	path string,
-	modTime time.Time,
-) (hash string, content []byte, err error) {
-	if s.fileHashCache != nil {
-		if cachedHash, found := s.fileHashCache.Get(ctx, path, modTime); found {
-			content, err = s.fsReader.ReadFile(ctx, path)
-			if err != nil {
-				return "", nil, fmt.Errorf("failed to read cached file %s: %w", path, err)
-			}
-
-			verifier := xxhash.New()
-			_, _ = verifier.Write(content)
-			actualHash := hex.EncodeToString(verifier.Sum(nil))
-			if actualHash != cachedHash {
-				s.fileHashCache.Set(ctx, path, modTime, actualHash)
-				return actualHash, content, nil
-			}
-
-			return cachedHash, content, nil
-		}
-	}
-
-	content, err = s.fsReader.ReadFile(ctx, path)
-	if err != nil {
-		return "", nil, fmt.Errorf("failed to read file %s: %w", path, err)
-	}
-
-	hasher := xxhash.New()
-	_, _ = hasher.Write(content)
-	hash = hex.EncodeToString(hasher.Sum(nil))
-
-	if s.fileHashCache != nil {
-		s.fileHashCache.Set(ctx, path, modTime, hash)
-	}
-
-	return hash, content, nil
-}
-
-// processFileForHash gets file information and computes its hash. This is used by
-// computeFileHashesWithCache for parallel file processing.
-//
-// Takes path (string) which specifies the file path to process.
-//
-// Returns fileHashResult which contains the path, hash, and file content.
-// Returns error when the file cannot be read or its information cannot be retrieved.
-func (s *coordinatorService) processFileForHash(ctx context.Context, path string) (fileHashResult, error) {
-	info, err := s.statFile(ctx, path)
-	if err != nil {
-		return fileHashResult{}, fmt.Errorf("failed to stat file %s: %w", path, err)
-	}
-
-	hash, content, err := s.hashAndReadFile(ctx, path, info.ModTime())
-	if err != nil {
-		return fileHashResult{}, fmt.Errorf("hashing and reading file %s: %w", path, err)
-	}
-
-	return fileHashResult{path: path, hash: hash, content: content}, nil
-}
 
 // statFile returns file info for a path, using the sandbox when available or falling back
 // to creating a temporary sandbox for the file's directory.
@@ -141,9 +54,8 @@ func (s *coordinatorService) processFileForHash(ctx context.Context, path string
 func (s *coordinatorService) statFile(ctx context.Context, path string) (fs.FileInfo, error) {
 	baseDir := s.resolver.GetBaseDir()
 
-	if s.baseDirSandbox != nil && baseDir != "" && strings.HasPrefix(path, baseDir) {
-		relPath, err := filepath.Rel(baseDir, path)
-		if err == nil && !strings.HasPrefix(relPath, "..") {
+	if s.baseDirSandbox != nil && baseDir != "" {
+		if relPath, inside := relativeToBase(baseDir, path); inside {
 			return s.baseDirSandbox.Stat(relPath)
 		}
 	}
@@ -169,84 +81,107 @@ func (s *coordinatorService) statFile(ctx context.Context, path string) (fs.File
 	return sandbox.Stat(filepath.Base(path))
 }
 
-// calculateInputHash creates a stable hash from all relevant inputs. It uses the file
-// hash cache (if available) to improve performance via stat-then-read.
+// preparedSources is a build's snapshot with the input files and Tier-2 hash derived from
+// it.
+type preparedSources struct {
+	// snapshot holds the build's view of the sources.
+	snapshot *sourceSnapshot
+
+	// inputHash is the Tier-2 input hash.
+	inputHash string
+
+	// signature holds the fingerprint computed when the request's sources were prepared.
+	signature string
+
+	// inputPaths lists, sorted, the files the input hash covers.
+	inputPaths []string
+
+	// generation numbers the build by when its sources were read.
+	generation coordinator_dto.BuildGeneration
+}
+
+// loadContents reads the contents of the files the input hash covers, through the build's
+// snapshot.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the source files to
-// include in the hash.
-// Takes buildOpts (*buildOptions) which may contain a resolver override.
+// Returns map[string][]byte which maps each input file to its content.
+// Returns error when a file cannot be read or changed since it was hashed.
+func (p *preparedSources) loadContents(ctx context.Context) (map[string][]byte, error) {
+	return p.snapshot.contentsFor(ctx, p.inputPaths)
+}
+
+// prepareSources snapshots build inputs and hashes them with the request fingerprint.
 //
-// Returns string which is the hex-encoded hash of all inputs.
-// Returns map[string][]byte which contains the source file contents by path.
-// Returns error when file discovery or hashing fails.
+// Discovery, hashing and annotation share the snapshot. Files with trusted cached hashes
+// need only be read if their contents are requested.
 //
-// Action files in actions/ are included as part of Go file hashing, so action changes are
-// automatically detected.
-func (s *coordinatorService) calculateInputHash(
+// Takes request (*coordinator_dto.BuildRequest) which describes the build.
+//
+// Returns *preparedSources which holds the snapshot, input files and hash.
+// Returns error when discovery or hashing fails.
+func (s *coordinatorService) prepareSources(
 	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	buildOpts *buildOptions,
-) (string, map[string][]byte, error) {
+	request *coordinator_dto.BuildRequest,
+) (*preparedSources, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "CoordinatorService.calculateInputHash")
+	ctx, span, l := l.Span(ctx, "CoordinatorService.prepareSources")
 	defer span.End()
 	startTime := time.Now()
 
-	resolver := s.getEffectiveResolver(buildOpts)
-	sortedPaths, err := s.discoverAndSortAllSourcePaths(ctx, entryPoints, resolver)
+	generation := s.startGeneration(request)
+	snapshot := newSourceSnapshot(s.fsReader, s.clock.Now())
+	sortedPaths, err := s.discoverAndSortAllSourcePaths(ctx, snapshot, request.EntryPoints, s.getEffectiveResolver(request))
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
-
-	fileHashes, allSourceContents, err := s.computeFileHashesWithCache(ctx, sortedPaths)
+	filesHash, err := s.snapshotInputHash(ctx, snapshot, sortedPaths)
 	if err != nil {
-		return "", nil, err
+		return nil, err
 	}
+	signature := requestFingerprint(request)
+	inputHash := combineHashes(filesHash, signature)
 
-	hasher := xxhash.New()
-	for _, path := range sortedPaths {
-		_, _ = hasher.WriteString(path)
-		_, _ = hasher.WriteString(fileHashes[path])
-	}
-
-	hash := hex.EncodeToString(hasher.Sum(nil))
-	duration := time.Since(startTime)
-	inputHashDuration.Record(ctx, float64(duration.Milliseconds()))
-	l.Trace("Input hash calculated", logger_domain.String("hash", hash), logger_domain.Int("fileCount", len(sortedPaths)))
-
-	return hash, allSourceContents, nil
+	inputHashDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+	l.Trace("Input hash calculated", logger_domain.String("hash", inputHash), logger_domain.Int("fileCount", len(sortedPaths)))
+	return &preparedSources{snapshot: snapshot, inputHash: inputHash, inputPaths: sortedPaths, signature: signature, generation: generation}, nil
 }
 
-// getEffectiveResolver returns the resolver to use for this build. If buildOpts contains
-// a resolver override, it is used; otherwise the coordinator's default resolver is
-// returned.
+// getEffectiveResolver selects the request's resolver override or the coordinator
+// default.
 //
-// Takes buildOpts (*buildOptions) which may contain a resolver override.
+// Takes request (*coordinator_dto.BuildRequest) which may carry a resolver override.
 //
 // Returns resolver_domain.ResolverPort which is the resolver to use.
-func (s *coordinatorService) getEffectiveResolver(buildOpts *buildOptions) resolver_domain.ResolverPort {
-	if buildOpts != nil && buildOpts.Resolver != nil {
-		return buildOpts.Resolver
+func (s *coordinatorService) getEffectiveResolver(request *coordinator_dto.BuildRequest) resolver_domain.ResolverPort {
+	if request != nil && request.Resolver != nil {
+		return request.Resolver
 	}
 	return s.resolver
 }
 
 // discoverAndSortAllSourcePaths finds all .pk and .go files relevant to the build.
 //
+// Takes snapshot (*sourceSnapshot) which reads the .pk files discovery follows.
 // Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the starting points for
 // dependency discovery.
-// Takes resolver (ResolverPort) which provides path resolution.
+// Takes resolver (resolver_domain.ResolverPort) which provides path resolution.
 //
 // Returns []string which contains deduplicated, sorted paths to all source files.
 // Returns error when component or Go file discovery fails.
 func (s *coordinatorService) discoverAndSortAllSourcePaths(
 	ctx context.Context,
+	snapshot *sourceSnapshot,
 	entryPoints []annotator_dto.EntryPoint,
 	resolver resolver_domain.ResolverPort,
 ) ([]string, error) {
 	discoverer := &hasherDependencyDiscoverer{
 		resolver: resolver,
-		fsReader: s.fsReader,
+		importsOf: func(ctx context.Context, path string) ([]string, error) {
+			facts, err := s.scriptFactsOf(ctx, snapshot, path)
+			if err != nil {
+				return nil, err
+			}
+			return facts.pkImports, nil
+		},
 	}
 
 	allComponentPaths, err := discoverer.Discover(ctx, getEntrypointPaths(entryPoints))
@@ -267,7 +202,7 @@ func (s *coordinatorService) discoverAndSortAllSourcePaths(
 		allSourceFiles[path] = struct{}{}
 	}
 
-	s.includeKnownStyleDeps(ctx, allSourceFiles)
+	s.includeKnownStyleDependencies(ctx, resolver.GetBaseDir(), allSourceFiles)
 
 	sortedPaths := make([]string, 0, len(allSourceFiles))
 	for path := range allSourceFiles {
@@ -277,13 +212,14 @@ func (s *coordinatorService) discoverAndSortAllSourcePaths(
 	return sortedPaths, nil
 }
 
-// includeKnownStyleDeps adds previously discovered stylesheet @import dependencies to the
-// hashable file set.
+// includeKnownStyleDependencies adds previously discovered stylesheet @import
+// dependencies to the hashable file set.
 //
-// Takes allSourceFiles (map[string]struct{}) which is the accumulating set of files to
-// hash; existing tracked stylesheets are added to it.
-func (s *coordinatorService) includeKnownStyleDeps(ctx context.Context, allSourceFiles map[string]struct{}) {
-	for _, cssPath := range s.getKnownStyleDeps() {
+// Takes module (string) which selects the module by its base directory.
+// Takes allSourceFiles (map[string]struct{}) which receives the tracked stylesheet paths
+// that still exist.
+func (s *coordinatorService) includeKnownStyleDependencies(ctx context.Context, module string, allSourceFiles map[string]struct{}) {
+	for _, cssPath := range s.styleDependencies.Union(module) {
 		if ctx.Err() != nil {
 			return
 		}
@@ -301,95 +237,6 @@ func (s *coordinatorService) includeKnownStyleDeps(ctx context.Context, allSourc
 		}
 		allSourceFiles[cssPath] = struct{}{}
 	}
-}
-
-// computeFileHashesWithCache computes xxhash digests for all paths using a stat-then-read
-// method. It returns both the hashes for cache key calculation and the file contents for
-// later processing.
-//
-// Takes paths ([]string) which lists the file paths to hash.
-//
-// Returns map[string]string which maps file paths to their xxhash digests.
-// Returns map[string][]byte which maps file paths to their contents.
-// Returns error when reading or hashing any file fails.
-//
-// For each file:
-//   - Calls os.Stat to get the modification time (fast, metadata only).
-//   - Checks fileHashCache with the path and modification time.
-//   - If cache hit: skips file read and uses the cached hash.
-//   - If cache miss: reads the file, computes the hash, and updates the cache.
-//
-// In incremental builds where only one or two files change out of many, this reduces I/O
-// from reading all files to doing stat calls plus reading only the changed files.
-func (s *coordinatorService) computeFileHashesWithCache(ctx context.Context, paths []string) (map[string]string, map[string][]byte, error) {
-	g, gCtx := errgroup.WithContext(ctx)
-	jobs := make(chan string, len(paths))
-	results := make(chan fileHashResult, len(paths))
-
-	s.startHashWorkers(gCtx, g, jobs, results)
-	s.enqueueHashJobs(gCtx, jobs, paths)
-
-	if err := g.Wait(); err != nil {
-		return nil, nil, fmt.Errorf("computing file hashes: %w", err)
-	}
-	close(results)
-
-	return collectHashResults(results, len(paths))
-}
-
-// startHashWorkers starts workers to process file hash jobs.
-//
-// Takes g (*errgroup.Group) which manages the workers and collects errors.
-// Takes jobs (<-chan string) which provides file paths for workers to process.
-// Takes results (chan<- fileHashResult) which receives the computed hash results from
-// each worker.
-func (s *coordinatorService) startHashWorkers(ctx context.Context, g *errgroup.Group, jobs <-chan string, results chan<- fileHashResult) {
-	for range hashingFileReadWorkers {
-		g.Go(func() error {
-			return s.hashWorkerLoop(ctx, jobs, results)
-		})
-	}
-}
-
-// hashWorkerLoop processes files from the jobs channel and sends results.
-//
-// Takes jobs (<-chan string) which provides file paths to process.
-// Takes results (chan<- fileHashResult) which receives the computed hashes.
-//
-// Returns error when file processing fails or the context is cancelled.
-func (s *coordinatorService) hashWorkerLoop(ctx context.Context, jobs <-chan string, results chan<- fileHashResult) error {
-	for path := range jobs {
-		result, err := s.processFileForHash(ctx, path)
-		if err != nil {
-			return fmt.Errorf("processing file for hash %s: %w", path, err)
-		}
-		select {
-		case results <- result:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return nil
-}
-
-// enqueueHashJobs sends file paths to the jobs channel for workers to process.
-//
-// Takes jobs (chan<- string) which receives paths for workers to process.
-// Takes paths ([]string) which contains the file paths to send.
-//
-// Safe for concurrent use. Spawns a goroutine that sends paths until all are sent or the
-// context is cancelled, then closes the jobs channel.
-func (*coordinatorService) enqueueHashJobs(ctx context.Context, jobs chan<- string, paths []string) {
-	go func() {
-		defer close(jobs)
-		for _, path := range paths {
-			select {
-			case jobs <- path:
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
 }
 
 // collectOriginalGoFilePaths walks the project directory to find all relevant .go files.
@@ -438,14 +285,10 @@ func (s *coordinatorService) collectOriginalGoFilePaths(ctx context.Context, res
 	return goFilePaths, err
 }
 
-// collectAllPKFilePaths walks the project tree and returns all .pk file paths.
+// collectAllPKFilePaths finds .pk files across the project, matching the extension
+// without regard to case.
 //
-// Unlike the BFS-based hasherDependencyDiscoverer.Discover(), this finds all .pk files
-// regardless of which entry points are being built. This is used by the introspection
-// hash so that the hash remains stable whether a full build or a targeted rebuild (with a
-// subset of entry points) is performed.
-//
-// Takes resolver (ResolverPort) which provides the base directory.
+// Takes resolver (resolver_domain.ResolverPort) which provides the base directory.
 //
 // Returns []string which contains absolute paths to all .pk files.
 // Returns error when the directory walk fails.
@@ -481,7 +324,7 @@ func (s *coordinatorService) collectAllPKFilePaths(ctx context.Context, resolver
 		if d.IsDir() {
 			return s.handleDirEntry(d.Name())
 		}
-		if strings.HasSuffix(strings.ToLower(d.Name()), ".pk") {
+		if pathutil.HasSuffixFold(d.Name(), ".pk") {
 			pkFilePaths = append(pkFilePaths, filepath.Join(baseDir, path))
 		}
 		return nil
@@ -533,37 +376,27 @@ func (*coordinatorService) handleDirEntry(name string) error {
 	}
 }
 
-// calculateIntrospectionHash creates a deterministic hash from script blocks and .go
-// files. This is the Tier 1 hash that determines if expensive type introspection results
-// can be reused.
+// calculateIntrospectionHash hashes the inputs to type introspection across the project.
 //
-// Takes buildOpts (*buildOptions) which provides build configuration for resolving source
-// paths.
+// The key covers Go files, script blocks, template references and directives, and the
+// type universe fingerprint. Other template, style and translation edits preserve the
+// key.
+//
+// Takes request (*coordinator_dto.BuildRequest) which may carry a resolver override.
 //
 // Returns string which is the computed hash of introspection-affecting content.
 // Returns map[string]string which maps file paths to their individual hashes.
 // Returns error when file discovery or hashing fails.
-//
-// The key insight is that type introspection (packages.Load()) only depends on the
-// <script> blocks from .pk files and all .go files in the project. Changes to <template>,
-// <style>, or <i18n> blocks do not affect type introspection. By hashing only the
-// introspection-affecting content, we can detect when template-only changes occur and
-// skip the expensive introspection phase.
-//
-// Action files in actions/ are included as part of Go file hashing, so action changes are
-// automatically detected.
 func (s *coordinatorService) calculateIntrospectionHash(
 	ctx context.Context,
-	_ []annotator_dto.EntryPoint,
-	buildOpts *buildOptions,
+	request *coordinator_dto.BuildRequest,
 ) (string, map[string]string, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "CoordinatorService.calculateIntrospectionHash")
 	defer span.End()
 	startTime := time.Now()
 
-	resolver := s.getEffectiveResolver(buildOpts)
-
+	resolver := s.getEffectiveResolver(request)
 	pkPaths, err := s.collectAllPKFilePaths(ctx, resolver)
 	if err != nil {
 		return "", nil, fmt.Errorf("collecting pk file paths for introspection hash: %w", err)
@@ -572,40 +405,20 @@ func (s *coordinatorService) calculateIntrospectionHash(
 	if err != nil {
 		return "", nil, fmt.Errorf("collecting go file paths for introspection hash: %w", err)
 	}
-
-	allSourceFiles := make(map[string]struct{}, len(pkPaths)+len(goPaths))
-	for _, path := range pkPaths {
-		allSourceFiles[path] = struct{}{}
-	}
-	for _, path := range goPaths {
-		allSourceFiles[path] = struct{}{}
-	}
-	sortedPaths := make([]string, 0, len(allSourceFiles))
-	for path := range allSourceFiles {
-		sortedPaths = append(sortedPaths, path)
-	}
+	sortedPaths := slices.Concat(pkPaths, goPaths)
 	slices.Sort(sortedPaths)
+	sortedPaths = slices.Compact(sortedPaths)
 
-	_, allSourceContents, err := s.computeFileHashesWithCache(ctx, sortedPaths)
+	hash, scriptHashes, err := s.snapshotIntrospectionHash(ctx, s.buildSnapshot(ctx), sortedPaths)
 	if err != nil {
 		return "", nil, err
 	}
 
-	hasher := xxhash.New()
-
-	scriptHashes, err := hashIntrospectionContent(hasher, sortedPaths, allSourceContents)
-	if err != nil {
-		return "", nil, err
-	}
-
-	hash := hex.EncodeToString(hasher.Sum(nil))
-	duration := time.Since(startTime)
-	introspectionHashDuration.Record(ctx, float64(duration.Milliseconds()))
+	introspectionHashDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
 	l.Trace("Introspection hash calculated",
 		logger_domain.String("hash", hash),
 		logger_domain.Int("pk_file_count", len(scriptHashes)),
 		logger_domain.Int("total_file_count", len(sortedPaths)))
-
 	return hash, scriptHashes, nil
 }
 
@@ -615,8 +428,8 @@ type hasherDependencyDiscoverer struct {
 	// resolver handles path resolution for module and import lookups.
 	resolver resolver_domain.ResolverPort
 
-	// fsReader reads files from the filesystem to extract import statements.
-	fsReader annotator_domain.FSReaderPort
+	// importsOf returns a .pk file's .pk imports, reading it through the build snapshot.
+	importsOf func(ctx context.Context, path string) ([]string, error)
 }
 
 // Discover finds all .pk files reachable from the given entry points.
@@ -686,7 +499,7 @@ func (d *hasherDependencyDiscoverer) processImportQueue(ctx context.Context, que
 //
 // Returns error when import extraction or path resolution fails.
 func (d *hasherDependencyDiscoverer) discoverImportsFromFile(ctx context.Context, currentPath string, queue *[]string, visited map[string]bool) error {
-	imports, err := d.extractPKImports(ctx, currentPath)
+	imports, err := d.importsOf(ctx, currentPath)
 	if err != nil {
 		return fmt.Errorf("extracting imports from %s: %w", currentPath, err)
 	}
@@ -727,61 +540,18 @@ func (d *hasherDependencyDiscoverer) resolveEntryPoint(ctx context.Context, path
 	return resolved, nil
 }
 
-// extractPKImports reads a .pk file and returns its .pk import paths.
+// signatureOf returns a request's signature, reusing the one computed when its sources
+// were prepared.
 //
-// Takes currentPath (string) which specifies the path to the .pk file to read.
+// Takes request (*coordinator_dto.BuildRequest) which identifies the build target.
+// Takes prepared (*preparedSources) which may be nil.
 //
-// Returns []string which contains the import paths ending in .pk found in the file's Go
-// script section.
-// Returns error when reading the file, parsing the SFC, or parsing Go imports fails.
-func (d *hasherDependencyDiscoverer) extractPKImports(ctx context.Context, currentPath string) ([]string, error) {
-	fileData, err := d.fsReader.ReadFile(ctx, currentPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file during hash discovery '%s': %w", currentPath, err)
+// Returns string which is the signature.
+func signatureOf(request *coordinator_dto.BuildRequest, prepared *preparedSources) string {
+	if prepared != nil && prepared.signature != "" {
+		return prepared.signature
 	}
-
-	sfcResult, err := sfcparser.Parse(fileData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse SFC for hash discovery '%s': %w", currentPath, err)
-	}
-
-	goScript, ok := sfcResult.GoScript()
-	if !ok || strings.TrimSpace(goScript.Content) == "" {
-		return nil, nil
-	}
-
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "", goScript.Content, parser.ImportsOnly)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse imports for hash discovery '%s': %w", currentPath, err)
-	}
-
-	var imports []string
-	for _, spec := range file.Imports {
-		pathVal := strings.Trim(spec.Path.Value, `"`)
-		if strings.HasSuffix(strings.ToLower(pathVal), ".pk") {
-			imports = append(imports, pathVal)
-		}
-	}
-	return imports, nil
-}
-
-// collectHashResults gathers results from a channel into maps.
-//
-// Takes results (<-chan fileHashResult) which yields file hash results to collect.
-// Takes capacity (int) which sets the starting size for the result maps.
-//
-// Returns map[string]string which maps file paths to their hash strings.
-// Returns map[string][]byte which maps file paths to their file contents.
-// Returns error which is always nil in this version.
-func collectHashResults(results <-chan fileHashResult, capacity int) (map[string]string, map[string][]byte, error) {
-	fileHashes := make(map[string]string, capacity)
-	fileContents := make(map[string][]byte, capacity)
-	for result := range results {
-		fileHashes[result.path] = result.hash
-		fileContents[result.path] = result.content
-	}
-	return fileHashes, fileContents, nil
+	return buildRequestSignature(request)
 }
 
 // isRelevantGoFile checks if a filename is a Go source file that is not a test.
@@ -807,73 +577,18 @@ func getEntrypointPaths(entryPoints []annotator_dto.EntryPoint) []string {
 	return paths
 }
 
-// hashIntrospectionContent hashes source files that affect type introspection.
+// relativeToBase returns path relative to baseDir by slicing, without the allocation
+// filepath.Rel makes. Paths reaching it are built with filepath.Join, so they are clean.
 //
-// For .pk files, only the <script> block is hashed. For .go files, the entire content is
-// hashed.
+// Takes baseDir (string) which is the project root.
+// Takes path (string) which identifies the candidate file beneath baseDir.
 //
-// Takes hasher (*xxhash.Digest) which accumulates the hash state.
-// Takes sortedPaths ([]string) which lists the file paths in sorted order.
-// Takes allSourceContents (map[string][]byte) which maps paths to file contents.
-//
-// Returns map[string]string which maps file paths to script hashes for cache validation.
-// Returns error when script extraction fails for a .pk file.
-func hashIntrospectionContent(
-	hasher *xxhash.Digest,
-	sortedPaths []string,
-	allSourceContents map[string][]byte,
-) (map[string]string, error) {
-	scriptHashes := make(map[string]string)
-
-	for _, path := range sortedPaths {
-		if strings.HasSuffix(strings.ToLower(path), ".pk") {
-			scriptContent, scriptHash, err := extractScriptBlockContent(path, allSourceContents[path])
-			if err != nil {
-				return nil, fmt.Errorf("failed to extract script from '%s': %w", path, err)
-			}
-
-			if scriptHash != "" {
-				scriptHashes[path] = scriptHash
-			}
-
-			_, _ = hasher.WriteString(path)
-			_, _ = hasher.WriteString(scriptContent)
-		} else if strings.HasSuffix(strings.ToLower(path), ".go") {
-			_, _ = hasher.WriteString(path)
-			_, _ = hasher.Write(allSourceContents[path])
-		}
+// Returns string which holds the project-relative path.
+// Returns bool which reports whether the path lies strictly beneath baseDir.
+func relativeToBase(baseDir, path string) (string, bool) {
+	base := strings.TrimSuffix(baseDir, string(filepath.Separator))
+	if len(path) <= len(base)+1 || !strings.HasPrefix(path, base) || path[len(base)] != filepath.Separator {
+		return "", false
 	}
-
-	return scriptHashes, nil
-}
-
-// extractScriptBlockContent parses a .pk file and extracts only the <script> block
-// content, returning the script text, its xxhash, and any parsing error, or empty strings
-// when no script block is present.
-//
-// Takes filePath (string) which identifies the file for hash calculation.
-// Takes fileContent ([]byte) which contains the raw .pk file bytes to parse.
-//
-// Returns scriptContent (string) which is the extracted Go script block text.
-// Returns scriptHash (string) which is the hex-encoded xxhash of the script content.
-// Returns err (error) when the SFC cannot be parsed.
-func extractScriptBlockContent(filePath string, fileContent []byte) (scriptContent string, scriptHash string, err error) {
-	sfcResult, err := sfcparser.Parse(fileContent)
-	if err != nil {
-		return "", "", fmt.Errorf("failed to parse SFC: %w", err)
-	}
-
-	goScript, hasGoScript := sfcResult.GoScript()
-	if !hasGoScript {
-		return "", "", nil
-	}
-
-	scriptContent = goScript.Content
-
-	scriptHasher := xxhash.New()
-	_, _ = scriptHasher.WriteString(filePath)
-	_, _ = scriptHasher.WriteString(scriptContent)
-	scriptHash = hex.EncodeToString(scriptHasher.Sum(nil))
-
-	return scriptContent, scriptHash, nil
+	return path[len(base)+1:], true
 }

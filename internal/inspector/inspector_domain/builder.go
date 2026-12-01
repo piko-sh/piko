@@ -137,6 +137,9 @@ type TypeBuilder struct {
 	// generator when no custom keyGen is provided.
 	sandboxFactory safedisk.Factory
 
+	// fingerprintOptions configures the type universe fingerprint in the cache key.
+	fingerprintOptions []FingerprintOption
+
 	// querierByKey stores TypeQuerier instances by their cache key.
 	querierByKey map[string]*TypeQuerier
 
@@ -165,6 +168,46 @@ type TypeBuilder struct {
 	liteMode bool
 }
 
+// NewTypeBuilder creates a type builder with default loaders and applies the supplied
+// options.
+//
+// Takes config (inspector_dto.Config) which sets the configuration, including the maximum
+// number of parse workers.
+// Takes opts (...TypeBuilderOption) which provides optional functional options to change
+// the builder's dependencies.
+//
+// Returns *TypeBuilder which is ready for use after applying all options and defaults.
+func NewTypeBuilder(config inspector_dto.Config, opts ...TypeBuilderOption) *TypeBuilder {
+	if config.MaxParseWorkers == nil {
+		config.MaxParseWorkers = new(defaultMaxWorkers)
+	}
+
+	m := &TypeBuilder{}
+	m.typeDataByKey = make(map[string]*inspector_dto.TypeData)
+	m.querierByKey = make(map[string]*TypeQuerier)
+	m.config = config
+	m.maxCachedBuilds = defaultMaxCachedBuilds
+
+	for _, opt := range opts {
+		opt(m)
+	}
+
+	if m.keyGen == nil {
+		m.keyGen = &defaultKeyGenerator{sandboxFactory: m.sandboxFactory, fingerprintOptions: m.fingerprintOptions}
+	}
+	if m.parser == nil {
+		m.parser = &defaultParser{}
+	}
+	if m.loader == nil {
+		m.loader = &defaultLoader{}
+	}
+	if m.encoder == nil {
+		m.encoder = &defaultEncoder{}
+	}
+
+	return m
+}
+
 // TypeBuilderOption is a function that configures a TypeBuilder.
 type TypeBuilderOption func(*TypeBuilder)
 
@@ -173,6 +216,9 @@ type defaultKeyGenerator struct {
 	// sandboxFactory creates sandboxes with validated paths. When set, the factory is
 	// preferred over NewNoOpSandbox for fallback sandbox creation.
 	sandboxFactory safedisk.Factory
+
+	// fingerprintOptions configures the type universe fingerprint in the key.
+	fingerprintOptions []FingerprintOption
 }
 
 // Generate generates a cache key from the given configuration and sources.
@@ -183,8 +229,8 @@ type defaultKeyGenerator struct {
 //
 // Returns string which is the generated cache key.
 // Returns error when key generation fails.
-func (g *defaultKeyGenerator) Generate(_ context.Context, config inspector_dto.Config, sources map[string][]byte, scriptHashes map[string]string) (string, error) {
-	return generateCacheKey(config, sources, scriptHashes, g.sandboxFactory)
+func (g *defaultKeyGenerator) Generate(ctx context.Context, config inspector_dto.Config, sources map[string][]byte, scriptHashes map[string]string) (string, error) {
+	return generateCacheKey(ctx, config, sources, scriptHashes, g.sandboxFactory, g.fingerprintOptions...)
 }
 
 // defaultParser implements builderSourceParser using the standard Go parser.
@@ -229,47 +275,6 @@ type defaultEncoder struct{}
 // Returns error when extraction or encoding fails.
 func (*defaultEncoder) Encode(pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
 	return extractAndEncode(pkgs, moduleName)
-}
-
-// NewTypeBuilder creates a new TypeBuilder using functional options. If key parts
-// (parser, loader, and so on) are not given via options, it uses default values that are
-// ready for production.
-//
-// Takes config (inspector_dto.Config) which sets the configuration, including the maximum
-// number of parse workers.
-// Takes opts (...TypeBuilderOption) which provides optional functional options to change
-// the builder's dependencies.
-//
-// Returns *TypeBuilder which is ready for use after applying all options and defaults.
-func NewTypeBuilder(config inspector_dto.Config, opts ...TypeBuilderOption) *TypeBuilder {
-	if config.MaxParseWorkers == nil {
-		config.MaxParseWorkers = new(defaultMaxWorkers)
-	}
-
-	m := &TypeBuilder{}
-	m.typeDataByKey = make(map[string]*inspector_dto.TypeData)
-	m.querierByKey = make(map[string]*TypeQuerier)
-	m.config = config
-	m.maxCachedBuilds = defaultMaxCachedBuilds
-
-	for _, opt := range opts {
-		opt(m)
-	}
-
-	if m.keyGen == nil {
-		m.keyGen = &defaultKeyGenerator{sandboxFactory: m.sandboxFactory}
-	}
-	if m.parser == nil {
-		m.parser = &defaultParser{}
-	}
-	if m.loader == nil {
-		m.loader = &defaultLoader{}
-	}
-	if m.encoder == nil {
-		m.encoder = &defaultEncoder{}
-	}
-
-	return m
 }
 
 // SetConfig updates the builder's configuration. This is used by the LSP to reconfigure
@@ -769,6 +774,18 @@ func WithBuilderCacheKeyGenerator(keyGen builderCacheKeyGenerator) TypeBuilderOp
 func WithBuilderSandboxFactory(factory safedisk.Factory) TypeBuilderOption {
 	return func(m *TypeBuilder) {
 		m.sandboxFactory = factory
+	}
+}
+
+// WithBuilderFingerprintOptions configures the type universe fingerprint the TypeBuilder
+// folds into its cache key, so it matches the coordinator's.
+//
+// Takes options (...FingerprintOption) which configure the fingerprint.
+//
+// Returns TypeBuilderOption which applies them.
+func WithBuilderFingerprintOptions(options ...FingerprintOption) TypeBuilderOption {
+	return func(m *TypeBuilder) {
+		m.fingerprintOptions = append(m.fingerprintOptions, options...)
 	}
 }
 

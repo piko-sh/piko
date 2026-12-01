@@ -311,17 +311,17 @@ func healthRow(p *Printer, probe string, status *pb.HealthStatus) []string {
 //
 // Returns string which is the ready count in "x/y" format.
 func formatReady(status *pb.HealthStatus) string {
-	deps := status.GetDependencies()
-	if len(deps) == 0 {
+	dependencies := status.GetDependencies()
+	if len(dependencies) == 0 {
 		return "-"
 	}
 	healthy := 0
-	for _, d := range deps {
+	for _, d := range dependencies {
 		if strings.EqualFold(d.GetState(), "healthy") {
 			healthy++
 		}
 	}
-	return fmt.Sprintf("%d/%d", healthy, len(deps))
+	return fmt.Sprintf("%d/%d", healthy, len(dependencies))
 }
 
 // getTasks displays recent tasks.

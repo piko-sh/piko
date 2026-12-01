@@ -123,70 +123,6 @@ func buildTestProject(t *testing.T, baseDir string) {
 	require.NoError(t, BuildProject(context.Background(), GenerateModeManifest, newResolvedContainer(t, baseDir)))
 }
 
-func TestIsErrorPage(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name       string
-		filename   string
-		wantStatus int
-		wantMin    int
-		wantMax    int
-		wantIsErr  bool
-		wantCatch  bool
-	}{
-
-		{name: "404 error page", filename: "!404.pk", wantIsErr: true, wantStatus: 404},
-		{name: "500 error page", filename: "!500.pk", wantIsErr: true, wantStatus: 500},
-		{name: "403 error page", filename: "!403.pk", wantIsErr: true, wantStatus: 403},
-		{name: "401 error page", filename: "!401.pk", wantIsErr: true, wantStatus: 401},
-		{name: "418 teapot page", filename: "!418.pk", wantIsErr: true, wantStatus: 418},
-		{name: "100 lowest valid", filename: "!100.pk", wantIsErr: true, wantStatus: 100},
-		{name: "599 highest valid", filename: "!599.pk", wantIsErr: true, wantStatus: 599},
-
-		{name: "catch-all error page", filename: "!error.pk", wantIsErr: true, wantCatch: true},
-
-		{name: "client error range", filename: "!400-499.pk", wantIsErr: true, wantMin: 400, wantMax: 499},
-		{name: "server error range", filename: "!500-599.pk", wantIsErr: true, wantMin: 500, wantMax: 599},
-		{name: "narrow range", filename: "!404-404.pk", wantIsErr: true, wantMin: 404, wantMax: 404},
-		{name: "full range", filename: "!100-599.pk", wantIsErr: true, wantMin: 100, wantMax: 599},
-
-		{name: "normal page", filename: "index.pk", wantIsErr: false},
-		{name: "private partial", filename: "_private.pk", wantIsErr: false},
-		{name: "exclamation in middle", filename: "page!404.pk", wantIsErr: false},
-
-		{name: "non-numeric code", filename: "!abc.pk", wantIsErr: false},
-		{name: "zero status", filename: "!0.pk", wantIsErr: false},
-		{name: "below 100", filename: "!99.pk", wantIsErr: false},
-		{name: "above 599", filename: "!600.pk", wantIsErr: false},
-		{name: "negative code", filename: "!-1.pk", wantIsErr: false},
-		{name: "no extension", filename: "!404", wantIsErr: false},
-		{name: "wrong extension", filename: "!404.html", wantIsErr: false},
-		{name: "just exclamation", filename: "!.pk", wantIsErr: false},
-		{name: "empty string", filename: "", wantIsErr: false},
-		{name: "inverted range min>max", filename: "!499-400.pk", wantIsErr: false},
-		{name: "range below 100", filename: "!50-200.pk", wantIsErr: false},
-		{name: "range above 599", filename: "!400-700.pk", wantIsErr: false},
-		{name: "range non-numeric start", filename: "!abc-499.pk", wantIsErr: false},
-		{name: "range non-numeric end", filename: "!400-abc.pk", wantIsErr: false},
-		{name: "random word", filename: "!pancakes.pk", wantIsErr: false},
-		{name: "hyphenated word", filename: "!hello-world.pk", wantIsErr: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := isErrorPage(tt.filename)
-			assert.Equal(t, tt.wantIsErr, result.isErrorPage, "isErrorPage mismatch for %q", tt.filename)
-			assert.Equal(t, tt.wantStatus, result.statusCode, "statusCode mismatch for %q", tt.filename)
-			assert.Equal(t, tt.wantMin, result.rangeMin, "rangeMin mismatch for %q", tt.filename)
-			assert.Equal(t, tt.wantMax, result.rangeMax, "rangeMax mismatch for %q", tt.filename)
-			assert.Equal(t, tt.wantCatch, result.isCatchAll, "isCatchAll mismatch for %q", tt.filename)
-		})
-	}
-}
-
 func TestCheckSQLDiagnostics(t *testing.T) {
 	t.Parallel()
 
@@ -220,7 +156,7 @@ func TestCheckSQLDiagnostics(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			err := checkSQLDiagnostics(context.Background(), "main", tc.diagnostics)
+			err := checkSQLDiagnostics(t.Context(), "main", tc.diagnostics)
 
 			if !tc.wantErr {
 				require.NoError(t, err)
@@ -236,7 +172,7 @@ func TestBuildProject_ManifestModeWritesTheManifestAndPageCode(t *testing.T) {
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir)
 
-	err := BuildProject(context.Background(), GenerateModeManifest, c)
+	err := BuildProject(t.Context(), GenerateModeManifest, c)
 
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(baseDir, distDirName, manifestFilenameBinary))
@@ -249,7 +185,7 @@ func TestBuildProject_AllModeBuildsAssetsAlongsideTheManifest(t *testing.T) {
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir, WithReleaseID("release-1"))
 
-	err := BuildProject(context.Background(), GenerateModeAll, c)
+	err := BuildProject(t.Context(), GenerateModeAll, c)
 
 	require.NoError(t, err)
 	assert.FileExists(t, filepath.Join(baseDir, distDirName, manifestFilenameBinary))
@@ -260,7 +196,7 @@ func TestBuildProject_AssetsModeDoesNotWriteAManifest(t *testing.T) {
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir)
 
-	err := BuildProject(context.Background(), GenerateModeAssets, c)
+	err := BuildProject(t.Context(), GenerateModeAssets, c)
 
 	require.NoError(t, err)
 	assert.NoFileExists(t, filepath.Join(baseDir, distDirName, manifestFilenameBinary))
@@ -270,7 +206,7 @@ func TestBuildProject_MissingPagesDirectoryFails(t *testing.T) {
 	baseDir := newTestProject(t, nil)
 	c := newResolvedContainer(t, baseDir)
 
-	err := BuildProject(context.Background(), GenerateModeManifest, c)
+	err := BuildProject(t.Context(), GenerateModeManifest, c)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pages source directory")
@@ -282,7 +218,7 @@ func TestBuildProject_EmptyPagesDirectoryCompletesWithNothingToDo(t *testing.T) 
 			baseDir := newTestProject(t, map[string]string{"pages/notes.txt": "no pages here"})
 			c := newResolvedContainer(t, baseDir)
 
-			err := BuildProject(context.Background(), mode, c)
+			err := BuildProject(t.Context(), mode, c)
 
 			require.NoError(t, err)
 			assert.NoFileExists(t, filepath.Join(baseDir, distDirName, manifestFilenameBinary))
@@ -294,7 +230,7 @@ func TestBuildProject_RejectsAnUnsupportedMode(t *testing.T) {
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir)
 
-	err := BuildProject(context.Background(), "unknown", c)
+	err := BuildProject(t.Context(), "unknown", c)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `unsupported generate mode "unknown"`)

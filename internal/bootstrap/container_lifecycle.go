@@ -25,7 +25,7 @@ import (
 	"context"
 	"fmt"
 
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -41,27 +41,24 @@ type lifecycleServiceConfig struct {
 	// WatcherAdapter monitors file system changes; nil turns off file watching.
 	WatcherAdapter lifecycle_domain.FileSystemWatcher
 
-	// RouterManager handles router reloading; nil disables hot-reload.
-	RouterManager lifecycle_domain.RouterReloadNotifier
-
-	// TemplaterService swaps runners when switching to interpreted mode.
-	TemplaterService lifecycle_domain.TemplaterRunnerSwapper
-
 	// InterpretedOrchestrator manages interpreted builds; nil for compiled modes.
 	InterpretedOrchestrator lifecycle_domain.InterpretedBuildOrchestrator
 
-	// BuildCacheInvalidator clears cached builds; nil disables cache invalidation.
-	BuildCacheInvalidator lifecycle_domain.BuildCacheInvalidator
-
 	// DevEventNotifier broadcasts build-complete events to connected browsers via SSE. Nil
 	// in production mode.
-	DevEventNotifier lifecycle_domain.DevEventNotifier
+	DevEventNotifier lifecycle_domain.RebuildNotifier
+
+	// Publisher applies builds to the interpreted runner and router when configured.
+	Publisher *lifecycle_domain.GenerationPublisher
 
 	// Clock provides time functions; nil uses the real system clock.
 	Clock clock.Clock
 
-	// PathsConfig holds the resolved source directory paths for the lifecycle service. Each
-	// builder populates this from its own config conversion.
+	// InitialEntryPoints lists discovered entry points, or is nil for production serving.
+	InitialEntryPoints []annotator_dto.EntryPoint
+
+	// PathsConfig holds the resolved source directory paths for the lifecycle service,
+	// projected from the source layout by NewLifecyclePathsConfig.
 	PathsConfig lifecycle_domain.LifecyclePathsConfig
 }
 
@@ -74,11 +71,12 @@ type lifecycleServiceConfig struct {
 //   - Build notification handling
 //   - Post-startup garbage collection scheduling
 //
+// Takes role (lifecycleRole) which selects the services required by the run mode.
 // Takes config (*lifecycleServiceConfig) which provides daemon-specific dependencies.
 //
 // Returns lifecycle_domain.LifecycleService which manages the build-to-runtime lifecycle.
 // Returns error when required services cannot be resolved.
-func (c *Container) createLifecycleService(config *lifecycleServiceConfig) (lifecycle_domain.LifecycleService, error) {
+func (c *Container) createLifecycleService(role lifecycleRole, config *lifecycleServiceConfig) (lifecycle_domain.LifecycleService, error) {
 	_, l := logger_domain.From(c.GetAppContext(), log)
 	l.Internal("Creating LifecycleService...")
 
@@ -87,25 +85,23 @@ func (c *Container) createLifecycleService(config *lifecycleServiceConfig) (life
 		return nil, fmt.Errorf("failed to get registry service for lifecycle: %w", err)
 	}
 
-	coordinatorService, err := c.GetCoordinatorService()
-	if err != nil {
-		return nil, fmt.Errorf("failed to get coordinator service for lifecycle: %w", err)
-	}
-
 	resolver, err := c.GetResolver()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get resolver for lifecycle: %w", err)
 	}
 
-	deps := c.newLifecycleServiceDeps(config, registryService, coordinatorService, resolver)
+	dependencies := c.newLifecycleServiceDependencies(config, registryService, resolver)
+	if err := c.wireLifecycleRole(role, dependencies); err != nil {
+		return nil, err
+	}
 
 	if captchaService, captchaErr := c.GetCaptchaService(); captchaErr == nil {
-		deps.CaptchaService = captchaService
+		dependencies.CaptchaService = captchaService
 	} else {
 		l.Internal("Captcha service not available for lifecycle", logger_domain.Error(captchaErr))
 	}
 
-	service := lifecycle_domain.NewLifecycleService(deps)
+	service := lifecycle_domain.NewLifecycleService(dependencies)
 
 	shutdown.Register(c.GetAppContext(), "LifecycleService", func(ctx context.Context) error {
 		return service.Stop(ctx)
@@ -115,24 +111,21 @@ func (c *Container) createLifecycleService(config *lifecycleServiceConfig) (life
 	return service, nil
 }
 
-// newLifecycleServiceDeps assembles the lifecycle service dependencies from the
+// newLifecycleServiceDependencies assembles the lifecycle service dependencies from the
 // container's services and the daemon-specific configuration.
 //
 // Takes serviceConfig (*lifecycleServiceConfig) which provides the daemon-specific
 // dependencies.
 // Takes registryService (registry_domain.RegistryService) which manages artefacts.
-// Takes coordinatorService (coordinator_domain.CoordinatorService) which coordinates
-// builds.
 // Takes resolver (resolver_domain.ResolverPort) which resolves import paths.
 //
-// Returns *lifecycle_domain.LifecycleServiceDeps which holds the dependencies, with no
-// captcha service set.
-func (c *Container) newLifecycleServiceDeps(
+// Returns *lifecycle_domain.LifecycleServiceDependencies which holds the common
+// dependencies before role-specific services are added.
+func (c *Container) newLifecycleServiceDependencies(
 	serviceConfig *lifecycleServiceConfig,
 	registryService registry_domain.RegistryService,
-	coordinatorService coordinator_domain.CoordinatorService,
 	resolver resolver_domain.ResolverPort,
-) *lifecycle_domain.LifecycleServiceDeps {
+) *lifecycle_domain.LifecycleServiceDependencies {
 	renderRegistry := c.GetRenderRegistry()
 	renderer := c.GetRenderer()
 	lifecycleClock := serviceConfig.Clock
@@ -140,10 +133,10 @@ func (c *Container) newLifecycleServiceDeps(
 		lifecycleClock = clock.RealClock()
 	}
 
-	return &lifecycle_domain.LifecycleServiceDeps{
+	return &lifecycle_domain.LifecycleServiceDependencies{
 		PathsConfig:             serviceConfig.PathsConfig,
 		RegistryService:         registryService,
-		CoordinatorService:      coordinatorService,
+		CoordinatorService:      nil,
 		Resolver:                resolver,
 		RenderRegistryPort:      renderRegistry,
 		Renderer:                renderer,
@@ -152,16 +145,51 @@ func (c *Container) newLifecycleServiceDeps(
 		WatcherAdapter:          serviceConfig.WatcherAdapter,
 		ProductionMode:          c.isProductionMode(),
 		RegistryBlobsReadOnly:   c.registryBlobsReadOnly(),
-		RouterManager:           serviceConfig.RouterManager,
-		TemplaterService:        serviceConfig.TemplaterService,
 		InterpretedOrchestrator: serviceConfig.InterpretedOrchestrator,
-		BuildCacheInvalidator:   serviceConfig.BuildCacheInvalidator,
 		DevEventNotifier:        serviceConfig.DevEventNotifier,
+		Publisher:               serviceConfig.Publisher,
+		StyleDependencies:       nil,
 		ArtefactReconciler:      c.startupArtefactReconciler(),
 		ComponentRegistry:       c.GetComponentRegistry(),
 		ExternalComponents:      c.externalComponents,
 		AssetPipeline:           nil,
+		InitialEntryPoints:      serviceConfig.InitialEntryPoints,
 		FileSystem:              nil,
 		CaptchaService:          nil,
 	}
+}
+
+// wireLifecycleRole configures build coordination and asset processing for a lifecycle
+// role.
+//
+// Development roles use the coordinator and process assets when blobs are writable.
+// Production serving ignores sources beside the binary.
+//
+// Takes role (lifecycleRole) which names the origin.
+// Takes dependencies (*lifecycle_domain.LifecycleServiceDependencies) which receives the
+// collaborators.
+//
+// Returns error when the coordinator or the asset pipeline cannot be built.
+func (c *Container) wireLifecycleRole(role lifecycleRole, dependencies *lifecycle_domain.LifecycleServiceDependencies) error {
+	if !role.buildsFromSources() {
+		c.logIgnoredSourcesInServe()
+		return nil
+	}
+
+	coordinatorService, err := c.GetCoordinatorService()
+	if err != nil {
+		return fmt.Errorf("failed to get coordinator service for lifecycle: %w", err)
+	}
+	dependencies.CoordinatorService = coordinatorService
+	dependencies.StyleDependencies = coordinatorService
+
+	if c.registryBlobsReadOnly() {
+		return nil
+	}
+	pipeline, err := c.newAssetPipeline(c.GetAppContext())
+	if err != nil {
+		return fmt.Errorf("failed to create asset pipeline for lifecycle: %w", err)
+	}
+	dependencies.AssetPipeline = pipeline
+	return nil
 }

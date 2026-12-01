@@ -463,7 +463,7 @@ func Test_watermillTaskDispatcher_IsIdle_NotIdleWithDelayedPending(t *testing.T)
 	dispatcher.TasksRetried.Store(1)
 	dispatcher.pendingTasks.Store(0)
 
-	_ = delayedPub.Schedule(context.Background(), &orchestrator_domain.Task{
+	_ = delayedPub.Schedule(t.Context(), &orchestrator_domain.Task{
 		ID:                 "delayed-1",
 		WorkflowID:         "wf-1",
 		Executor:           "test",
@@ -572,7 +572,7 @@ func Test_watermillTaskDispatcher_ProcessTask_Success(t *testing.T) {
 	dispatcher := newWatermillTaskDispatcher(config, eventBus, store)
 
 	executor := newMockExecutor()
-	dispatcher.RegisterExecutor(context.Background(), "test-executor", executor)
+	dispatcher.RegisterExecutor(t.Context(), "test-executor", executor)
 
 	task := &orchestrator_domain.Task{
 		ID:         "task-1",
@@ -620,7 +620,7 @@ func TestCreateTaskDispatcher_SelectsCorrectImplementation(t *testing.T) {
 		config := orchestrator_domain.DefaultDispatcherConfig()
 
 		eventBus := newMockEventBus()
-		dispatcher := CreateTaskDispatcher(context.Background(), config, eventBus, nil)
+		dispatcher := CreateTaskDispatcher(t.Context(), config, eventBus, nil)
 
 		require.NotNil(t, dispatcher)
 		_, isWatermill := dispatcher.(*watermillTaskDispatcher)
@@ -1192,4 +1192,32 @@ func Test_watermillTaskDispatcher_RecoveredTasksAreDispatchedAgain(t *testing.T)
 	assert.Equal(t, int64(0), store.CreateTaskWithDedupCallCount.Load(),
 		"a recovered task updates its existing record instead of being inserted again")
 	assert.Contains(t, store.recordedStatuses(), orchestrator_domain.StatusComplete)
+}
+
+func TestWatermillTaskDispatcher_TagsOnlyTasksDispatchedInsideTheBuild(t *testing.T) {
+	t.Parallel()
+
+	dispatcher, _ := newRerunTestDispatcher(t)
+
+	end := dispatcher.BeginBuild("build-1")
+	inside := newHighPriorityTask("inside")
+	_, err := dispatcher.persistOrUpdateTask(t.Context(), inside)
+	require.NoError(t, err)
+	end()
+
+	after := newHighPriorityTask("after")
+	_, err = dispatcher.persistOrUpdateTask(t.Context(), after)
+	require.NoError(t, err)
+
+	assert.Equal(t, "build-1", inside.BuildTag)
+	assert.Empty(t, after.BuildTag, "tasks dispatched after end carry no build tag")
+
+	rows, err := dispatcher.TaskStore.GetTasksByID(t.Context(), []string{inside.ID, after.ID})
+	require.NoError(t, err)
+	tags := make(map[string]string, len(rows))
+	for _, row := range rows {
+		tags[row.ID] = row.BuildTag
+	}
+	assert.Equal(t, map[string]string{inside.ID: "build-1", after.ID: ""}, tags,
+		"the store records the tag only for the task dispatched inside the build")
 }

@@ -28,7 +28,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,7 +36,6 @@ import (
 	"piko.sh/piko/internal/colour"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
-	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -180,7 +178,7 @@ func TestBuildService_recordSeedFailure(t *testing.T) {
 			t.Parallel()
 
 			bs := &buildService{pathsConfig: lifecycle_domain.LifecyclePathsConfig{BaseDir: baseDir}}
-			bs.recordSeedFailure(context.Background(), tc.stage, tc.path, tc.err)
+			bs.recordSeedFailure(t.Context(), tc.stage, tc.path, tc.err)
 
 			failures := bs.seedFailures.take()
 			if !tc.recorded {
@@ -205,12 +203,10 @@ func TestBuildService_walkAndStreamFiles_SeedFailures(t *testing.T) {
 			ComponentsSourceDir: "components",
 		}}
 
-		fileEvents := make(chan lifecycle_dto.FileEvent, 1)
-		var fileCount atomic.Int64
-		require.NoError(t, bs.walkAndStreamFiles(context.Background(), fileEvents, &fileCount))
-		close(fileEvents)
+		sink, err := walkSources(t.Context(), bs)
+		require.NoError(t, err)
 
-		assert.Zero(t, fileCount.Load())
+		assert.Zero(t, sink.files.Load())
 		assert.Empty(t, bs.seedFailures.take())
 	})
 
@@ -230,12 +226,10 @@ func TestBuildService_walkAndStreamFiles_SeedFailures(t *testing.T) {
 
 		bs := &buildService{pathsConfig: lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir, AssetsSourceDir: "lib"}}
 
-		fileEvents := make(chan lifecycle_dto.FileEvent, 4)
-		var fileCount atomic.Int64
-		require.NoError(t, bs.walkAndStreamFiles(context.Background(), fileEvents, &fileCount))
-		close(fileEvents)
+		sink, err := walkSources(t.Context(), bs)
+		require.NoError(t, err)
 
-		assert.Equal(t, int64(1), fileCount.Load(), "the readable file is still streamed")
+		assert.Equal(t, int64(1), sink.files.Load(), "the readable file is still streamed")
 		failures := bs.seedFailures.take()
 		require.Len(t, failures, 1)
 		assert.Equal(t, "lib/locked", failures[0].Path)
@@ -266,7 +260,7 @@ func TestBuildService_handleFileEvent_SeedFailures(t *testing.T) {
 			pathsConfig:     lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir},
 		}
 
-		bs.handleFileEvent(context.Background(), lifecycle_dto.FileEvent{Path: stylePath, Type: lifecycle_dto.FileEventTypeCreate})
+		seedOneSource(t, bs, stylePath)
 
 		failures := bs.seedFailures.take()
 		require.Len(t, failures, 1)
@@ -286,10 +280,7 @@ func TestBuildService_handleFileEvent_SeedFailures(t *testing.T) {
 			pathsConfig:     lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir},
 		}
 
-		bs.handleFileEvent(context.Background(), lifecycle_dto.FileEvent{
-			Path: filepath.Join(tmpDir, "lib", "4913"),
-			Type: lifecycle_dto.FileEventTypeCreate,
-		})
+		seedOneSource(t, bs, filepath.Join(tmpDir, "lib", "4913"))
 
 		assert.Empty(t, bs.seedFailures.take())
 		assert.Zero(t, registry.UpsertArtefactCallCount.Load())
@@ -305,7 +296,7 @@ func TestBuildService_handleFileEvent_SeedFailures(t *testing.T) {
 			pathsConfig:     lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir},
 		}
 
-		bs.handleFileEvent(context.Background(), lifecycle_dto.FileEvent{Path: stylePath, Type: lifecycle_dto.FileEventTypeCreate})
+		seedOneSource(t, bs, stylePath)
 
 		assert.Empty(t, bs.seedFailures.take())
 	})
@@ -320,8 +311,7 @@ func TestBuildService_seedExternalEntries_SeedFailures(t *testing.T) {
 		bs := &buildService{registryService: &registry_domain.MockRegistryService{}}
 		walkErr := &fs.PathError{Op: "open", Path: "/mod/components", Err: fs.ErrPermission}
 
-		require.NoError(t, bs.seedExternalComponentEntry(context.Background(), "/mod/components", "example.com/mod/components",
-			"/mod/components/private", nil, walkErr))
+		(&buildSeedSink{bs: bs}).WalkFailed(t.Context(), "/mod/components/private", walkErr)
 
 		failures := bs.seedFailures.take()
 		require.Len(t, failures, 1)
@@ -335,8 +325,7 @@ func TestBuildService_seedExternalEntries_SeedFailures(t *testing.T) {
 		bs := &buildService{registryService: &registry_domain.MockRegistryService{}}
 		walkErr := &fs.PathError{Op: "lstat", Path: "/mod/lib/icons", Err: fs.ErrNotExist}
 
-		require.NoError(t, bs.seedExternalAssetEntry(context.Background(), "/mod/lib/icons", "example.com/mod/lib/icons",
-			"/mod/lib/icons", nil, walkErr))
+		(&buildSeedSink{bs: bs}).WalkFailed(t.Context(), "/mod/lib/icons", walkErr)
 
 		assert.Empty(t, bs.seedFailures.take())
 	})
@@ -347,12 +336,10 @@ func TestBuildService_seedExternalEntries_SeedFailures(t *testing.T) {
 		assetDir := t.TempDir()
 		iconPath := filepath.Join(assetDir, "arrow.svg")
 		require.NoError(t, os.WriteFile(iconPath, []byte("<svg/>"), 0o600))
-		entries, err := os.ReadDir(assetDir)
-		require.NoError(t, err)
 
 		bs := &buildService{registryService: failingUpsertRegistry("arrow.svg")}
 
-		require.NoError(t, bs.seedExternalAssetEntry(context.Background(), assetDir, "example.com/mod/lib/icons", iconPath, entries[0], nil))
+		seedOneExternal(t, bs, assetDir, "example.com/mod/lib/icons", iconPath, lifecycle_domain.SeedOriginExternalAsset)
 
 		failures := bs.seedFailures.take()
 		require.Len(t, failures, 1)
@@ -368,12 +355,10 @@ func TestBuildService_seedExternalEntries_SeedFailures(t *testing.T) {
 		componentDir := t.TempDir()
 		cardPath := filepath.Join(componentDir, "card.pkc")
 		require.NoError(t, os.WriteFile(cardPath, []byte("<template></template>"), 0o600))
-		entries, err := os.ReadDir(componentDir)
-		require.NoError(t, err)
 
 		bs := &buildService{registryService: failingUpsertRegistry("card.pkc")}
 
-		require.NoError(t, bs.seedExternalComponentEntry(context.Background(), componentDir, "example.com/mod/components", cardPath, entries[0], nil))
+		seedOneExternal(t, bs, componentDir, "example.com/mod/components", cardPath, lifecycle_domain.SeedOriginExternalComponent)
 
 		failures := bs.seedFailures.take()
 		require.Len(t, failures, 1)
@@ -390,7 +375,7 @@ func TestBuildService_buildResult_TakesSeedFailures(t *testing.T) {
 	}
 	bs.seedFailures.add(lifecycle_domain.SeedFailure{Path: "lib/style.css", Stage: seedStageUpsert, Error: "disk full"})
 
-	result := bs.buildResult(context.Background(), time.Now(), orchestrator_domain.DispatcherStats{})
+	result := bs.buildResult(t.Context(), time.Now(), orchestrator_domain.DispatcherStats{})
 
 	require.Len(t, result.SeedFailures, 1)
 	assert.Zero(t, result.TotalFailed)
@@ -418,7 +403,7 @@ func TestBuildService_RunBuild_SeedFailureFailsTheBuild(t *testing.T) {
 		pathsConfig:         lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir, AssetsSourceDir: "lib"},
 	}
 
-	result, err := bs.RunBuild(context.Background())
+	result, err := bs.RunBuild(t.Context())
 
 	require.NoError(t, err, "a seed failure is reported in the result, like a failed task")
 	require.NotNil(t, result)

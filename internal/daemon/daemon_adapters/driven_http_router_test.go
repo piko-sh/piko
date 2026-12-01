@@ -685,11 +685,11 @@ func TestRegisterRoutesFromStore_EmptyStore(t *testing.T) {
 	t.Parallel()
 
 	store := &templater_domain.MockManifestStoreView{}
-	regDeps := &routeRegistrationDeps{
+	regDependencies := &routeRegistrationDependencies{
 		router: chi.NewRouter(),
 	}
 
-	pageCount, partialCount := registerRoutesFromStore(context.Background(), regDeps, store)
+	pageCount, partialCount := registerRoutesFromStore(context.Background(), regDependencies, store)
 
 	assert.Equal(t, 0, pageCount)
 	assert.Equal(t, 0, partialCount)
@@ -949,7 +949,7 @@ func TestRenderErrorPage_NoErrorPageInStore(t *testing.T) {
 
 	ok := renderErrorPage(
 		context.Background(), recorder, request,
-		pageErrorContext{Deps: &daemon_domain.HTTPHandlerDependencies{}, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
+		pageErrorContext{Dependencies: &daemon_domain.HTTPHandlerDependencies{}, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 404, Message: "not found", OriginalPath: "/missing"},
 	)
 
@@ -969,17 +969,17 @@ func TestRenderErrorPage_ProbePageFails(t *testing.T) {
 			return mockEntry, true
 		},
 	}
-	deps := &daemon_domain.HTTPHandlerDependencies{
+	dependencies := &daemon_domain.HTTPHandlerDependencies{
 		Templater: &templater_domain.MockTemplaterService{
-			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-				return nil, errors.New("probe failed")
+			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+				return templater_dto.PageProbeResult{}, errors.New("probe failed")
 			},
 		},
 	}
 
 	ok := renderErrorPage(
 		context.Background(), recorder, request,
-		pageErrorContext{Deps: deps, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
+		pageErrorContext{Dependencies: dependencies, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 500, Message: "internal error", OriginalPath: "/broken"},
 	)
 
@@ -999,10 +999,10 @@ func TestRenderErrorPage_RenderPageFails(t *testing.T) {
 			return mockEntry, true
 		},
 	}
-	deps := &daemon_domain.HTTPHandlerDependencies{
+	dependencies := &daemon_domain.HTTPHandlerDependencies{
 		Templater: &templater_domain.MockTemplaterService{
-			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-				return &templater_dto.PageProbeResult{}, nil
+			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+				return templater_dto.PageProbeResult{}, nil
 			},
 			RenderPageFunc: func(_ context.Context, _ templater_domain.RenderRequest) error {
 				return errors.New("render failed")
@@ -1012,7 +1012,7 @@ func TestRenderErrorPage_RenderPageFails(t *testing.T) {
 
 	ok := renderErrorPage(
 		context.Background(), recorder, request,
-		pageErrorContext{Deps: deps, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
+		pageErrorContext{Dependencies: dependencies, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 500, Message: "internal error", OriginalPath: "/fail"},
 	)
 
@@ -1032,10 +1032,10 @@ func TestRenderErrorPage_Success(t *testing.T) {
 			return mockEntry, true
 		},
 	}
-	deps := &daemon_domain.HTTPHandlerDependencies{
+	dependencies := &daemon_domain.HTTPHandlerDependencies{
 		Templater: &templater_domain.MockTemplaterService{
-			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-				return &templater_dto.PageProbeResult{}, nil
+			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+				return templater_dto.PageProbeResult{}, nil
 			},
 			RenderPageFunc: func(_ context.Context, req templater_domain.RenderRequest) error {
 				_, _ = req.Writer.Write([]byte("<h1>Not Found</h1>"))
@@ -1046,7 +1046,7 @@ func TestRenderErrorPage_Success(t *testing.T) {
 
 	ok := renderErrorPage(
 		context.Background(), recorder, request,
-		pageErrorContext{Deps: deps, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
+		pageErrorContext{Dependencies: dependencies, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 404, Message: "page not found", OriginalPath: "/not-here"},
 	)
 
@@ -1456,11 +1456,11 @@ func storeWithoutErrorPage() *templater_domain.MockManifestStoreView {
 	}
 }
 
-func depsRenderingBody(body string) *daemon_domain.HTTPHandlerDependencies {
+func dependenciesRenderingBody(body string) *daemon_domain.HTTPHandlerDependencies {
 	return &daemon_domain.HTTPHandlerDependencies{
 		Templater: &templater_domain.MockTemplaterService{
-			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-				return &templater_dto.PageProbeResult{}, nil
+			ProbePageFunc: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+				return templater_dto.PageProbeResult{}, nil
 			},
 			RenderPageFunc: func(_ context.Context, request templater_domain.RenderRequest) error {
 				_, _ = request.Writer.Write([]byte(body))
@@ -1487,7 +1487,7 @@ func TestNewNotFoundHandler_AppRouterThroughCatchAll_RendersCustomPage(t *testin
 
 	handler := NewNotFoundHandler(
 		chi.NewRouter(),
-		depsRenderingBody(customNotFoundBody),
+		dependenciesRenderingBody(customNotFoundBody),
 		storeWithErrorPage(),
 		&config.WebsiteConfig{},
 	)
@@ -1506,7 +1506,7 @@ func TestNewNotFoundHandler_AppRouterThroughCatchAll_PlainWhenNoErrorPage(t *tes
 
 	handler := NewNotFoundHandler(
 		chi.NewRouter(),
-		depsRenderingBody(customNotFoundBody),
+		dependenciesRenderingBody(customNotFoundBody),
 		storeWithoutErrorPage(),
 		&config.WebsiteConfig{},
 	)
@@ -1527,7 +1527,7 @@ func TestMountRoutesFromManifest_NotFound_RendersCustomPage(t *testing.T) {
 	appRouter := chi.NewRouter()
 	MountRoutesFromManifest(context.Background(), &MountRoutesConfig{
 		Router:        appRouter,
-		Deps:          depsRenderingBody(customNotFoundBody),
+		Dependencies:  dependenciesRenderingBody(customNotFoundBody),
 		Store:         storeWithErrorPage(),
 		SiteSettings:  &config.WebsiteConfig{},
 		RouteSettings: RouteSettings{},
@@ -1547,7 +1547,7 @@ func TestMountRoutesFromManifest_NotFound_PlainWhenNoErrorPage(t *testing.T) {
 	appRouter := chi.NewRouter()
 	MountRoutesFromManifest(context.Background(), &MountRoutesConfig{
 		Router:        appRouter,
-		Deps:          depsRenderingBody(customNotFoundBody),
+		Dependencies:  dependenciesRenderingBody(customNotFoundBody),
 		Store:         storeWithoutErrorPage(),
 		SiteSettings:  &config.WebsiteConfig{},
 		RouteSettings: RouteSettings{},
@@ -1567,7 +1567,7 @@ func TestBuildRouter_InstallsNotFoundHandlerOnMainRouter(t *testing.T) {
 
 	notFoundHandler := NewNotFoundHandler(
 		chi.NewRouter(),
-		depsRenderingBody(customNotFoundBody),
+		dependenciesRenderingBody(customNotFoundBody),
 		storeWithErrorPage(),
 		&config.WebsiteConfig{},
 	)
@@ -1605,7 +1605,7 @@ func TestBuildRouter_NotFoundNamesTheRuntimeVersion(t *testing.T) {
 		build           daemon_frontend.CoreRuntimeBuild
 	}{
 		{name: "the app's not found page on a production server", notFoundHandler: NewNotFoundHandler(
-			chi.NewRouter(), depsRenderingBody(customNotFoundBody), storeWithErrorPage(), &config.WebsiteConfig{}),
+			chi.NewRouter(), dependenciesRenderingBody(customNotFoundBody), storeWithErrorPage(), &config.WebsiteConfig{}),
 			build: daemon_frontend.CoreRuntimeBuildProduction},
 		{name: "the plain not found response on a dev server", notFoundHandler: nil, build: daemon_frontend.CoreRuntimeBuildDevelopment},
 	}
@@ -1872,8 +1872,8 @@ func setsCacheControl(value string) func(http.Handler) http.Handler {
 }
 
 func renderingTemplater() *templater_domain.MockTemplaterService {
-	probe := func(context.Context, templater_dto.PageDefinition, *http.Request, *config.WebsiteConfig) (*templater_dto.PageProbeResult, error) {
-		return &templater_dto.PageProbeResult{}, nil
+	probe := func(context.Context, templater_dto.PageDefinition, *http.Request, *config.WebsiteConfig) (templater_dto.PageProbeResult, error) {
+		return templater_dto.PageProbeResult{}, nil
 	}
 	render := func(_ context.Context, request templater_domain.RenderRequest) error {
 		body := cacheTestPageBody
@@ -1942,7 +1942,7 @@ func newCacheTestRouter(t *testing.T, routes cacheTestRoutes) chi.Router {
 	}
 	MountRoutesFromManifest(t.Context(), &MountRoutesConfig{
 		Router:          router,
-		Deps:            &daemon_domain.HTTPHandlerDependencies{Templater: routes.templater},
+		Dependencies:    &daemon_domain.HTTPHandlerDependencies{Templater: routes.templater},
 		Store:           newCacheTestStore(routes),
 		SiteSettings:    &config.WebsiteConfig{},
 		CacheMiddleware: routes.cacheMiddleware,
@@ -1987,11 +1987,11 @@ func TestPageRoutesDefaultCacheControl(t *testing.T) {
 	failingProbe := renderingTemplater()
 	failingProbe.ProbePageFunc = func(
 		_ context.Context, page templater_dto.PageDefinition, _ *http.Request, _ *config.WebsiteConfig,
-	) (*templater_dto.PageProbeResult, error) {
+	) (templater_dto.PageProbeResult, error) {
 		if page.OriginalPath == cacheTestErrorPagePath {
-			return &templater_dto.PageProbeResult{}, nil
+			return templater_dto.PageProbeResult{}, nil
 		}
-		return nil, errors.New("probe failed")
+		return templater_dto.PageProbeResult{}, errors.New("probe failed")
 	}
 
 	testCases := []struct {

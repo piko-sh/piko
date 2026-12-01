@@ -146,7 +146,7 @@ func TestModuleVirtualiser(t *testing.T) {
 		h.addGoFile(filepath.Join("models", "user.go"), `package models; type User struct{}`)
 
 		virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-		result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, h.makeEntryPoints())
+		result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, h.makeEntryPoints())
 		require.NoError(t, err)
 
 		assert.Len(t, result.SourceOverlay, 2, "Overlay should contain one real and one virtual file")
@@ -165,7 +165,7 @@ func TestModuleVirtualiser(t *testing.T) {
 		h.addComponent(iconPath, "")
 
 		virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-		result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, h.makeEntryPoints())
+		result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, h.makeEntryPoints())
 		require.NoError(t, err)
 
 		assert.Len(t, result.SourceOverlay, 1, "Overlay should contain one virtual file with default boilerplate")
@@ -183,7 +183,7 @@ func TestModuleVirtualiser(t *testing.T) {
 		h.addComponent(nestedPath, `package card`)
 
 		virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-		result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, h.makeEntryPoints())
+		result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, h.makeEntryPoints())
 		require.NoError(t, err)
 
 		rootHash := buildAliasFromPath(rootPath)
@@ -220,7 +220,7 @@ func TestModuleVirtualiser(t *testing.T) {
 		h.addComponent(mainPath, mainScriptContent, mainPikoImport)
 
 		virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-		result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, h.makeEntryPoints())
+		result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, h.makeEntryPoints())
 		require.NoError(t, err)
 
 		mainHash := buildAliasFromPath(mainPath)
@@ -1325,7 +1325,7 @@ func TestResolveComponentPaths(t *testing.T) {
 			}
 			baseDir := "/project"
 
-			targetSubDir, _, _ := vc.resolveComponentPaths(context.Background(), parsedComp, baseDir, tc.isPage, tc.isEmail, tc.isPdf, tc.isErrorPage)
+			targetSubDir, _, _ := vc.resolveComponentPaths(t.Context(), parsedComp, baseDir, tc.isPage, tc.isEmail, tc.isPdf, tc.isErrorPage)
 			assert.Equal(t, tc.expectedTargetDir, targetSubDir)
 		})
 	}
@@ -1345,7 +1345,7 @@ func TestResolvePartialPaths(t *testing.T) {
 	baseDir := "/project"
 	parsedComp := &annotator_dto.ParsedComponent{SourcePath: filepath.Join("/project", "partials", "card.pk")}
 
-	targetSubDir, partialName, partialSrc := vc.resolvePartialPaths(context.Background(), parsedComp, baseDir)
+	targetSubDir, partialName, partialSrc := vc.resolvePartialPaths(t.Context(), parsedComp, baseDir)
 
 	assert.Equal(t, "dist/partials", targetSubDir)
 	assert.Equal(t, "card", partialName, "Partial name should strip .pk extension")
@@ -1392,7 +1392,7 @@ func TestCalculateRelativePartialPath(t *testing.T) {
 			vc := &virtualisationContext{
 				pathsConfig: pathsConfig,
 			}
-			result := vc.calculateRelativePartialPath(context.Background(), &annotator_dto.ParsedComponent{SourcePath: tc.sourcePath}, tc.baseDir)
+			result := vc.calculateRelativePartialPath(t.Context(), &annotator_dto.ParsedComponent{SourcePath: tc.sourcePath}, tc.baseDir)
 			assert.Equal(t, tc.expectedPath, result)
 		})
 	}
@@ -1414,7 +1414,7 @@ func TestCalculateRelativePartialPath_External(t *testing.T) {
 		}
 		vc := &virtualisationContext{pathsConfig: pathsConfig, resolver: resolver}
 
-		result := vc.calculateRelativePartialPath(context.Background(),
+		result := vc.calculateRelativePartialPath(t.Context(),
 			&annotator_dto.ParsedComponent{
 				SourcePath: sourcePath,
 				IsExternal: true,
@@ -1433,7 +1433,7 @@ func TestCalculateRelativePartialPath_External(t *testing.T) {
 		}
 		vc := &virtualisationContext{pathsConfig: pathsConfig, resolver: resolver}
 
-		result := vc.calculateRelativePartialPath(context.Background(),
+		result := vc.calculateRelativePartialPath(t.Context(),
 			&annotator_dto.ParsedComponent{
 				SourcePath: "/cache/github.com/org/ui@v1/lib/widgets/card.pk",
 				IsExternal: true,
@@ -1452,7 +1452,7 @@ func TestCalculateRelativePartialPath_External(t *testing.T) {
 		}
 		vc := &virtualisationContext{pathsConfig: pathsConfig, resolver: resolver}
 
-		result := vc.calculateRelativePartialPath(context.Background(),
+		result := vc.calculateRelativePartialPath(t.Context(),
 			&annotator_dto.ParsedComponent{
 				SourcePath: "/elsewhere/widgets/card.pk",
 				IsExternal: true,
@@ -2072,9 +2072,14 @@ func TestMaybeAddTemplateOnlyUseDecl(t *testing.T) {
 	})
 }
 
-func TestRecordExpressionUsage(t *testing.T) {
+func recordExpressionUse(expression ast_domain.Expression, uses map[string]map[string]templateMemberInfo) {
+	if root, member, isCall := getModuleRootAndMemberWithCallInfo(expression); root != nil {
+		recordTemplateUse(uses, root, member, isCall)
+	}
+}
+
+func TestRecordTemplateUse(t *testing.T) {
 	t.Parallel()
-	ar := &astRewriter{}
 
 	t.Run("records member access usage", func(t *testing.T) {
 		t.Parallel()
@@ -2083,7 +2088,7 @@ func TestRecordExpressionUsage(t *testing.T) {
 			Base:     &ast_domain.Identifier{Name: "fmt"},
 			Property: &ast_domain.Identifier{Name: "Sprintf"},
 		}
-		ar.recordExpressionUsage(expression, uses)
+		recordExpressionUse(expression, uses)
 
 		require.Contains(t, uses, "fmt")
 		require.Contains(t, uses["fmt"], "Sprintf")
@@ -2099,7 +2104,7 @@ func TestRecordExpressionUsage(t *testing.T) {
 				Property: &ast_domain.Identifier{Name: "Format"},
 			},
 		}
-		ar.recordExpressionUsage(expression, uses)
+		recordExpressionUse(expression, uses)
 
 		require.Contains(t, uses, "util")
 		require.Contains(t, uses["util"], "Format")
@@ -2110,7 +2115,7 @@ func TestRecordExpressionUsage(t *testing.T) {
 		t.Parallel()
 		uses := make(map[string]map[string]templateMemberInfo)
 		expression := &ast_domain.Identifier{Name: "myVar"}
-		ar.recordExpressionUsage(expression, uses)
+		recordExpressionUse(expression, uses)
 
 		require.Contains(t, uses, "myVar")
 		assert.Empty(t, uses["myVar"], "No members should be recorded for bare identifier")
@@ -2132,7 +2137,7 @@ func TestRecordExpressionUsage(t *testing.T) {
 				},
 			},
 		}
-		ar.recordExpressionUsage(expression, uses)
+		recordExpressionUse(expression, uses)
 
 		require.Contains(t, uses, "factory")
 	})
@@ -2427,7 +2432,7 @@ func TestVirtualiserWithEmailAndPartialEntryPoints(t *testing.T) {
 		}
 
 		virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-		result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, entryPoints)
+		result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, entryPoints)
 		require.NoError(t, err)
 
 		emailHash := buildAliasFromPath(emailPath)
@@ -2454,7 +2459,7 @@ func TestVirtualiserWithEmailAndPartialEntryPoints(t *testing.T) {
 		}
 
 		virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-		result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, entryPoints)
+		result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, entryPoints)
 		require.NoError(t, err)
 
 		partialHash := buildAliasFromPath(partialPath)
@@ -2499,7 +2504,7 @@ func TestVirtualiserWithVirtualPageSource(t *testing.T) {
 	}
 
 	virtualiser := NewModuleVirtualiser(h.resolver, h.pathsConfig)
-	result, err := virtualiser.Virtualise(context.Background(), h.graph, h.originalGoFiles, entryPoints)
+	result, err := virtualiser.Virtualise(t.Context(), h.graph, h.originalGoFiles, entryPoints)
 	require.NoError(t, err)
 
 	blogHash := buildAliasFromPath(blogPath)
@@ -2601,7 +2606,7 @@ func TestResolveImportPath(t *testing.T) {
 
 		ar := &astRewriter{}
 
-		canonicalPath, targetName, err := ar.resolveImportPath(context.Background(), "fmt", "fmt", false)
+		canonicalPath, targetName, err := ar.resolveImportPath(t.Context(), "fmt", "fmt", false)
 
 		require.NoError(t, err)
 		assert.Equal(t, "fmt", canonicalPath)
@@ -2613,7 +2618,7 @@ func TestResolveImportPath(t *testing.T) {
 
 		ar := &astRewriter{}
 
-		canonicalPath, targetName, err := ar.resolveImportPath(context.Background(), "encoding/json", "json", false)
+		canonicalPath, targetName, err := ar.resolveImportPath(t.Context(), "encoding/json", "json", false)
 
 		require.NoError(t, err)
 		assert.Equal(t, "encoding/json", canonicalPath)
@@ -2657,7 +2662,7 @@ func TestResolveImportPath(t *testing.T) {
 			},
 		}
 
-		canonicalPath, targetName, err := ar.resolveImportPath(context.Background(), "partials/card.pk", "card", true)
+		canonicalPath, targetName, err := ar.resolveImportPath(t.Context(), "partials/card.pk", "card", true)
 
 		require.NoError(t, err)
 		assert.Equal(t, "my-module/"+cardHash, canonicalPath)
@@ -2706,7 +2711,7 @@ func TestResolvePikoImport(t *testing.T) {
 			},
 		}
 
-		canonicalPath, hashedName, err := ar.resolvePikoImport(context.Background(), "partials/card.pk")
+		canonicalPath, hashedName, err := ar.resolvePikoImport(t.Context(), "partials/card.pk")
 
 		require.NoError(t, err)
 		assert.Equal(t, "my-module/"+cardHash, canonicalPath)
@@ -2735,7 +2740,7 @@ func TestResolvePikoImport(t *testing.T) {
 			},
 		}
 
-		_, _, err := ar.resolvePikoImport(context.Background(), "nonexistent.pk")
+		_, _, err := ar.resolvePikoImport(t.Context(), "nonexistent.pk")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "could not resolve import")
@@ -2766,7 +2771,7 @@ func TestResolvePikoImport(t *testing.T) {
 			},
 		}
 
-		_, _, err := ar.resolvePikoImport(context.Background(), "partials/card.pk")
+		_, _, err := ar.resolvePikoImport(t.Context(), "partials/card.pk")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "could not find hash for resolved path")
@@ -2805,7 +2810,7 @@ func TestResolvePikoImport(t *testing.T) {
 			},
 		}
 
-		_, _, err := ar.resolvePikoImport(context.Background(), "partials/card.pk")
+		_, _, err := ar.resolvePikoImport(t.Context(), "partials/card.pk")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "could not find virtual component for hash")

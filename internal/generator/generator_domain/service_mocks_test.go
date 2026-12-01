@@ -26,7 +26,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -34,60 +34,14 @@ import (
 )
 
 type mockCoordinator struct {
-	GetResultFunc              func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error)
-	GetOrBuildProjectFunc      func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error)
-	SubscribeFunc              func(name string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc)
-	RequestRebuildFunc         func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...coordinator_domain.BuildOption)
-	GetLastSuccessfulBuildFunc func() (*annotator_dto.ProjectAnnotationResult, bool)
-	InvalidateFunc             func(ctx context.Context) error
-	ShutdownFunc               func()
+	LastResultOrBuildFunc func(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 }
 
-func (m *mockCoordinator) GetResult(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
-	if m.GetResultFunc != nil {
-		return m.GetResultFunc(ctx, entryPoints, opts...)
+func (m *mockCoordinator) LastResultOrBuild(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
+	if m.LastResultOrBuildFunc != nil {
+		return m.LastResultOrBuildFunc(ctx, request)
 	}
 	return nil, nil
-}
-
-func (m *mockCoordinator) GetOrBuildProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
-	if m.GetOrBuildProjectFunc != nil {
-		return m.GetOrBuildProjectFunc(ctx, entryPoints, opts...)
-	}
-	return nil, nil
-}
-
-func (m *mockCoordinator) Subscribe(name string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc) {
-	if m.SubscribeFunc != nil {
-		return m.SubscribeFunc(name)
-	}
-	return nil, func() {}
-}
-
-func (m *mockCoordinator) RequestRebuild(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...coordinator_domain.BuildOption) {
-	if m.RequestRebuildFunc != nil {
-		m.RequestRebuildFunc(ctx, entryPoints, opts...)
-	}
-}
-
-func (m *mockCoordinator) GetLastSuccessfulBuild() (*annotator_dto.ProjectAnnotationResult, bool) {
-	if m.GetLastSuccessfulBuildFunc != nil {
-		return m.GetLastSuccessfulBuildFunc()
-	}
-	return nil, false
-}
-
-func (m *mockCoordinator) Invalidate(ctx context.Context) error {
-	if m.InvalidateFunc != nil {
-		return m.InvalidateFunc(ctx)
-	}
-	return nil
-}
-
-func (m *mockCoordinator) Shutdown(_ context.Context) {
-	if m.ShutdownFunc != nil {
-		m.ShutdownFunc()
-	}
 }
 
 type mockCodeEmitterFactory struct {
@@ -241,16 +195,16 @@ func newTestService(opts ...func(*generatorService)) *generatorService {
 }
 
 var (
-	_ coordinator_domain.CoordinatorService = (*mockCoordinator)(nil)
-	_ CodeEmitterFactoryPort                = (*mockCodeEmitterFactory)(nil)
-	_ CodeEmitterPort                       = (*mockCodeEmitter)(nil)
-	_ ManifestEmitterPort                   = (*mockManifestEmitter)(nil)
-	_ RegisterEmitterPort                   = (*mockRegisterEmitter)(nil)
-	_ CollectionEmitterPort                 = (*mockCollectionEmitter)(nil)
-	_ SearchIndexEmitterPort                = (*mockSearchIndexEmitter)(nil)
-	_ PKJSEmitterPort                       = (*mockPKJSEmitter)(nil)
-	_ I18nEmitterPort                       = (*mockI18nEmitter)(nil)
-	_ ActionGeneratorPort                   = (*mockActionGenerator)(nil)
-	_ SEOServicePort                        = (*mockSEOService)(nil)
-	_ os.DirEntry                           = (*mockDirEntry)(nil)
+	_ AnnotationProvider     = (*mockCoordinator)(nil)
+	_ CodeEmitterFactoryPort = (*mockCodeEmitterFactory)(nil)
+	_ CodeEmitterPort        = (*mockCodeEmitter)(nil)
+	_ ManifestEmitterPort    = (*mockManifestEmitter)(nil)
+	_ RegisterEmitterPort    = (*mockRegisterEmitter)(nil)
+	_ CollectionEmitterPort  = (*mockCollectionEmitter)(nil)
+	_ SearchIndexEmitterPort = (*mockSearchIndexEmitter)(nil)
+	_ PKJSEmitterPort        = (*mockPKJSEmitter)(nil)
+	_ I18nEmitterPort        = (*mockI18nEmitter)(nil)
+	_ ActionGeneratorPort    = (*mockActionGenerator)(nil)
+	_ SEOServicePort         = (*mockSEOService)(nil)
+	_ os.DirEntry            = (*mockDirEntry)(nil)
 )

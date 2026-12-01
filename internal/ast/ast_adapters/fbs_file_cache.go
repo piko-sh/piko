@@ -322,7 +322,10 @@ func (c *fbsFileCache) enqueueDeletion(ctx context.Context, key string) {
 	}
 }
 
-// setInternal writes an AST and its expiry time to a file.
+// setInternal writes the tree and expiry to disk using a shallow copy.
+//
+// The caller's tree keeps its original expiry. A nil tree panics before a file is
+// written.
 //
 // Takes key (string) which identifies the cache entry.
 // Takes ast (*ast_domain.TemplateAST) which is the AST to encode and store.
@@ -333,10 +336,11 @@ func (c *fbsFileCache) setInternal(ctx context.Context, key string, ast *ast_dom
 	ctx, l := logger_domain.From(ctx, log)
 	startTime := time.Now()
 	err := l.RunInSpan(ctx, "fbs_cache.set", func(spanCtx context.Context, _ logger_domain.Logger) error {
-		ast.ExpiresAtUnixNano = expiresAtUnixNano
+		stored := *ast
+		stored.ExpiresAtUnixNano = expiresAtUnixNano
 		filePath := c.getFilePath(key)
 
-		data, err := EncodeAST(ast)
+		data, err := EncodeAST(&stored)
 		if err != nil {
 			l2CacheMetrics.errors.Add(spanCtx, 1, metricCacheLevelL2)
 			return fmt.Errorf("failed to encode AST for caching: %w", err)

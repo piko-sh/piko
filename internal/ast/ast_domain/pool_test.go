@@ -19,6 +19,7 @@
 package ast_domain
 
 import (
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -255,4 +256,32 @@ func TestTemplateAST_PutAndReset(t *testing.T) {
 			PutTemplateAST(nil)
 		})
 	})
+}
+
+func TestPutTreeNeverWritesARecycledArena(t *testing.T) {
+	t.Parallel()
+
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			for range 500 {
+				arena := GetArena()
+				ast := arena.GetTemplateAST()
+				ast.SetArena(arena)
+				PutTree(ast)
+			}
+		})
+	}
+	group.Wait()
+}
+
+func TestPutTreeDetachesTheArenaBeforeReleasingIt(t *testing.T) {
+	arena := GetArena()
+	ast := arena.GetTemplateAST()
+	ast.SetArena(arena)
+
+	PutTree(ast)
+
+	assert.Nil(t, ast.arena, "the AST no longer refers to an arena that may be handed to another render")
+	assert.NotPanics(t, func() { PutTree(ast) }, "releasing twice does nothing")
 }

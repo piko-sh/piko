@@ -101,6 +101,10 @@ type BuildModeConfig struct {
 	// enable in production builds. Set via WithE2EMode(); not loaded from YAML or
 	// environment variables.
 	E2EMode *bool `json:"-" yaml:"-"`
+
+	// VerifyFileHashesOnHit rehashes source files even when their cached size and
+	// modification time match.
+	VerifyFileHashesOnHit *bool `json:"verifyFileHashesOnHit" yaml:"verifyFileHashesOnHit" default:"false" env:"PIKO_VERIFY_FILE_HASHES" flag:"verifyFileHashesOnHit" usage:"Re-hash every source each build instead of trusting cached file hashes (debugging)."`
 }
 
 // NetworkConfig holds server network-related configurations.

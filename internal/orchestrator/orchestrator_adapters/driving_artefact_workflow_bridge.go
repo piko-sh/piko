@@ -627,12 +627,12 @@ func (b *ArtefactWorkflowBridge) evaluateAndDispatchProfile(
 		return false, nil
 	}
 
-	missingDeps := findMissingDependencies(&profile.DependsOn, variantStatus)
-	if len(missingDeps) > 0 {
+	missingDependencies := findMissingDependencies(&profile.DependsOn, variantStatus)
+	if len(missingDependencies) > 0 {
 		profileLogger.Trace("Dependencies not met, skipping",
 			logger_domain.String("payloadKeyDeduplicationKey", dedupKey),
-			logger_domain.Field("missing", missingDeps))
-		profileSpan.SetAttributes(attribute.StringSlice("missingDependencies", missingDeps))
+			logger_domain.Field("missing", missingDependencies))
+		profileSpan.SetAttributes(attribute.StringSlice("missingDependencies", missingDependencies))
 		return false, nil
 	}
 
@@ -881,12 +881,12 @@ func profileNeedsBuild(artefact *registry_dto.ArtefactMeta, profileName string) 
 // Returns []string which contains the IDs of dependencies that do not exist or are not in
 // a ready state.
 func findMissingDependencies(dependsOn *registry_dto.Dependencies, variantStatus map[string]registry_dto.VariantStatus) []string {
-	var missingDeps []string
+	var missingDependencies []string
 	for depID := range dependsOn.All() {
 		depStatus, depExists := variantStatus[depID]
 		if !depExists || depStatus != registry_dto.VariantStatusReady {
-			missingDeps = append(missingDeps, depID)
+			missingDependencies = append(missingDependencies, depID)
 		}
 	}
-	return missingDeps
+	return missingDependencies
 }

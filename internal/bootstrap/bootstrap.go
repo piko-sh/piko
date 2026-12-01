@@ -64,7 +64,7 @@ const (
 
 // daemonBuilderFunc defines a function that builds a daemon service for a given run mode.
 // It is used as a strategy in the dispatch table pattern.
-type daemonBuilderFunc func(ctx context.Context, c *Container, deps *Dependencies) (daemon_domain.DaemonService, error)
+type daemonBuilderFunc func(ctx context.Context, c *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error)
 
 var (
 	// builders maps run mode strings to their builder functions using the Strategy pattern.
@@ -79,18 +79,18 @@ var (
 // ConfigAndContainer creates the DI container and resolves all application configuration
 // during bootstrap setup.
 //
-// Takes deps (*Dependencies) which provides core dependencies (currently just AppRouter;
-// nil is rejected).
+// Takes dependencies (*Dependencies) which supplies the application router and must be
+// non-nil.
 // Takes opts (...Option) which allows changes to container behaviour.
 //
 // Returns *Container which is the fully configured container ready to build services.
-// Returns error when deps.AppRouter is nil, or when the server configuration cannot be
-// resolved.
-func ConfigAndContainer(ctx context.Context, deps *Dependencies, opts ...Option) (*Container, error) {
+// Returns error when dependencies.AppRouter is nil, or when the server configuration
+// cannot be resolved.
+func ConfigAndContainer(ctx context.Context, dependencies *Dependencies, opts ...Option) (*Container, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal("Bootstrap Phase 1: Initialising container and resolving configuration...")
 
-	if deps.AppRouter == nil {
+	if dependencies.AppRouter == nil {
 		err := errors.New("appRouter dependency cannot be nil")
 		l.Error("Bootstrap validation failed", logger_domain.Error(err))
 		return nil, fmt.Errorf("validating bootstrap dependencies: %w", err)
@@ -148,11 +148,11 @@ func ConfigAndContainer(ctx context.Context, deps *Dependencies, opts ...Option)
 //
 // Takes runMode (string) which specifies the operating mode for builder selection.
 // Takes container (*Container) which provides the fully configured container.
-// Takes deps (*Dependencies) which supplies the required dependencies.
+// Takes dependencies (*Dependencies) which supplies the required dependencies.
 //
 // Returns daemon_domain.DaemonService which is the assembled daemon ready to run.
 // Returns error when the run mode is unknown or daemon assembly fails.
-func Daemon(ctx context.Context, runMode string, container *Container, deps *Dependencies) (daemon_domain.DaemonService, error) {
+func Daemon(ctx context.Context, runMode string, container *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal("Bootstrap Phase 2: Assembling daemon services...", logger_domain.String(logKeyRunMode, runMode))
 
@@ -166,7 +166,7 @@ func Daemon(ctx context.Context, runMode string, container *Container, deps *Dep
 	container.SetSEOProductionMode(runMode == runModeProd)
 
 	l.Internal("Selected builder, assembling daemon...", logger_domain.String(logKeyRunMode, runMode))
-	daemon, err := builder(ctx, container, deps)
+	daemon, err := builder(ctx, container, dependencies)
 	if err != nil {
 		l.Error("Daemon assembly failed", logger_domain.Error(err), logger_domain.String(logKeyRunMode, runMode))
 		return nil, fmt.Errorf("failed to build daemon for mode %s: %w", runMode, err)

@@ -627,6 +627,39 @@ func WithActionResponseCacheMaxBytes(maxBytes uint64) Option {
 	return bootstrap.WithActionResponseCacheMaxBytes(maxBytes)
 }
 
+// WithScriptFactsMemoLimit bounds how many component scripts the build coordinator keeps
+// parsed for its cache keys.
+//
+// Takes limit (int) which is the most entries kept. Zero or less keeps the default of
+// 4096.
+//
+// Returns Option which configures the limit on the container.
+func WithScriptFactsMemoLimit(limit int) Option {
+	return bootstrap.WithScriptFactsMemoLimit(limit)
+}
+
+// WithSourceDiscoveryMaxEntries bounds how many directory entries source discovery may
+// walk before it fails, guarding against runaway trees.
+//
+// Takes limit (int) which is the most entries walked. Zero or less keeps the default of
+// 1,000,000.
+//
+// Returns Option which configures the limit on the container.
+func WithSourceDiscoveryMaxEntries(limit int) Option {
+	return bootstrap.WithSourceDiscoveryMaxEntries(limit)
+}
+
+// WithTypeUniverseMaxReplaceTargetEntries bounds how many entries the type universe
+// fingerprint walks in local go.mod replace targets before it fails.
+//
+// Takes limit (int) which is the most entries walked. Zero or less keeps the default of
+// 250,000.
+//
+// Returns Option which configures the limit on the container.
+func WithTypeUniverseMaxReplaceTargetEntries(limit int) Option {
+	return bootstrap.WithTypeUniverseMaxReplaceTargetEntries(limit)
+}
+
 // WithCSSTreeShaking enables CSS tree-shaking during scaffold generation.
 //
 // When enabled, unused CSS rules (based on static HTML analysis) are removed from the

@@ -37,6 +37,8 @@ import (
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_dto"
 	"piko.sh/piko/internal/wasm/wasm_domain"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
@@ -90,27 +92,6 @@ var (
 	_ resolver_domain.ResolverPort = (*inMemoryResolver)(nil)
 )
 
-// parsePositiveInt returns the integer value of s, or an error when s is non-positive or
-// unparseable.
-//
-// Takes s (string) which is the captured digit run.
-//
-// Returns int which is the parsed positive integer.
-// Returns error when s is not a positive base-10 integer.
-func parsePositiveInt(s string) (int, error) {
-	if s == "" {
-		return 0, errors.New("empty integer")
-	}
-	value, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, err
-	}
-	if value <= 0 {
-		return 0, fmt.Errorf("non-positive integer %d", value)
-	}
-	return value, nil
-}
-
 // generatorLimits bounds memory use from caller-supplied source files.
 //
 // A zero field disables that limit.
@@ -154,13 +135,6 @@ type GeneratorAdapter struct {
 	hasConfig bool
 }
 
-var (
-	_ wasm_domain.GeneratorPort = (*GeneratorAdapter)(nil)
-)
-
-// GeneratorAdapterOption configures a GeneratorAdapter instance.
-type GeneratorAdapterOption func(*GeneratorAdapter)
-
 // NewGeneratorAdapter creates a new generator adapter with the given options.
 //
 // Takes opts (...GeneratorAdapterOption) which configure the adapter.
@@ -186,6 +160,13 @@ func NewGeneratorAdapter(opts ...GeneratorAdapterOption) *GeneratorAdapter {
 	}
 	return a
 }
+
+var (
+	_ wasm_domain.GeneratorPort = (*GeneratorAdapter)(nil)
+)
+
+// GeneratorAdapterOption configures a GeneratorAdapter instance.
+type GeneratorAdapterOption func(*GeneratorAdapter)
 
 // Generate produces code artefacts from in-memory sources.
 //
@@ -256,56 +237,6 @@ func (a *GeneratorAdapter) Generate(
 	a.pkJSEmitter.Sweep()
 
 	return response, nil
-}
-
-// validateGenerateRequest enforces caller-supplied limits.
-//
-// Takes request (*wasm_dto.GenerateFromSourcesRequest) which is the request to validate.
-// Takes limits (generatorLimits) which configures the caps.
-//
-// Returns *wasm_dto.GenerateFromSourcesResponse which is non-nil when a limit is
-// exceeded.
-func validateGenerateRequest(request *wasm_dto.GenerateFromSourcesRequest, limits generatorLimits) *wasm_dto.GenerateFromSourcesResponse {
-	fileCount := len(request.Sources)
-	if fileCount == 0 {
-		return nil
-	}
-	if limits.MaxFileCount > 0 && fileCount > limits.MaxFileCount {
-		return &wasm_dto.GenerateFromSourcesResponse{
-			Success: false,
-			Error: fmt.Sprintf("%v: %d source files exceeds limit %d",
-				errGenerateLimitsExceeded, fileCount, limits.MaxFileCount),
-			Manifest:    nil,
-			Artefacts:   nil,
-			Diagnostics: nil,
-		}
-	}
-	totalBytes := 0
-	for filePath, content := range request.Sources {
-		size := len(content)
-		if limits.MaxFileBytes > 0 && size > limits.MaxFileBytes {
-			return &wasm_dto.GenerateFromSourcesResponse{
-				Success: false,
-				Error: fmt.Sprintf("%v: source %s size %d exceeds per-file limit %d",
-					errGenerateLimitsExceeded, filePath, size, limits.MaxFileBytes),
-				Manifest:    nil,
-				Artefacts:   nil,
-				Diagnostics: nil,
-			}
-		}
-		totalBytes += size
-		if limits.MaxTotalBytes > 0 && totalBytes > limits.MaxTotalBytes {
-			return &wasm_dto.GenerateFromSourcesResponse{
-				Success: false,
-				Error: fmt.Sprintf("%v: aggregate source size exceeds limit %d",
-					errGenerateLimitsExceeded, limits.MaxTotalBytes),
-				Manifest:    nil,
-				Artefacts:   nil,
-				Diagnostics: nil,
-			}
-		}
-	}
-	return nil
 }
 
 // validateAndGetStdlib validates the adapter and returns stdlib data.
@@ -379,7 +310,9 @@ func (a *GeneratorAdapter) createGeneratorService(
 		i18nLocale = a.i18nDefaultLocale
 	}
 
-	generatorService, err := generator_domain.NewGeneratorService(pathsConfig, i18nLocale, ports, generator_domain.WithInMemoryMode())
+	generatorService, err := generator_domain.NewGeneratorService(pathsConfig, i18nLocale, ports,
+		generator_domain.WithInMemoryMode(),
+	)
 	if err != nil {
 		return nil, nil, a.errorResponse(fmt.Sprintf("failed to create generator service: %v", err))
 	}
@@ -522,54 +455,6 @@ func (a *GeneratorAdapter) compileSingleClientComponent(
 		})
 	}
 	return diagnostics
-}
-
-// locationFromError finds a parser location or a "file:line:col" prefix in an error.
-//
-// Takes err (error) which is the error returned from CompileSFC.
-// Takes sourcePath (string) which is used as the FilePath of the location.
-//
-// Returns wasm_dto.Location which contains the source path and any available position.
-func locationFromError(err error, sourcePath string) wasm_dto.Location {
-	location := wasm_dto.Location{FilePath: sourcePath, Line: 0, Column: 0}
-	if err == nil {
-		return location
-	}
-
-	message := err.Error()
-	if matches := errorPositionPattern.FindStringSubmatch(message); len(matches) >= errorPositionMinMatches {
-		if line, parseErr := parsePositiveInt(matches[errorPositionLineGroup]); parseErr == nil {
-			location.Line = line
-		}
-		if column, parseErr := parsePositiveInt(matches[errorPositionColumnGroup]); parseErr == nil {
-			location.Column = column
-		}
-	}
-	return location
-}
-
-// convertGeneratedArtefact converts one generated Go artefact, typing it by its component
-// and linking it to the component's source file.
-//
-// Takes artefact (*generator_dto.GeneratedArtefact) which is the generated file.
-// Takes sources (map[string]string) which maps Go package paths to source paths.
-//
-// Returns wasm_dto.GeneratedArtefact which is the converted artefact.
-func convertGeneratedArtefact(artefact *generator_dto.GeneratedArtefact, sources map[string]string) wasm_dto.GeneratedArtefact {
-	artefactType := wasm_dto.ArtefactTypePartial
-	sourcePath := ""
-	if component := artefact.Component; component != nil {
-		sourcePath = sources[component.CanonicalGoPackagePath]
-		if component.IsPage {
-			artefactType = wasm_dto.ArtefactTypePage
-		}
-	}
-	return wasm_dto.GeneratedArtefact{
-		Path:       artefact.SuggestedPath,
-		Content:    string(artefact.Content),
-		Type:       artefactType,
-		SourcePath: sourcePath,
-	}
 }
 
 // convertArtefacts combines generated Go, in-memory files and client JavaScript as WASM
@@ -825,6 +710,125 @@ func (r *inMemoryResolver) FindModuleBoundary(_ context.Context, importPath stri
 	return importPath, "", nil
 }
 
+// parsePositiveInt returns the integer value of s, or an error when s is non-positive or
+// unparseable.
+//
+// Takes s (string) which is the captured digit run.
+//
+// Returns int which is the parsed positive integer.
+// Returns error when s is not a positive base-10 integer.
+func parsePositiveInt(s string) (int, error) {
+	if s == "" {
+		return 0, errors.New("empty integer")
+	}
+	value, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, err
+	}
+	if value <= 0 {
+		return 0, fmt.Errorf("non-positive integer %d", value)
+	}
+	return value, nil
+}
+
+// validateGenerateRequest enforces caller-supplied limits.
+//
+// Takes request (*wasm_dto.GenerateFromSourcesRequest) which is the request to validate.
+// Takes limits (generatorLimits) which configures the caps.
+//
+// Returns *wasm_dto.GenerateFromSourcesResponse which is non-nil when a limit is
+// exceeded.
+func validateGenerateRequest(request *wasm_dto.GenerateFromSourcesRequest, limits generatorLimits) *wasm_dto.GenerateFromSourcesResponse {
+	fileCount := len(request.Sources)
+	if fileCount == 0 {
+		return nil
+	}
+	if limits.MaxFileCount > 0 && fileCount > limits.MaxFileCount {
+		return &wasm_dto.GenerateFromSourcesResponse{
+			Success: false,
+			Error: fmt.Sprintf("%v: %d source files exceeds limit %d",
+				errGenerateLimitsExceeded, fileCount, limits.MaxFileCount),
+			Manifest:    nil,
+			Artefacts:   nil,
+			Diagnostics: nil,
+		}
+	}
+	totalBytes := 0
+	for filePath, content := range request.Sources {
+		size := len(content)
+		if limits.MaxFileBytes > 0 && size > limits.MaxFileBytes {
+			return &wasm_dto.GenerateFromSourcesResponse{
+				Success: false,
+				Error: fmt.Sprintf("%v: source %s size %d exceeds per-file limit %d",
+					errGenerateLimitsExceeded, filePath, size, limits.MaxFileBytes),
+				Manifest:    nil,
+				Artefacts:   nil,
+				Diagnostics: nil,
+			}
+		}
+		totalBytes += size
+		if limits.MaxTotalBytes > 0 && totalBytes > limits.MaxTotalBytes {
+			return &wasm_dto.GenerateFromSourcesResponse{
+				Success: false,
+				Error: fmt.Sprintf("%v: aggregate source size exceeds limit %d",
+					errGenerateLimitsExceeded, limits.MaxTotalBytes),
+				Manifest:    nil,
+				Artefacts:   nil,
+				Diagnostics: nil,
+			}
+		}
+	}
+	return nil
+}
+
+// locationFromError finds a parser location or a "file:line:col" prefix in an error.
+//
+// Takes err (error) which is the error returned from CompileSFC.
+// Takes sourcePath (string) which is used as the FilePath of the location.
+//
+// Returns wasm_dto.Location which contains the source path and any available position.
+func locationFromError(err error, sourcePath string) wasm_dto.Location {
+	location := wasm_dto.Location{FilePath: sourcePath, Line: 0, Column: 0}
+	if err == nil {
+		return location
+	}
+
+	message := err.Error()
+	if matches := errorPositionPattern.FindStringSubmatch(message); len(matches) >= errorPositionMinMatches {
+		if line, parseErr := parsePositiveInt(matches[errorPositionLineGroup]); parseErr == nil {
+			location.Line = line
+		}
+		if column, parseErr := parsePositiveInt(matches[errorPositionColumnGroup]); parseErr == nil {
+			location.Column = column
+		}
+	}
+	return location
+}
+
+// convertGeneratedArtefact converts one generated Go artefact, typing it by its component
+// and linking it to the component's source file.
+//
+// Takes artefact (*generator_dto.GeneratedArtefact) which is the generated file.
+// Takes sources (map[string]string) which maps Go package paths to source paths.
+//
+// Returns wasm_dto.GeneratedArtefact which is the converted artefact.
+func convertGeneratedArtefact(artefact *generator_dto.GeneratedArtefact, sources map[string]string) wasm_dto.GeneratedArtefact {
+	artefactType := wasm_dto.ArtefactTypePartial
+	sourcePath := ""
+	if component := artefact.Component; component != nil {
+		sourcePath = sources[component.CanonicalGoPackagePath]
+		if component.IsPage {
+			artefactType = wasm_dto.ArtefactTypePage
+		}
+	}
+	return wasm_dto.GeneratedArtefact{
+		Path:       artefact.SuggestedPath,
+		Content:    string(artefact.Content),
+		Type:       artefactType,
+		SourcePath: sourcePath,
+	}
+}
+
 // WithStdlibDataGetter sets a function to fetch the pre-bundled standard library type
 // data.
 //
@@ -920,19 +924,32 @@ func newInMemoryResolver(moduleName string, baseDir string) *inMemoryResolver {
 	}
 }
 
-// newSourceEntryPoint builds the entry point for one playground source file, marking it
-// as a page when it lives under a pages directory.
+// newSourceEntryPoint classifies a playground source using the project layout.
+//
+// An unrecognised .pk file or invalid error-page name falls back to a private, non-page
+// entry point.
 //
 // Takes moduleName (string) which prefixes the entry point path.
 // Takes sourcePath (string) which is the source file's path within the module.
 //
 // Returns annotator_dto.EntryPoint which describes the source file.
 func newSourceEntryPoint(moduleName, sourcePath string) annotator_dto.EntryPoint {
-	entryPoint := annotator_dto.EntryPoint{}
-	entryPoint.Path = moduleName + "/" + sourcePath
-	entryPoint.IsPage = strings.Contains("/"+sourcePath, "/pages/")
-	entryPoint.IsPublic = strings.HasPrefix(sourcePath, "pages/")
-	return entryPoint
+	entryPoint, _, ok, err := playgroundClassifier(moduleName).Classify(sourcePath)
+	if ok && err == nil {
+		return entryPoint
+	}
+	unplaced := annotator_dto.EntryPoint{}
+	unplaced.Path = moduleName + "/" + sourcePath
+	return unplaced
+}
+
+// playgroundClassifier classifies playground sources under the default project layout.
+//
+// Takes moduleName (string) which prefixes entry point paths.
+//
+// Returns *sourceset_domain.Classifier which classifies playground files.
+func playgroundClassifier(moduleName string) *sourceset_domain.Classifier {
+	return sourceset_domain.NewClassifier(sourceset_dto.DefaultLayout("", moduleName))
 }
 
 // manifestSourcePaths maps component package paths to the manifest's source paths.

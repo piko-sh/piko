@@ -19,7 +19,6 @@
 package daemon_domain
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
@@ -30,20 +29,20 @@ import (
 
 type daemonTestBuilder struct {
 	mockSignalNotifier *MockSignalNotifier
-	deps               DaemonServiceDeps
+	dependencies       DaemonServiceDependencies
 }
 
 func newDaemonTestBuilder() *daemonTestBuilder {
 	return &daemonTestBuilder{
-		deps:               defaultTestDeps(),
+		dependencies:       defaultTestDependencies(),
 		mockSignalNotifier: nil,
 	}
 }
 
-func defaultTestDeps() DaemonServiceDeps {
-	deps := DaemonServiceDeps{}
-	deps.DaemonConfig = defaultTestDaemonConfig()
-	return deps
+func defaultTestDependencies() DaemonServiceDependencies {
+	dependencies := DaemonServiceDependencies{}
+	dependencies.DaemonConfig = defaultTestDaemonConfig()
+	return dependencies
 }
 
 func defaultTestDaemonConfig() DaemonConfig {
@@ -53,39 +52,39 @@ func defaultTestDaemonConfig() DaemonConfig {
 }
 
 func (b *daemonTestBuilder) WithPort(port string) *daemonTestBuilder {
-	b.deps.DaemonConfig.NetworkPort = port
+	b.dependencies.DaemonConfig.NetworkPort = port
 	return b
 }
 
 func (b *daemonTestBuilder) WithServer(server ServerAdapter) *daemonTestBuilder {
-	b.deps.Server = server
+	b.dependencies.Server = server
 	return b
 }
 
 func (b *daemonTestBuilder) WithRouter(router http.Handler) *daemonTestBuilder {
-	b.deps.FinalRouter = router
+	b.dependencies.FinalRouter = router
 	return b
 }
 
 func (b *daemonTestBuilder) WithHealthServer(server ServerAdapter) *daemonTestBuilder {
-	b.deps.HealthServer = server
+	b.dependencies.HealthServer = server
 	return b
 }
 
 func (b *daemonTestBuilder) WithHealthRouter(router http.Handler) *daemonTestBuilder {
-	b.deps.HealthRouter = router
+	b.dependencies.HealthRouter = router
 	return b
 }
 
 func (b *daemonTestBuilder) WithSignalNotifier(notifier SignalNotifier) *daemonTestBuilder {
-	b.deps.SignalNotifier = notifier
+	b.dependencies.SignalNotifier = notifier
 	return b
 }
 
 func (b *daemonTestBuilder) WithMockSignalNotifier() *daemonTestBuilder {
 	mock := NewMockSignalNotifier()
 	b.mockSignalNotifier = mock
-	b.deps.SignalNotifier = mock
+	b.dependencies.SignalNotifier = mock
 	return b
 }
 
@@ -94,26 +93,26 @@ func (b *daemonTestBuilder) GetMockSignalNotifier() *MockSignalNotifier {
 }
 
 func (b *daemonTestBuilder) WithSEOService(seo SEOServicePort) *daemonTestBuilder {
-	b.deps.SEOService = seo
+	b.dependencies.SEOService = seo
 	return b
 }
 
 func (b *daemonTestBuilder) WithDrainSignaller(ds DrainSignaller) *daemonTestBuilder {
-	b.deps.DrainSignaller = ds
+	b.dependencies.DrainSignaller = ds
 	return b
 }
 
 func (b *daemonTestBuilder) WithShutdownDrainDelay(d time.Duration) *daemonTestBuilder {
-	b.deps.DaemonConfig.ShutdownDrainDelay = d
+	b.dependencies.DaemonConfig.ShutdownDrainDelay = d
 	return b
 }
 
 func (b *daemonTestBuilder) Build() DaemonService {
-	return NewService(context.Background(), &b.deps)
+	return NewService(&b.dependencies)
 }
 
-func (b *daemonTestBuilder) GetDeps() *DaemonServiceDeps {
-	return &b.deps
+func (b *daemonTestBuilder) GetDependencies() *DaemonServiceDependencies {
+	return &b.dependencies
 }
 
 func TestNewDaemonTestBuilder_ReturnsBuilder(t *testing.T) {
@@ -130,7 +129,7 @@ func TestDaemonTestBuilder_WithPort(t *testing.T) {
 
 	builder := newDaemonTestBuilder().WithPort("9000")
 
-	assert.Equal(t, "9000", builder.deps.DaemonConfig.NetworkPort, "Expected Port '9000'")
+	assert.Equal(t, "9000", builder.dependencies.DaemonConfig.NetworkPort, "Expected Port '9000'")
 }
 
 func TestDaemonTestBuilder_WithServer(t *testing.T) {
@@ -139,7 +138,7 @@ func TestDaemonTestBuilder_WithServer(t *testing.T) {
 	mockServer := &MockServerAdapter{}
 	builder := newDaemonTestBuilder().WithServer(mockServer)
 
-	assert.Same(t, mockServer, builder.deps.Server, "Expected Server to be set")
+	assert.Same(t, mockServer, builder.dependencies.Server, "Expected Server to be set")
 }
 
 func TestDaemonTestBuilder_WithRouter(t *testing.T) {
@@ -148,7 +147,7 @@ func TestDaemonTestBuilder_WithRouter(t *testing.T) {
 	mockRouter := http.NewServeMux()
 	builder := newDaemonTestBuilder().WithRouter(mockRouter)
 
-	assert.Same(t, mockRouter, builder.deps.FinalRouter, "Expected FinalRouter to be set")
+	assert.Same(t, mockRouter, builder.dependencies.FinalRouter, "Expected FinalRouter to be set")
 }
 
 func TestDaemonTestBuilder_WithHealthServer(t *testing.T) {
@@ -157,7 +156,7 @@ func TestDaemonTestBuilder_WithHealthServer(t *testing.T) {
 	mockServer := &MockServerAdapter{}
 	builder := newDaemonTestBuilder().WithHealthServer(mockServer)
 
-	assert.Same(t, mockServer, builder.deps.HealthServer, "Expected HealthServer to be set")
+	assert.Same(t, mockServer, builder.dependencies.HealthServer, "Expected HealthServer to be set")
 }
 
 func TestDaemonTestBuilder_WithHealthRouter(t *testing.T) {
@@ -166,7 +165,7 @@ func TestDaemonTestBuilder_WithHealthRouter(t *testing.T) {
 	mockRouter := http.NewServeMux()
 	builder := newDaemonTestBuilder().WithHealthRouter(mockRouter)
 
-	assert.Same(t, mockRouter, builder.deps.HealthRouter, "Expected HealthRouter to be set")
+	assert.Same(t, mockRouter, builder.dependencies.HealthRouter, "Expected HealthRouter to be set")
 }
 
 func TestDaemonTestBuilder_WithSignalNotifier(t *testing.T) {
@@ -175,7 +174,7 @@ func TestDaemonTestBuilder_WithSignalNotifier(t *testing.T) {
 	mockNotifier := NewMockSignalNotifier()
 	builder := newDaemonTestBuilder().WithSignalNotifier(mockNotifier)
 
-	assert.Same(t, mockNotifier, builder.deps.SignalNotifier, "Expected SignalNotifier to be set")
+	assert.Same(t, mockNotifier, builder.dependencies.SignalNotifier, "Expected SignalNotifier to be set")
 }
 
 func TestDaemonTestBuilder_WithMockSignalNotifier(t *testing.T) {
@@ -184,7 +183,7 @@ func TestDaemonTestBuilder_WithMockSignalNotifier(t *testing.T) {
 	builder := newDaemonTestBuilder().WithMockSignalNotifier()
 
 	require.NotNil(t, builder.mockSignalNotifier, "Expected mockSignalNotifier to be created")
-	assert.Same(t, builder.mockSignalNotifier, builder.deps.SignalNotifier,
+	assert.Same(t, builder.mockSignalNotifier, builder.dependencies.SignalNotifier,
 		"Expected SignalNotifier to be set to the mock")
 }
 
@@ -214,7 +213,7 @@ func TestDaemonTestBuilder_WithSEOService(t *testing.T) {
 	mockSEO := &MockSEOService{}
 	builder := newDaemonTestBuilder().WithSEOService(mockSEO)
 
-	assert.Same(t, mockSEO, builder.deps.SEOService, "Expected SEOService to be set")
+	assert.Same(t, mockSEO, builder.dependencies.SEOService, "Expected SEOService to be set")
 }
 
 func TestDaemonTestBuilder_Build(t *testing.T) {
@@ -225,13 +224,13 @@ func TestDaemonTestBuilder_Build(t *testing.T) {
 	require.NotNil(t, service, "Expected Build to return a service")
 }
 
-func TestDaemonTestBuilder_GetDeps(t *testing.T) {
+func TestDaemonTestBuilder_GetDependencies(t *testing.T) {
 	t.Parallel()
 
 	builder := newDaemonTestBuilder()
-	deps := builder.GetDeps()
+	dependencies := builder.GetDependencies()
 
-	require.NotNil(t, deps, "Expected GetDeps to return non-nil")
+	require.NotNil(t, dependencies, "Expected GetDeps to return non-nil")
 }
 
 func TestDaemonTestBuilder_FluentChaining(t *testing.T) {
@@ -250,10 +249,10 @@ func TestDaemonTestBuilder_FluentChaining(t *testing.T) {
 	assert.NotNil(t, service, "Expected fluent chaining to work")
 }
 
-func TestDefaultTestDeps_ReturnsValidDeps(t *testing.T) {
+func TestDefaultTestDependencies_ReturnsValidDependencies(t *testing.T) {
 	t.Parallel()
 
-	deps := defaultTestDeps()
+	dependencies := defaultTestDependencies()
 
-	assert.Equal(t, "8080", deps.DaemonConfig.NetworkPort, "Expected NetworkPort to be '8080'")
+	assert.Equal(t, "8080", dependencies.DaemonConfig.NetworkPort, "Expected NetworkPort to be '8080'")
 }

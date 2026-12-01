@@ -189,10 +189,10 @@ func (p *componentAnnotationPipeline) runPropDataSourceLinking(ctx context.Conte
 // transform and receives the computed asset dependencies and custom tags.
 func (p *componentAnnotationPipeline) runFinalTransformations(ctx context.Context, analysisResult *annotator_dto.AnnotationResult) {
 	resolver := p.service.getEffectiveResolver(p.options)
-	assetDeps, customTags, usesCaptcha, diagnostics := performFinalTransformations(
+	assetDependencies, customTags, usesCaptcha, diagnostics := performFinalTransformations(
 		ctx, analysisResult.AnnotatedAST, resolver, p.service.pathsConfig, &p.service.assetsConfig, p.service.fsReader, p.componentRegistry)
-	analysisResult.AssetDependencies = assetDeps
-	analysisResult.SitemapImageURLs = collectSitemapImageURLs(assetDeps, p.service.pathsConfig)
+	analysisResult.AssetDependencies = assetDependencies
+	analysisResult.SitemapImageURLs = collectSitemapImageURLs(assetDependencies, p.service.pathsConfig)
 	analysisResult.CustomTags = customTags
 	analysisResult.UsesCaptcha = usesCaptcha
 	analysisResult.SitemapNoindex = p.vc.Source.SitemapNoindex

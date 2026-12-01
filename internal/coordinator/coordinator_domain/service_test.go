@@ -34,6 +34,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
 )
@@ -323,7 +324,7 @@ func TestCoordinatorService(t *testing.T) {
 
 			h.cache.getError = ErrCacheMiss
 
-			result, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			result, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 
 			require.NoError(t, err)
 			assert.Same(t, h.annotator.ResultToReturn, result, "Should return the result from the annotator")
@@ -338,10 +339,10 @@ func TestCoordinatorService(t *testing.T) {
 			h := newTestHarness(t)
 			defer h.service.Shutdown(context.Background())
 
-			inputHash, _, _ := h.service.calculateInputHash(context.Background(), h.entryPoints, &buildOptions{})
+			inputHash, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, Kind: coordinator_dto.RequestFull})
 			h.cache.setArgs[inputHash] = h.annotator.ResultToReturn
 
-			result, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			result, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 
 			require.NoError(t, err)
 			assert.Same(t, h.annotator.ResultToReturn, result, "Should return the cached result")
@@ -354,14 +355,14 @@ func TestCoordinatorService(t *testing.T) {
 			defer h.service.Shutdown(context.Background())
 			h.cache.getError = ErrCacheMiss
 
-			_, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			_, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.NoError(t, err)
 
 			h.fsReader.setFile("/project/components/card.pk", []byte("new content"))
 			h.sandbox.AddFile("components/card.pk", []byte("new content"))
 			newEntryPoints := append(h.entryPoints, annotator_dto.EntryPoint{Path: "test-module/components/card.pk"})
 
-			_, err = h.service.GetOrBuildProject(context.Background(), newEntryPoints)
+			_, err = h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(newEntryPoints, ""))
 			require.NoError(t, err)
 
 			assert.Equal(t, 2, h.annotator.GetCallCount(), "A new build should be triggered when inputs change")
@@ -377,7 +378,7 @@ func TestCoordinatorService(t *testing.T) {
 			resultA := &annotator_dto.ProjectAnnotationResult{}
 			h.annotator.setResult(resultA)
 
-			res1, err1 := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			res1, err1 := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.NoError(t, err1)
 			assert.Same(t, resultA, res1)
 			assert.Equal(t, 1, h.annotator.GetCallCount(), "Annotator should be called for the first build")
@@ -388,7 +389,7 @@ func TestCoordinatorService(t *testing.T) {
 			resultB := &annotator_dto.ProjectAnnotationResult{}
 			h.annotator.setResult(resultB)
 
-			res2, err2 := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			res2, err2 := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.NoError(t, err2)
 			assert.Same(t, resultB, res2)
 			assert.Equal(t, 2, h.annotator.GetCallCount(), "Annotator should be called again for the changed content")
@@ -397,7 +398,7 @@ func TestCoordinatorService(t *testing.T) {
 			h.fsReader.setFile("/project/pages/index.pk", []byte(contentA))
 			h.annotator.setResult(resultA)
 
-			res3, err3 := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			res3, err3 := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.NoError(t, err3)
 			assert.Same(t, resultA, res3, "Should return the original cached result for State A")
 			assert.Equal(t, 2, h.annotator.GetCallCount(), "Annotator should NOT be called on the undo, it should be a cache hit")
@@ -423,7 +424,7 @@ func TestCoordinatorService(t *testing.T) {
 
 			for range numGoroutines {
 				wg.Go(func() {
-					buildResult, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+					buildResult, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 					require.NoError(t, err)
 					results <- buildResult
 				})
@@ -449,7 +450,7 @@ func TestCoordinatorService(t *testing.T) {
 			h.service.debounceDuration = 50 * time.Millisecond
 			h.annotator.setBuildDelay(20 * time.Millisecond)
 
-			h.service.RequestRebuild(context.Background(), h.entryPoints)
+			h.service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 
 			time.Sleep(100 * time.Millisecond)
 
@@ -462,7 +463,7 @@ func TestCoordinatorService(t *testing.T) {
 			h.service.debounceDuration = 200 * time.Millisecond
 
 			for range 5 {
-				h.service.RequestRebuild(context.Background(), h.entryPoints)
+				h.service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 				time.Sleep(20 * time.Millisecond)
 			}
 
@@ -482,10 +483,10 @@ func TestCoordinatorService(t *testing.T) {
 			h.cache.getError = ErrCacheMiss
 			var wg sync.WaitGroup
 
-			h.service.RequestRebuild(context.Background(), h.entryPoints)
+			h.service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 
 			wg.Go(func() {
-				_, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+				_, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 				require.NoError(t, err)
 			})
 
@@ -506,7 +507,7 @@ func TestCoordinatorService(t *testing.T) {
 
 			h.service.debounceDuration = 50 * time.Millisecond
 			h.annotator.setBuildDelay(100 * time.Millisecond)
-			h.service.RequestRebuild(context.Background(), h.entryPoints)
+			h.service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			time.Sleep(10 * time.Millisecond)
 
 			assert.Equal(t, stateBuilding, h.service.GetStatus().State, "State should be Building after trigger")
@@ -527,7 +528,7 @@ func TestCoordinatorService(t *testing.T) {
 			buildErr := errors.New("annotator failed")
 			h.annotator.setError(buildErr)
 
-			_, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			_, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.Error(t, err)
 
 			status := h.service.GetStatus()
@@ -543,8 +544,8 @@ func TestCoordinatorService(t *testing.T) {
 
 			h.service.lastTriggerTime = time.Now()
 
-			h.service.RequestRebuild(context.Background(), h.entryPoints)
-			h.service.Shutdown(context.Background())
+			h.service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
+			h.service.Shutdown(t.Context())
 
 			time.Sleep(600 * time.Millisecond)
 
@@ -557,8 +558,8 @@ func TestCoordinatorService(t *testing.T) {
 			h := newTestHarness(t)
 			defer h.service.Shutdown(context.Background())
 
-			hash1, _, _ := h.service.calculateInputHash(context.Background(), h.entryPoints, &buildOptions{})
-			hash2, _, _ := h.service.calculateInputHash(context.Background(), h.entryPoints, &buildOptions{})
+			hash1, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, Kind: coordinator_dto.RequestFull})
+			hash2, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, Kind: coordinator_dto.RequestFull})
 			assert.Equal(t, hash1, hash2)
 		})
 
@@ -566,9 +567,9 @@ func TestCoordinatorService(t *testing.T) {
 			h := newTestHarness(t)
 			defer h.service.Shutdown(context.Background())
 
-			hash1, _, _ := h.service.calculateInputHash(context.Background(), h.entryPoints, &buildOptions{})
+			hash1, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, Kind: coordinator_dto.RequestFull})
 			h.fsReader.setFile("/project/pages/index.pk", []byte("new different content"))
-			hash2, _, _ := h.service.calculateInputHash(context.Background(), h.entryPoints, &buildOptions{})
+			hash2, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, Kind: coordinator_dto.RequestFull})
 			assert.NotEqual(t, hash1, hash2)
 		})
 
@@ -576,11 +577,11 @@ func TestCoordinatorService(t *testing.T) {
 			h := newTestHarness(t)
 			defer h.service.Shutdown(context.Background())
 
-			hash1, _, _ := h.service.calculateInputHash(context.Background(), h.entryPoints, &buildOptions{})
+			hash1, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, Kind: coordinator_dto.RequestFull})
 			newEntryPoints := append(h.entryPoints, annotator_dto.EntryPoint{Path: "test-module/pages/about.pk"})
 			h.fsReader.setFile("/project/pages/about.pk", []byte("about page"))
 			h.sandbox.AddFile("pages/about.pk", []byte("about page"))
-			hash2, _, _ := h.service.calculateInputHash(context.Background(), newEntryPoints, &buildOptions{})
+			hash2, _, _ := h.service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: newEntryPoints, Kind: coordinator_dto.RequestFull})
 			assert.NotEqual(t, hash1, hash2)
 		})
 
@@ -596,7 +597,7 @@ func TestCoordinatorService(t *testing.T) {
 			defer unsubscribe()
 
 			causationID := "file-save-event-123"
-			_, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints, WithCausationID(causationID))
+			_, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, causationID))
 			require.NoError(t, err)
 
 			select {
@@ -612,7 +613,7 @@ func TestCoordinatorService(t *testing.T) {
 			h := newTestHarness(t)
 			defer h.service.Shutdown(context.Background())
 
-			_, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints, WithCausationID("initial-build"))
+			_, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, "initial-build"))
 			require.NoError(t, err)
 			assert.Equal(t, 1, h.annotator.GetCallCount())
 
@@ -620,7 +621,7 @@ func TestCoordinatorService(t *testing.T) {
 			defer unsubscribe()
 
 			causationID := "browser-refresh-456"
-			_, err = h.service.GetOrBuildProject(context.Background(), h.entryPoints, WithCausationID(causationID))
+			_, err = h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, causationID))
 			require.NoError(t, err)
 			assert.Equal(t, 1, h.annotator.GetCallCount(), "Annotator should not be called again on cache hit")
 
@@ -640,13 +641,13 @@ func TestCoordinatorService(t *testing.T) {
 
 			h.annotator.setBuildDelay(500 * time.Millisecond)
 
-			ctx, cancel := context.WithCancelCause(context.Background())
+			ctx, cancel := context.WithCancelCause(t.Context())
 
 			var wg sync.WaitGroup
 			var buildErr error
 
 			wg.Go(func() {
-				_, buildErr = h.service.GetOrBuildProject(ctx, h.entryPoints)
+				_, buildErr = h.service.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			})
 
 			time.Sleep(50 * time.Millisecond)
@@ -660,7 +661,7 @@ func TestCoordinatorService(t *testing.T) {
 			time.Sleep(10 * time.Millisecond)
 
 			h.annotator.setBuildDelay(0)
-			result, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			result, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.NoError(t, err)
 			assert.NotNil(t, result)
 		})
@@ -670,12 +671,12 @@ func TestCoordinatorService(t *testing.T) {
 			defer h.service.Shutdown(context.Background())
 
 			h.annotator.setBuildDelay(200 * time.Millisecond)
-			ctx1, cancel1 := context.WithCancelCause(context.Background())
+			ctx1, cancel1 := context.WithCancelCause(t.Context())
 
 			var wg sync.WaitGroup
 
 			wg.Go(func() {
-				_, _ = h.service.GetOrBuildProject(ctx1, h.entryPoints)
+				_, _ = h.service.GetOrBuildProject(ctx1, coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			})
 
 			time.Sleep(50 * time.Millisecond)
@@ -685,9 +686,23 @@ func TestCoordinatorService(t *testing.T) {
 			h.fsReader.setFile("/project/pages/index.pk", []byte("new content"))
 			h.annotator.setBuildDelay(0)
 
-			result, err := h.service.GetOrBuildProject(context.Background(), h.entryPoints)
+			result, err := h.service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(h.entryPoints, ""))
 			require.NoError(t, err)
 			assert.NotNil(t, result)
 		})
 	})
+}
+
+func TestShutdown_IsSafeToCallTwiceConcurrently(t *testing.T) {
+	h := newTestHarness(t)
+
+	var group sync.WaitGroup
+	for range 2 {
+		group.Go(func() {
+			assert.NotPanics(t, func() { h.service.Shutdown(t.Context()) })
+		})
+	}
+	group.Wait()
+
+	assert.NotPanics(t, func() { h.service.Shutdown(t.Context()) }, "a later call returns at once")
 }

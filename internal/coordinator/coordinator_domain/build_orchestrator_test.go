@@ -65,7 +65,7 @@ func TestGetOrBuildProject_NoEntryPoints(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 
-	result, err := service.GetOrBuildProject(ctx, nil)
+	result, err := service.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(nil, ""))
 
 	require.NoError(t, err)
 	assert.Nil(t, result, "an empty entry-point set must short-circuit to a nil result without enqueuing a build")
@@ -148,7 +148,7 @@ func TestNewService_ReturnsCoordinatorService(t *testing.T) {
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
 
 	service := NewService(
-		context.Background(),
+		t.Context(),
 		&mockAnnotator{},
 		newMockCache(),
 		newMockIntrospectionCache(),
@@ -177,7 +177,7 @@ func TestNewService_ReturnsCoordinatorService(t *testing.T) {
 	assert.Equal(t, 100*time.Millisecond, concrete.debounceDuration)
 	assert.Equal(t, 10*time.Second, concrete.maxBuildWaitDuration)
 
-	service.Shutdown(context.Background())
+	service.Shutdown(t.Context())
 }
 
 func TestNewService_BuildLoopIsRunning(t *testing.T) {
@@ -186,7 +186,7 @@ func TestNewService_BuildLoopIsRunning(t *testing.T) {
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
 
 	service := NewService(
-		context.Background(),
+		t.Context(),
 		&mockAnnotator{},
 		newMockCache(),
 		newMockIntrospectionCache(),
@@ -212,7 +212,7 @@ func TestNewService_BuildLoopIsRunning(t *testing.T) {
 		t.Fatal("expected *coordinatorService")
 	}
 
-	concrete.Shutdown(context.Background())
+	concrete.Shutdown(t.Context())
 }
 
 func TestNewService_WithAllOptions(t *testing.T) {
@@ -220,12 +220,11 @@ func TestNewService_WithAllOptions(t *testing.T) {
 
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
 	fhCache := newMockFileHashCache()
-	emitter := &mockCodeEmitter{}
 	diagOut := &mockDiagnosticOutput{}
 	mockClock := clock.NewMockClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
 	service := NewService(
-		context.Background(),
+		t.Context(),
 		&mockAnnotator{},
 		newMockCache(),
 		newMockIntrospectionCache(),
@@ -245,7 +244,6 @@ func TestNewService_WithAllOptions(t *testing.T) {
 		},
 		WithBaseDirSandbox(sandbox),
 		WithFileHashCache(fhCache),
-		WithCodeEmitter(emitter),
 		WithDiagnosticOutput(diagOut),
 		WithDebounceDuration(200*time.Millisecond),
 		WithMaxBuildWaitDuration(5*time.Second),
@@ -257,13 +255,12 @@ func TestNewService_WithAllOptions(t *testing.T) {
 		t.Fatal("expected *coordinatorService")
 	}
 	assert.Same(t, fhCache, concrete.fileHashCache)
-	assert.Same(t, emitter, concrete.codeEmitter)
 	assert.Same(t, diagOut, concrete.diagnosticOutput)
 	assert.Same(t, sandbox, concrete.baseDirSandbox)
 	assert.Equal(t, 200*time.Millisecond, concrete.debounceDuration)
 	assert.Equal(t, 5*time.Second, concrete.maxBuildWaitDuration)
 
-	service.Shutdown(context.Background())
+	service.Shutdown(t.Context())
 }
 
 func TestCheckCacheHit_Hit(t *testing.T) {
@@ -294,13 +291,14 @@ func TestCheckCacheHit_Hit(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 	buildOpts.CausationID = "cause-1"
 
-	result := service.checkCacheHit(context.Background(), noopSpan(), "test-hash", buildOpts)
+	outcome, hit := service.checkCacheHit(t.Context(), noopSpan(), &preparedSources{inputHash: "test-hash", generation: coordinator_dto.BuildGeneration{Seq: 1, Kind: coordinator_dto.RequestFull}}, buildOpts)
 
-	require.NotNil(t, result)
-	assert.Same(t, expected, result)
+	require.True(t, hit)
+	assert.Same(t, expected, outcome.Result)
+	assert.False(t, outcome.Generation.IsZero(), "a served hit is numbered")
 	assert.Equal(t, stateReady, service.GetStatus().State)
 }
 
@@ -330,11 +328,12 @@ func TestCheckCacheHit_Miss(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 
-	result := service.checkCacheHit(context.Background(), noopSpan(), "nonexistent-hash", buildOpts)
+	outcome, hit := service.checkCacheHit(t.Context(), noopSpan(), &preparedSources{inputHash: "nonexistent-hash", generation: coordinator_dto.BuildGeneration{Seq: 1, Kind: coordinator_dto.RequestFull}}, buildOpts)
 
-	assert.Nil(t, result)
+	assert.False(t, hit)
+	assert.Nil(t, outcome.Result)
 }
 
 func TestCheckCacheHit_CacheError(t *testing.T) {
@@ -364,11 +363,12 @@ func TestCheckCacheHit_CacheError(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 
-	result := service.checkCacheHit(context.Background(), noopSpan(), "test-hash", buildOpts)
+	outcome, hit := service.checkCacheHit(t.Context(), noopSpan(), &preparedSources{inputHash: "test-hash", generation: coordinator_dto.BuildGeneration{Seq: 1, Kind: coordinator_dto.RequestFull}}, buildOpts)
 
-	assert.Nil(t, result)
+	assert.False(t, hit)
+	assert.Nil(t, outcome.Result)
 }
 
 func TestCheckTier1Cache_CacheMiss(t *testing.T) {
@@ -417,7 +417,7 @@ package pages
 		FaultTolerant: false,
 	}
 
-	result := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	result := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	assert.False(t, result.useFastPath)
 	assert.Nil(t, result.entry)
@@ -471,7 +471,7 @@ package pages
 		FaultTolerant: false,
 	}
 
-	firstResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	firstResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 	require.False(t, firstResult.useFastPath)
 
 	entry := &IntrospectionCacheEntry{
@@ -484,10 +484,10 @@ package pages
 		Timestamp:    time.Now(),
 		Version:      CurrentIntrospectionCacheVersion,
 	}
-	err := introCache.Set(context.Background(), firstResult.introspectionHash, entry)
+	err := introCache.Set(t.Context(), firstResult.introspectionHash, entry)
 	require.NoError(t, err)
 
-	secondResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	secondResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	assert.True(t, secondResult.useFastPath)
 	assert.NotNil(t, secondResult.entry)
@@ -542,7 +542,7 @@ func TestCheckTier1Cache_CacheHit_SubsetGraphIsStale(t *testing.T) {
 		},
 	}
 
-	firstResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	firstResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 	require.False(t, firstResult.useFastPath)
 
 	subsetEntry := &IntrospectionCacheEntry{
@@ -555,9 +555,9 @@ func TestCheckTier1Cache_CacheHit_SubsetGraphIsStale(t *testing.T) {
 		Timestamp:    time.Now(),
 		Version:      CurrentIntrospectionCacheVersion,
 	}
-	require.NoError(t, introCache.Set(context.Background(), firstResult.introspectionHash, subsetEntry))
+	require.NoError(t, introCache.Set(t.Context(), firstResult.introspectionHash, subsetEntry))
 
-	subsetResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	subsetResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	assert.False(t, subsetResult.useFastPath, "a graph built from a subset of the entry points must not serve the fast path")
 	assert.Nil(t, subsetResult.entry)
@@ -577,9 +577,9 @@ func TestCheckTier1Cache_CacheHit_SubsetGraphIsStale(t *testing.T) {
 		Timestamp:    time.Now(),
 		Version:      CurrentIntrospectionCacheVersion,
 	}
-	require.NoError(t, introCache.Set(context.Background(), firstResult.introspectionHash, fullEntry))
+	require.NoError(t, introCache.Set(t.Context(), firstResult.introspectionHash, fullEntry))
 
-	fullResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	fullResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	assert.True(t, fullResult.useFastPath, "a graph covering every file-backed entry point must serve the fast path")
 	assert.Same(t, fullEntry, fullResult.entry)
@@ -631,7 +631,7 @@ package pages
 		FaultTolerant: false,
 	}
 
-	firstResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	firstResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	entry := &IntrospectionCacheEntry{
 		VirtualModule:  &annotator_dto.VirtualModule{},
@@ -641,10 +641,10 @@ package pages
 		Timestamp:      time.Now(),
 		Version:        CurrentIntrospectionCacheVersion,
 	}
-	err := introCache.Set(context.Background(), firstResult.introspectionHash, entry)
+	err := introCache.Set(t.Context(), firstResult.introspectionHash, entry)
 	require.NoError(t, err)
 
-	secondResult := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	secondResult := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	assert.False(t, secondResult.useFastPath)
 	assert.Nil(t, secondResult.entry)
@@ -697,7 +697,7 @@ package pages
 		FaultTolerant: false,
 	}
 
-	result := service.checkTier1Cache(context.Background(), noopSpan(), request)
+	result := service.checkTier1Cache(t.Context(), noopSpan(), request)
 
 	assert.False(t, result.useFastPath)
 	assert.Nil(t, result.entry)
@@ -739,9 +739,9 @@ func TestCalculateHashForBuild_Success(t *testing.T) {
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 
-	hash, err := service.calculateHashForBuild(context.Background(), noopSpan(), entryPoints, buildOpts)
+	hash, err := service.calculateHashForBuild(t.Context(), noopSpan(), requestWithEntryPoints(buildOpts, entryPoints))
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, hash)
@@ -773,15 +773,15 @@ func TestCalculateHashForBuild_ContextCancelled(t *testing.T) {
 		applyCoordinatorOptions(WithBaseDirSandbox(sandbox)),
 	)
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
 
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/missing.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 
-	_, err := service.calculateHashForBuild(ctx, noopSpan(), entryPoints, buildOpts)
+	_, err := service.calculateHashForBuild(ctx, noopSpan(), requestWithEntryPoints(buildOpts, entryPoints))
 
 	assert.Error(t, err)
 }
@@ -822,9 +822,8 @@ func TestCalculateInputHash_Success(t *testing.T) {
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
 
-	hash, contents, err := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
+	hash, contents, err := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, hash)
@@ -868,10 +867,9 @@ func TestCalculateInputHash_Deterministic(t *testing.T) {
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
 
-	hash1, _, err1 := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
-	hash2, _, err2 := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
+	hash1, _, err1 := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
+	hash2, _, err2 := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 
 	require.NoError(t, err1)
 	require.NoError(t, err2)
@@ -914,14 +912,13 @@ func TestCalculateInputHash_ChangedContent(t *testing.T) {
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
 
-	hash1, _, err1 := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
+	hash1, _, err1 := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 	require.NoError(t, err1)
 
 	fsReader.Files["/project/pages/index.pk"] = []byte("modified content")
 
-	hash2, _, err2 := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
+	hash2, _, err2 := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 	require.NoError(t, err2)
 
 	assert.NotEqual(t, hash1, hash2)
@@ -969,12 +966,9 @@ package pages
 	)
 	service.baseDirSandboxPath = "/project"
 
-	entryPoints := []annotator_dto.EntryPoint{
-		{Path: "test-module/pages/index.pk", IsPage: true},
-	}
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 
-	hash, scriptHashes, err := service.calculateIntrospectionHash(context.Background(), entryPoints, buildOpts)
+	hash, scriptHashes, err := service.calculateIntrospectionHash(t.Context(), buildOpts)
 
 	require.NoError(t, err)
 	assert.NotEmpty(t, hash)
@@ -1020,12 +1014,9 @@ package pages
 		applyCoordinatorOptions(WithBaseDirSandbox(sandbox)),
 	)
 
-	entryPoints := []annotator_dto.EntryPoint{
-		{Path: "test-module/pages/index.pk", IsPage: true},
-	}
-	buildOpts := &buildOptions{}
+	buildOpts := &coordinator_dto.BuildRequest{}
 
-	hash1, _, err1 := service.calculateIntrospectionHash(context.Background(), entryPoints, buildOpts)
+	hash1, _, err1 := service.calculateIntrospectionHash(t.Context(), buildOpts)
 	require.NoError(t, err1)
 
 	fsReader.Files["/project/pages/index.pk"] = []byte(`<script lang="go">
@@ -1033,7 +1024,7 @@ package pages
 </script>
 <template><div>version 2 changed</div></template>`)
 
-	hash2, _, err2 := service.calculateIntrospectionHash(context.Background(), entryPoints, buildOpts)
+	hash2, _, err2 := service.calculateIntrospectionHash(t.Context(), buildOpts)
 	require.NoError(t, err2)
 
 	assert.Equal(t, hash1, hash2, "introspection hash should not change when only template changes")
@@ -1074,10 +1065,10 @@ func TestWaitForBuildResult_ContextCancelled(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 	defer service.Shutdown(context.Background())
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
@@ -1088,7 +1079,9 @@ func TestWaitForBuildResult_ContextCancelled(t *testing.T) {
 	var waitErr error
 
 	wg.Go(func() {
-		result, waitErr = service.waitForBuildResult(ctx, "test-hash", entryPoints, nil)
+		var outcome coordinator_dto.BuildOutcome
+		outcome, waitErr = service.waitForBuildResult(ctx, &preparedSources{inputHash: "test-hash"}, coordinator_dto.NewFullBuild(entryPoints, "").BuildRequest())
+		result = outcome.Result
 	})
 
 	time.Sleep(50 * time.Millisecond)
@@ -1141,7 +1134,7 @@ func TestWaitForBuildResult_Timeout(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 	defer service.Shutdown(context.Background())
 
 	entryPoints := []annotator_dto.EntryPoint{
@@ -1153,7 +1146,7 @@ func TestWaitForBuildResult_Timeout(t *testing.T) {
 
 	baseline := mockClock.TimerCount()
 	wg.Go(func() {
-		_, waitErr = service.waitForBuildResult(context.Background(), "timeout-hash", entryPoints, nil)
+		_, waitErr = service.waitForBuildResult(t.Context(), &preparedSources{inputHash: "timeout-hash"}, coordinator_dto.NewFullBuild(entryPoints, "").BuildRequest())
 	})
 
 	mockClock.AwaitTimerSetup(baseline, 2*time.Second)
@@ -1201,7 +1194,7 @@ func TestExecuteBuild_Tier2CacheHit(t *testing.T) {
 		FaultTolerant: false,
 	}
 
-	result, err := service.executeBuild(context.Background(), "input-hash", request, nil)
+	result, err := service.executeBuild(t.Context(), "input-hash", request, staticContents(nil))
 
 	require.NoError(t, err)
 	assert.Same(t, expected, result)
@@ -1265,7 +1258,7 @@ package pages
 </script>`),
 	}
 
-	result, err := service.executeBuild(context.Background(), "missing-hash", request, allSourceContents)
+	result, err := service.executeBuild(t.Context(), "missing-hash", request, staticContents(allSourceContents))
 
 	require.NoError(t, err)
 	assert.NotNil(t, result)
@@ -1317,7 +1310,7 @@ func TestExecuteSlowPathBuild_Success(t *testing.T) {
 	}
 
 	result, err := service.executeSlowPathBuild(
-		context.Background(),
+		t.Context(),
 		noopSpan(),
 		request,
 		allSourceContents,
@@ -1369,7 +1362,7 @@ func TestExecuteSlowPathBuild_AnnotatorError(t *testing.T) {
 	tier1Result := tier1CacheResult{}
 
 	result, err := service.executeSlowPathBuild(
-		context.Background(),
+		t.Context(),
 		noopSpan(),
 		request,
 		nil,
@@ -1433,7 +1426,7 @@ func TestExecuteSlowPathBuild_SemanticError(t *testing.T) {
 	}
 
 	result, err := service.executeSlowPathBuild(
-		context.Background(),
+		t.Context(),
 		noopSpan(),
 		request,
 		allSourceContents,
@@ -1485,7 +1478,7 @@ func TestExecuteSlowPathBuild_WithFaultTolerance(t *testing.T) {
 	tier1Result := tier1CacheResult{}
 
 	result, err := service.executeSlowPathBuild(
-		context.Background(),
+		t.Context(),
 		noopSpan(),
 		request,
 		nil,
@@ -1538,7 +1531,7 @@ func TestExecuteSlowPathBuild_WithResolverOverride(t *testing.T) {
 	tier1Result := tier1CacheResult{}
 
 	result, err := service.executeSlowPathBuild(
-		context.Background(),
+		t.Context(),
 		noopSpan(),
 		request,
 		nil,
@@ -1596,7 +1589,7 @@ func TestExecuteSlowPathBuild_CachesIntrospectionResults(t *testing.T) {
 	}
 
 	result, err := service.executeSlowPathBuild(
-		context.Background(),
+		t.Context(),
 		noopSpan(),
 		request,
 		nil,
@@ -1661,7 +1654,7 @@ func TestExecutePartialBuild_Success(t *testing.T) {
 	}
 
 	result, err := service.executePartialBuild(
-		context.Background(),
+		t.Context(),
 		entry,
 		"",
 		request,
@@ -1720,7 +1713,7 @@ func TestExecutePartialBuild_AnnotatorError(t *testing.T) {
 	}
 
 	result, err := service.executePartialBuild(
-		context.Background(),
+		t.Context(),
 		entry,
 		"",
 		request,
@@ -1789,7 +1782,7 @@ func TestExecutePartialBuild_SemanticError(t *testing.T) {
 	}
 
 	result, err := service.executePartialBuild(
-		context.Background(),
+		t.Context(),
 		entry,
 		"",
 		request,
@@ -1836,7 +1829,7 @@ func TestRequestRebuild_ImmediateTrigger(t *testing.T) {
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
 
-	service.RequestRebuild(context.Background(), entryPoints, WithCausationID("immediate"))
+	service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "immediate"))
 
 	select {
 	case <-service.rebuildSignal:
@@ -1844,7 +1837,7 @@ func TestRequestRebuild_ImmediateTrigger(t *testing.T) {
 		t.Fatal("expected the build loop to be signalled immediately")
 	}
 
-	request, found := service.takeNextPendingBuild()
+	request, _, found := service.takeNextPendingBuild()
 	require.True(t, found, "expected a queued build request")
 	require.NotNil(t, request)
 	assert.Equal(t, "immediate", request.CausationID)
@@ -1886,7 +1879,7 @@ func TestRequestRebuild_DebouncedTrigger(t *testing.T) {
 	}
 
 	baseline := mockClock.TimerCount()
-	service.RequestRebuild(context.Background(), entryPoints, WithCausationID("debounced"))
+	service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "debounced"))
 
 	mockClock.AwaitTimerSetup(baseline, 2*time.Second)
 
@@ -1906,7 +1899,7 @@ func TestRequestRebuild_DebouncedTrigger(t *testing.T) {
 		t.Fatal("expected a wake signal after debounce")
 	}
 
-	request, found := service.takeNextPendingBuild()
+	request, _, found := service.takeNextPendingBuild()
 	require.True(t, found, "expected a queued build request after debounce")
 	require.NotNil(t, request)
 	assert.Equal(t, "debounced", request.CausationID)
@@ -1949,17 +1942,15 @@ func TestRequestRebuild_ReplacesDebounceTimer(t *testing.T) {
 
 	baseline := mockClock.TimerCount()
 
-	service.RequestRebuild(context.Background(), entryPoints, WithCausationID("first"))
+	service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "first"))
 	mockClock.AwaitTimerSetup(baseline, 2*time.Second)
 
 	baseline = mockClock.TimerCount()
 
-	service.RequestRebuild(context.Background(), entryPoints, WithCausationID("second"))
+	service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "second"))
 	mockClock.AwaitTimerSetup(baseline, 2*time.Second)
 
-	service.mu.RLock()
-	request := service.lastBuildRequest
-	service.mu.RUnlock()
+	request := onlyPendingBuild(t, service)
 	assert.Equal(t, "second", request.CausationID)
 }
 
@@ -1991,12 +1982,14 @@ func TestRequestRebuild_TrailingTimerTakesDebounceLock(t *testing.T) {
 		service.lastTriggerTime = start.Add(-100 * time.Millisecond)
 
 		baseline := mockClock.TimerCount()
-		service.RequestRebuild(context.Background(), entryPoints, WithCausationID("first"))
+		service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "first"))
 		mockClock.AwaitTimerSetup(baseline, 2*time.Second)
 
 		var wg sync.WaitGroup
 		wg.Go(func() { mockClock.Advance(debounce + 100*time.Millisecond) })
-		wg.Go(func() { service.RequestRebuild(context.Background(), entryPoints, WithCausationID("second")) })
+		wg.Go(func() {
+			service.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "second"))
+		})
 		wg.Wait()
 
 		mockClock.Advance(2 * debounce)
@@ -2041,15 +2034,11 @@ func TestRequestRebuild_WithFaultTolerance(t *testing.T) {
 	service.lastTriggerTime = mockClock.Now().Add(-200 * time.Millisecond)
 
 	service.RequestRebuild(
-		context.Background(),
-		[]annotator_dto.EntryPoint{{Path: "test-module/pages/index.pk", IsPage: true}},
-		WithFaultTolerance(),
-		WithCausationID("ft-rebuild"),
+		t.Context(),
+		coordinator_dto.NewEditorAnalysis([]annotator_dto.EntryPoint{{Path: "test-module/pages/index.pk", IsPage: true}}, nil, "ft-rebuild"),
 	)
 
-	service.mu.RLock()
-	request := service.lastBuildRequest
-	service.mu.RUnlock()
+	request := onlyPendingBuild(t, service)
 	assert.True(t, request.FaultTolerant)
 	assert.Equal(t, "ft-rebuild", request.CausationID)
 }
@@ -2079,9 +2068,9 @@ func TestBuildLoop_NilRequest(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
-	service.triggerBuild(context.Background(), nil)
+	service.triggerBuild(t.Context(), nil)
 
 	time.Sleep(50 * time.Millisecond)
 
@@ -2124,7 +2113,7 @@ func TestBuildLoop_ProcessesBuildRequest(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	request := &coordinator_dto.BuildRequest{
 		EntryPoints: []annotator_dto.EntryPoint{
@@ -2135,7 +2124,7 @@ func TestBuildLoop_ProcessesBuildRequest(t *testing.T) {
 		FaultTolerant: false,
 	}
 
-	service.triggerBuild(context.Background(), request)
+	service.triggerBuild(t.Context(), request)
 
 	time.Sleep(200 * time.Millisecond)
 
@@ -2181,7 +2170,7 @@ func TestBuildLoop_BuildError(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	request := &coordinator_dto.BuildRequest{
 		EntryPoints: []annotator_dto.EntryPoint{
@@ -2192,7 +2181,7 @@ func TestBuildLoop_BuildError(t *testing.T) {
 		FaultTolerant: false,
 	}
 
-	service.triggerBuild(context.Background(), request)
+	service.triggerBuild(t.Context(), request)
 
 	time.Sleep(200 * time.Millisecond)
 
@@ -2240,17 +2229,16 @@ func TestGetOrBuildProject_CacheHitPath(t *testing.T) {
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
-	hash, _, err := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
+	hash, _, err := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 	require.NoError(t, err)
 
 	cache.setArgs[hash] = expected
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 	defer service.Shutdown(context.Background())
 
-	result, err := service.GetOrBuildProject(context.Background(), entryPoints)
+	result, err := service.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(entryPoints, ""))
 
 	require.NoError(t, err)
 	assert.Same(t, expected, result)
@@ -2295,14 +2283,14 @@ func TestGetResult_SlowPath_FallsBackToGetOrBuildProject(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 	defer service.Shutdown(context.Background())
 
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
 
-	result, err := service.GetResult(context.Background(), entryPoints)
+	result, err := service.LastResultOrBuild(t.Context(), coordinator_dto.NewFullBuild(entryPoints, ""))
 
 	require.NoError(t, err)
 	assert.Same(t, expected, result)
@@ -2406,155 +2394,6 @@ func (m *mockAnnotatorWithCachedIntrospection) AnnotateProjectWithCachedIntrospe
 	return m.resultToReturn, m.snapshotToReturn, logs, m.errorToReturn
 }
 
-func TestExecuteSlowPathBuild_WithCodeEmitter(t *testing.T) {
-	t.Parallel()
-
-	expected := &annotator_dto.ProjectAnnotationResult{
-		VirtualModule: &annotator_dto.VirtualModule{
-			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-				"hash1": {
-					HashedName:        "hash1",
-					VirtualGoFilePath: "/virtual/hash1.go",
-					Source:            &annotator_dto.ParsedComponent{SourcePath: "/src/comp1.pk"},
-				},
-			},
-		},
-		ComponentResults: map[string]*annotator_dto.AnnotationResult{
-			"hash1": {},
-		},
-	}
-
-	emitter := &mockCodeEmitter{
-		Result: []byte("generated code"),
-	}
-
-	annotator := &mockAnnotator{
-		ResultToReturn: expected,
-	}
-
-	service := newCoordinatorService(
-		annotator,
-		newMockCache(),
-		newMockIntrospectionCache(),
-		&mockFSReader{Files: make(map[string][]byte)},
-		&resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-		applyCoordinatorOptions(WithCodeEmitter(emitter)),
-	)
-
-	request := &coordinator_dto.BuildRequest{
-		CausationID:   "emitter-test",
-		EntryPoints:   nil,
-		Resolver:      nil,
-		FaultTolerant: false,
-	}
-
-	tier1Result := tier1CacheResult{}
-
-	result, err := service.executeSlowPathBuild(
-		context.Background(),
-		noopSpan(),
-		request,
-		nil,
-		"hash",
-		tier1Result, 0,
-	)
-
-	require.NoError(t, err)
-	assert.Same(t, expected, result)
-	assert.Equal(t, 1, emitter.Calls)
-	assert.NotNil(t, result.FinalGeneratedArtefacts)
-}
-
-func TestExecutePartialBuild_WithCodeEmitter(t *testing.T) {
-	t.Parallel()
-
-	expected := &annotator_dto.ProjectAnnotationResult{
-		VirtualModule: &annotator_dto.VirtualModule{
-			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
-				"hash1": {
-					HashedName:        "hash1",
-					VirtualGoFilePath: "/virtual/hash1.go",
-					Source:            &annotator_dto.ParsedComponent{SourcePath: "/src/comp1.pk"},
-				},
-			},
-		},
-		ComponentResults: map[string]*annotator_dto.AnnotationResult{
-			"hash1": {},
-		},
-	}
-
-	emitter := &mockCodeEmitter{
-		Result: []byte("fast path code"),
-	}
-
-	annotator := &mockAnnotatorWithCachedIntrospection{
-		resultToReturn: expected,
-	}
-
-	service := newCoordinatorService(
-		annotator,
-		newMockCache(),
-		newMockIntrospectionCache(),
-		&mockFSReader{Files: make(map[string][]byte)},
-		&resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-		applyCoordinatorOptions(WithCodeEmitter(emitter)),
-	)
-
-	entry := &IntrospectionCacheEntry{
-		VirtualModule:  &annotator_dto.VirtualModule{},
-		TypeResolver:   &annotator_domain.TypeResolver{},
-		ComponentGraph: &annotator_dto.ComponentGraph{},
-		ScriptHashes:   map[string]string{},
-		Timestamp:      time.Now(),
-		Version:        CurrentIntrospectionCacheVersion,
-	}
-
-	request := &coordinator_dto.BuildRequest{
-		CausationID:   "emitter-fast",
-		EntryPoints:   nil,
-		Resolver:      nil,
-		FaultTolerant: false,
-	}
-
-	result, err := service.executePartialBuild(
-		context.Background(),
-		entry,
-		"",
-		request,
-		nil,
-		"hash", 0,
-	)
-
-	require.NoError(t, err)
-	assert.Same(t, expected, result)
-	assert.Equal(t, 1, emitter.Calls)
-	assert.NotNil(t, result.FinalGeneratedArtefacts)
-}
-
 func TestExecutePartialBuild_StoresForkedSnapshotInTier1(t *testing.T) {
 	t.Parallel()
 
@@ -2590,7 +2429,7 @@ func TestExecutePartialBuild_StoresForkedSnapshotInTier1(t *testing.T) {
 			applyCoordinatorOptions(),
 		)
 
-		_, err := service.executePartialBuild(context.Background(), entry, hash, &coordinator_dto.BuildRequest{}, nil, "full-hash", 0)
+		_, err := service.executePartialBuild(t.Context(), entry, hash, &coordinator_dto.BuildRequest{}, nil, "full-hash", 0)
 		require.NoError(t, err)
 		return introCache
 	}
@@ -2712,7 +2551,7 @@ package pages
 		"/test.pk": []byte("content"),
 	}
 
-	result, err := service.executeBuild(context.Background(), "sf-hash", request, allSourceContents)
+	result, err := service.executeBuild(t.Context(), "sf-hash", request, staticContents(allSourceContents))
 
 	assert.Error(t, err)
 	assert.NotNil(t, result)
@@ -2766,7 +2605,7 @@ func TestExecutePartialBuild_WithFaultToleranceAndResolver(t *testing.T) {
 	}
 
 	result, err := service.executePartialBuild(
-		context.Background(),
+		t.Context(),
 		entry,
 		"",
 		request,
@@ -2803,7 +2642,7 @@ func TestBuildLoop_HashCalculationError(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	request := &coordinator_dto.BuildRequest{
 		EntryPoints: []annotator_dto.EntryPoint{
@@ -2814,7 +2653,7 @@ func TestBuildLoop_HashCalculationError(t *testing.T) {
 		FaultTolerant: false,
 	}
 
-	service.triggerBuild(context.Background(), request)
+	service.triggerBuild(t.Context(), request)
 
 	time.Sleep(100 * time.Millisecond)
 
@@ -2859,16 +2698,15 @@ func TestBuildLoop_NotifiesWaiters(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	entryPoints := []annotator_dto.EntryPoint{
 		{Path: "test-module/pages/index.pk", IsPage: true},
 	}
-	buildOpts := &buildOptions{}
-	inputHash, _, err := service.calculateInputHash(context.Background(), entryPoints, buildOpts)
+	inputHash, _, err := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 	require.NoError(t, err)
 
-	waiter := &buildWaiter{result: nil, err: nil, done: make(chan struct{}), signature: entryPointsSignature(entryPoints)}
+	waiter := &buildWaiter{result: nil, err: nil, done: make(chan struct{}), signature: buildRequestSignature(coordinator_dto.NewFullBuild(entryPoints, "").BuildRequest())}
 	service.waiters.Store(inputHash, waiter)
 
 	request := &coordinator_dto.BuildRequest{
@@ -2878,7 +2716,7 @@ func TestBuildLoop_NotifiesWaiters(t *testing.T) {
 		FaultTolerant: false,
 	}
 
-	service.triggerBuild(context.Background(), request)
+	service.triggerBuild(t.Context(), request)
 
 	select {
 	case <-waiter.done:
@@ -2927,16 +2765,16 @@ func TestBuildLoop_NotifiesAllConcurrentDistinctTargets(t *testing.T) {
 	)
 
 	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	go service.buildLoop(t.Context())
 
 	waiters := make([]*buildWaiter, len(pages))
 	for i, page := range pages {
 		entryPoints := []annotator_dto.EntryPoint{
 			{Path: "test-module/pages/" + page + ".pk", IsPage: true},
 		}
-		inputHash, _, err := service.calculateInputHash(context.Background(), entryPoints, &buildOptions{})
+		inputHash, _, err := service.calculateInputHash(t.Context(), &coordinator_dto.BuildRequest{EntryPoints: entryPoints, Kind: coordinator_dto.RequestFull})
 		require.NoError(t, err)
-		waiter := &buildWaiter{result: nil, err: nil, done: make(chan struct{}), signature: entryPointsSignature(entryPoints)}
+		waiter := &buildWaiter{result: nil, err: nil, done: make(chan struct{}), signature: buildRequestSignature(coordinator_dto.NewFullBuild(entryPoints, "").BuildRequest())}
 		service.waiters.Store(inputHash, waiter)
 		waiters[i] = waiter
 	}
@@ -2944,7 +2782,7 @@ func TestBuildLoop_NotifiesAllConcurrentDistinctTargets(t *testing.T) {
 	var wg sync.WaitGroup
 	for _, page := range pages {
 		wg.Go(func() {
-			service.triggerBuild(context.Background(), &coordinator_dto.BuildRequest{
+			service.triggerBuild(t.Context(), &coordinator_dto.BuildRequest{
 				EntryPoints: []annotator_dto.EntryPoint{
 					{Path: "test-module/pages/" + page + ".pk", IsPage: true},
 				},
@@ -2974,3 +2812,11 @@ func (mockDirStatInfo) Mode() fs.FileMode  { return fs.ModeDir | 0o755 }
 func (mockDirStatInfo) ModTime() time.Time { return time.Time{} }
 func (mockDirStatInfo) IsDir() bool        { return true }
 func (mockDirStatInfo) Sys() any           { return nil }
+
+func onlyPendingBuild(t *testing.T, service *coordinatorService) *coordinator_dto.BuildRequest {
+	t.Helper()
+	service.pendingMu.Lock()
+	defer service.pendingMu.Unlock()
+	require.Len(t, service.pendingOrder, 1, "exactly one queued build request")
+	return service.pendingBuilds[service.pendingOrder[0]]
+}

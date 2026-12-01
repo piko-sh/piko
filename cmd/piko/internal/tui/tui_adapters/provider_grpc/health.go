@@ -197,10 +197,10 @@ func parseProtoHealthStatus(pbStatus *pb.HealthStatus) *tui_domain.HealthStatus 
 		}
 	}
 
-	pbDeps := pbStatus.GetDependencies()
-	deps := make([]*tui_domain.HealthStatus, 0, len(pbDeps))
-	for _, dependency := range pbDeps {
-		deps = append(deps, parseProtoHealthStatus(dependency))
+	pbDependencies := pbStatus.GetDependencies()
+	dependencies := make([]*tui_domain.HealthStatus, 0, len(pbDependencies))
+	for _, dependency := range pbDependencies {
+		dependencies = append(dependencies, parseProtoHealthStatus(dependency))
 	}
 
 	return &tui_domain.HealthStatus{
@@ -209,6 +209,6 @@ func parseProtoHealthStatus(pbStatus *pb.HealthStatus) *tui_domain.HealthStatus 
 		Message:      pbStatus.GetMessage(),
 		Timestamp:    time.UnixMilli(pbStatus.GetTimestampMs()),
 		Duration:     duration,
-		Dependencies: deps,
+		Dependencies: dependencies,
 	}
 }

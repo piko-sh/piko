@@ -26,7 +26,6 @@ import (
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
-	"golang.org/x/sync/singleflight"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
@@ -42,12 +41,9 @@ type coordinatorOptions struct {
 	// fileHashCache stores file hashes to avoid reading files that have not changed.
 	fileHashCache FileHashCachePort
 
-	// codeEmitter outputs formatted code in dev-i mode; nil disables output.
-	codeEmitter CodeEmitterPort
-
-	// clientScriptEmitter transpiles and stores client-side scripts in dev-i mode; nil
-	// disables per-component <script> emission.
-	clientScriptEmitter ClientScriptEmitterPort
+	// typeUniverse adds external type-resolution inputs to the introspection key when
+	// configured.
+	typeUniverse TypeUniverseFingerprintPort
 
 	// diagnosticOutput specifies where to write diagnostic messages; nil means silent.
 	diagnosticOutput DiagnosticOutputPort
@@ -65,28 +61,16 @@ type coordinatorOptions struct {
 	// debounceDuration is the wait time before processing changes; 0 means immediate.
 	debounceDuration time.Duration
 
-	// maxBuildWaitDuration is the longest time a caller waits for a build result; defaults
-	// to 30 seconds.
+	// maxBuildWaitDuration limits how long a caller waits for a build result and defaults to
+	// defaultMaxBuildWaitDuration.
 	maxBuildWaitDuration time.Duration
 
-	// enableStaticHoisting controls whether static nodes are hoisted to package-level
-	// variables in generated code. Defaults to true via config.CompilerEnableStaticHoisting.
-	enableStaticHoisting bool
+	// scriptFactsMemoLimit bounds the script cache, with nonpositive values selecting the
+	// default.
+	scriptFactsMemoLimit int
 
-	// enablePrerendering enables static HTML prerendering at generation time.
-	enablePrerendering bool
-
-	// stripHTMLComments removes HTML comments from generated output.
-	stripHTMLComments bool
-
-	// enableDwarfLineDirectives enables valid DWARF //line directives in generated code.
-	enableDwarfLineDirectives bool
-
-	// formatGeneratedCode runs go/format.Source on emitted code so it is gofmt-canonical.
-	formatGeneratedCode bool
-
-	// verifyGeneratedCode re-parses emitted code as a validity check before writing it.
-	verifyGeneratedCode bool
+	// verifyFileHashesOnHit distrusts every cached file hash, for debugging the cache.
+	verifyFileHashesOnHit bool
 }
 
 // CoordinatorOption is a functional option for configuring the coordinator service.
@@ -100,11 +84,11 @@ type coordinatorService struct {
 	// happened yet.
 	lastTriggerTime time.Time
 
-	// buildGroup prevents duplicate build requests with the same input hash.
-	buildGroup singleflight.Group
+	// diagnosticOutput sends diagnostics to the user; nil in LSP mode.
+	diagnosticOutput DiagnosticOutputPort
 
-	// clock provides time functions for debounce timing.
-	clock clock.Clock
+	// introspectionCache stores tier 1 type introspection results.
+	introspectionCache IntrospectionCachePort
 
 	// resolver provides path resolution and base directory access.
 	resolver resolver_domain.ResolverPort
@@ -115,26 +99,25 @@ type coordinatorService struct {
 	// annotator handles code annotation and runs introspection phases.
 	annotator annotator_domain.AnnotatorPort
 
-	// codeEmitter generates code for dev-i mode; nil in other modes.
-	codeEmitter CodeEmitterPort
-
-	// clientScriptEmitter transpiles <script lang="ts"> blocks to JS in dev-i mode so the
-	// rendered page emits the per-component script tags; nil disables emission and matches
-	// the non-dev-i default.
-	clientScriptEmitter ClientScriptEmitterPort
-
-	// diagnosticOutput sends diagnostics to the user; nil in LSP mode.
-	diagnosticOutput DiagnosticOutputPort
+	// debounceTimer schedules the next rebuild; nil when no build is waiting.
+	debounceTimer clock.Timer
 
 	// cache stores complete annotation results for Tier 2 caching.
 	cache BuildResultCachePort
 
-	// introspectionCache stores tier 1 type introspection results.
-	introspectionCache IntrospectionCachePort
+	// clock provides time functions for debounce timing.
+	clock clock.Clock
 
 	// fileHashCache stores file hashes to avoid reading unchanged files; nil disables
 	// caching.
 	fileHashCache FileHashCachePort
+
+	// typeUniverse adds external type-resolution inputs to the introspection key when
+	// configured.
+	typeUniverse TypeUniverseFingerprintPort
+
+	// results holds the last full-build result and the last successful one under mu.
+	results lastResults
 
 	// baseDirSandbox provides file access within the project base directory.
 	baseDirSandbox safedisk.Sandbox
@@ -143,14 +126,11 @@ type coordinatorService struct {
 	// preferred over NewNoOpSandbox for fallback sandbox creation.
 	sandboxFactory safedisk.Factory
 
-	// baseDirSandboxPath is the path for which the cached sandbox was created.
-	baseDirSandboxPath string
+	// pendingBuilds holds the most recent queued build request per target signature.
+	pendingBuilds map[string]*coordinator_dto.BuildRequest
 
-	// debounceTimer schedules the next rebuild; nil when no build is waiting.
-	debounceTimer clock.Timer
-
-	// lastBuildRequest stores the most recent build request for debounced rebuilds.
-	lastBuildRequest *coordinator_dto.BuildRequest
+	// inFlight identifies the running build and is nil while the loop is idle.
+	inFlight atomic.Pointer[inFlightBuild]
 
 	// shutdown signals the coordinator to stop processing.
 	shutdown chan struct{}
@@ -161,15 +141,16 @@ type coordinatorService struct {
 	// rebuildSignal wakes the build loop when one or more builds are queued.
 	rebuildSignal chan struct{}
 
-	// pendingBuilds holds the most recent queued build request per target signature.
-	pendingBuilds map[string]*coordinator_dto.BuildRequest
+	// pendingPrepared stores the prepared sources for each queued request under pendingMu.
+	// Replacing a request drops its snapshot.
+	pendingPrepared map[*coordinator_dto.BuildRequest]*preparedSources
 
-	// knownStyleDeps maps a component's hashed name to the absolute paths of its CSS @import
-	// stylesheets, recorded by the most recent build that annotated it.
-	//
-	// The build folds the union of these paths into its input hash, so editing an imported
-	// stylesheet invalidates the cache (and, in dev-i mode, the files are watched).
-	knownStyleDeps map[string][]string
+	// heldForRunning holds requests that may match a running build once its input hash is
+	// known. The pendingMu lock protects the list.
+	heldForRunning []heldRequest
+
+	// styleDependencies records which stylesheets each module's components import.
+	styleDependencies *styleDependencyIndex
 
 	// status holds the current build state and most recent result.
 	status buildStatus
@@ -177,28 +158,36 @@ type coordinatorService struct {
 	// waiters stores pending build requests, keyed by input hash.
 	waiters sync.Map
 
+	// baseDirSandboxPath is the path for which the cached sandbox was created.
+	baseDirSandboxPath string
+
 	// pendingOrder lists queued build signatures in their original arrival order.
 	pendingOrder []string
 
+	// scriptFacts caches script hashes, imports and template inputs to introspection.
+	scriptFacts scriptFactsMemo
+
 	// wg tracks the build loop goroutine for graceful shutdown.
 	wg sync.WaitGroup
+
+	// maxBuildWaitDuration is the longest time a caller waits for a build result.
+	maxBuildWaitDuration time.Duration
+
+	// fastPathFallbacks counts fast path builds that fell back to the slow path.
+	fastPathFallbacks atomic.Uint64
+
+	// generationSeq is the last build generation handed out.
+	generationSeq atomic.Uint64
 
 	// invalidationEpoch is incremented by Invalidate(). Builds that started before the
 	// current epoch must not write to the cache, as their results are stale.
 	invalidationEpoch atomic.Uint64
 
-	// buildMu serialises invalidation with the build loop until each build's waiters are
-	// notified.
-	buildMu sync.Mutex
+	// nextSubID is the next subscription ID to assign.
+	nextSubID uint64
 
 	// debounceDuration is the shortest time allowed between build triggers.
 	debounceDuration time.Duration
-
-	// maxBuildWaitDuration is the longest time a caller waits for a build result.
-	maxBuildWaitDuration time.Duration
-
-	// nextSubID is the next subscription ID to assign.
-	nextSubID uint64
 
 	// mu guards access to coordinator state fields.
 	mu sync.RWMutex
@@ -206,8 +195,9 @@ type coordinatorService struct {
 	// subMutex guards access to the subscribers map.
 	subMutex sync.RWMutex
 
-	// styleDepsMu guards knownStyleDeps.
-	styleDepsMu sync.RWMutex
+	// buildMu serialises invalidation with the build loop until each build's waiters are
+	// notified.
+	buildMu sync.Mutex
 
 	// debounceMutex guards access to the debounce timer.
 	debounceMutex sync.Mutex
@@ -215,184 +205,66 @@ type coordinatorService struct {
 	// pendingMu guards access to the pendingBuilds map.
 	pendingMu sync.Mutex
 
-	// enableStaticHoisting controls whether static nodes are hoisted to package-level
-	// variables in generated code.
-	enableStaticHoisting bool
+	// shutdownOnce makes Shutdown safe to call more than once.
+	shutdownOnce sync.Once
 
-	// enablePrerendering enables static HTML prerendering at generation time.
-	enablePrerendering bool
-
-	// stripHTMLComments removes HTML comments from generated output.
-	stripHTMLComments bool
-
-	// enableDwarfLineDirectives enables valid DWARF //line directives in generated code.
-	enableDwarfLineDirectives bool
-
-	// formatGeneratedCode runs go/format.Source on emitted code so it is gofmt-canonical.
-	formatGeneratedCode bool
-
-	// verifyGeneratedCode re-parses emitted code as a validity check before writing it.
-	verifyGeneratedCode bool
+	// verifyFileHashesOnHit distrusts every cached file hash, for debugging the cache.
+	verifyFileHashesOnHit bool
 }
 
-// GetResult retrieves the latest successful build or triggers an initial build on cold
+// LastResultOrBuild returns the last successful full result or builds one on a cold
 // start.
 //
-// Provides a non-blocking fast path for retrieving cached results. If no build is
-// available, falls back to the blocking GetOrBuildProject.
+// Callers can read the shared result concurrently. Once populated, the result is reused
+// regardless of the supplied request.
 //
-// Actions are auto-discovered from the actions/ directory during annotation.
-//
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the code locations to
-// analyse.
-// Takes opts (...BuildOption) which configures the build behaviour.
+// Takes request (coordinator_dto.PreparedRequest) which describes the cold-start build.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the annotation data for
 // the project.
-// Returns error when the build fails or cannot be completed.
-//
-// Safe for concurrent use. Uses a mutex to protect the last build request state.
-func (s *coordinatorService) GetResult(
+// Returns error when the cold-start build fails or cannot be completed.
+func (s *coordinatorService) LastResultOrBuild(
 	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	opts ...BuildOption,
+	request coordinator_dto.PreparedRequest,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "CoordinatorService.GetResult")
+	ctx, span, l := l.Span(ctx, "CoordinatorService.LastResultOrBuild")
 	defer span.End()
 
-	buildOpts := &buildOptions{}
-	for _, opt := range opts {
-		opt(buildOpts)
-	}
-
-	s.mu.Lock()
-	s.lastBuildRequest = &coordinator_dto.BuildRequest{
-		CausationID:    buildOpts.CausationID,
-		EntryPoints:    entryPoints,
-		FaultTolerant:  buildOpts.FaultTolerant,
-		Resolver:       buildOpts.Resolver,
-		AllEntryPoints: nil,
-	}
-	s.mu.Unlock()
-
 	if result, ok := s.GetLastSuccessfulBuild(); ok {
-		l.Trace("GetResult: Fast path successful, returning last successful build.")
+		l.Trace("LastResultOrBuild: returning the last successful build.")
 		span.SetAttributes(attribute.String("result.source", "memory"))
 		return result, nil
 	}
 
-	l.Trace("GetResult: No successful build available, falling back to GetOrBuildProject for initial build.")
+	l.Trace("LastResultOrBuild: no successful build yet, building.")
 	span.SetAttributes(attribute.String("result.source", "build"))
-	return s.GetOrBuildProject(ctx, entryPoints, opts...)
+	return s.GetOrBuildProject(ctx, request)
 }
 
-// Shutdown performs a graceful shutdown of the coordinator service, ensuring the
-// background build loop is terminated and any pending timers are stopped.
+// Shutdown stops the coordinator and releases build waiters and subscribers.
 //
-// Safe for concurrent use. Blocks until all background goroutines have exited.
+// All callers wait for the same shutdown. The wait for the build loop ends at the
+// shutdown deadline.
 func (s *coordinatorService) Shutdown(ctx context.Context) {
-	shutdownCtx := context.WithoutCancel(ctx)
-	shutdownCtx, sl := logger_domain.From(shutdownCtx, log)
-	sl.Internal("Shutting down coordinator service...")
-	close(s.shutdown)
-
-	s.debounceMutex.Lock()
-	if s.debounceTimer != nil {
-		s.debounceTimer.Stop()
-	}
-	s.debounceMutex.Unlock()
-
-	loopStopped := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(loopStopped)
-	}()
-	shutdownTimer := s.clock.NewTimer(coordinatorShutdownTimeout)
-	defer shutdownTimer.Stop()
-	select {
-	case <-loopStopped:
-	case <-shutdownTimer.C():
-		sl.Warn("Coordinator build loop did not stop within the deadline; abandoning the wait",
-			logger_domain.String("timeout", coordinatorShutdownTimeout.String()))
-	}
-
-	s.drainRebuildTrigger(shutdownCtx)
-	s.notifyAllWaiters(shutdownCtx, ErrBuildInvalidated)
-	s.stopNotificationPumps()
-
-	if s.fileHashCache != nil {
-		if err := s.fileHashCache.Persist(shutdownCtx); err != nil {
-			sl.Error("Failed to persist file hash cache during shutdown.", logger_domain.Error(err))
-		}
-	}
-
-	sl.Internal("Coordinator service shut down gracefully.")
+	s.shutdownOnce.Do(func() {
+		s.shutdownNow(ctx)
+	})
 }
 
-// RequestRebuild starts a build without blocking the caller.
+// RequestRebuild queues a build without waiting for completion.
 //
-// Actions are found from the actions/ directory during annotation.
+// Requests from multiple callers share a debounce timer. The first request after a
+// cooldown wakes the build loop immediately.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the code locations to
-// start the build from.
-// Takes opts (...BuildOption) which sets optional build behaviour.
-//
-// Safe for concurrent use. Uses debouncing to combine rapid requests into a single build.
-// The build runs in a separate goroutine after the debounce period.
-func (s *coordinatorService) RequestRebuild(
-	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	opts ...BuildOption,
-) {
+// Takes request (coordinator_dto.PreparedRequest) which describes the build.
+func (s *coordinatorService) RequestRebuild(ctx context.Context, request coordinator_dto.PreparedRequest) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "CoordinatorService.RequestRebuild")
 	defer span.End()
 	l.Trace("Rebuild requested.")
 
-	buildOpts := &buildOptions{}
-	for _, opt := range opts {
-		opt(buildOpts)
-	}
-
-	s.mu.Lock()
-	s.lastBuildRequest = &coordinator_dto.BuildRequest{
-		CausationID:    buildOpts.CausationID,
-		EntryPoints:    entryPoints,
-		AllEntryPoints: buildOpts.AllEntryPoints,
-		Resolver:       buildOpts.Resolver,
-		FaultTolerant:  buildOpts.FaultTolerant,
-	}
-	s.status.State = stateBuilding
-	requestToBuild := s.lastBuildRequest
-	s.mu.Unlock()
-
-	s.enqueuePendingBuild(ctx, requestToBuild)
-
-	s.debounceMutex.Lock()
-	defer s.debounceMutex.Unlock()
-
-	now := s.clock.Now()
-	if s.lastTriggerTime.IsZero() || now.Sub(s.lastTriggerTime) > s.debounceDuration {
-		l.Trace("Debounce cooldown elapsed (or first trigger). Triggering immediate build.")
-		s.lastTriggerTime = now
-		s.signalRebuild(ctx)
-		return
-	}
-
-	if s.debounceTimer != nil {
-		s.debounceTimer.Stop()
-	}
-
-	l.Trace("Within debounce window. Scheduling trailing-edge rebuild.")
-	s.debounceTimer = s.clock.AfterFunc(s.debounceDuration, func() {
-		_, dl := logger_domain.From(ctx, log)
-		dl.Trace("Trailing-edge debounce timer fired.")
-		s.debounceMutex.Lock()
-		defer s.debounceMutex.Unlock()
-		s.lastTriggerTime = s.clock.Now()
-		s.signalRebuild(ctx)
-	})
+	s.requestRebuild(ctx, request.BuildRequest(), nil)
 }
 
 // GetStatus returns the current build status.
@@ -416,8 +288,8 @@ func (s *coordinatorService) GetStatus() buildStatus {
 func (s *coordinatorService) GetLastSuccessfulBuild() (*annotator_dto.ProjectAnnotationResult, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.status.Result != nil {
-		return s.status.Result, true
+	if s.results.successful != nil {
+		return s.results.successful, true
 	}
 	return nil, false
 }
@@ -461,11 +333,56 @@ func (s *coordinatorService) Invalidate(ctx context.Context) error {
 	l.Internal("Annotation cache (Tier 2) cleared.")
 
 	s.mu.Lock()
+	s.results.forget()
 	s.status.Result = nil
 	s.mu.Unlock()
 
 	l.Internal("In-memory status result cleared. Full invalidation complete.")
 	return nil
+}
+
+// shutdownNow stops the build loop and its debounce timer, then releases waiters and
+// subscribers.
+//
+// Concurrency: Shutdown calls this method once. It bounds the wait for the build loop
+// before releasing waiters and stopping subscribers.
+func (s *coordinatorService) shutdownNow(ctx context.Context) {
+	shutdownCtx := context.WithoutCancel(ctx)
+	shutdownCtx, sl := logger_domain.From(shutdownCtx, log)
+	sl.Internal("Shutting down coordinator service...")
+	close(s.shutdown)
+
+	s.debounceMutex.Lock()
+	if s.debounceTimer != nil {
+		s.debounceTimer.Stop()
+	}
+	s.debounceMutex.Unlock()
+
+	loopStopped := make(chan struct{})
+	go func() {
+		s.wg.Wait()
+		close(loopStopped)
+	}()
+	shutdownTimer := s.clock.NewTimer(coordinatorShutdownTimeout)
+	defer shutdownTimer.Stop()
+	select {
+	case <-loopStopped:
+	case <-shutdownTimer.C():
+		sl.Warn("Coordinator build loop did not stop within the deadline; abandoning the wait",
+			logger_domain.String("timeout", coordinatorShutdownTimeout.String()))
+	}
+
+	s.drainRebuildTrigger(shutdownCtx)
+	s.notifyAllWaiters(shutdownCtx, ErrBuildInvalidated)
+	s.stopNotificationPumps()
+
+	if s.fileHashCache != nil {
+		if err := s.fileHashCache.Persist(shutdownCtx); err != nil {
+			sl.Error("Failed to persist file hash cache during shutdown.", logger_domain.Error(err))
+		}
+	}
+
+	sl.Internal("Coordinator service shut down gracefully.")
 }
 
 // drainRebuildTrigger discards any queued build requests and the pending wake signal.
@@ -479,11 +396,12 @@ func (s *coordinatorService) drainRebuildTrigger(ctx context.Context) {
 		discarded = append(discarded, signature)
 	}
 	clear(s.pendingBuilds)
+	clear(s.pendingPrepared)
 	s.pendingOrder = nil
 	s.pendingMu.Unlock()
 
 	for _, signature := range discarded {
-		s.notifyWaiters(ctx, signature, nil, ErrBuildInvalidated)
+		s.notifyWaiters(ctx, signature, nil, coordinator_dto.BuildGeneration{}, ErrBuildInvalidated)
 	}
 	for {
 		select {
@@ -528,6 +446,72 @@ func (s *coordinatorService) initialisePostCreation(ctx context.Context) {
 	}
 }
 
+// requestRebuild queues a request, with the sources already prepared for it when the
+// caller has them, and wakes the build loop subject to debouncing.
+//
+// Takes requestToBuild (*coordinator_dto.BuildRequest) which is the request to queue.
+// Takes prepared (*preparedSources) which supplies a reusable snapshot, or is nil to
+// prepare one on the build loop.
+func (s *coordinatorService) requestRebuild(ctx context.Context, requestToBuild *coordinator_dto.BuildRequest, prepared *preparedSources) {
+	s.markBuilding()
+	s.enqueuePreparedBuild(ctx, requestToBuild, prepared)
+	s.wakeBuildLoop(ctx)
+}
+
+// requestRebuildForWaiter queues the waiter's request unless the running build covers the
+// same inputs.
+//
+// Takes requestToBuild (*coordinator_dto.BuildRequest) which is the waiter's request.
+// Takes prepared (*preparedSources) which carries its snapshot and input hash.
+func (s *coordinatorService) requestRebuildForWaiter(ctx context.Context, requestToBuild *coordinator_dto.BuildRequest, prepared *preparedSources) {
+	s.markBuilding()
+	if !s.enqueueUnlessInFlight(ctx, requestToBuild, prepared) {
+		return
+	}
+	s.wakeBuildLoop(ctx)
+}
+
+// markBuilding records that a build has been requested.
+//
+// Concurrency: The status lock protects the update.
+func (s *coordinatorService) markBuilding() {
+	s.mu.Lock()
+	s.status.State = stateBuilding
+	s.mu.Unlock()
+}
+
+// wakeBuildLoop signals the build loop straight away when the debounce cooldown has
+// elapsed, and otherwise schedules a trailing-edge signal.
+//
+// Concurrency: Concurrent rebuild requests share the debounce timer.
+func (s *coordinatorService) wakeBuildLoop(ctx context.Context) {
+	ctx, l := logger_domain.From(ctx, log)
+	s.debounceMutex.Lock()
+	defer s.debounceMutex.Unlock()
+
+	now := s.clock.Now()
+	if s.lastTriggerTime.IsZero() || now.Sub(s.lastTriggerTime) > s.debounceDuration {
+		l.Trace("Debounce cooldown elapsed (or first trigger). Triggering immediate build.")
+		s.lastTriggerTime = now
+		s.signalRebuild(ctx)
+		return
+	}
+
+	if s.debounceTimer != nil {
+		s.debounceTimer.Stop()
+	}
+
+	l.Trace("Within debounce window. Scheduling trailing-edge rebuild.")
+	s.debounceTimer = s.clock.AfterFunc(s.debounceDuration, func() {
+		_, dl := logger_domain.From(ctx, log)
+		dl.Trace("Trailing-edge debounce timer fired.")
+		s.debounceMutex.Lock()
+		defer s.debounceMutex.Unlock()
+		s.lastTriggerTime = s.clock.Now()
+		s.signalRebuild(ctx)
+	})
+}
+
 // WithDebounceDuration sets the debounce duration for build requests.
 //
 // Takes d (time.Duration) which sets how long to wait before processing a build request.
@@ -570,31 +554,38 @@ func WithFileHashCache(cache FileHashCachePort) CoordinatorOption {
 	}
 }
 
-// WithCodeEmitter sets the code emitter for dev-i mode. This is only needed when the
-// coordinator must create fully-emitted artefacts for the interpreted runner.
+// WithTypeUniverseFingerprint includes external type-resolution inputs in the
+// introspection cache key.
 //
-// Takes emitter (CodeEmitterPort) which handles code emission for artefacts.
+// Takes port (TypeUniverseFingerprintPort) which computes the fingerprint.
 //
-// Returns CoordinatorOption which configures the coordinator with the emitter.
-func WithCodeEmitter(emitter CodeEmitterPort) CoordinatorOption {
+// Returns CoordinatorOption which applies it.
+func WithTypeUniverseFingerprint(port TypeUniverseFingerprintPort) CoordinatorOption {
 	return func(o *coordinatorOptions) {
-		o.codeEmitter = emitter
+		o.typeUniverse = port
 	}
 }
 
-// WithClientScriptEmitter sets the client script emitter for dev-i mode.
+// WithVerifyFileHashesOnHit forces source content verification on matching file metadata.
 //
-// The emitter transpiles each component's <script lang="ts"> block and registers the
-// resulting artefact ID so the renderer can emit per-component script tags. When unset,
-// interpreted pages skip client-side script emission and client-side behaviour will not
-// run.
+// Takes verify (bool) which enables the behaviour.
 //
-// Takes emitter (ClientScriptEmitterPort) which handles JS emission.
-//
-// Returns CoordinatorOption which configures the coordinator with the emitter.
-func WithClientScriptEmitter(emitter ClientScriptEmitterPort) CoordinatorOption {
+// Returns CoordinatorOption which applies it.
+func WithVerifyFileHashesOnHit(verify bool) CoordinatorOption {
 	return func(o *coordinatorOptions) {
-		o.clientScriptEmitter = emitter
+		o.verifyFileHashesOnHit = verify
+	}
+}
+
+// WithScriptFactsMemoLimit sets the maximum number of cached script facts. A nonpositive
+// limit uses the default of 4096.
+//
+// Takes limit (int) which is the most entries kept.
+//
+// Returns CoordinatorOption which applies it.
+func WithScriptFactsMemoLimit(limit int) CoordinatorOption {
+	return func(o *coordinatorOptions) {
+		o.scriptFactsMemoLimit = limit
 	}
 }
 
@@ -635,76 +626,6 @@ func WithBaseDirSandbox(sandbox safedisk.Sandbox) CoordinatorOption {
 func WithSandboxFactory(factory safedisk.Factory) CoordinatorOption {
 	return func(o *coordinatorOptions) {
 		o.sandboxFactory = factory
-	}
-}
-
-// WithStaticHoisting controls whether static nodes are hoisted to package-level variables
-// in generated code.
-//
-// Takes enabled (bool) which enables or disables static hoisting.
-//
-// Returns CoordinatorOption which configures static hoisting.
-func WithStaticHoisting(enabled bool) CoordinatorOption {
-	return func(o *coordinatorOptions) {
-		o.enableStaticHoisting = enabled
-	}
-}
-
-// WithPrerendering controls whether static HTML is prerendered at generation time.
-//
-// Takes enabled (bool) which enables or disables prerendering.
-//
-// Returns CoordinatorOption which configures prerendering.
-func WithPrerendering(enabled bool) CoordinatorOption {
-	return func(o *coordinatorOptions) {
-		o.enablePrerendering = enabled
-	}
-}
-
-// WithStripHTMLComments controls whether HTML comments are omitted from generated output.
-//
-// Takes enabled (bool) which enables or disables comment stripping.
-//
-// Returns CoordinatorOption which configures comment stripping.
-func WithStripHTMLComments(enabled bool) CoordinatorOption {
-	return func(o *coordinatorOptions) {
-		o.stripHTMLComments = enabled
-	}
-}
-
-// WithDwarfLineDirectives controls whether the code generator emits valid DWARF //line
-// directives.
-//
-// Takes enabled (bool) which enables or disables DWARF directives.
-//
-// Returns CoordinatorOption which configures DWARF line directives.
-func WithDwarfLineDirectives(enabled bool) CoordinatorOption {
-	return func(o *coordinatorOptions) {
-		o.enableDwarfLineDirectives = enabled
-	}
-}
-
-// WithFormatGeneratedCode controls whether the emitter runs go/format.Source on its
-// output so the generated Go is gofmt-canonical.
-//
-// Takes enabled (bool) which turns output formatting on or off.
-//
-// Returns CoordinatorOption which configures generated-code formatting.
-func WithFormatGeneratedCode(enabled bool) CoordinatorOption {
-	return func(o *coordinatorOptions) {
-		o.formatGeneratedCode = enabled
-	}
-}
-
-// WithVerifyGeneratedCode controls whether the emitter re-parses generated code as a
-// validity check before writing it.
-//
-// Takes enabled (bool) which turns the verification pass on or off.
-//
-// Returns CoordinatorOption which configures generated-code verification.
-func WithVerifyGeneratedCode(enabled bool) CoordinatorOption {
-	return func(o *coordinatorOptions) {
-		o.verifyGeneratedCode = enabled
 	}
 }
 
@@ -789,47 +710,46 @@ func newCoordinatorService(
 	options coordinatorOptions,
 ) *coordinatorService {
 	return &coordinatorService{
-		lastTriggerTime:           time.Time{},
-		buildGroup:                singleflight.Group{},
-		clock:                     options.clock,
-		resolver:                  resolver,
-		fsReader:                  fsReader,
-		annotator:                 annotator,
-		codeEmitter:               options.codeEmitter,
-		clientScriptEmitter:       options.clientScriptEmitter,
-		diagnosticOutput:          options.diagnosticOutput,
-		cache:                     cache,
-		introspectionCache:        introspectionCache,
-		fileHashCache:             options.fileHashCache,
-		baseDirSandbox:            options.baseDirSandbox,
-		sandboxFactory:            options.sandboxFactory,
-		baseDirSandboxPath:        "",
-		debounceTimer:             nil,
-		lastBuildRequest:          nil,
-		shutdown:                  make(chan struct{}),
-		subscribers:               make(map[uint64]subscriber),
-		rebuildSignal:             make(chan struct{}, 1),
-		pendingBuilds:             make(map[string]*coordinator_dto.BuildRequest),
-		pendingOrder:              nil,
-		status:                    buildStatus{State: stateIdle, LastBuildTime: time.Time{}, LastBuildError: nil, Result: nil},
-		waiters:                   sync.Map{},
-		wg:                        sync.WaitGroup{},
-		debounceDuration:          options.debounceDuration,
-		maxBuildWaitDuration:      options.maxBuildWaitDuration,
-		nextSubID:                 0,
-		mu:                        sync.RWMutex{},
-		subMutex:                  sync.RWMutex{},
-		debounceMutex:             sync.Mutex{},
-		pendingMu:                 sync.Mutex{},
-		enableStaticHoisting:      options.enableStaticHoisting,
-		enablePrerendering:        options.enablePrerendering,
-		stripHTMLComments:         options.stripHTMLComments,
-		enableDwarfLineDirectives: options.enableDwarfLineDirectives,
-		formatGeneratedCode:       options.formatGeneratedCode,
-		verifyGeneratedCode:       options.verifyGeneratedCode,
-		knownStyleDeps:            nil,
-		invalidationEpoch:         atomic.Uint64{},
-		buildMu:                   sync.Mutex{},
-		styleDepsMu:               sync.RWMutex{},
+		lastTriggerTime:       time.Time{},
+		clock:                 options.clock,
+		resolver:              resolver,
+		fsReader:              fsReader,
+		annotator:             annotator,
+		diagnosticOutput:      options.diagnosticOutput,
+		cache:                 cache,
+		introspectionCache:    introspectionCache,
+		fileHashCache:         options.fileHashCache,
+		typeUniverse:          options.typeUniverse,
+		scriptFacts:           scriptFactsMemo{entries: nil, order: nil, limit: options.scriptFactsMemoLimit, mu: sync.Mutex{}},
+		verifyFileHashesOnHit: options.verifyFileHashesOnHit,
+		baseDirSandbox:        options.baseDirSandbox,
+		sandboxFactory:        options.sandboxFactory,
+		baseDirSandboxPath:    "",
+		debounceTimer:         nil,
+		shutdown:              make(chan struct{}),
+		shutdownOnce:          sync.Once{},
+		subscribers:           make(map[uint64]subscriber),
+		rebuildSignal:         make(chan struct{}, 1),
+		pendingBuilds:         make(map[string]*coordinator_dto.BuildRequest),
+		pendingOrder:          nil,
+		pendingPrepared:       make(map[*coordinator_dto.BuildRequest]*preparedSources),
+		heldForRunning:        nil,
+		status:                buildStatus{State: stateIdle, LastBuildTime: time.Time{}, LastBuildError: nil, Result: nil},
+		results:               lastResults{current: nil, successful: nil},
+		waiters:               sync.Map{},
+		wg:                    sync.WaitGroup{},
+		debounceDuration:      options.debounceDuration,
+		maxBuildWaitDuration:  options.maxBuildWaitDuration,
+		nextSubID:             0,
+		mu:                    sync.RWMutex{},
+		subMutex:              sync.RWMutex{},
+		debounceMutex:         sync.Mutex{},
+		pendingMu:             sync.Mutex{},
+		styleDependencies:     newStyleDependencyIndex(),
+		invalidationEpoch:     atomic.Uint64{},
+		fastPathFallbacks:     atomic.Uint64{},
+		generationSeq:         atomic.Uint64{},
+		inFlight:              atomic.Pointer[inFlightBuild]{},
+		buildMu:               sync.Mutex{},
 	}
 }

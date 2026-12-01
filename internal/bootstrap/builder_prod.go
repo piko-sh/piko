@@ -51,8 +51,8 @@ type prodDaemonBuilder struct {
 	// c is the dependency injection container that provides services and settings.
 	c *Container
 
-	// deps holds shared dependencies for building daemon components.
-	deps *Dependencies
+	// dependencies holds shared dependencies for building daemon components.
+	dependencies *Dependencies
 
 	// i18nService provides translation and localisation for templates.
 	i18nService i18n_domain.Service
@@ -186,7 +186,7 @@ func (b *prodDaemonBuilder) buildTemplater(ctx context.Context) error {
 //
 // Returns error when the router cannot be built.
 func (b *prodDaemonBuilder) buildRouter(ctx context.Context) error {
-	finalRouter, err := buildRouter(ctx, b.deps, b.c, b.store, b.templaterService, false, nil)
+	finalRouter, err := buildRouter(ctx, b.dependencies, b.c, b.store, b.templaterService, false, nil)
 	if err != nil {
 		return fmt.Errorf("failed to build production router: %w", err)
 	}
@@ -214,14 +214,13 @@ func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain
 		return nil, fmt.Errorf("failed to setup health probe server: %w", err)
 	}
 
-	lifecycleService, err := b.c.createLifecycleService(&lifecycleServiceConfig{
+	lifecycleService, err := b.c.createLifecycleService(roleProductionServe, &lifecycleServiceConfig{
+		InitialEntryPoints:      nil,
 		PathsConfig:             NewLifecyclePathsConfig(&b.c.serverConfig),
 		WatcherAdapter:          nil,
-		RouterManager:           nil,
-		TemplaterService:        nil,
 		InterpretedOrchestrator: nil,
-		BuildCacheInvalidator:   nil,
 		DevEventNotifier:        nil,
+		Publisher:               nil,
 		Clock:                   nil,
 	})
 	if err != nil {
@@ -235,7 +234,7 @@ func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain
 
 	b.c.initialTasksDone = runInitialTasksInBackground(appCtx, lifecycleService)
 
-	return daemon_domain.NewService(ctx, &daemon_domain.DaemonServiceDeps{
+	return daemon_domain.NewService(&daemon_domain.DaemonServiceDependencies{
 		DaemonConfig:        daemonConfig,
 		WatchMode:           b.c.serverConfig.Build.WatchMode,
 		Server:              serverAdapter,
@@ -250,7 +249,7 @@ func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain
 		OnHealthBound:       b.c.OnHealthBound(),
 		OrchestratorService: nil,
 		SignalNotifier:      nil,
-		CoordinatorService:  nil,
+		BuildEvents:         nil,
 	}), nil
 }
 
@@ -283,21 +282,6 @@ func (b *prodDaemonBuilder) bootstrapASTCacheService() (ast_domain.ASTCacheServi
 	}
 	service.Start(b.c.GetAppContext())
 	return service, nil
-}
-
-// buildProdDaemon is the entry point for the production strategy. It creates and runs a
-// builder to assemble the daemon.
-//
-// Takes c (*Container) which provides the dependency injection container.
-// Takes deps (*Dependencies) which holds the resolved dependencies.
-//
-// Returns daemon_domain.DaemonService which is the assembled daemon service.
-// Returns error when the builder fails to assemble the daemon.
-func buildProdDaemon(ctx context.Context, c *Container, deps *Dependencies) (daemon_domain.DaemonService, error) {
-	builder := &prodDaemonBuilder{}
-	builder.c = c
-	builder.deps = deps
-	return builder.build(ctx)
 }
 
 // newDaemonConfig resolves the daemon settings from the container configuration.
@@ -355,4 +339,19 @@ func (b *prodDaemonBuilder) buildMainServerAdapter(
 	b.c.AddCustomHealthProbe(daemon_domain.NewMainListenerProbe(serverAdapter.Bound(), clock.RealClock()))
 
 	return serverAdapter, nil
+}
+
+// buildProdDaemon is the entry point for the production strategy. It creates and runs a
+// builder to assemble the daemon.
+//
+// Takes c (*Container) which provides the dependency injection container.
+// Takes dependencies (*Dependencies) which holds the resolved dependencies.
+//
+// Returns daemon_domain.DaemonService which is the assembled daemon service.
+// Returns error when the builder fails to assemble the daemon.
+func buildProdDaemon(ctx context.Context, c *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error) {
+	builder := &prodDaemonBuilder{}
+	builder.c = c
+	builder.dependencies = dependencies
+	return builder.build(ctx)
 }

@@ -146,7 +146,7 @@ func (a *stdioAdapter) Run(ctx context.Context, stream io.ReadWriteCloser) error
 	}
 
 	formatter := formatter_domain.NewFormatterService()
-	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDeps{
+	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDependencies{
 		Coordinator:          a.coordinatorService,
 		Resolver:             a.resolver,
 		TypeInspectorManager: a.typeInspectorManager,
@@ -171,8 +171,8 @@ func (a *stdioAdapter) Run(ctx context.Context, stream io.ReadWriteCloser) error
 	return conn.Err()
 }
 
-// StdioAdapterDeps holds the dependencies for creating a stdio driving adapter.
-type StdioAdapterDeps struct {
+// StdioAdapterDependencies holds the dependencies for creating a stdio driving adapter.
+type StdioAdapterDependencies struct {
 	// CoordinatorService coordinates build and annotation operations.
 	CoordinatorService coordinator_domain.CoordinatorService
 
@@ -212,39 +212,40 @@ type StdioAdapterDeps struct {
 
 // NewStdioAdapter is the factory function for creating the stdio driving adapter.
 //
-// Takes deps (StdioAdapterDeps) which provides all dependencies the LSP server needs.
+// Takes dependencies (StdioAdapterDependencies) which provides all dependencies the LSP
+// server needs.
 //
 // Returns lsp_domain.LSPServerPort which is the configured LSP server adapter ready to
 // handle stdio communication.
 // Returns error when any required dependency is nil.
-func NewStdioAdapter(deps StdioAdapterDeps) (lsp_domain.LSPServerPort, error) {
+func NewStdioAdapter(dependencies StdioAdapterDependencies) (lsp_domain.LSPServerPort, error) {
 	switch {
-	case deps.CoordinatorService == nil:
+	case dependencies.CoordinatorService == nil:
 		return nil, errors.New("NewStdioAdapter: coordinatorService cannot be nil")
-	case deps.Resolver == nil:
+	case dependencies.Resolver == nil:
 		return nil, errors.New("NewStdioAdapter: resolver cannot be nil")
-	case deps.TypeInspectorManager == nil:
+	case dependencies.TypeInspectorManager == nil:
 		return nil, errors.New("NewStdioAdapter: typeInspectorManager cannot be nil")
-	case deps.DocCache == nil:
+	case dependencies.DocCache == nil:
 		return nil, errors.New("NewStdioAdapter: docCache cannot be nil")
-	case deps.LSPReader == nil:
+	case dependencies.LSPReader == nil:
 		return nil, errors.New("NewStdioAdapter: lspReader cannot be nil")
-	case deps.PathsConfig == nil:
+	case dependencies.PathsConfig == nil:
 		return nil, errors.New("NewStdioAdapter: pathsConfig cannot be nil")
 	}
 	return &stdioAdapter{
-		coordinatorService:   deps.CoordinatorService,
-		resolver:             deps.Resolver,
-		typeInspectorManager: deps.TypeInspectorManager,
-		docCache:             deps.DocCache,
-		lspReader:            deps.LSPReader,
-		pathsConfig:          deps.PathsConfig,
-		goplsManager:         deps.GoplsManager,
-		formattingEnabled:    deps.FormattingEnabled,
-		goplsBridgeEnabled:   deps.GoplsBridgeEnabled,
-		serverVersion:        deps.ServerVersion,
+		coordinatorService:   dependencies.CoordinatorService,
+		resolver:             dependencies.Resolver,
+		typeInspectorManager: dependencies.TypeInspectorManager,
+		docCache:             dependencies.DocCache,
+		lspReader:            dependencies.LSPReader,
+		pathsConfig:          dependencies.PathsConfig,
+		goplsManager:         dependencies.GoplsManager,
+		formattingEnabled:    dependencies.FormattingEnabled,
+		goplsBridgeEnabled:   dependencies.GoplsBridgeEnabled,
+		serverVersion:        dependencies.ServerVersion,
 		sandboxFactory:       nil,
-		protocolLogPath:      deps.ProtocolLogPath,
+		protocolLogPath:      dependencies.ProtocolLogPath,
 	}, nil
 }
 

@@ -39,7 +39,7 @@ func BuildReverseDependencyMapFromGraph(
 	graph *ComponentGraph,
 	projectRoot string,
 ) map[string][]string {
-	reverseDeps := make(map[string][]string)
+	reverseDependencies := make(map[string][]string)
 
 	for _, component := range graph.Components {
 		relativePath, err := filepath.Rel(projectRoot, component.SourcePath)
@@ -50,25 +50,25 @@ func BuildReverseDependencyMapFromGraph(
 
 		for _, pikoImport := range component.PikoImports {
 			importRelativePath := extractImportRelativePath(pikoImport.Path)
-			reverseDeps[importRelativePath] = append(reverseDeps[importRelativePath], relativePath)
+			reverseDependencies[importRelativePath] = append(reverseDependencies[importRelativePath], relativePath)
 		}
 	}
 
-	return reverseDeps
+	return reverseDependencies
 }
 
 // GetTransitiveDependents performs a breadth-first search through the reverse dependency
 // map to find all components transitively affected by a change to the component at
 // changedPath.
 //
-// Takes reverseDeps (map[string][]string) which maps each path to the paths of components
-// that depend on it.
+// Takes reverseDependencies (map[string][]string) which maps each path to the paths of
+// components that depend on it.
 // Takes changedPath (string) which is the project-relative path of the changed component.
 //
 // Returns []string which contains the project-relative paths of all transitively affected
 // components, not including changedPath itself. Safe for cyclic graphs.
 func GetTransitiveDependents(
-	reverseDeps map[string][]string,
+	reverseDependencies map[string][]string,
 	changedPath string,
 ) []string {
 	visited := make(map[string]bool)
@@ -79,7 +79,7 @@ func GetTransitiveDependents(
 		current := queue[0]
 		queue = queue[1:]
 
-		for _, dep := range reverseDeps[current] {
+		for _, dep := range reverseDependencies[current] {
 			if visited[dep] {
 				continue
 			}

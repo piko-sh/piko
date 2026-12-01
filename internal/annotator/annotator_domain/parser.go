@@ -90,6 +90,16 @@ func (e *scriptBlockParseError) Error() string {
 	return "cannot parse <script> snippet: " + e.reason
 }
 
+// knownScript is a component's already analysed Go script, reused when the script is
+// known not to have changed.
+type knownScript struct {
+	// script is the analysed script.
+	script *annotator_dto.ParsedScript
+
+	// pikoImports are the script's .pk imports.
+	pikoImports []annotator_dto.PikoImport
+}
+
 // ParsePK parses an SFC file and extracts its template, script, and i18n blocks.
 //
 // Takes data ([]byte) which contains the raw SFC file content.
@@ -101,6 +111,25 @@ func (e *scriptBlockParseError) Error() string {
 // Returns error when the script or i18n blocks cannot be parsed. Template errors are
 // returned with a partial component to support LSP features.
 func ParsePK(ctx context.Context, data []byte, sourcePath string) (*annotator_dto.ParsedComponent, Sources, error) {
+	return parsePK(ctx, data, sourcePath, nil)
+}
+
+// parsePK parses a component with optional reuse of its Go script analysis.
+//
+// Reuse requires an unchanged script. Invalid source blocks or translations prevent a
+// result. When the component is available, template errors take precedence over script
+// errors.
+//
+// Takes data ([]byte) which contains the raw SFC file content.
+// Takes sourcePath (string) which identifies the file path for error messages.
+// Takes reuse (*knownScript) which supplies the analysis of the unchanged script, or is
+// nil to analyse the script.
+//
+// Returns *annotator_dto.ParsedComponent which can contain a partial component on a
+// template or script error.
+// Returns Sources which holds the separated source blocks.
+// Returns error when a source block, translation, template or Go script cannot be parsed.
+func parsePK(ctx context.Context, data []byte, sourcePath string, reuse *knownScript) (*annotator_dto.ParsedComponent, Sources, error) {
 	sfcResult, srcs, err := parseAndSeparateSFC(data)
 	if err != nil {
 		return nil, srcs, err
@@ -126,7 +155,16 @@ func ParsePK(ctx context.Context, data []byte, sourcePath string) (*annotator_dt
 		}
 	}
 
-	parsedScript, pikoImports, scriptErr := analyseGoScript(srcs.ScriptSource, scriptStartLocation)
+	var (
+		parsedScript *annotator_dto.ParsedScript
+		pikoImports  []annotator_dto.PikoImport
+		scriptErr    error
+	)
+	if reuse != nil {
+		parsedScript, pikoImports = reuse.script, reuse.pikoImports
+	} else {
+		parsedScript, pikoImports, scriptErr = analyseGoScript(srcs.ScriptSource, scriptStartLocation)
+	}
 
 	localTranslations, i18nErr := parseI18nBlocksInto(parsedTemplate, sfcResult, sourcePath)
 	if i18nErr != nil {

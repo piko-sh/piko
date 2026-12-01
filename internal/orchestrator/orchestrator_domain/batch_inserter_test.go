@@ -114,8 +114,8 @@ func (m *mockTaskDispatcherBatch) IsIdle() bool                                 
 func (m *mockTaskDispatcherBatch) FailedTasks(_ context.Context) ([]FailedTaskSummary, error) {
 	return nil, nil
 }
-func (m *mockTaskDispatcherBatch) SetBuildTag(_ string) {}
-func (m *mockTaskDispatcherBatch) BuildTag() string     { return "" }
+func (m *mockTaskDispatcherBatch) BeginBuild(_ string) func() { return func() {} }
+func (m *mockTaskDispatcherBatch) BuildTag() string           { return "" }
 
 func TestStopChannelTimerSafe(t *testing.T) {
 	t.Parallel()
@@ -176,7 +176,7 @@ func TestFlushTaskBatch_Success(t *testing.T) {
 		taskDispatcher: dispatcher,
 		receipts:       make(map[string][]*WorkflowReceipt),
 		receiptsMutex:  sync.Mutex{},
-		runCtx:         context.Background(),
+		runCtx:         t.Context(),
 	}
 
 	tasks := []*Task{
@@ -208,7 +208,7 @@ func TestFlushTaskBatch_StoreError(t *testing.T) {
 		taskStore:     store,
 		receipts:      make(map[string][]*WorkflowReceipt),
 		receiptsMutex: sync.Mutex{},
-		runCtx:        context.Background(),
+		runCtx:        t.Context(),
 	}
 
 	receipt1 := newWorkflowReceipt("workflow-1")
@@ -255,7 +255,7 @@ func TestDispatchSingleTask_PendingTask(t *testing.T) {
 	}
 
 	task := &Task{ID: "task-1", Status: StatusPending}
-	service.dispatchSingleTask(context.Background(), task)
+	service.dispatchSingleTask(t.Context(), task)
 
 	if dispatcher.dispatchCalled.Load() != 1 {
 		t.Errorf("expected Dispatch to be called once, got %d", dispatcher.dispatchCalled.Load())
@@ -279,7 +279,7 @@ func TestDispatchSingleTask_ScheduledTask(t *testing.T) {
 		Status:    StatusScheduled,
 		ExecuteAt: executeAt,
 	}
-	service.dispatchSingleTask(context.Background(), task)
+	service.dispatchSingleTask(t.Context(), task)
 
 	if dispatcher.dispatchDelayedCalled.Load() != 1 {
 		t.Errorf("expected DispatchDelayed to be called once, got %d", dispatcher.dispatchDelayedCalled.Load())
@@ -295,7 +295,7 @@ func TestDispatchPersistedTasks_NilDispatcher(t *testing.T) {
 	service := &orchestratorService{}
 
 	tasks := []*Task{{ID: "task-1"}}
-	service.dispatchPersistedTasks(context.Background(), tasks)
+	service.dispatchPersistedTasks(t.Context(), tasks)
 }
 
 func TestDispatchPersistedTasks_MultipleTasks(t *testing.T) {
@@ -312,7 +312,7 @@ func TestDispatchPersistedTasks_MultipleTasks(t *testing.T) {
 		{ID: "task-3", Status: StatusPending},
 	}
 
-	service.dispatchPersistedTasks(context.Background(), tasks)
+	service.dispatchPersistedTasks(t.Context(), tasks)
 
 	if dispatcher.dispatchCalled.Load() != 2 {
 		t.Errorf("expected 2 Dispatch calls, got %d", dispatcher.dispatchCalled.Load())

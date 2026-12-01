@@ -35,8 +35,8 @@ type Service = capabilities_domain.CapabilityService
 // capabilityFunc is a function type that provides a specific capability.
 type capabilityFunc = capabilities_domain.CapabilityFunc
 
-// dependencies holds optional dependencies for the service.
-type dependencies struct {
+// serviceDependencies holds optional dependencies for the service.
+type serviceDependencies struct {
 	// compiler provides component compilation; nil disables this feature.
 	compiler compiler_domain.CompilerService
 
@@ -48,7 +48,7 @@ type dependencies struct {
 }
 
 // Option configures dependencies using the functional options pattern.
-type Option func(*dependencies)
+type Option func(*serviceDependencies)
 
 var (
 	// builtinCapabilities maps built-in capability types to their handler functions.
@@ -69,7 +69,7 @@ var (
 //
 // Returns Option which sets the compiler on the dependencies.
 func WithCompiler(c compiler_domain.CompilerService) Option {
-	return func(d *dependencies) {
+	return func(d *serviceDependencies) {
 		d.compiler = c
 	}
 }
@@ -80,7 +80,7 @@ func WithCompiler(c compiler_domain.CompilerService) Option {
 //
 // Returns Option which sets the image provider dependency.
 func WithImageProvider(service image_domain.Service) Option {
-	return func(d *dependencies) {
+	return func(d *serviceDependencies) {
 		d.imageTransformer = service
 	}
 }
@@ -91,7 +91,7 @@ func WithImageProvider(service image_domain.Service) Option {
 //
 // Returns Option which sets the video provider dependency.
 func WithVideoProvider(service video_domain.Service) Option {
-	return func(d *dependencies) {
+	return func(d *serviceDependencies) {
 		d.videoTranscoder = service
 	}
 }
@@ -106,14 +106,14 @@ func WithVideoProvider(service video_domain.Service) Option {
 // capabilities registered.
 // Returns error when a capability fails to register.
 func NewServiceWithBuiltins(opts ...Option) (Service, error) {
-	deps := applyOptions(opts)
-	service := capabilities_domain.NewCapabilityService(calculateCapacity(deps))
+	dependencies := applyOptions(opts)
+	service := capabilities_domain.NewCapabilityService(calculateCapacity(dependencies))
 
 	if err := registerBuiltins(service); err != nil {
 		return nil, fmt.Errorf("registering built-in capabilities: %w", err)
 	}
 
-	if err := registerOptionalCapabilities(service, deps); err != nil {
+	if err := registerOptionalCapabilities(service, dependencies); err != nil {
 		return nil, fmt.Errorf("registering optional capabilities: %w", err)
 	}
 
@@ -124,29 +124,30 @@ func NewServiceWithBuiltins(opts ...Option) (Service, error) {
 //
 // Takes opts ([]Option) which specifies the functional options to apply.
 //
-// Returns *dependencies which contains the configured dependency values.
-func applyOptions(opts []Option) *dependencies {
-	deps := &dependencies{}
+// Returns *serviceDependencies which contains the configured dependency values.
+func applyOptions(opts []Option) *serviceDependencies {
+	dependencies := &serviceDependencies{}
 	for _, opt := range opts {
-		opt(deps)
+		opt(dependencies)
 	}
-	return deps
+	return dependencies
 }
 
 // calculateCapacity returns the initial capacity based on dependencies.
 //
-// Takes deps (*dependencies) which provides the optional service components.
+// Takes dependencies (*serviceDependencies) which provides the optional service
+// components.
 //
 // Returns int which is the total capacity needed for all capabilities.
-func calculateCapacity(deps *dependencies) int {
+func calculateCapacity(dependencies *serviceDependencies) int {
 	capacity := len(builtinCapabilities)
-	if deps.compiler != nil {
+	if dependencies.compiler != nil {
 		capacity++
 	}
-	if deps.imageTransformer != nil {
+	if dependencies.imageTransformer != nil {
 		capacity++
 	}
-	if deps.videoTranscoder != nil {
+	if dependencies.videoTranscoder != nil {
 		capacity += 2
 	}
 	return capacity
@@ -169,30 +170,31 @@ func registerBuiltins(service Service) error {
 // registerOptionalCapabilities registers capabilities based on injected dependencies.
 //
 // Takes service (Service) which receives the capability registrations.
-// Takes deps (*dependencies) which provides optional capability implementations.
+// Takes dependencies (*serviceDependencies) which provides optional capability
+// implementations.
 //
 // Returns error when a capability registration fails.
-func registerOptionalCapabilities(service Service, deps *dependencies) error {
-	if deps.compiler != nil {
+func registerOptionalCapabilities(service Service, dependencies *serviceDependencies) error {
+	if dependencies.compiler != nil {
 		if err := service.Register(
 			capabilities_dto.CapabilityCompileComponent.String(),
-			capabilities_functions.CompileComponent(deps.compiler),
+			capabilities_functions.CompileComponent(dependencies.compiler),
 		); err != nil {
 			return fmt.Errorf("failed to register 'compile-component' capability: %w", err)
 		}
 	}
 
-	if deps.imageTransformer != nil {
+	if dependencies.imageTransformer != nil {
 		if err := service.Register(
 			capabilities_dto.CapabilityImageTransform.String(),
-			capabilities_functions.ImageTransform(deps.imageTransformer),
+			capabilities_functions.ImageTransform(dependencies.imageTransformer),
 		); err != nil {
 			return fmt.Errorf("failed to register 'image-transform' capability: %w", err)
 		}
 	}
 
-	if deps.videoTranscoder != nil {
-		if err := registerVideoCapabilities(service, deps.videoTranscoder); err != nil {
+	if dependencies.videoTranscoder != nil {
+		if err := registerVideoCapabilities(service, dependencies.videoTranscoder); err != nil {
 			return fmt.Errorf("registering video capabilities: %w", err)
 		}
 	}

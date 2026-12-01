@@ -26,6 +26,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
 )
 
 func expandedImage() *annotator_dto.FinalAssetDependency {
@@ -129,4 +130,29 @@ func TestImageVariantsOnDemandLeavesSrcsetVariantsToTheServer(t *testing.T) {
 	})
 	require.NoError(t, err, "variants generated on first request are not missing")
 	assert.Empty(t, *calls, "a build that cannot transform images builds no srcset variants")
+}
+
+func TestDevBuildNotificationRegistersTemplateDerivedProfiles(t *testing.T) {
+	t.Parallel()
+
+	registry, calls := newPipelineRegistryMock(nil)
+	dependencies := newLifecycleTestBuilder().
+		WithAssetPipeline(NewAssetPipelineOrchestrator(registry, nil, nil, nil)).
+		GetDependencies()
+	service := mustBuildLifecycleService(t, dependencies)
+
+	service.processBuildNotification(t.Context(), coordinator_domain.BuildNotification{
+		Result: &annotator_dto.ProjectAnnotationResult{
+			ComponentResults:   pageWithSrcset("lib/hero.jpg", "image_w600_webp", "image_w1200_webp"),
+			FinalAssetManifest: []*annotator_dto.FinalAssetDependency{expandedImage()},
+		},
+		CausationID: "file-change:pages/index.pk",
+	})
+
+	require.Len(t, *calls, 1, "a dev build with a srcset image registers its profiles")
+	names := make([]string, 0, len((*calls)[0].profiles))
+	for _, profile := range (*calls)[0].profiles {
+		names = append(names, profile.Name)
+	}
+	assert.ElementsMatch(t, []string{"image_w600_webp", "image_w1200_webp"}, names)
 }

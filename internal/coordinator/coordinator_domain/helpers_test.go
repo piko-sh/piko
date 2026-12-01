@@ -29,7 +29,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -40,6 +39,10 @@ import (
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
+)
+
+var (
+	errTestBuildFailed = errors.New("test build failed")
 )
 
 func TestSentinelErrors(t *testing.T) {
@@ -100,10 +103,6 @@ func TestConstants(t *testing.T) {
 		assert.Equal(t, 16, hashingFileReadWorkers)
 	})
 
-	t.Run("logKeyHashedName value", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, "hashed_name", logKeyHashedName)
-	})
 }
 
 func TestWithFileHashCache(t *testing.T) {
@@ -120,23 +119,6 @@ func TestWithFileHashCache(t *testing.T) {
 		t.Parallel()
 		opts := applyCoordinatorOptions(WithFileHashCache(nil))
 		assert.Nil(t, opts.fileHashCache)
-	})
-}
-
-func TestWithCodeEmitter(t *testing.T) {
-	t.Parallel()
-
-	t.Run("sets code emitter", func(t *testing.T) {
-		t.Parallel()
-		emitter := &mockCodeEmitter{}
-		opts := applyCoordinatorOptions(WithCodeEmitter(emitter))
-		assert.Same(t, emitter, opts.codeEmitter)
-	})
-
-	t.Run("nil emitter is accepted", func(t *testing.T) {
-		t.Parallel()
-		opts := applyCoordinatorOptions(WithCodeEmitter(nil))
-		assert.Nil(t, opts.codeEmitter)
 	})
 }
 
@@ -196,21 +178,18 @@ func TestApplyCoordinatorOptions_Multiple(t *testing.T) {
 	t.Parallel()
 
 	cache := newMockFileHashCache()
-	emitter := &mockCodeEmitter{}
 	diagOut := &mockDiagnosticOutput{}
 	builder := safedisk.NewMockSandbox("/tmp", safedisk.ModeReadOnly)
 
 	opts := applyCoordinatorOptions(
 		WithDebounceDuration(2*time.Second),
 		WithFileHashCache(cache),
-		WithCodeEmitter(emitter),
 		WithDiagnosticOutput(diagOut),
 		WithBaseDirSandbox(builder),
 	)
 
 	assert.Equal(t, 2*time.Second, opts.debounceDuration)
 	assert.Same(t, cache, opts.fileHashCache)
-	assert.Same(t, emitter, opts.codeEmitter)
 	assert.Same(t, diagOut, opts.diagnosticOutput)
 	assert.Same(t, builder, opts.baseDirSandbox)
 	assert.NotNil(t, opts.clock, "clock should be set by default")
@@ -258,10 +237,8 @@ func TestNewCoordinatorService(t *testing.T) {
 	assert.True(t, service.status.LastBuildTime.IsZero())
 	assert.Equal(t, uint64(0), service.nextSubID)
 	assert.Nil(t, service.debounceTimer)
-	assert.Nil(t, service.lastBuildRequest)
 	assert.True(t, service.lastTriggerTime.IsZero())
 	assert.Equal(t, defaultDebounceDuration, service.debounceDuration)
-	assert.Nil(t, service.codeEmitter)
 	assert.Nil(t, service.diagnosticOutput)
 	assert.Nil(t, service.fileHashCache)
 	assert.Nil(t, service.baseDirSandbox)
@@ -271,13 +248,11 @@ func TestNewCoordinatorService(t *testing.T) {
 func TestNewCoordinatorService_WithOptions(t *testing.T) {
 	t.Parallel()
 
-	emitter := &mockCodeEmitter{}
 	diagOut := &mockDiagnosticOutput{}
 	fhCache := newMockFileHashCache()
 	builder := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
 
 	options := applyCoordinatorOptions(
-		WithCodeEmitter(emitter),
 		WithDiagnosticOutput(diagOut),
 		WithFileHashCache(fhCache),
 		WithBaseDirSandbox(builder),
@@ -306,7 +281,6 @@ func TestNewCoordinatorService_WithOptions(t *testing.T) {
 	)
 
 	require.NotNil(t, service)
-	assert.Same(t, emitter, service.codeEmitter)
 	assert.Same(t, diagOut, service.diagnosticOutput)
 	assert.Same(t, fhCache, service.fileHashCache)
 	assert.Same(t, builder, service.baseDirSandbox)
@@ -398,7 +372,7 @@ func TestGetLastSuccessfulBuild_WithResult(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	service.status.Result = expected
+	service.updateStatus(t.Context(), stateReady, expected, nil, "seed")
 
 	result, ok := service.GetLastSuccessfulBuild()
 	assert.True(t, ok)
@@ -431,7 +405,7 @@ func TestUpdateStatus(t *testing.T) {
 			applyCoordinatorOptions(),
 		)
 
-		service.updateStatus(context.Background(), stateBuilding, nil, nil, "cause-1")
+		service.updateStatus(t.Context(), stateBuilding, nil, nil, "cause-1")
 
 		status := service.GetStatus()
 		assert.Equal(t, stateBuilding, status.State)
@@ -464,7 +438,7 @@ func TestUpdateStatus(t *testing.T) {
 		)
 
 		buildErr := errors.New("build failed")
-		service.updateStatus(context.Background(), stateFailed, nil, buildErr, "cause-2")
+		service.updateStatus(t.Context(), stateFailed, nil, buildErr, "cause-2")
 
 		status := service.GetStatus()
 		assert.Equal(t, stateFailed, status.State)
@@ -498,7 +472,7 @@ func TestUpdateStatus(t *testing.T) {
 		defer unsub()
 
 		expected := &annotator_dto.ProjectAnnotationResult{}
-		service.updateStatus(context.Background(), stateReady, expected, nil, "cause-3")
+		service.updateStatus(t.Context(), stateReady, expected, nil, "cause-3")
 
 		select {
 		case notification := <-notificationChannel:
@@ -535,7 +509,7 @@ func TestUpdateStatus(t *testing.T) {
 		notificationChannel, unsub := service.Subscribe("test")
 		defer unsub()
 
-		service.updateStatus(context.Background(), stateReady, nil, nil, "cause-4")
+		service.updateStatus(t.Context(), stateReady, nil, nil, "cause-4")
 
 		select {
 		case <-notificationChannel:
@@ -572,7 +546,7 @@ func TestUpdateStatus(t *testing.T) {
 		defer unsub()
 
 		result := &annotator_dto.ProjectAnnotationResult{}
-		service.updateStatus(context.Background(), stateBuilding, result, nil, "cause-5")
+		service.updateStatus(t.Context(), stateBuilding, result, nil, "cause-5")
 
 		select {
 		case <-notificationChannel:
@@ -707,7 +681,7 @@ func TestPublish(t *testing.T) {
 		)
 
 		assert.NotPanics(t, func() {
-			service.publish(context.Background(), BuildNotification{})
+			service.publish(t.Context(), BuildNotification{})
 		})
 	})
 
@@ -744,7 +718,7 @@ func TestPublish(t *testing.T) {
 			Result:      expected,
 			CausationID: "test-cause",
 		}
-		service.publish(context.Background(), notification)
+		service.publish(t.Context(), notification)
 
 		select {
 		case n := <-ch1:
@@ -791,11 +765,11 @@ func TestPublish(t *testing.T) {
 
 		ch2 := notificationChannel
 		_ = ch2
-		service.publish(context.Background(), BuildNotification{CausationID: "first"})
+		service.publish(t.Context(), BuildNotification{CausationID: "first"})
 
 		done := make(chan struct{})
 		go func() {
-			service.publish(context.Background(), BuildNotification{CausationID: "second"})
+			service.publish(t.Context(), BuildNotification{CausationID: "second"})
 			close(done)
 		}()
 
@@ -838,7 +812,7 @@ func TestTriggerBuild(t *testing.T) {
 			CausationID: "test-trigger",
 		}
 
-		service.triggerBuild(context.Background(), request)
+		service.triggerBuild(t.Context(), request)
 
 		select {
 		case <-service.rebuildSignal:
@@ -846,7 +820,7 @@ func TestTriggerBuild(t *testing.T) {
 			t.Fatal("timed out waiting for the build loop to be signalled")
 		}
 
-		queued, found := service.takeNextPendingBuild()
+		queued, _, found := service.takeNextPendingBuild()
 		require.True(t, found, "expected a queued build request")
 		assert.Same(t, request, queued)
 	})
@@ -887,13 +861,13 @@ func TestTriggerBuild(t *testing.T) {
 			EntryPoints: []annotator_dto.EntryPoint{{Path: "test-module/pages/about.pk", IsPage: true}},
 		}
 
-		service.triggerBuild(context.Background(), homeFirst)
-		service.triggerBuild(context.Background(), about)
-		service.triggerBuild(context.Background(), homeSecond)
+		service.triggerBuild(t.Context(), homeFirst)
+		service.triggerBuild(t.Context(), about)
+		service.triggerBuild(t.Context(), homeSecond)
 
 		queued := map[string]*coordinator_dto.BuildRequest{}
 		for {
-			request, found := service.takeNextPendingBuild()
+			request, _, found := service.takeNextPendingBuild()
 			if !found {
 				break
 			}
@@ -937,7 +911,7 @@ func TestNotifyWaiters(t *testing.T) {
 		service.waiters.Store("hash-1", waiter)
 
 		expected := &annotator_dto.ProjectAnnotationResult{}
-		service.notifyWaiters(context.Background(), "hash-1", expected, nil)
+		service.notifyWaiters(t.Context(), "hash-1", expected, coordinator_dto.BuildGeneration{}, nil)
 
 		select {
 		case <-waiter.done:
@@ -975,7 +949,7 @@ func TestNotifyWaiters(t *testing.T) {
 		service.waiters.Store("hash-2", waiter)
 
 		expectedErr := errors.New("build failed")
-		service.notifyWaiters(context.Background(), "hash-2", nil, expectedErr)
+		service.notifyWaiters(t.Context(), "hash-2", nil, coordinator_dto.BuildGeneration{}, expectedErr)
 
 		select {
 		case <-waiter.done:
@@ -1010,7 +984,7 @@ func TestNotifyWaiters(t *testing.T) {
 		)
 
 		assert.NotPanics(t, func() {
-			service.notifyWaiters(context.Background(), "nonexistent", nil, nil)
+			service.notifyWaiters(t.Context(), "nonexistent", nil, coordinator_dto.BuildGeneration{}, nil)
 		})
 	})
 
@@ -1040,13 +1014,13 @@ func TestNotifyWaiters(t *testing.T) {
 		waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-3"}
 		service.waiters.Store("hash-3", waiter)
 
-		service.notifyWaiters(context.Background(), "hash-3", &annotator_dto.ProjectAnnotationResult{}, nil)
+		service.notifyWaiters(t.Context(), "hash-3", &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{}, nil)
 
 		_, loaded := service.waiters.Load("hash-3")
 		assert.False(t, loaded, "waiter should be removed after notification")
 	})
 
-	t.Run("handles non-ProjectAnnotationResult gracefully", func(t *testing.T) {
+	t.Run("passes the error and no result for a failed build", func(t *testing.T) {
 		t.Parallel()
 		service := newCoordinatorService(
 			&mockAnnotator{},
@@ -1072,11 +1046,12 @@ func TestNotifyWaiters(t *testing.T) {
 		waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-4"}
 		service.waiters.Store("hash-4", waiter)
 
-		service.notifyWaiters(context.Background(), "hash-4", "not a result", nil)
+		service.notifyWaiters(t.Context(), "hash-4", nil, coordinator_dto.BuildGeneration{}, errTestBuildFailed)
 
 		select {
 		case <-waiter.done:
-			assert.Nil(t, waiter.result, "result should be nil when wrong type")
+			assert.Nil(t, waiter.result, "a failed build passes no result")
+			assert.ErrorIs(t, waiter.err, errTestBuildFailed)
 		case <-time.After(time.Second):
 			t.Fatal("timed out")
 		}
@@ -1108,7 +1083,7 @@ func TestNotifyWaiters(t *testing.T) {
 		service.waiters.Store("hash-5", "wrong type")
 
 		assert.NotPanics(t, func() {
-			service.notifyWaiters(context.Background(), "hash-5", nil, nil)
+			service.notifyWaiters(t.Context(), "hash-5", nil, coordinator_dto.BuildGeneration{}, nil)
 		})
 	})
 }
@@ -1128,7 +1103,7 @@ func TestNotifyWaiters_FansOutToEverySameTargetWaiter(t *testing.T) {
 	service.waiters.Store("about-content-1", unrelated)
 
 	result := &annotator_dto.ProjectAnnotationResult{}
-	service.notifyWaiters(context.Background(), targetSignature, result, nil)
+	service.notifyWaiters(t.Context(), targetSignature, result, coordinator_dto.BuildGeneration{}, nil)
 
 	for name, waiter := range map[string]*buildWaiter{"older": older, "newer": newer} {
 		select {
@@ -1165,7 +1140,7 @@ func TestDrainRebuildTrigger_FailsDiscardedWaiters(t *testing.T) {
 	waiter := &buildWaiter{done: make(chan struct{}), signature: targetSignature}
 	service.waiters.Store("discarded-content-hash", waiter)
 
-	service.drainRebuildTrigger(context.Background())
+	service.drainRebuildTrigger(t.Context())
 
 	select {
 	case <-waiter.done:
@@ -1203,13 +1178,15 @@ func TestInvalidate(t *testing.T) {
 			applyCoordinatorOptions(),
 		)
 
-		service.status.Result = &annotator_dto.ProjectAnnotationResult{}
+		service.updateStatus(t.Context(), stateReady, &annotator_dto.ProjectAnnotationResult{}, nil, "seed")
 
-		err := service.Invalidate(context.Background())
+		err := service.Invalidate(t.Context())
 
 		require.NoError(t, err)
 		assert.Equal(t, 1, cache.clearCalls)
 		assert.Nil(t, service.status.Result)
+		_, ok := service.GetLastSuccessfulBuild()
+		assert.False(t, ok, "Invalidate drops the last successful result too")
 	})
 
 	t.Run("returns error when cache clear fails", func(t *testing.T) {
@@ -1237,7 +1214,7 @@ func TestInvalidate(t *testing.T) {
 			applyCoordinatorOptions(),
 		)
 
-		err := service.Invalidate(context.Background())
+		err := service.Invalidate(t.Context())
 
 		assert.Error(t, err)
 		assert.Contains(t, err.Error(), "clearing annotation cache")
@@ -1299,7 +1276,7 @@ func TestHandleSemanticError(t *testing.T) {
 		allSourceContents := map[string][]byte{"/test.pk": []byte("content")}
 
 		result, err := service.handleSemanticError(
-			context.Background(),
+			t.Context(),
 			semErr,
 			partialResult,
 			allSourceContents,
@@ -1342,7 +1319,7 @@ func TestHandleSemanticError(t *testing.T) {
 		request := &coordinator_dto.BuildRequest{CausationID: "cause-2"}
 
 		result, err := service.handleSemanticError(
-			context.Background(),
+			t.Context(),
 			semErr,
 			nil,
 			nil,
@@ -1385,7 +1362,7 @@ func TestHandleSemanticError(t *testing.T) {
 		request := &coordinator_dto.BuildRequest{CausationID: "cause-3"}
 
 		_, _ = service.handleSemanticError(
-			context.Background(),
+			t.Context(),
 			semErr,
 			&annotator_dto.ProjectAnnotationResult{},
 			map[string][]byte{"/a.pk": []byte("content")},
@@ -1468,31 +1445,6 @@ func TestSubscriberStruct(t *testing.T) {
 	})
 }
 
-func TestFileHashResult(t *testing.T) {
-	t.Parallel()
-
-	t.Run("fields are accessible", func(t *testing.T) {
-		t.Parallel()
-		fhr := fileHashResult{
-			path:    "/test/file.go",
-			hash:    "abc123",
-			content: []byte("package main"),
-		}
-
-		assert.Equal(t, "/test/file.go", fhr.path)
-		assert.Equal(t, "abc123", fhr.hash)
-		assert.Equal(t, []byte("package main"), fhr.content)
-	})
-
-	t.Run("zero value", func(t *testing.T) {
-		t.Parallel()
-		var fhr fileHashResult
-		assert.Empty(t, fhr.path)
-		assert.Empty(t, fhr.hash)
-		assert.Nil(t, fhr.content)
-	})
-}
-
 func TestTier1CacheResultStruct(t *testing.T) {
 	t.Parallel()
 
@@ -1567,21 +1519,6 @@ func TestBuildWaiterStruct(t *testing.T) {
 	})
 }
 
-func TestBuildOptionsStruct(t *testing.T) {
-	t.Parallel()
-
-	t.Run("zero value", func(t *testing.T) {
-		t.Parallel()
-		var bo buildOptions
-		assert.Nil(t, bo.Resolver)
-		assert.Nil(t, bo.InspectionCacheHints)
-		assert.Empty(t, bo.CausationID)
-		assert.Nil(t, bo.ChangedFiles)
-		assert.False(t, bo.SkipInspection)
-		assert.False(t, bo.FaultTolerant)
-	})
-}
-
 func TestCoordinatorOptionsStruct(t *testing.T) {
 	t.Parallel()
 
@@ -1589,55 +1526,11 @@ func TestCoordinatorOptionsStruct(t *testing.T) {
 		t.Parallel()
 		var co coordinatorOptions
 		assert.Nil(t, co.fileHashCache)
-		assert.Nil(t, co.codeEmitter)
 		assert.Nil(t, co.diagnosticOutput)
 		assert.Nil(t, co.clock)
 		assert.Nil(t, co.baseDirSandbox)
 		assert.Equal(t, time.Duration(0), co.debounceDuration)
 	})
-}
-
-func TestSetLastBuildRequest(t *testing.T) {
-	t.Parallel()
-
-	service := newCoordinatorService(
-		&mockAnnotator{},
-		newMockCache(),
-		newMockIntrospectionCache(),
-		&mockFSReader{Files: make(map[string][]byte)},
-		&resolver_domain.MockResolver{
-			GetBaseDirFunc:    func() string { return "/project" },
-			GetModuleNameFunc: func() string { return "test-module" },
-			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-				const moduleName = "test-module"
-				if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-					relPath := after
-					return filepath.Join("/project", relPath), nil
-				}
-				return importPath, nil
-			},
-			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-		},
-		applyCoordinatorOptions(),
-	)
-
-	entryPoints := []annotator_dto.EntryPoint{
-		{Path: "/project/pages/index.pk", IsPage: true},
-	}
-	buildOpts := &buildOptions{
-		CausationID:   "test-cause",
-		FaultTolerant: true,
-	}
-
-	service.setLastBuildRequest(context.Background(), entryPoints, buildOpts)
-
-	service.mu.RLock()
-	defer service.mu.RUnlock()
-
-	require.NotNil(t, service.lastBuildRequest)
-	assert.Equal(t, "test-cause", service.lastBuildRequest.CausationID)
-	assert.True(t, service.lastBuildRequest.FaultTolerant)
-	assert.Equal(t, entryPoints, service.lastBuildRequest.EntryPoints)
 }
 
 func TestGetStatusConcurrent(t *testing.T) {
@@ -1669,9 +1562,9 @@ func TestGetStatusConcurrent(t *testing.T) {
 		wg.Go(func() {
 			result := &annotator_dto.ProjectAnnotationResult{}
 			if i%2 == 0 {
-				service.updateStatus(context.Background(), stateReady, result, nil, "cause")
+				service.updateStatus(t.Context(), stateReady, result, nil, "cause")
 			} else {
-				service.updateStatus(context.Background(), stateBuilding, nil, nil, "cause")
+				service.updateStatus(t.Context(), stateBuilding, nil, nil, "cause")
 			}
 		})
 
@@ -1727,7 +1620,7 @@ func TestCacheIntrospectionResults_VirtualModuleNil(t *testing.T) {
 	}
 
 	service.cacheIntrospectionResults(
-		context.Background(),
+		t.Context(),
 		tier1Result,
 		&annotator_dto.ComponentGraph{},
 		nil,
@@ -1749,7 +1642,7 @@ func TestCacheIntrospectionResults_TypeResolverNil(t *testing.T) {
 	}
 
 	service.cacheIntrospectionResults(
-		context.Background(),
+		t.Context(),
 		tier1Result,
 		&annotator_dto.ComponentGraph{},
 		&annotator_dto.VirtualModule{},
@@ -1772,7 +1665,7 @@ func TestCacheIntrospectionResults_CacheSetError(t *testing.T) {
 
 	assert.NotPanics(t, func() {
 		service.cacheIntrospectionResults(
-			context.Background(),
+			t.Context(),
 			tier1Result,
 			&annotator_dto.ComponentGraph{},
 			&annotator_dto.VirtualModule{},
@@ -1817,11 +1710,11 @@ func TestResolveEntryPoint(t *testing.T) {
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			resolver:  resolver,
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
-		result, err := discoverer.resolveEntryPoint(context.Background(), "test-module/pages/index.pk", "test-module")
+		result, err := discoverer.resolveEntryPoint(t.Context(), "test-module/pages/index.pk", "test-module")
 		require.NoError(t, err)
 		assert.Equal(t, "/project/pages/index.pk", result)
 	})
@@ -1843,11 +1736,11 @@ func TestResolveEntryPoint(t *testing.T) {
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			resolver:  resolver,
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
-		result, err := discoverer.resolveEntryPoint(context.Background(), "pages/index.pk", "test-module")
+		result, err := discoverer.resolveEntryPoint(t.Context(), "pages/index.pk", "test-module")
 		require.NoError(t, err)
 		assert.Equal(t, "/project/pages/index.pk", result)
 	})
@@ -1868,11 +1761,11 @@ func TestResolveEntryPoint(t *testing.T) {
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			resolver:  resolver,
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
-		result, err := discoverer.resolveEntryPoint(context.Background(), "/absolute/path.pk", "")
+		result, err := discoverer.resolveEntryPoint(t.Context(), "/absolute/path.pk", "")
 		require.NoError(t, err)
 		assert.Equal(t, "/absolute/path.pk", result)
 	})
@@ -1898,14 +1791,14 @@ func TestEnqueueEntryPoints(t *testing.T) {
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			resolver:  resolver,
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
 		var queue []string
 		visited := make(map[string]bool)
 
-		err := discoverer.enqueueEntryPoints(context.Background(),
+		err := discoverer.enqueueEntryPoints(t.Context(),
 			[]string{"test-module/pages/index.pk"},
 			&queue,
 			visited,
@@ -1933,14 +1826,14 @@ func TestEnqueueEntryPoints(t *testing.T) {
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			resolver:  resolver,
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
 		var queue []string
 		visited := make(map[string]bool)
 
-		err := discoverer.enqueueEntryPoints(context.Background(),
+		err := discoverer.enqueueEntryPoints(t.Context(),
 			[]string{
 				"test-module/pages/index.pk",
 				"test-module/pages/index.pk",
@@ -1970,14 +1863,14 @@ func TestEnqueueEntryPoints(t *testing.T) {
 			ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			resolver:  resolver,
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
 		var queue []string
 		visited := make(map[string]bool)
 
-		err := discoverer.enqueueEntryPoints(context.Background(), nil, &queue, visited)
+		err := discoverer.enqueueEntryPoints(t.Context(), nil, &queue, visited)
 
 		require.NoError(t, err)
 		assert.Empty(t, queue)
@@ -2016,14 +1909,14 @@ package components
 			},
 		}
 		discoverer := &hasherDependencyDiscoverer{
-			resolver: resolver,
-			fsReader: fsReader,
+			resolver:  resolver,
+			importsOf: importsFromReader(fsReader),
 		}
 
 		queue := []string{"/project/pages/index.pk"}
 		visited := map[string]bool{"/project/pages/index.pk": true}
 
-		err := discoverer.processImportQueue(context.Background(), &queue, visited)
+		err := discoverer.processImportQueue(t.Context(), &queue, visited)
 
 		require.NoError(t, err)
 		assert.Len(t, queue, 2, "should have discovered the header.pk import")
@@ -2046,159 +1939,16 @@ package components
 				},
 				ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 			},
-			fsReader: &mockFSReader{Files: make(map[string][]byte)},
+			importsOf: importsFromReader(&mockFSReader{Files: make(map[string][]byte)}),
 		}
 
 		queue := []string{}
 		visited := make(map[string]bool)
 
-		err := discoverer.processImportQueue(context.Background(), &queue, visited)
+		err := discoverer.processImportQueue(t.Context(), &queue, visited)
 		require.NoError(t, err)
 		assert.Empty(t, queue)
 	})
-}
-
-func TestExtractPKImports_EmptyScript(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/test.pk": []byte(`<script lang="go">
-</script>`),
-		},
-	}
-
-	discoverer := &hasherDependencyDiscoverer{
-		fsReader: fsReader,
-	}
-
-	imports, err := discoverer.extractPKImports(context.Background(), "/test.pk")
-	require.NoError(t, err)
-	assert.Nil(t, imports, "empty script block should return nil imports")
-}
-
-func TestExtractPKImports_ReadError(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{},
-	}
-
-	discoverer := &hasherDependencyDiscoverer{
-		fsReader: fsReader,
-	}
-
-	imports, err := discoverer.extractPKImports(context.Background(), "/nonexistent.pk")
-	assert.Error(t, err)
-	assert.Nil(t, imports)
-}
-
-func TestExtractPKImports_InvalidSFC(t *testing.T) {
-	t.Parallel()
-
-	fsReader := &mockFSReader{
-		Files: map[string][]byte{
-			"/bad.pk": []byte(`<script lang="go">
-package test
-
-import "some/path.pk"
-`),
-		},
-	}
-
-	discoverer := &hasherDependencyDiscoverer{
-		fsReader: fsReader,
-	}
-
-	imports, err := discoverer.extractPKImports(context.Background(), "/bad.pk")
-
-	_ = err
-	_ = imports
-}
-
-func TestExtractScriptBlockContent_InvalidContent(t *testing.T) {
-	t.Parallel()
-
-	t.Run("empty content", func(t *testing.T) {
-		t.Parallel()
-		scriptContent, scriptHash, err := extractScriptBlockContent("/test.pk", []byte(""))
-
-		_ = err
-		_ = scriptContent
-		_ = scriptHash
-	})
-
-	t.Run("content with only template", func(t *testing.T) {
-		t.Parallel()
-		content := []byte(`<template><div>Hello</div></template>`)
-		scriptContent, scriptHash, err := extractScriptBlockContent("/test.pk", content)
-		require.NoError(t, err)
-		assert.Empty(t, scriptContent)
-		assert.Empty(t, scriptHash)
-	})
-}
-
-func TestHashIntrospectionContent_NonPKNonGo(t *testing.T) {
-	t.Parallel()
-
-	hasher := xxhash.New()
-	paths := []string{"/readme.md", "/config.json"}
-	contents := map[string][]byte{
-		"/readme.md":   []byte("# README"),
-		"/config.json": []byte(`{"key":"value"}`),
-	}
-
-	scriptHashes, err := hashIntrospectionContent(hasher, paths, contents)
-	require.NoError(t, err)
-	assert.Empty(t, scriptHashes, "non-pk, non-go files should produce no script hashes")
-}
-
-func TestHashIntrospectionContent_EmptyPaths(t *testing.T) {
-	t.Parallel()
-
-	hasher := xxhash.New()
-	scriptHashes, err := hashIntrospectionContent(hasher, nil, nil)
-	require.NoError(t, err)
-	assert.Empty(t, scriptHashes)
-}
-
-func TestHashIntrospectionContent_EmptyPathsSlice(t *testing.T) {
-	t.Parallel()
-
-	hasher := xxhash.New()
-	scriptHashes, err := hashIntrospectionContent(hasher, []string{}, map[string][]byte{})
-	require.NoError(t, err)
-	assert.Empty(t, scriptHashes)
-}
-
-func TestCollectHashResults_LargeCapacity(t *testing.T) {
-	t.Parallel()
-
-	results := make(chan fileHashResult, 2)
-	results <- fileHashResult{path: "/a.go", hash: "h1", content: []byte("a")}
-	results <- fileHashResult{path: "/b.go", hash: "h2", content: []byte("b")}
-	close(results)
-
-	hashes, contents, err := collectHashResults(results, 100)
-	require.NoError(t, err)
-	assert.Len(t, hashes, 2)
-	assert.Len(t, contents, 2)
-}
-
-func TestCollectHashResults_DuplicatePaths(t *testing.T) {
-	t.Parallel()
-
-	results := make(chan fileHashResult, 2)
-	results <- fileHashResult{path: "/a.go", hash: "h1", content: []byte("first")}
-	results <- fileHashResult{path: "/a.go", hash: "h2", content: []byte("second")}
-	close(results)
-
-	hashes, contents, err := collectHashResults(results, 2)
-	require.NoError(t, err)
-
-	assert.Len(t, hashes, 1)
-	assert.Equal(t, "h2", hashes["/a.go"])
-	assert.Equal(t, []byte("second"), contents["/a.go"])
 }
 
 func TestIsRelevantGoFile_EdgeCases(t *testing.T) {
@@ -2289,7 +2039,7 @@ func TestGetEffectiveResolver_EdgeCases(t *testing.T) {
 		resolver := &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "/default" }}
 		service := &coordinatorService{resolver: resolver}
 
-		result := service.getEffectiveResolver(&buildOptions{Resolver: resolver})
+		result := service.getEffectiveResolver(&coordinator_dto.BuildRequest{Resolver: resolver})
 		assert.Same(t, resolver, result)
 	})
 }
@@ -2297,7 +2047,7 @@ func TestGetEffectiveResolver_EdgeCases(t *testing.T) {
 func TestMockFileHashCache_Load(t *testing.T) {
 	t.Parallel()
 	cache := newMockFileHashCache()
-	err := cache.Load(context.Background())
+	err := cache.Load(t.Context())
 	assert.NoError(t, err)
 	assert.Equal(t, 1, cache.loadCalls)
 }
@@ -2308,7 +2058,7 @@ func TestMockFileHashCache_Persist(t *testing.T) {
 	t.Run("no error", func(t *testing.T) {
 		t.Parallel()
 		cache := newMockFileHashCache()
-		err := cache.Persist(context.Background())
+		err := cache.Persist(t.Context())
 		assert.NoError(t, err)
 	})
 
@@ -2316,7 +2066,7 @@ func TestMockFileHashCache_Persist(t *testing.T) {
 		t.Parallel()
 		cache := newMockFileHashCache()
 		cache.persistErr = errors.New("persist failed")
-		err := cache.Persist(context.Background())
+		err := cache.Persist(t.Context())
 		assert.Error(t, err)
 	})
 }
@@ -2348,7 +2098,7 @@ func TestInvalidate_DoesNotClearIntrospectionCache(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	err := service.Invalidate(context.Background())
+	err := service.Invalidate(t.Context())
 	require.NoError(t, err)
 
 	assert.Equal(t, 1, cache.clearCalls, "Tier 2 cache should be cleared")
@@ -2362,7 +2112,7 @@ func TestOutputDiagnosticsIfPresent_EmptyDiagnosticSlice(t *testing.T) {
 	buildResult := &annotator_dto.ProjectAnnotationResult{
 		AllDiagnostics: []*ast_domain.Diagnostic{},
 	}
-	result := service.outputDiagnosticsIfPresent(context.Background(), buildResult, nil, nil)
+	result := service.outputDiagnosticsIfPresent(t.Context(), buildResult, nil, nil)
 	assert.False(t, result)
 }
 
@@ -2388,4 +2138,25 @@ func TestStateString_AllValues(t *testing.T) {
 			assert.Equal(t, tc.want, tc.s.String())
 		})
 	}
+}
+
+func staticContents(contents map[string][]byte) sourceContentsLoader {
+	return func(context.Context) (map[string][]byte, error) {
+		return contents, nil
+	}
+}
+
+func (s *coordinatorService) calculateInputHash(
+	ctx context.Context,
+	request *coordinator_dto.BuildRequest,
+) (string, map[string][]byte, error) {
+	prepared, err := s.prepareSources(ctx, request)
+	if err != nil {
+		return "", nil, err
+	}
+	contents, err := prepared.loadContents(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	return prepared.inputHash, contents, nil
 }

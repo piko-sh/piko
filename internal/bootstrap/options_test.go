@@ -508,6 +508,9 @@ func TestBuildFlagOptions_SetTheirFlags(t *testing.T) {
 		WithLLMCacheMaxBytes(11),
 		WithHybridCacheWriteExpiration(time.Minute),
 		WithActionResponseCacheMaxBytes(12),
+		WithScriptFactsMemoLimit(64),
+		WithSourceDiscoveryMaxEntries(5000),
+		WithTypeUniverseMaxReplaceTargetEntries(900),
 		WithDevWidget(),
 		WithDevHotreload(),
 		WithSRI(false),
@@ -531,6 +534,9 @@ func TestBuildFlagOptions_SetTheirFlags(t *testing.T) {
 	assert.Equal(t, uint64(11), c.llmCacheMaxBytesOverride)
 	assert.Equal(t, time.Minute, c.hybridCacheWriteExpirationOverride)
 	assert.Equal(t, uint64(12), c.actionResponseCacheMaxBytesOverride)
+	assert.Equal(t, 64, c.scriptFactsMemoLimitOverride)
+	assert.Equal(t, 5000, c.sourceDiscoveryMaxEntriesOverride)
+	assert.Equal(t, 900, c.typeUniverseMaxReplaceTargetEntriesOverride)
 	assert.True(t, c.IsDevWidgetEnabled())
 	assert.True(t, c.IsDevHotreloadEnabled())
 	assert.False(t, c.IsSRIEnabled())
@@ -602,4 +608,14 @@ func TestEmbeddedOptions_ToggleEmbeddedMode(t *testing.T) {
 	disabled := NewContainer(WithEmbeddedPikoFolder(fsys), WithEmbeddedManifest([]byte("manifest")), WithoutEmbeddedRuntime())
 	assert.False(t, disabled.IsEmbeddedMode())
 	assert.Nil(t, disabled.embeddedManifest)
+}
+
+func TestLimitOptions_ReachTheirServices(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithScriptFactsMemoLimit(64), WithTypeUniverseMaxReplaceTargetEntries(900))
+
+	assert.Len(t, c.typeUniverseFingerprintOptions(), 1, "the fingerprint limit reaches the fingerprint")
+	assert.Len(t, c.getCoordinatorOptions(), len(NewContainer().getCoordinatorOptions())+1, "the memo limit reaches the coordinator")
+	assert.Empty(t, NewContainer().typeUniverseFingerprintOptions(), "without the option the defaults apply")
 }

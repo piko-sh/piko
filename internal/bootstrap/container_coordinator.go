@@ -23,10 +23,10 @@ package bootstrap
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"piko.sh/piko/internal/annotator/annotator_adapters"
 	"piko.sh/piko/internal/annotator/annotator_domain"
@@ -35,18 +35,13 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
-	"piko.sh/piko/internal/esbuild/compat"
-	esbuildconfig "piko.sh/piko/internal/esbuild/config"
 	"piko.sh/piko/internal/generator/generator_adapters"
-	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/logger/logger_dto"
-	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/search/search_domain"
@@ -92,7 +87,7 @@ func (c *Container) createDefaultAnnotatorService() {
 		return
 	}
 
-	c.annotatorService, c.annotatorErr = c.createAnnotatorServiceInstance(resolver, fsReader)
+	c.annotatorService, c.annotatorErr = c.createAnnotatorServiceInstance(resolver, fsReader, c.annotatorProfile())
 }
 
 // createAnnotatorFSReader creates the file system reader for the annotator service.
@@ -111,7 +106,7 @@ func (c *Container) createAnnotatorFSReader(baseDir string) (annotator_domain.FS
 		return nil, fmt.Errorf("creating annotator source sandbox: %w", err)
 	}
 	fsReader := generator_adapters.NewFSReader(sourceSandbox)
-	shutdown.Register(c.GetAppContext(), "AnnotatorFSReader", func(_ context.Context) error {
+	c.registerResettableCloser("AnnotatorFSReader", func(_ context.Context) error {
 		return fsReader.Close()
 	})
 	return fsReader, nil
@@ -121,19 +116,15 @@ func (c *Container) createAnnotatorFSReader(baseDir string) (annotator_domain.FS
 //
 // Takes resolver (resolver_domain.ResolverPort) which resolves file paths.
 // Takes fsReader (annotator_domain.FSReaderPort) which reads files from disk.
+// Takes profile (annotator_domain.AnnotatorProfile) which holds the origin's settings.
 //
 // Returns annotator_domain.AnnotatorPort which is the configured annotator.
 // Returns error when a required dependency cannot be obtained.
 func (c *Container) createAnnotatorServiceInstance(
 	resolver resolver_domain.ResolverPort,
 	fsReader annotator_domain.FSReaderPort,
+	profile annotator_domain.AnnotatorProfile,
 ) (annotator_domain.AnnotatorPort, error) {
-	cssProcessor := annotator_domain.NewCSSProcessor(esbuildconfig.LoaderLocalCSS, &esbuildconfig.Options{
-		MinifyWhitespace:       true,
-		MinifySyntax:           true,
-		UnsupportedCSSFeatures: compat.Nesting,
-	}, resolver)
-
 	typeInspectorManager, err := c.GetTypeInspectorManager()
 	if err != nil {
 		return nil, fmt.Errorf("getting type inspector manager for annotator: %w", err)
@@ -148,13 +139,6 @@ func (c *Container) createAnnotatorServiceInstance(
 		collectionService = nil
 	}
 
-	compilationLogLevel := logger_dto.ParseLogLevel(config.CompilerDefaultLogLevel, slog.LevelWarn)
-
-	enableDebugLogFiles := config.CompilerEnableDebugLogFiles
-	if c.compilerDebugLogsEnabled != nil {
-		enableDebugLogFiles = *c.compilerDebugLogsEnabled
-	}
-
 	sandboxFactory, err := c.GetSandboxFactory()
 	if err != nil {
 		return nil, fmt.Errorf(errCreateSandboxFactory, err)
@@ -164,13 +148,13 @@ func (c *Container) createAnnotatorServiceInstance(
 		Resolver:              resolver,
 		FSReader:              fsReader,
 		TypeInspector:         annotator_domain.NewTypeInspectorBuilderAdapter(typeInspectorManager),
-		CSSProcessor:          cssProcessor,
+		CSSProcessor:          profile.NewCSSProcessor(resolver),
 		PathsConfig:           NewAnnotatorPathsConfig(&c.serverConfig),
 		AssetsConfig:          c.GetAssetsConfig(),
 		Cache:                 annotator_adapters.NewComponentCache(),
-		CompilationLogLevel:   compilationLogLevel,
-		EnableDebugLogFiles:   enableDebugLogFiles,
-		DebugLogDir:           config.CompilerDebugLogDir,
+		CompilationLogLevel:   profile.CompilationLogLevel,
+		EnableDebugLogFiles:   profile.EnableDebugLogFiles,
+		DebugLogDir:           profile.DebugLogDir,
 		CollectionService:     collectionService,
 		ComponentRegistry:     c.GetComponentRegistry(),
 		GlobalTranslationKeys: c.loadGlobalTranslationKeys(c.GetAppContext()),
@@ -235,17 +219,32 @@ func (c *Container) loadGlobalTranslationKeys(ctx context.Context) map[string]st
 //
 // Returns coordinator_domain.CoordinatorService which provides build coordination.
 // Returns error when the service cannot be created.
+//
+// Concurrency: Callers share one initialisation and its result.
 func (c *Container) GetCoordinatorService() (coordinator_domain.CoordinatorService, error) {
 	c.coordinatorOnce.Do(func() {
 		_, l := logger_domain.From(c.GetAppContext(), log)
 		if c.coordinatorServiceOverride != nil {
 			l.Internal("Using provided CoordinatorService override.")
-			c.coordinatorService = c.coordinatorServiceOverride
+			c.setCoordinatorService(c.coordinatorServiceOverride)
 			return
 		}
 		c.createDefaultCoordinatorService()
 	})
+	c.interpretedMu.Lock()
+	defer c.interpretedMu.Unlock()
 	return c.coordinatorService, c.coordinatorErr
+}
+
+// setCoordinatorService stores the coordinator.
+//
+// Takes service (coordinator_domain.CoordinatorService) which is the new coordinator.
+//
+// Concurrency: The container locks interpretedMu while replacing the coordinator.
+func (c *Container) setCoordinatorService(service coordinator_domain.CoordinatorService) {
+	c.interpretedMu.Lock()
+	c.coordinatorService = service
+	c.interpretedMu.Unlock()
 }
 
 // createDefaultCoordinatorService sets up the coordinator service with its default
@@ -271,13 +270,13 @@ func (c *Container) createDefaultCoordinatorService() {
 		return
 	}
 
-	buildCache, introspectionCache, err := c.createCoordinatorCaches()
+	buildCache, introspectionCache, err := c.coordinatorCaches()
 	if err != nil {
 		c.coordinatorErr = err
 		return
 	}
 
-	c.coordinatorService = coordinator_domain.NewService(
+	c.setCoordinatorService(coordinator_domain.NewService(
 		c.GetAppContext(),
 		annotator,
 		buildCache,
@@ -285,10 +284,32 @@ func (c *Container) createDefaultCoordinatorService() {
 		fsReader,
 		resolver,
 		c.getCoordinatorOptions()...,
-	)
+	))
+}
+
+// coordinatorCaches initialises and returns the container's annotation and introspection
+// caches.
+//
+// Replacing the coordinator retains the cache objects. The container closes both at
+// shutdown.
+//
+// Returns coordinator_domain.BuildResultCachePort which is the build result cache.
+// Returns coordinator_domain.IntrospectionCachePort which is the introspection cache.
+// Returns error when a cache cannot be created.
+func (c *Container) coordinatorCaches() (coordinator_domain.BuildResultCachePort, coordinator_domain.IntrospectionCachePort, error) {
+	if c.coordinatorBuildCache != nil {
+		return c.coordinatorBuildCache, c.coordinatorIntrospectionCache, nil
+	}
+	buildCache, introspectionCache, err := c.createCoordinatorCaches()
+	if err != nil {
+		return nil, nil, err
+	}
+	c.coordinatorBuildCache, c.coordinatorIntrospectionCache = buildCache, introspectionCache
 
 	shutdown.Register(c.GetAppContext(), "CoordinatorService", func(ctx context.Context) error {
-		c.coordinatorService.Shutdown(ctx)
+		if service := c.takeCoordinatorService(); service != nil {
+			service.Shutdown(ctx)
+		}
 		if closer, ok := buildCache.(interface{ Close() }); ok {
 			closer.Close()
 		}
@@ -297,6 +318,34 @@ func (c *Container) createDefaultCoordinatorService() {
 		}
 		return nil
 	})
+	return buildCache, introspectionCache, nil
+}
+
+// ResetInterpretedServices closes and clears services owned by the interpreted daemon.
+//
+// The reset keeps cached introspection and clears cached annotation results. Call only
+// while no daemon uses those services. If the exit hook overlaps the reset, only one
+// caller shuts the coordinator down.
+func (c *Container) ResetInterpretedServices(ctx context.Context) {
+	if service := c.takeCoordinatorService(); service != nil && c.coordinatorServiceOverride == nil {
+		service.Shutdown(ctx)
+	}
+	logResettableCloseError(ctx, c.closeResettableResources(ctx))
+	if c.coordinatorBuildCache != nil {
+		if err := c.coordinatorBuildCache.Clear(ctx); err != nil {
+			_, l := logger_domain.From(ctx, log)
+			l.Warn("Failed to clear the annotation cache between dev-i daemons", logger_domain.Error(err))
+		}
+	}
+	c.coordinatorOnce = sync.Once{}
+	c.coordinatorErr = nil
+	c.annotatorOnce = sync.Once{}
+	c.annotatorService = nil
+	c.annotatorErr = nil
+	c.annotatorServiceOverride = nil
+	c.generatorOnce = sync.Once{}
+	c.generatorService = nil
+	c.generatorErr = nil
 }
 
 // createCoordinatorCaches creates the build result and introspection caches, using
@@ -342,13 +391,12 @@ func (c *Container) createCoordinatorFSReader() (annotator_domain.FSReaderPort, 
 	if c.coordinatorFSReaderOverride != nil {
 		return c.coordinatorFSReaderOverride, nil
 	}
-	serverConfig := c.serverConfig
-	sourceSandbox, err := c.createSandbox("coordinator-source", deref(serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
+	sourceSandbox, err := c.createSandbox("coordinator-source", deref(c.serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
 	if err != nil {
 		return nil, fmt.Errorf("creating coordinator source sandbox: %w", err)
 	}
 	fsReader := generator_adapters.NewFSReader(sourceSandbox)
-	shutdown.Register(c.GetAppContext(), "CoordinatorFSReader", func(_ context.Context) error {
+	c.registerResettableCloser("CoordinatorFSReader", func(_ context.Context) error {
 		return fsReader.Close()
 	})
 	return fsReader, nil
@@ -357,19 +405,22 @@ func (c *Container) createCoordinatorFSReader() (annotator_domain.FSReaderPort, 
 // getCoordinatorOptions returns the functional options for the coordinator service.
 //
 // Returns []coordinator_domain.CoordinatorOption which contains the configured options
-// including any overrides for file hash cache, code emitter, and diagnostic output.
+// including any overrides for file hash cache and diagnostic output.
 func (c *Container) getCoordinatorOptions() []coordinator_domain.CoordinatorOption {
 	var opts []coordinator_domain.CoordinatorOption
+
+	if c.scriptFactsMemoLimitOverride > 0 {
+		opts = append(opts, coordinator_domain.WithScriptFactsMemoLimit(c.scriptFactsMemoLimitOverride))
+	}
 
 	if c.coordinatorFileHashCacheOverride != nil {
 		opts = append(opts, coordinator_domain.WithFileHashCache(c.coordinatorFileHashCacheOverride))
 	}
-	if c.coordinatorCodeEmitterOverride != nil {
-		opts = append(opts, coordinator_domain.WithCodeEmitter(c.coordinatorCodeEmitterOverride))
-	}
-	if c.coordinatorClientScriptEmitterOverride != nil {
-		opts = append(opts, coordinator_domain.WithClientScriptEmitter(c.coordinatorClientScriptEmitterOverride))
-	}
+
+	opts = append(opts,
+		coordinator_domain.WithTypeUniverseFingerprint(c.newTypeUniverseFingerprinter()),
+		coordinator_domain.WithVerifyFileHashesOnHit(deref(c.serverConfig.Build.VerifyFileHashesOnHit, false)),
+	)
 
 	serverConfig := c.serverConfig
 	baseDir := deref(serverConfig.Paths.BaseDir, ".")
@@ -384,36 +435,9 @@ func (c *Container) getCoordinatorOptions() []coordinator_domain.CoordinatorOpti
 	}
 	opts = append(opts,
 		coordinator_domain.WithDiagnosticOutput(diagnosticOutput),
-		coordinator_domain.WithStaticHoisting(config.CompilerEnableStaticHoisting),
-		coordinator_domain.WithPrerendering(c.experimentalPrerendering),
-		coordinator_domain.WithStripHTMLComments(c.experimentalCommentStripping),
-		coordinator_domain.WithDwarfLineDirectives(c.experimentalDwarfLineDirectives),
-		coordinator_domain.WithFormatGeneratedCode(c.formatGeneratedCode),
-		coordinator_domain.WithVerifyGeneratedCode(c.verifyGeneratedCode),
 	)
 
 	return opts
-}
-
-// GetCoordinatorCache returns the build result cache for the coordinator.
-//
-// Returns coordinator_domain.BuildResultCachePort which provides the cache instance,
-// initialised lazily on first call.
-// Returns error when the cache cannot be created.
-func (c *Container) GetCoordinatorCache() (coordinator_domain.BuildResultCachePort, error) {
-	c.coordinatorCacheOnce.Do(func() {
-		if c.coordinatorCacheOverride != nil {
-			c.coordinatorCache = c.coordinatorCacheOverride
-			return
-		}
-		cacheService, err := c.GetCacheService()
-		if err != nil {
-			c.coordinatorCacheErr = fmt.Errorf("creating coordinator cache service: %w", err)
-			return
-		}
-		c.coordinatorCache, c.coordinatorCacheErr = coordinator_adapters.NewBuildResultCache(c.GetAppContext(), cacheService)
-	})
-	return c.coordinatorCache, c.coordinatorCacheErr
 }
 
 // GetGeneratorService returns the code generation service, creating it if necessary.
@@ -429,20 +453,6 @@ func (c *Container) GetGeneratorService() (generator_domain.GeneratorService, er
 		c.createDefaultGeneratorService()
 	})
 	return c.generatorService, c.generatorErr
-}
-
-// GetCodeEmitter returns a code emitter for generating Go code from annotations. This is
-// primarily used in dev-i mode to provide emitted artefacts to the coordinator.
-//
-// Returns coordinator_domain.CodeEmitterPort which generates Go code.
-// Returns error when the emitter cannot be created.
-func (c *Container) GetCodeEmitter() (coordinator_domain.CodeEmitterPort, error) {
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil,
-		render_domain.WithStripHTMLComments(c.experimentalCommentStripping),
-	)
-	factory := driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
-	emitter := factory.NewEmitter()
-	return emitter, nil
 }
 
 // SetIntrospectionCacheOverride sets the Tier 1 introspection cache override, which must
@@ -461,14 +471,6 @@ func (c *Container) SetIntrospectionCacheOverride(cache coordinator_domain.Intro
 // Takes cache (BuildResultCachePort) which provides the cache to use.
 func (c *Container) SetCoordinatorCacheOverride(cache coordinator_domain.BuildResultCachePort) {
 	c.coordinatorCacheOverride = cache
-}
-
-// SetCoordinatorCodeEmitterOverride sets the code emitter override for the coordinator.
-// This must be called before GetCoordinatorService to take effect.
-//
-// Takes emitter (CodeEmitterPort) which provides the code emission behaviour.
-func (c *Container) SetCoordinatorCodeEmitterOverride(emitter coordinator_domain.CodeEmitterPort) {
-	c.coordinatorCodeEmitterOverride = emitter
 }
 
 // SetCoordinatorDiagnosticOutputOverride sets the diagnostic output strategy for the
@@ -563,11 +565,7 @@ func (c *Container) createDefaultGeneratorService() {
 	}
 
 	generatorService, err := generator_domain.NewGeneratorService(NewGeneratorPathsConfig(serverConfig), deref(serverConfig.I18nDefaultLocale, "en"), ports,
-		generator_domain.WithPrerendering(c.experimentalPrerendering),
-		generator_domain.WithStripHTMLComments(c.experimentalCommentStripping),
-		generator_domain.WithDwarfLineDirectives(c.experimentalDwarfLineDirectives),
-		generator_domain.WithFormatGeneratedCode(c.formatGeneratedCode),
-		generator_domain.WithVerifyGeneratedCode(c.verifyGeneratedCode),
+		generator_domain.WithEmissionPolicy(c.emissionPolicy()),
 		generator_domain.WithI18nLocales(c.GetWebsiteConfig().I18n.Locales),
 	)
 	if err != nil {
@@ -640,10 +638,6 @@ func (c *Container) createGeneratorPorts(serverConfig *ServerConfig, sandboxes g
 		return generator_domain.GeneratorPorts{}, fmt.Errorf("creating manifest emitter for generator: %w", err)
 	}
 
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil,
-		render_domain.WithStripHTMLComments(c.experimentalCommentStripping),
-	)
-
 	return generator_domain.GeneratorPorts{
 		FSWriter:           fsWriter,
 		BaseSandbox:        sandboxes.base,
@@ -651,7 +645,7 @@ func (c *Container) createGeneratorPorts(serverConfig *ServerConfig, sandboxes g
 		Coordinator:        coordinator,
 		Resolver:           resolver,
 		RegisterEmitter:    generator_adapters.NewRegisterEmitter(fsWriter),
-		CodeEmitterFactory: driven_code_emitter_go_literal.NewEmitterFactory(prerenderer),
+		CodeEmitterFactory: c.newCodeEmitterFactory(),
 		CollectionEmitter:  c.createCollectionEmitter(fsWriter, sandboxes.output, resolver),
 		SearchIndexEmitter: c.createSearchIndexEmitter(fsWriter, sandboxes.output, resolver),
 		PKJSEmitter:        c.createPKJSEmitter(),
@@ -792,69 +786,44 @@ func (c *Container) createDefaultTypeInspectorManager() {
 		c.typeInspectorBuilderErr = fmt.Errorf("could not detect Go module for type inspector: %w", err)
 		return
 	}
-	builderOptions := make([]inspector_domain.TypeBuilderOption, 0, 2)
+	var builderOptions []inspector_domain.TypeBuilderOption
+	if sandboxFactory, factoryErr := c.GetSandboxFactory(); factoryErr == nil {
+		builderOptions = append(builderOptions, inspector_domain.WithBuilderSandboxFactory(sandboxFactory))
+	}
 	if provider != nil {
 		builderOptions = append(builderOptions, inspector_domain.WithProvider(provider))
 	}
 	if c.typeInspectorMaxCachedBuilds > 0 {
 		builderOptions = append(builderOptions, inspector_domain.WithMaxCachedBuilds(c.typeInspectorMaxCachedBuilds))
 	}
+	if fingerprintOptions := c.typeUniverseFingerprintOptions(); len(fingerprintOptions) > 0 {
+		builderOptions = append(builderOptions, inspector_domain.WithBuilderFingerprintOptions(fingerprintOptions...))
+	}
 	c.typeInspectorBuilder = inspector_domain.NewTypeBuilder(
-		inspector_dto.Config{
-			BaseDir:            deref(serverConfig.Paths.BaseDir, "."),
-			ModuleName:         resolver.GetModuleName(),
-			BuildFlags:         inspector_dto.AnalysisBuildFlags,
-			UseStandardLoader:  c.useStandardLoader,
-			TolerateTypeErrors: true,
-			MaxParseWorkers:    nil,
-			GOOS:               "",
-			GOARCH:             "",
-			GOCACHE:            "",
-			GOMODCACHE:         "",
-		},
+		c.typeInspectorConfig(resolver.GetModuleName()),
 		builderOptions...,
 	)
 }
 
-// resolveTypeInspectorCacheDir resolves a writable directory for the type inspector's
-// on-disk cache.
+// typeInspectorConfig returns the package loading settings used for type inspection and
+// cache keys.
 //
-// The cache normally lives under the project base directory at .piko/cache/types. When
-// the base directory resolves to a filesystem root, which happens when an editor launches
-// the language server with a working directory of "/" while the base directory keeps its
-// relative default, that location is not writable for an unprivileged process. The
-// per-user cache directory is used as a fallback in that case.
+// Takes moduleName (string) which is the project module name.
 //
-// Takes baseDir (string) which is the configured project base directory.
-//
-// Returns string which is the absolute directory to use for the type inspector cache.
-// Returns error when the base directory cannot be made absolute or no fallback cache
-// directory is available.
-func resolveTypeInspectorCacheDir(baseDir string) (string, error) {
-	absBase, err := filepath.Abs(baseDir)
-	if err != nil {
-		return "", fmt.Errorf("making base directory %q absolute: %w", baseDir, err)
+// Returns inspector_dto.Config which is the configuration.
+func (c *Container) typeInspectorConfig(moduleName string) inspector_dto.Config {
+	return inspector_dto.Config{
+		BaseDir:            deref(c.serverConfig.Paths.BaseDir, "."),
+		ModuleName:         moduleName,
+		BuildFlags:         inspector_dto.AnalysisBuildFlags,
+		UseStandardLoader:  c.useStandardLoader,
+		TolerateTypeErrors: true,
+		MaxParseWorkers:    nil,
+		GOOS:               "",
+		GOARCH:             "",
+		GOCACHE:            "",
+		GOMODCACHE:         "",
 	}
-
-	if !isFilesystemRoot(absBase) {
-		return filepath.Join(absBase, ".piko", "cache", "types"), nil
-	}
-
-	userCacheDir, err := os.UserCacheDir()
-	if err != nil {
-		return "", fmt.Errorf("base directory %q is a filesystem root and no user cache directory is available: %w", absBase, err)
-	}
-	return filepath.Join(userCacheDir, "piko", "cache", "types"), nil
-}
-
-// isFilesystemRoot reports whether dir is a filesystem root such as "/" or "C:\\".
-//
-// Takes dir (string) which is the directory path to test.
-//
-// Returns bool which is true when dir is its own parent, which marks it as a root.
-func isFilesystemRoot(dir string) bool {
-	cleaned := filepath.Clean(dir)
-	return filepath.Dir(cleaned) == cleaned
 }
 
 // GetCollectionService returns the collection service, initialising it if needed. The
@@ -922,6 +891,47 @@ func (c *Container) createDefaultSearchService() {
 // Takes service (SearchServicePort) which is the search service to use.
 func (c *Container) SetSearchService(service collection_domain.SearchServicePort) {
 	c.searchServiceOverride = service
+}
+
+// resolveTypeInspectorCacheDir resolves a writable directory for the type inspector's
+// on-disk cache.
+//
+// The cache normally lives under the project base directory at .piko/cache/types. When
+// the base directory resolves to a filesystem root, which happens when an editor launches
+// the language server with a working directory of "/" while the base directory keeps its
+// relative default, that location is not writable for an unprivileged process. The
+// per-user cache directory is used as a fallback in that case.
+//
+// Takes baseDir (string) which is the configured project base directory.
+//
+// Returns string which is the absolute directory to use for the type inspector cache.
+// Returns error when the base directory cannot be made absolute or no fallback cache
+// directory is available.
+func resolveTypeInspectorCacheDir(baseDir string) (string, error) {
+	absBase, err := filepath.Abs(baseDir)
+	if err != nil {
+		return "", fmt.Errorf("making base directory %q absolute: %w", baseDir, err)
+	}
+
+	if !isFilesystemRoot(absBase) {
+		return filepath.Join(absBase, ".piko", "cache", "types"), nil
+	}
+
+	userCacheDir, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("base directory %q is a filesystem root and no user cache directory is available: %w", absBase, err)
+	}
+	return filepath.Join(userCacheDir, "piko", "cache", "types"), nil
+}
+
+// isFilesystemRoot reports whether dir is a filesystem root such as "/" or "C:\\".
+//
+// Takes dir (string) which is the directory path to test.
+//
+// Returns bool which is true when dir is its own parent, which marks it as a root.
+func isFilesystemRoot(dir string) bool {
+	cleaned := filepath.Clean(dir)
+	return filepath.Dir(cleaned) == cleaned
 }
 
 // createManifestEmitterFromConfig creates a FlatBuffer manifest emitter.

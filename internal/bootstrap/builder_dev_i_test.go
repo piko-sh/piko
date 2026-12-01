@@ -24,7 +24,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
@@ -32,13 +34,13 @@ import (
 
 	"piko.sh/piko/internal/analytics/analytics_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/render/render_domain"
-	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -71,7 +73,7 @@ func TestBuildDevInterpretedDaemon_AssemblesWithAnInterpreterPool(t *testing.T) 
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir, WithDevWidget(), WithDevHotreload())
 
-	daemon, err := Daemon(context.Background(), runModeDevInterpreted, c, &Dependencies{
+	daemon, err := Daemon(t.Context(), runModeDevInterpreted, c, &Dependencies{
 		AppRouter:       chi.NewRouter(),
 		InterpreterPool: &registeringInterpreterPool{},
 	})
@@ -84,7 +86,7 @@ func TestBuildDevInterpretedDaemon_FailsWhenThePagesCannotBeLinked(t *testing.T)
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir)
 
-	daemon, err := Daemon(context.Background(), runModeDevInterpreted, c, &Dependencies{AppRouter: chi.NewRouter()})
+	daemon, err := Daemon(t.Context(), runModeDevInterpreted, c, &Dependencies{AppRouter: chi.NewRouter()})
 
 	require.Error(t, err)
 	assert.Nil(t, daemon)
@@ -97,8 +99,7 @@ func TestInterpretedStartupDiscoversConfiguredPDFDirectory(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(root, pdfs, "order.pk"), []byte("<template><p>Invoice</p></template>"), 0600))
 	c := NewContainer()
 	c.serverConfig.Paths.BaseDir, c.serverConfig.Paths.PdfsSourceDir = &root, &pdfs
-	b := interpretedDaemonBuilder{c: c, resolver: &resolver_domain.MockResolver{GetModuleNameFunc: func() string { return "example.local/shop" }}}
-	entries, err := b.discoverInitialEntryPoints(t.Context())
+	entries, err := c.newSourceDiscoverer("example.local/shop").DiscoverForDevServer(t.Context())
 	require.NoError(t, err)
 	require.Len(t, entries, 1)
 	assert.Equal(t, "example.local/shop/invoices/order.pk", entries[0].Path)
@@ -149,11 +150,16 @@ func TestInterpretedDaemonBuilder_RouterManagerConfigMatchesTheCompiledRouter(t 
 	require.NotNil(t, analyticsService)
 	t.Cleanup(func() { _ = analyticsService.Close(context.Background()) })
 
+	stubRequestPathCoreServices(c)
+
 	builder := &interpretedDaemonBuilder{}
 	builder.c = c
-	builder.deps = &Dependencies{AppRouter: chi.NewRouter()}
+	builder.dependencies = &Dependencies{AppRouter: chi.NewRouter()}
+	services, err := c.resolveRequestPathServices(t.Context())
+	require.NoError(t, err)
+	builder.services = services
 
-	managerConfig, err := builder.newRouterManagerConfig(context.Background())
+	managerConfig, err := builder.newRouterManagerConfig()
 	require.NoError(t, err)
 
 	assert.Equal(t, c.authProvider, managerConfig.AuthProvider)
@@ -165,7 +171,7 @@ func TestInterpretedDaemonBuilder_RouterManagerConfigMatchesTheCompiledRouter(t 
 	assert.NotNil(t, managerConfig.PresignDownloadHandler)
 	assert.NotNil(t, managerConfig.PublicDownloadHandler)
 	assert.Equal(t, "release-override", managerConfig.InstanceRelease)
-	assert.Same(t, builder.deps.AppRouter, managerConfig.AppRouter)
+	assert.Same(t, builder.dependencies.AppRouter, managerConfig.AppRouter)
 	require.NotNil(t, managerConfig.RouterConfig)
 	assert.True(t, managerConfig.RouterConfig.DisableHTTPCache)
 	assert.Nil(t, managerConfig.ArtefactCache, "no cache service means no metadata cache")
@@ -174,19 +180,16 @@ func TestInterpretedDaemonBuilder_RouterManagerConfigMatchesTheCompiledRouter(t 
 		"artefact events must still reach the render registry's caches without a metadata cache")
 }
 
-func TestInterpretedDaemonBuilder_RouterManagerConfigNeedsTheRateLimitService(t *testing.T) {
+func TestRequestPathServicesNeedTheRateLimitService(t *testing.T) {
 	c := NewContainer()
+	stubRequestPathCoreServices(c)
 	c.rateLimitServiceOnce.Do(func() {})
 	c.rateLimitServiceErr = errors.New("limiter unavailable")
 
-	builder := &interpretedDaemonBuilder{}
-	builder.c = c
-	builder.deps = &Dependencies{AppRouter: chi.NewRouter()}
-
-	managerConfig, err := builder.newRouterManagerConfig(context.Background())
+	services, err := c.resolveRequestPathServices(t.Context())
 
 	require.Error(t, err)
-	assert.Nil(t, managerConfig)
+	assert.Nil(t, services)
 }
 
 func TestResolveRenderingServicesFailsWhenCSRFServiceFails(t *testing.T) {
@@ -196,14 +199,18 @@ func TestResolveRenderingServicesFailsWhenCSRFServiceFails(t *testing.T) {
 	c := NewContainer()
 	c.rendererOverride = &stubRenderService{}
 	c.renderRegistryOverride = &stubRenderRegistryPort{}
+	c.registryOnce.Do(func() {})
+	c.registryService = &registry_domain.MockRegistryService{}
+	c.capabilityOnce.Do(func() {})
+	c.capabilityService = &stubCapabilityService{}
 	c.csrfOnce.Do(func() { c.csrfErr = setupErr })
 
 	builder := &interpretedDaemonBuilder{c: c}
 
-	err := builder.resolveRenderingServices()
+	err := builder.resolveRenderingServices(t.Context())
 
 	require.ErrorIs(t, err, setupErr)
-	assert.Nil(t, builder.csrfService)
+	assert.Nil(t, builder.services, "no services are kept from a failed resolution")
 }
 
 func TestInterpretedDaemonBuilder_RouterConfigSendsTheCoreRuntimeBuildOfTheContainer(t *testing.T) {
@@ -224,4 +231,103 @@ func TestInterpretedDaemonBuilder_RouterConfigSendsTheCoreRuntimeBuildOfTheConta
 				"the router must send the build whose SRI hash the renderer writes")
 		})
 	}
+}
+
+func TestRouterConfigParityBetweenCompiledAndInterpretedOrigins(t *testing.T) {
+	t.Parallel()
+
+	container := NewContainer(WithCoreRuntimeBuild(daemon_frontend.CoreRuntimeBuildProduction))
+	compiled := (&routerOperation{container: container, disableHTTPCache: false}).buildRouterConfig(t.Context())
+	interpreted := (&interpretedDaemonBuilder{c: container}).buildRouterConfig()
+
+	compiledCopy, interpretedCopy := *compiled, *interpreted
+	compiledCopy.DisableHTTPCache, interpretedCopy.DisableHTTPCache = false, false
+	compiledCopy.DevEventsBroadcaster, interpretedCopy.DevEventsBroadcaster = nil, nil
+	compiledCopy.DevAPIHandler, interpretedCopy.DevAPIHandler = nil, nil
+	compiledCopy.DevPreviewHandler, interpretedCopy.DevPreviewHandler = nil, nil
+
+	assert.Equal(t, compiledCopy, interpretedCopy, "every router setting must reach both origins")
+	assert.True(t, interpreted.DisableHTTPCache, "dev-i never caches")
+}
+
+func stubRequestPathCoreServices(c *Container) {
+	c.registryOnce.Do(func() {})
+	c.registryService = &registry_domain.MockRegistryService{}
+	c.capabilityOnce.Do(func() {})
+	c.capabilityService = &stubCapabilityService{}
+	c.csrfOnce.Do(func() {})
+	c.csrfService = &security_domain.MockCSRFTokenService{}
+}
+
+func TestRequestPathServicesReachBothRouters(t *testing.T) {
+	c := NewContainer()
+	stubRequestPathCoreServices(c)
+	c.authGuardConfig = &daemon_dto.AuthGuardConfig{LoginPath: "/login"}
+	c.rateLimitServiceOnce.Do(func() {})
+	c.rateLimitService = &security_domain.MockRateLimitService{}
+	c.cacheOnce.Do(func() {})
+	c.cacheErr = errors.New("cache unavailable")
+	c.eventBusOverride = &orchestrator_domain.MockEventBus{}
+	c.renderRegistryOverride = &stubRenderRegistryPort{}
+	c.storageOnce.Do(func() {})
+	c.storageErr = errors.New("storage unavailable")
+
+	compiled := &routerOperation{container: c}
+	require.NoError(t, compiled.resolveServices(t.Context()))
+	services := compiled.services
+
+	interpreted := &interpretedDaemonBuilder{c: c, services: services, dependencies: &Dependencies{AppRouter: chi.NewRouter()}}
+	managerConfig, err := interpreted.newRouterManagerConfig()
+	require.NoError(t, err)
+
+	reachesManager := map[string][2]any{
+		"registry":            {services.registry, managerConfig.RegistryService},
+		"variantGenerator":    {services.variantGenerator, managerConfig.VariantGenerator},
+		"csrf":                {services.csrf, managerConfig.CSRFService},
+		"captcha":             {services.captcha, managerConfig.CaptchaService},
+		"spamDetect":          {services.spamDetect, managerConfig.SpamDetectService},
+		"rateLimit":           {services.rateLimit, managerConfig.RateLimitService},
+		"presignUpload":       {services.presignUpload, managerConfig.PresignUploadHandler},
+		"presignDownload":     {services.presignDownload, managerConfig.PresignDownloadHandler},
+		"publicDownload":      {services.publicDownload, managerConfig.PublicDownloadHandler},
+		"artefactCache":       {services.artefactCache, managerConfig.ArtefactCache},
+		"actionResponseCache": {services.actionResponseCache, managerConfig.ActionResponseCache},
+		"analytics":           {services.analytics, managerConfig.AnalyticsService},
+		"authProvider":        {services.authProvider, managerConfig.AuthProvider},
+		"authGuardConfig":     {services.authGuardConfig, managerConfig.AuthGuardConfig},
+		"instanceRelease":     {services.instanceRelease, managerConfig.InstanceRelease},
+	}
+	notForTheManager := map[string]string{
+		"capability":        "renders asset variants in the compiled cache middleware; dev-i serves sources",
+		"stopSubscriptions": "lifecycle of the services themselves, not a request-path service",
+	}
+
+	for field := range reflect.TypeFor[requestPathServices]().Fields() {
+		if _, excluded := notForTheManager[field.Name]; excluded {
+			continue
+		}
+		pair, mapped := reachesManager[field.Name]
+		if assert.True(t, mapped, "request-path service %q must reach the dev-i router manager, or be listed with a reason", field.Name) {
+			assert.Equal(t, pair[0], pair[1], "service %q reaches the router manager", field.Name)
+		}
+	}
+}
+
+func TestDaemon_DevInterpretedSeedsCaptchaInitScripts(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
+	c := newResolvedContainer(t, baseDir)
+	c.captchaProviders = map[string]captcha_domain.CaptchaProvider{"client-side": initScriptCaptchaProvider{}}
+
+	_, err := Daemon(t.Context(), runModeDevInterpreted, c, &Dependencies{
+		AppRouter:       chi.NewRouter(),
+		InterpreterPool: &registeringInterpreterPool{},
+	})
+	require.NoError(t, err)
+
+	registry, err := c.GetRegistryService()
+	require.NoError(t, err)
+	assert.Eventually(t, func() bool {
+		artefact, getErr := registry.GetArtefact(t.Context(), "captcha/init-client-side.js")
+		return getErr == nil && artefact != nil
+	}, 5*time.Second, 50*time.Millisecond, "dev-i must seed the provider's init script")
 }

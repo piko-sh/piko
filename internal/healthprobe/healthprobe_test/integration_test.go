@@ -287,9 +287,9 @@ func TestHealthProbeSystem_NestedDependencies(t *testing.T) {
 		t.Fatalf("Expected 1 top-level dependency, got %d", len(response.Dependencies))
 	}
 
-	serviceADeps := response.Dependencies[0].Dependencies
-	if len(serviceADeps) != 2 {
-		t.Errorf("Expected ServiceA to have 2 nested dependencies, got %d", len(serviceADeps))
+	serviceADependencies := response.Dependencies[0].Dependencies
+	if len(serviceADependencies) != 2 {
+		t.Errorf("Expected ServiceA to have 2 nested dependencies, got %d", len(serviceADependencies))
 	}
 }
 

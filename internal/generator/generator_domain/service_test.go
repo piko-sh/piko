@@ -33,7 +33,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -101,7 +101,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
 		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox))
 		require.NoError(t, err)
-		require.NoError(t, service.EnsureDistPackage(context.Background()))
+		require.NoError(t, service.EnsureDistPackage(t.Context()))
 		content, readErr := baseSandbox.ReadFile("dist/generated.go")
 		require.NoError(t, readErr)
 		assert.Equal(t, distPackageBoilerplate, string(content))
@@ -114,7 +114,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox),
 			WithDistSandbox(distSandbox))
 		require.NoError(t, err)
-		require.NoError(t, service.EnsureDistPackage(context.Background()))
+		require.NoError(t, service.EnsureDistPackage(t.Context()))
 		_, distErr := distSandbox.Stat("dist/generated.go")
 		require.NoError(t, distErr)
 		_, baseErr := baseSandbox.Stat("dist/generated.go")
@@ -128,7 +128,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		require.NoError(t, err)
 		_, statErr := os.Stat(filepath.Join(baseDir, "dist", "generated.go"))
 		require.ErrorIs(t, statErr, fs.ErrNotExist)
-		require.NoError(t, service.EnsureDistPackage(context.Background()))
+		require.NoError(t, service.EnsureDistPackage(t.Context()))
 		_, statErr = os.Stat(filepath.Join(baseDir, "dist", "generated.go"))
 		assert.NoError(t, statErr)
 	})
@@ -139,7 +139,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox),
 			WithInMemoryMode())
 		require.NoError(t, err)
-		require.NoError(t, service.EnsureDistPackage(context.Background()))
+		require.NoError(t, service.EnsureDistPackage(t.Context()))
 		_, statErr := baseSandbox.Stat("dist/generated.go")
 		assert.ErrorIs(t, statErr, fs.ErrNotExist)
 	})
@@ -149,7 +149,7 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		baseSandbox := safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)
 		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", newPorts(baseSandbox))
 		require.NoError(t, err)
-		ctx, cancel := context.WithCancelCause(context.Background())
+		ctx, cancel := context.WithCancelCause(t.Context())
 		cancel(errors.New("build aborted"))
 		assert.ErrorIs(t, service.EnsureDistPackage(ctx), context.Canceled)
 		_, statErr := baseSandbox.Stat("dist/generated.go")
@@ -175,7 +175,7 @@ func TestResolver(t *testing.T) {
 func TestGenerateSearchIndexes(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name    string
@@ -229,7 +229,7 @@ func TestGenerateSearchIndexes(t *testing.T) {
 func TestGenerateI18nFlatBuffer(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name    string
@@ -274,7 +274,7 @@ func TestGenerateI18nFlatBuffer(t *testing.T) {
 func TestGenerateStaticCollections(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	emptyVM := &annotator_dto.VirtualModule{
 		ComponentsByHash: map[string]*annotator_dto.VirtualComponent{},
@@ -363,7 +363,7 @@ func TestGenerateStaticCollections(t *testing.T) {
 func TestEmitCollections(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		setup   func(s *generatorService)
@@ -423,7 +423,7 @@ func TestEmitCollections(t *testing.T) {
 func TestGenerateSEOArtefacts(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	projectResult := &annotator_dto.ProjectAnnotationResult{
 		VirtualModule: &annotator_dto.VirtualModule{
@@ -460,7 +460,7 @@ func TestGenerateSEOArtefacts(t *testing.T) {
 func TestEmitClientSideJS(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name             string
@@ -513,7 +513,7 @@ func TestEmitClientSideJS(t *testing.T) {
 				SourcePath: "/test/pages/checkout.pk",
 				BaseDir:    "/test",
 			}
-			got := s.emitClientSideJS(ctx, request, tc.annotationResult, &annotator_dto.VirtualComponent{IsPage: true})
+			got := emitClientScriptFor(ctx, s, request, tc.annotationResult, &annotator_dto.VirtualComponent{IsPage: true})
 			assert.Equal(t, tc.want, got)
 		})
 	}
@@ -555,7 +555,7 @@ func TestEmitClientSideJS_PassesTargetToEmitter(t *testing.T) {
 			request := generator_dto.GenerateRequest{SourcePath: "/test/components/layout.pk", BaseDir: "/test"}
 			annotationResult := &annotator_dto.AnnotationResult{ClientScript: "pk.onConnected(() => {});"}
 
-			got := s.emitClientSideJS(t.Context(), request, annotationResult, tt.component)
+			got := emitClientScriptFor(t.Context(), s, request, annotationResult, tt.component)
 
 			assert.Equal(t, "pk-js/components/layout.js", got)
 			assert.Equal(t, tt.want, received)
@@ -578,7 +578,7 @@ func TestEmitClientSideJS_SkipsAComponentWithNoKnownKind(t *testing.T) {
 	request := generator_dto.GenerateRequest{SourcePath: "/test/components/layout.pk", BaseDir: "/test"}
 	annotationResult := &annotator_dto.AnnotationResult{ClientScript: "pk.onConnected(() => {});"}
 
-	got := s.emitClientSideJS(t.Context(), request, annotationResult, &annotator_dto.VirtualComponent{})
+	got := emitClientScriptFor(t.Context(), s, request, annotationResult, &annotator_dto.VirtualComponent{})
 
 	assert.Empty(t, got)
 	assert.False(t, emitted)
@@ -610,7 +610,7 @@ func TestEmitActionsJS_EmitsAPlainModule(t *testing.T) {
 func TestGenerateSingleArtefact(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	vc := &annotator_dto.VirtualComponent{
 		HashedName:             "hash_abc",
 		CanonicalGoPackagePath: "test.module/dist/pages/hash_abc",
@@ -694,7 +694,7 @@ func TestGenerateSingleArtefact(t *testing.T) {
 func TestGenerateAndFinaliseArtefact(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	sourcePath := "/test/pages/index.pk"
 
 	vc := &annotator_dto.VirtualComponent{
@@ -785,7 +785,7 @@ func TestGenerateAndFinaliseArtefact(t *testing.T) {
 func TestRunAnnotationPhase(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name    string
@@ -796,7 +796,7 @@ func TestRunAnnotationPhase(t *testing.T) {
 			name: "success",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return &annotator_dto.ProjectAnnotationResult{
 							ComponentResults: map[string]*annotator_dto.AnnotationResult{},
 						}, nil
@@ -808,7 +808,7 @@ func TestRunAnnotationPhase(t *testing.T) {
 			name: "semantic error formats diagnostics",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						diagnostic := ast_domain.NewDiagnostic(ast_domain.Error, "parse error", "", ast_domain.Location{}, "/test/index.pk")
 						return &annotator_dto.ProjectAnnotationResult{
 								AllSourceContents: map[string][]byte{},
@@ -823,7 +823,7 @@ func TestRunAnnotationPhase(t *testing.T) {
 			name: "generic error wraps",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return nil, errors.New("connection lost")
 					},
 				}
@@ -850,7 +850,7 @@ func TestRunAnnotationPhase(t *testing.T) {
 func TestResolveTargetComponent(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	sourcePath := "/test/pages/index.pk"
 
 	tests := []struct {
@@ -983,7 +983,7 @@ func TestResolveTargetComponent(t *testing.T) {
 func TestBuildManifestAndRegister(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name    string
@@ -1028,7 +1028,7 @@ func TestBuildManifestAndRegister(t *testing.T) {
 func TestGenerateActionFiles(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name          string
@@ -1130,7 +1130,7 @@ func TestGenerateActionFiles(t *testing.T) {
 func TestCleanOrphanedInDir(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	validHashes := map[string]bool{"hash_abc": true, "hash_def": true}
 
 	tests := []struct {
@@ -1207,7 +1207,7 @@ func TestCleanOrphanedInDir(t *testing.T) {
 func TestCleanOrphanedDirs(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	fsw := &MockFSWriter{
 		ReadDirFunc: func(_ string) ([]os.DirEntry, error) {
@@ -1232,7 +1232,7 @@ func TestCleanOrphanedDirs(t *testing.T) {
 func TestAggregateArtefactsAndDiagnostics(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		storeItems map[string]any
@@ -1317,7 +1317,7 @@ func TestAggregateArtefactsAndDiagnostics(t *testing.T) {
 func TestProcessComponentWorker(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	t.Run("component with valid result produces artefact", func(t *testing.T) {
 		t.Parallel()
@@ -1400,7 +1400,7 @@ func TestProcessComponentWorker(t *testing.T) {
 func TestGenerate(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	sourcePath := "/test/pages/index.pk"
 
 	makeProjectResult := func() *annotator_dto.ProjectAnnotationResult {
@@ -1444,7 +1444,7 @@ func TestGenerate(t *testing.T) {
 			name: "happy path",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return makeProjectResult(), nil
 					},
 				}
@@ -1460,7 +1460,7 @@ func TestGenerate(t *testing.T) {
 			name: "annotation failure",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return nil, errors.New("annotation boom")
 					},
 				}
@@ -1471,7 +1471,7 @@ func TestGenerate(t *testing.T) {
 			name: "resolution failure",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return makeProjectResult(), nil
 					},
 				}
@@ -1487,7 +1487,7 @@ func TestGenerate(t *testing.T) {
 			name: "generation failure",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return makeProjectResult(), nil
 					},
 				}
@@ -1534,7 +1534,7 @@ func TestGenerate(t *testing.T) {
 func TestGenerateProject(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	sourcePath := "/test/pages/index.pk"
 
 	makeProjectResultWithComponent := func() *annotator_dto.ProjectAnnotationResult {
@@ -1583,7 +1583,7 @@ func TestGenerateProject(t *testing.T) {
 			name: "empty components returns empty result",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return &annotator_dto.ProjectAnnotationResult{
 							ComponentResults: map[string]*annotator_dto.AnnotationResult{},
 						}, nil
@@ -1596,7 +1596,7 @@ func TestGenerateProject(t *testing.T) {
 			name: "happy path with 1 component",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return makeProjectResultWithComponent(), nil
 					},
 				}
@@ -1609,7 +1609,7 @@ func TestGenerateProject(t *testing.T) {
 			name: "annotation phase failure",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return nil, errors.New("annotation boom")
 					},
 				}
@@ -1637,7 +1637,7 @@ func TestGenerateProject(t *testing.T) {
 func TestGenerateComponentsInParallel(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	sourcePath := "/test/pages/index.pk"
 
 	tests := []struct {
@@ -1709,7 +1709,7 @@ func TestGenerateComponentsInParallel(t *testing.T) {
 func TestRunSingleFileAnnotation(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name    string
@@ -1720,7 +1720,8 @@ func TestRunSingleFileAnnotation(t *testing.T) {
 			name: "success delegates to coordinator",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, eps []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
+						eps := request.EntryPoints()
 
 						if len(eps) != 1 || eps[0].Path != "pages/index.pk" {
 							return nil, errors.New("unexpected entry points")
@@ -1734,7 +1735,7 @@ func TestRunSingleFileAnnotation(t *testing.T) {
 			name: "coordinator error propagates",
 			setup: func(s *generatorService) {
 				s.coordinator = &mockCoordinator{
-					GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...coordinator_domain.BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+					LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 						return nil, errors.New("coordinator fail")
 					},
 				}
@@ -1765,7 +1766,7 @@ func TestRunSingleFileAnnotation(t *testing.T) {
 func TestFinaliseProjectGeneration(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	tests := []struct {
 		name    string
@@ -1857,7 +1858,7 @@ func TestEnsureDistPackageExists(t *testing.T) {
 			sandbox := tc.setup()
 			baseDir := filepath.Join(t.TempDir(), "project")
 
-			err := ensureDistPackageExists(context.Background(), baseDir, sandbox, nil)
+			err := ensureDistPackageExists(t.Context(), baseDir, sandbox, nil)
 			if tc.wantErr != "" {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), tc.wantErr)
@@ -1866,4 +1867,18 @@ func TestEnsureDistPackageExists(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func emitClientScriptFor(
+	ctx context.Context,
+	s *generatorService,
+	request generator_dto.GenerateRequest,
+	annotationResult *annotator_dto.AnnotationResult,
+	vc *annotator_dto.VirtualComponent,
+) string {
+	if vc.Source == nil {
+		vc.Source = &annotator_dto.ParsedComponent{SourcePath: request.SourcePath}
+	}
+	builder := NewComponentArtefactBuilder(nil, s.pkJSEmitter, request.BaseDir, request.ModuleName, "")
+	return builder.emitClientScript(ctx, vc, annotationResult)
 }

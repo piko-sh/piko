@@ -46,7 +46,7 @@ type Tokeniser struct {
 //
 // Returns *Tokeniser which is ready for use with a real normaliser.
 func NewTokeniser(config AnalyserConfig) *Tokeniser {
-	return newTokeniserWithDeps(
+	return newTokeniserWithDependencies(
 		NewNormaliser(config.PreserveCase),
 		config,
 	)
@@ -152,17 +152,14 @@ func (t *Tokeniser) createToken(raw string, position int, byteOffset int) *Token
 	}
 }
 
-// newTokeniserWithDeps creates a new tokeniser with injected dependencies. This
-// constructor enables dependency injection for testing.
-//
-// Use this in tests to inject a mock normaliser: tokeniser :=
-// newTokeniserWithDeps(mockNormaliser, config)
+// newTokeniserWithDependencies creates a tokeniser using the supplied normaliser and
+// configuration.
 //
 // Takes normaliser (NormaliserPort) which handles text normalisation.
 // Takes config (AnalyserConfig) which specifies token processing settings.
 //
 // Returns *Tokeniser which is ready for tokenising text.
-func newTokeniserWithDeps(normaliser NormaliserPort, config AnalyserConfig) *Tokeniser {
+func newTokeniserWithDependencies(normaliser NormaliserPort, config AnalyserConfig) *Tokeniser {
 	return &Tokeniser{
 		normaliser:     normaliser,
 		stopWords:      config.StopWords,

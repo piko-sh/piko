@@ -266,7 +266,7 @@ func TestTokeniser_WithmockNormaliser(t *testing.T) {
 
 	config := DefaultConfig()
 	config.StopWords = nil
-	tokeniser := newTokeniserWithDeps(mockNormaliser, config)
+	tokeniser := newTokeniserWithDependencies(mockNormaliser, config)
 
 	tokens := tokeniser.Tokenise("hello")
 

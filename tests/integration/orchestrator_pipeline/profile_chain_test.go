@@ -340,7 +340,7 @@ func pkcCompiledProfile(componentName string) registry_dto.NamedProfile {
 	tags.SetByName("tagName", componentName)
 	tags.SetByName("fileExtension", ".js")
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	params := registry_dto.ProfileParams{}
 	params.SetByName("tagName", componentName)
 	params.SetByName("sourcePath", componentName+".pkc")
@@ -350,7 +350,7 @@ func pkcCompiledProfile(componentName string) registry_dto.NamedProfile {
 		Profile: registry_dto.DesiredProfile{
 			Priority:       registry_dto.PriorityNeed,
 			CapabilityName: "compile-component",
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 			Params:         params,
 			ResultingTags:  tags,
 		},
@@ -364,14 +364,14 @@ func pkcMinifiedProfile() registry_dto.NamedProfile {
 	tags.SetByName("mimeType", "application/javascript")
 	tags.SetByName("fileExtension", ".min.js")
 
-	deps := registry_dto.DependenciesFromSlice([]string{"compiled_js"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"compiled_js"})
 
 	return registry_dto.NamedProfile{
 		Name: "minified",
 		Profile: registry_dto.DesiredProfile{
 			Priority:       registry_dto.PriorityWant,
 			CapabilityName: "minify-js",
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 			ResultingTags:  tags,
 		},
 	}
@@ -385,14 +385,14 @@ func pkcGzipProfile() registry_dto.NamedProfile {
 	tags.SetByName("mimeType", "application/javascript")
 	tags.SetByName("fileExtension", ".min.js.gz")
 
-	deps := registry_dto.DependenciesFromSlice([]string{"minified"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"minified"})
 
 	return registry_dto.NamedProfile{
 		Name: "gzip",
 		Profile: registry_dto.DesiredProfile{
 			Priority:       registry_dto.PriorityWant,
 			CapabilityName: "compress-gzip",
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 			ResultingTags:  tags,
 		},
 	}
@@ -406,14 +406,14 @@ func pkcBrotliProfile() registry_dto.NamedProfile {
 	tags.SetByName("mimeType", "application/javascript")
 	tags.SetByName("fileExtension", ".min.js.br")
 
-	deps := registry_dto.DependenciesFromSlice([]string{"minified"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"minified"})
 
 	return registry_dto.NamedProfile{
 		Name: "br",
 		Profile: registry_dto.DesiredProfile{
 			Priority:       registry_dto.PriorityWant,
 			CapabilityName: "compress-brotli",
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 			ResultingTags:  tags,
 		},
 	}

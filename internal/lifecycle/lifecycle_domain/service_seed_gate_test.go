@@ -51,8 +51,8 @@ func TestInitialSeed_SkipsWritesWhenRegistryBlobsReadOnly(t *testing.T) {
 		},
 	})
 
-	assert.NoError(t, ls.seedThemeArtefact(t.Context()),
-		"theme re-seed must be a clean no-op when registry blobs are read-only")
+	assert.False(t, ls.runtimeSeedPlan().Theme,
+		"theme re-seed must be skipped when registry blobs are read-only")
 	assert.Empty(t, registry.upsertedArtefacts,
 		"read-only registry blobs must skip every initial-seed artefact write and serve the baked-in base")
 }
@@ -68,7 +68,9 @@ func TestSeedCaptchaInitScripts_StillRunsWhenRegistryBlobsReadOnly(t *testing.T)
 		captchaService:        captcha,
 	}
 
-	require.NoError(t, ls.seedCaptchaInitScripts(t.Context()))
+	plan := ls.runtimeSeedPlan()
+	require.True(t, plan.Captcha)
+	require.NoError(t, ls.assetSeeder().seedCaptcha(t.Context(), plan, runtimeSeedSink{ls: ls}))
 
 	assert.True(t, captcha.listProvidersCalled,
 		"captcha init scripts come from runtime configuration rather than the release, so a "+
@@ -93,7 +95,8 @@ func TestSeedExternalComponentFiles_SkippedWhenRegistryBlobsReadOnly(t *testing.
 		},
 	}
 
-	ls.seedExternalComponentFiles(t.Context(), make(chan struct{}, 1))
+	ls.fs = NewMockFileSystem()
+	seedExternalAtStartup(t.Context(), ls)
 
 	assert.False(t, resolverCalled,
 		"read-only registry blobs must skip the external component and asset seed before resolving modules")

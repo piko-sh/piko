@@ -155,70 +155,70 @@ func TestFindMissingDependencies(t *testing.T) {
 
 	t.Run("no dependencies returns empty", func(t *testing.T) {
 		t.Parallel()
-		deps := &registry_dto.Dependencies{}
+		dependencies := &registry_dto.Dependencies{}
 		variantStatus := map[string]registry_dto.VariantStatus{}
-		missing := findMissingDependencies(deps, variantStatus)
+		missing := findMissingDependencies(dependencies, variantStatus)
 		assert.Empty(t, missing)
 	})
 
 	t.Run("all dependencies ready returns empty", func(t *testing.T) {
 		t.Parallel()
-		deps := &registry_dto.Dependencies{}
-		deps.Add("source")
-		deps.Add("thumb")
+		dependencies := &registry_dto.Dependencies{}
+		dependencies.Add("source")
+		dependencies.Add("thumb")
 		variantStatus := map[string]registry_dto.VariantStatus{
 			"source": registry_dto.VariantStatusReady,
 			"thumb":  registry_dto.VariantStatusReady,
 		}
-		missing := findMissingDependencies(deps, variantStatus)
+		missing := findMissingDependencies(dependencies, variantStatus)
 		assert.Empty(t, missing)
 	})
 
 	t.Run("missing dependency found", func(t *testing.T) {
 		t.Parallel()
-		deps := &registry_dto.Dependencies{}
-		deps.Add("source")
-		deps.Add("thumb")
+		dependencies := &registry_dto.Dependencies{}
+		dependencies.Add("source")
+		dependencies.Add("thumb")
 		variantStatus := map[string]registry_dto.VariantStatus{
 			"source": registry_dto.VariantStatusReady,
 		}
-		missing := findMissingDependencies(deps, variantStatus)
+		missing := findMissingDependencies(dependencies, variantStatus)
 		assert.Contains(t, missing, "thumb")
 		assert.Len(t, missing, 1)
 	})
 
 	t.Run("pending dependency is missing", func(t *testing.T) {
 		t.Parallel()
-		deps := &registry_dto.Dependencies{}
-		deps.Add("source")
+		dependencies := &registry_dto.Dependencies{}
+		dependencies.Add("source")
 		variantStatus := map[string]registry_dto.VariantStatus{
 			"source": registry_dto.VariantStatusPending,
 		}
-		missing := findMissingDependencies(deps, variantStatus)
+		missing := findMissingDependencies(dependencies, variantStatus)
 		assert.Contains(t, missing, "source")
 	})
 
 	t.Run("stale dependency is missing", func(t *testing.T) {
 		t.Parallel()
-		deps := &registry_dto.Dependencies{}
-		deps.Add("source")
+		dependencies := &registry_dto.Dependencies{}
+		dependencies.Add("source")
 		variantStatus := map[string]registry_dto.VariantStatus{
 			"source": registry_dto.VariantStatusStale,
 		}
-		missing := findMissingDependencies(deps, variantStatus)
+		missing := findMissingDependencies(dependencies, variantStatus)
 		assert.Contains(t, missing, "source")
 	})
 
 	t.Run("multiple missing dependencies", func(t *testing.T) {
 		t.Parallel()
-		deps := &registry_dto.Dependencies{}
-		deps.Add("dep1")
-		deps.Add("dep2")
-		deps.Add("dep3")
+		dependencies := &registry_dto.Dependencies{}
+		dependencies.Add("dep1")
+		dependencies.Add("dep2")
+		dependencies.Add("dep3")
 		variantStatus := map[string]registry_dto.VariantStatus{
 			"dep1": registry_dto.VariantStatusReady,
 		}
-		missing := findMissingDependencies(deps, variantStatus)
+		missing := findMissingDependencies(dependencies, variantStatus)
 		assert.Len(t, missing, 2)
 		assert.Contains(t, missing, "dep2")
 		assert.Contains(t, missing, "dep3")

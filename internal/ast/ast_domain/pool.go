@@ -18,10 +18,10 @@
 
 package ast_domain
 
-// PutTree returns an AST tree to the pool by releasing its arena.
+// PutTree releases the tree's arena for reuse.
 //
-// All nodes allocated from the arena are reset in a single operation when the arena is
-// returned to its pool.
+// The tree and its nodes must no longer be in use. Another render can acquire the arena
+// as soon as it is released.
 //
 // Takes ast (*TemplateAST) which is the tree to return to the pool.
 func PutTree(ast *TemplateAST) {
@@ -29,9 +29,9 @@ func PutTree(ast *TemplateAST) {
 		return
 	}
 
-	if ast.arena != nil {
-		PutArena(ast.arena)
+	if arena := ast.arena; arena != nil {
 		ast.arena = nil
+		PutArena(arena)
 	}
 }
 

@@ -146,14 +146,14 @@ func TestDynamicRoutesSurviveBothPresignAndAuthGuard(t *testing.T) {
 	builder := &HTTPRouterBuilder{}
 	router := chi.NewRouter()
 
-	deps := daemon_domain.RouterDependencies{
+	dependencies := daemon_domain.RouterDependencies{
 		PresignUploadHandler:   &recordingHandler{},
 		PresignDownloadHandler: &recordingHandler{},
 	}
 
 	require.NotPanics(t, func() {
 		router.Group(func(group chi.Router) {
-			builder.setupPresignRoutes(group, deps)
+			builder.setupPresignRoutes(group, dependencies)
 
 			group.Use(func(next http.Handler) http.Handler { return next })
 			group.Handle("/*", http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {

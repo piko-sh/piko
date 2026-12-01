@@ -29,8 +29,6 @@ import (
 
 	"go.opentelemetry.io/otel/codes"
 	"piko.sh/piko/internal/cache/cache_domain"
-	"piko.sh/piko/internal/capabilities"
-	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/captcha/captcha_dto"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_adapters"
@@ -39,13 +37,11 @@ import (
 	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/shutdown"
-	"piko.sh/piko/internal/spamdetect/spamdetect_domain"
 	"piko.sh/piko/internal/storage/storage_adapters/presign_http"
 	"piko.sh/piko/internal/storage/storage_domain"
 	"piko.sh/piko/internal/templater/templater_domain"
@@ -88,19 +84,6 @@ const (
 	defaultCacheWriteConcurrency = 5
 )
 
-// actionResponseWeigher returns the byte cost of an action response cache entry as the
-// sum of key and value lengths.
-//
-// Takes key (string) which is the cache key.
-// Takes value ([]byte) which is the cached response payload.
-//
-// Returns uint32 which is the entry weight in bytes, clamped to the maximum uint32 value
-// when the total would overflow.
-func actionResponseWeigher(key string, value []byte) uint32 {
-	total := len(key) + len(value)
-	return safeconv.IntToUint32(total)
-}
-
 var (
 	// errUnknownManifestFormat is a specific error for invalid configuration.
 	errUnknownManifestFormat = errors.New("invalid or unknown manifestFormat in config")
@@ -128,35 +111,17 @@ var (
 
 // routerOperation holds state and dependencies for a single router build.
 type routerOperation struct {
-	// variantGenerator creates image variants on demand for responsive images.
-	variantGenerator daemon_domain.OnDemandVariantGenerator
-
 	// store provides read-only access to manifests for cache middleware and routing.
 	store templater_domain.ManifestStoreView
 
 	// templaterService renders HTML templates for HTTP responses.
 	templaterService templater_domain.TemplaterService
 
-	// registryService provides access to image registry operations.
-	registryService registry_domain.RegistryService
-
-	// capabilityService provides feature detection during router operations.
-	capabilityService capabilities.Service
-
 	// renderRegistry provides template rendering for HTTP responses.
 	renderRegistry render_domain.RegistryPort
 
-	// csrfService creates and validates CSRF tokens.
-	csrfService security_domain.CSRFTokenService
-
-	// captchaService verifies captcha tokens; nil when captcha is disabled.
-	captchaService captcha_domain.CaptchaServicePort
-
-	// spamdetectService analyses form content for spam; nil when disabled.
-	spamdetectService spamdetect_domain.SpamDetectServicePort
-
-	// rateLimitService controls request rate limits for router middleware.
-	rateLimitService security_domain.RateLimitService
+	// services holds the request-path services, resolved once.
+	services *requestPathServices
 
 	// devEventsBroadcaster serves the /_piko/dev/events SSE endpoint; nil in production
 	// mode.
@@ -171,8 +136,8 @@ type routerOperation struct {
 	// container provides access to application services.
 	container *Container
 
-	// deps holds the external dependencies needed to build the router.
-	deps *Dependencies
+	// dependencies holds the external dependencies needed to build the router.
+	dependencies *Dependencies
 
 	// cspConfig holds the CSP settings defined at startup; these do not change.
 	cspConfig security_dto.CSPRuntimeConfig
@@ -213,50 +178,13 @@ func (op *routerOperation) execute(ctx context.Context) (http.Handler, error) {
 func (op *routerOperation) resolveServices(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
 
-	var err error
-	op.registryService, err = op.container.GetRegistryService()
+	services, err := op.container.resolveRequestPathServices(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to get registry service for router: %w", err)
+		return fmt.Errorf("resolving request-path services for router: %w", err)
 	}
-	op.capabilityService, err = op.container.GetCapabilityService()
-	if err != nil {
-		return fmt.Errorf("failed to get capability service for router: %w", err)
-	}
-
-	if op.container.registryBlobsReadOnly() {
-		l.Internal("Registry blobs are read-only (embedded, no writable storage); on-demand variant generation disabled, unbaked variants fall back to the source asset")
-	} else {
-		op.variantGenerator = daemon_domain.NewOnDemandVariantGenerator(
-			op.registryService,
-			op.capabilityService,
-			daemon_domain.DefaultOnDemandGeneratorConfig(),
-		)
-		l.Internal("On-demand variant generator initialised successfully")
-	}
-
+	shutdown.Register(op.container.GetAppContext(), "RequestPathServices", services.Close)
+	op.services = services
 	op.renderRegistry = op.container.GetRenderRegistry()
-	op.csrfService, err = op.container.GetCSRFService()
-	if err != nil {
-		return fmt.Errorf("failed to get CSRF service for router: %w", err)
-	}
-	captchaService, captchaErr := op.container.GetCaptchaService()
-	if captchaErr != nil {
-		l.Warn("Captcha service unavailable; captcha-protected actions will be rejected with 403",
-			logger_domain.Error(captchaErr))
-	}
-	op.captchaService = captchaService
-
-	spamdetectService, spamdetectErr := op.container.GetSpamDetectService()
-	if spamdetectErr != nil {
-		l.Warn("Spam detection service unavailable; spam-protected actions will skip detection",
-			logger_domain.Error(spamdetectErr))
-	}
-	op.spamdetectService = spamdetectService
-
-	op.rateLimitService, err = op.container.GetRateLimitService()
-	if err != nil {
-		return fmt.Errorf("failed to get rate limit service for router: %w", err)
-	}
 
 	l.Internal("All core services for router resolved successfully.")
 	return nil
@@ -272,12 +200,8 @@ func (op *routerOperation) buildFinalRouter(ctx context.Context) (http.Handler, 
 	cacheMiddleware := op.createCacheMiddleware(ctx)
 	op.mountApplicationRoutes(ctx, cacheMiddleware)
 
-	presignUploadHandler, presignDownloadHandler, publicDownloadHandler := newPresignHandlers(ctx, op.container, op.rateLimitService)
-
-	artefactMetaCache := op.buildArtefactMetadataCache(ctx)
-
 	notFoundHandler := daemon_adapters.NewNotFoundHandler(
-		op.deps.AppRouter,
+		op.dependencies.AppRouter,
 		&daemon_domain.HTTPHandlerDependencies{
 			Templater: op.templaterService,
 		},
@@ -285,23 +209,22 @@ func (op *routerOperation) buildFinalRouter(ctx context.Context) (http.Handler, 
 		&op.container.websiteConfig,
 	)
 
-	instanceRelease, _ := buildReleaseIdentity(op.container.releaseIDOverride)
-	builder := daemon_adapters.NewHTTPRouterBuilder(artefactMetaCache, instanceRelease)
+	builder := daemon_adapters.NewHTTPRouterBuilder(op.services.artefactCache, op.services.instanceRelease)
 	finalRouter, err := builder.BuildRouter(
 		op.buildRouterConfig(ctx),
 		daemon_domain.RouterDependencies{
-			RegistryService:        op.registryService,
-			UserRouter:             op.deps.AppRouter,
+			RegistryService:        op.services.registry,
+			UserRouter:             op.dependencies.AppRouter,
 			NotFoundHandler:        notFoundHandler,
-			VariantGenerator:       op.variantGenerator,
+			VariantGenerator:       op.services.variantGenerator,
 			CSPConfig:              op.cspConfig,
-			PresignUploadHandler:   presignUploadHandler,
-			PresignDownloadHandler: presignDownloadHandler,
-			PublicDownloadHandler:  publicDownloadHandler,
-			RateLimitService:       op.rateLimitService,
-			AuthProvider:           op.container.authProvider,
-			AuthGuardConfig:        op.container.authGuardConfig,
-			AnalyticsService:       op.container.GetAnalyticsService(),
+			PresignUploadHandler:   op.services.presignUpload,
+			PresignDownloadHandler: op.services.presignDownload,
+			PublicDownloadHandler:  op.services.publicDownload,
+			RateLimitService:       op.services.rateLimit,
+			AuthProvider:           op.services.authProvider,
+			AuthGuardConfig:        op.services.authGuardConfig,
+			AnalyticsService:       op.services.analytics,
 		},
 	)
 	if err != nil {
@@ -314,38 +237,6 @@ func (op *routerOperation) buildFinalRouter(ctx context.Context) (http.Handler, 
 	l.Internal("Top-level router with system middleware and routes has been built.")
 
 	return finalRouter, nil
-}
-
-// buildArtefactMetadataCache builds the shared artefact-metadata cache and wires it to
-// the registry artefact lifecycle events so that a changed asset is served fresh straight
-// away rather than after the cache TTL expires.
-//
-// Returns cache_domain.Cache[string, *registry_dto.ArtefactMeta] which is the
-// artefact-metadata cache, or nil when no cache service is available.
-func (op *routerOperation) buildArtefactMetadataCache(ctx context.Context) cache_domain.Cache[string, *registry_dto.ArtefactMeta] {
-	ctx, l := logger_domain.From(ctx, log)
-
-	cacheService, err := op.container.GetCacheService()
-	if err != nil {
-		op.container.subscribeArtefactInvalidation(ctx, nil)
-		return nil
-	}
-
-	artefactMetaCache, err := cache_domain.NewCacheBuilder[string, *registry_dto.ArtefactMeta](cacheService).
-		FactoryBlueprint("artefact-metadata").
-		Namespace("artefact-metadata").
-		MaximumEntries(defaultArtefactMetadataCacheMaxEntries).
-		WriteExpiration(defaultArtefactMetadataCacheTTL).
-		Build(ctx)
-	if err != nil {
-		l.Warn("Failed to create artefact metadata cache, metadata caching disabled",
-			logger_domain.Error(err))
-		op.container.subscribeArtefactInvalidation(ctx, nil)
-		return nil
-	}
-
-	op.container.subscribeArtefactInvalidation(ctx, artefactMetaCache)
-	return artefactMetaCache
 }
 
 // subscribeArtefactInvalidation connects lifecycle events to artefact metadata and
@@ -392,8 +283,8 @@ func (op *routerOperation) createCacheMiddleware(ctx context.Context) *daemon_ad
 	cacheMiddleware := daemon_adapters.NewCacheMiddleware(
 		buildCacheMiddlewareConfig(op.cspConfig, op.container.registryBlobsReadOnly(), op.container.coreRuntimeBuild),
 		op.store,
-		op.registryService,
-		op.capabilityService,
+		op.services.registry,
+		op.services.capability,
 		deref(op.container.serverConfig.Paths.PartialServePath, "/_piko/partials"),
 	)
 	if staticPageCacheTurnedOffByCSP(op.cspConfig, op.store) {
@@ -410,25 +301,23 @@ func (op *routerOperation) createCacheMiddleware(ctx context.Context) *daemon_ad
 func (op *routerOperation) mountApplicationRoutes(ctx context.Context, cacheMiddleware *daemon_adapters.CacheMiddleware) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	actionResponseCache := newActionResponseCache(ctx, op.container)
-
 	daemon_adapters.MountRoutesFromManifest(ctx, &daemon_adapters.MountRoutesConfig{
-		Router: op.deps.AppRouter,
-		Deps: &daemon_domain.HTTPHandlerDependencies{
+		Router: op.dependencies.AppRouter,
+		Dependencies: &daemon_domain.HTTPHandlerDependencies{
 			Templater: op.templaterService,
 		},
 		Store:               op.store,
-		CSRFService:         op.csrfService,
+		CSRFService:         op.services.csrf,
 		RouteSettings:       buildRouteSettings(&op.container.serverConfig),
 		SiteSettings:        &op.container.websiteConfig,
 		Actions:             op.container.GetActionRegistry(),
 		CacheMiddleware:     cacheMiddleware.Handle,
-		RateLimitService:    op.rateLimitService,
+		RateLimitService:    op.services.rateLimit,
 		RateLimitConfig:     NewRateLimitValues(&op.container.serverConfig.Security.RateLimit),
-		AuthGuardConfig:     op.container.authGuardConfig,
-		ActionResponseCache: actionResponseCache,
-		CaptchaService:      op.captchaService,
-		SpamDetectService:   op.spamdetectService,
+		AuthGuardConfig:     op.services.authGuardConfig,
+		ActionResponseCache: op.services.actionResponseCache,
+		CaptchaService:      op.services.captcha,
+		SpamDetectService:   op.services.spamDetect,
 	})
 	l.Internal("All dynamic application routes from manifest have been mounted.")
 }
@@ -438,36 +327,11 @@ func (op *routerOperation) mountApplicationRoutes(ctx context.Context, cacheMidd
 //
 // Returns *daemon_domain.RouterConfig which contains exactly the fields the router needs.
 func (op *routerOperation) buildRouterConfig(ctx context.Context) *daemon_domain.RouterConfig {
-	ctx, l := logger_domain.From(ctx, log)
-
-	serverConfig := op.container.serverConfig
-
-	if configured := serverConfig.Security.RateLimit.IPv6PrefixBits; configured != nil {
-		if err := security_dto.ValidateIPv6PrefixBits(*configured); err != nil {
-			l.Warn("Ignoring the configured IPv6 rate limit prefix and using the default",
-				logger_domain.Error(err),
-				logger_domain.Int("default_bits", security_dto.DefaultIPv6RateLimitPrefixBits))
-		}
-	}
-
-	securityHeaders := serverConfig.Security.Headers
-	corpOverride := op.container.GetCrossOriginResourcePolicy()
-	if corpOverride != "" {
-		securityHeaders.CrossOriginResourcePolicy = &corpOverride
-		l.Internal("Applying CORP override from option",
-			logger_domain.String("policy", corpOverride))
-	}
-	shValues := NewSecurityHeadersValues(&securityHeaders)
-
-	routerConfig := NewRouterConfig(&serverConfig, shValues, op.container.GetReportingConfig())
-	routerConfig.DisableHTTPCache = op.disableHTTPCache
-	routerConfig.CoreRuntimeBuild = op.container.coreRuntimeBuild
-	routerConfig.SitemapCacheMaxAgeSeconds = sitemapCacheMaxAge(op.container.seoConfigOverride)
-	routerConfig.RobotsTxtBlock = robotsTxtBlock(ctx, op.container.seoConfigOverride)
-	routerConfig.DevEventsBroadcaster = op.devEventsBroadcaster
-	routerConfig.DevAPIHandler = op.devAPIHandler
-	routerConfig.DevPreviewHandler = op.devPreviewHandler
-	return routerConfig
+	return op.container.newRouterConfig(ctx, devRouterHandlers{
+		eventsBroadcaster: op.devEventsBroadcaster,
+		apiHandler:        op.devAPIHandler,
+		previewHandler:    op.devPreviewHandler,
+	}, op.disableHTTPCache)
 }
 
 // manifestProviderBuilder defines a function signature for creating a manifest provider.
@@ -485,12 +349,25 @@ type devRouterHandlers struct {
 	previewHandler daemon_domain.DevPreviewHandlerPort
 }
 
+// actionResponseWeigher returns the byte cost of an action response cache entry as the
+// sum of key and value lengths.
+//
+// Takes key (string) which is the cache key.
+// Takes value ([]byte) which is the cached response payload.
+//
+// Returns uint32 which is the entry weight in bytes, clamped to the maximum uint32 value
+// when the total would overflow.
+func actionResponseWeigher(key string, value []byte) uint32 {
+	total := len(key) + len(value)
+	return safeconv.IntToUint32(total)
+}
+
 // buildRouter creates the HTTP router for the application.
 //
 // This is the main entry point for building the router. It creates a routerOperation with
 // the given settings and runs it to produce the final handler.
 //
-// Takes deps (*Dependencies) which provides the application dependencies.
+// Takes dependencies (*Dependencies) which provides the application dependencies.
 // Takes c (*Container) which holds the dependency injection container.
 // Takes store (ManifestStoreView) which provides access to manifest data.
 // Takes templaterService (TemplaterService) which handles template rendering.
@@ -503,7 +380,7 @@ type devRouterHandlers struct {
 // Returns error when the router operation fails to run.
 func buildRouter(
 	ctx context.Context,
-	deps *Dependencies,
+	dependencies *Dependencies,
 	c *Container,
 	store templater_domain.ManifestStoreView,
 	templaterService templater_domain.TemplaterService,
@@ -513,20 +390,14 @@ func buildRouter(
 	cspConfig := buildCSPRuntimeConfig(c)
 
 	operation := &routerOperation{
-		deps:                 deps,
+		services:             nil,
+		dependencies:         dependencies,
 		container:            c,
 		store:                store,
 		templaterService:     templaterService,
 		cspConfig:            cspConfig,
 		disableHTTPCache:     disableHTTPCache,
-		variantGenerator:     nil,
-		registryService:      nil,
-		capabilityService:    nil,
 		renderRegistry:       nil,
-		csrfService:          nil,
-		captchaService:       nil,
-		spamdetectService:    nil,
-		rateLimitService:     nil,
 		devEventsBroadcaster: nil,
 		devAPIHandler:        nil,
 		devPreviewHandler:    nil,

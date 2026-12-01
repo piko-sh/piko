@@ -180,12 +180,13 @@ type ServiceFactories struct {
 
 // NewService creates a new monitoring service.
 //
-// Takes deps (MonitoringDeps) which provides orchestrator and registry inspectors.
+// Takes dependencies (MonitoringDependencies) which provides orchestrator and registry
+// inspectors.
 // Takes factories (ServiceFactories) which provides adapter factories.
-// Takes opts (...ServiceOption) for configuration.
+// Takes opts (...ServiceOption) which configures the monitoring service.
 //
-// Returns *Service ready to be started.
-func NewService(deps MonitoringDeps, factories ServiceFactories, opts ...ServiceOption) *Service {
+// Returns *Service which is ready to start collecting telemetry.
+func NewService(dependencies MonitoringDependencies, factories ServiceFactories, opts ...ServiceOption) *Service {
 	config := DefaultServiceConfig()
 
 	for _, opt := range opts {
@@ -219,8 +220,8 @@ func NewService(deps MonitoringDeps, factories ServiceFactories, opts ...Service
 		watchdog:              watchdog,
 		config:                config,
 		factories:             factories,
-		orchestratorInspector: deps.OrchestratorInspector,
-		registryInspector:     deps.RegistryInspector,
+		orchestratorInspector: dependencies.OrchestratorInspector,
+		registryInspector:     dependencies.RegistryInspector,
 		healthProbeService:    nil,
 		dispatcherInspector:   nil,
 		rateLimiterInspector:  nil,
@@ -336,7 +337,7 @@ func (s *Service) Start(ctx context.Context) error {
 	}
 
 	s.mu.RLock()
-	deps := MonitoringDeps{
+	dependencies := MonitoringDependencies{
 		OrchestratorInspector:    s.orchestratorInspector,
 		RegistryInspector:        s.registryInspector,
 		DispatcherInspector:      s.dispatcherInspector,
@@ -367,7 +368,7 @@ func (s *Service) Start(ctx context.Context) error {
 			TLS:          s.config.TLS,
 		}
 
-		transport, err := s.config.TransportFactory(deps, transportConfig)
+		transport, err := s.config.TransportFactory(dependencies, transportConfig)
 		if err != nil {
 			return fmt.Errorf("creating monitoring transport: %w", err)
 		}

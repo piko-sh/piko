@@ -36,9 +36,9 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-func validTCPDeps(t *testing.T) TCPAdapterDeps {
+func validTCPDependencies(t *testing.T) TCPAdapterDependencies {
 	t.Helper()
-	return TCPAdapterDeps{
+	return TCPAdapterDependencies{
 		Addr:                 "localhost:0",
 		CoordinatorService:   &stdioStubCoordinatorService{},
 		Resolver:             &stdioStubResolverPort{},
@@ -56,7 +56,7 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns adapter when all dependencies are non-nil", func(t *testing.T) {
 		t.Parallel()
 
-		adapter, err := NewTCPAdapter(validTCPDeps(t))
+		adapter, err := NewTCPAdapter(validTCPDependencies(t))
 
 		require.NoError(t, err)
 		require.NotNil(t, adapter)
@@ -65,10 +65,10 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns error when CoordinatorService is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.CoordinatorService = nil
+		dependencies := validTCPDependencies(t)
+		dependencies.CoordinatorService = nil
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -78,10 +78,10 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns error when Resolver is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.Resolver = nil
+		dependencies := validTCPDependencies(t)
+		dependencies.Resolver = nil
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -91,10 +91,10 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns error when TypeInspectorManager is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.TypeInspectorManager = nil
+		dependencies := validTCPDependencies(t)
+		dependencies.TypeInspectorManager = nil
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -104,10 +104,10 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns error when DocCache is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.DocCache = nil
+		dependencies := validTCPDependencies(t)
+		dependencies.DocCache = nil
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -117,10 +117,10 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns error when LSPReader is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.LSPReader = nil
+		dependencies := validTCPDependencies(t)
+		dependencies.LSPReader = nil
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -130,10 +130,10 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("returns error when PathsConfig is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.PathsConfig = nil
+		dependencies := validTCPDependencies(t)
+		dependencies.PathsConfig = nil
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -143,7 +143,7 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("applies high defaults for optional knobs", func(t *testing.T) {
 		t.Parallel()
 
-		adapter, err := NewTCPAdapter(validTCPDeps(t))
+		adapter, err := NewTCPAdapter(validTCPDependencies(t))
 		require.NoError(t, err)
 		concrete, ok := adapter.(*tcpAdapter)
 		require.True(t, ok)
@@ -155,12 +155,12 @@ func TestNewTCPAdapter(t *testing.T) {
 	t.Run("respects explicit knob overrides", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validTCPDeps(t)
-		deps.MaxMessageBytes = 4096
-		deps.MaxConcurrentConnections = 8
-		deps.ConnectionInactivityTimeout = time.Minute
+		dependencies := validTCPDependencies(t)
+		dependencies.MaxMessageBytes = 4096
+		dependencies.MaxConcurrentConnections = 8
+		dependencies.ConnectionInactivityTimeout = time.Minute
 
-		adapter, err := NewTCPAdapter(deps)
+		adapter, err := NewTCPAdapter(dependencies)
 		require.NoError(t, err)
 		concrete, ok := adapter.(*tcpAdapter)
 		require.True(t, ok)
@@ -238,10 +238,10 @@ func TestCappedReadWriteCloser_RejectsOversizedMessage(t *testing.T) {
 func TestLSPTCPAdapter_BoundsConcurrentConnections(t *testing.T) {
 	t.Parallel()
 
-	deps := validTCPDeps(t)
-	deps.MaxConcurrentConnections = 2
+	dependencies := validTCPDependencies(t)
+	dependencies.MaxConcurrentConnections = 2
 
-	adapter, err := NewTCPAdapter(deps)
+	adapter, err := NewTCPAdapter(dependencies)
 	require.NoError(t, err)
 	concrete, ok := adapter.(*tcpAdapter)
 	require.True(t, ok)
@@ -260,8 +260,8 @@ func TestLSPTCPAdapter_BoundsConcurrentConnections(t *testing.T) {
 func TestLSPTCPAdapter_DrainHandlersWaitsForGoroutines(t *testing.T) {
 	t.Parallel()
 
-	deps := validTCPDeps(t)
-	adapter, err := NewTCPAdapter(deps)
+	dependencies := validTCPDependencies(t)
+	adapter, err := NewTCPAdapter(dependencies)
 	require.NoError(t, err)
 	concrete, ok := adapter.(*tcpAdapter)
 	require.True(t, ok)
@@ -305,8 +305,8 @@ func TestLSPTCPAdapter_RecoversFromHandlerPanic(t *testing.T) {
 		t.Fatal("handler did not unwind")
 	}
 
-	deps := validTCPDeps(t)
-	adapter, err := NewTCPAdapter(deps)
+	dependencies := validTCPDependencies(t)
+	adapter, err := NewTCPAdapter(dependencies)
 	require.NoError(t, err)
 	concrete, ok := adapter.(*tcpAdapter)
 	require.True(t, ok)
@@ -332,13 +332,13 @@ func TestLSPTCPAdapter_RecoversFromHandlerPanic(t *testing.T) {
 func TestLSPTCPAdapter_RejectsOversizedMessage(t *testing.T) {
 	t.Parallel()
 
-	deps := validTCPDeps(t)
-	deps.Addr = "127.0.0.1:0"
-	deps.MaxMessageBytes = 64
-	deps.MaxConcurrentConnections = 4
-	deps.ConnectionInactivityTimeout = 5 * time.Second
+	dependencies := validTCPDependencies(t)
+	dependencies.Addr = "127.0.0.1:0"
+	dependencies.MaxMessageBytes = 64
+	dependencies.MaxConcurrentConnections = 4
+	dependencies.ConnectionInactivityTimeout = 5 * time.Second
 
-	adapter, err := NewTCPAdapter(deps)
+	adapter, err := NewTCPAdapter(dependencies)
 	require.NoError(t, err)
 	concrete, ok := adapter.(*tcpAdapter)
 	require.True(t, ok)
@@ -499,11 +499,11 @@ func TestReadDeadlineConn(t *testing.T) {
 func TestNewTCPAdapter_HonoursMaxConnectionsAndVersion(t *testing.T) {
 	t.Parallel()
 
-	deps := validTCPDeps(t)
-	deps.MaxConcurrentConnections = 1
-	deps.ServerVersion = "1.2.3"
+	dependencies := validTCPDependencies(t)
+	dependencies.MaxConcurrentConnections = 1
+	dependencies.ServerVersion = "1.2.3"
 
-	adapter, err := NewTCPAdapter(deps)
+	adapter, err := NewTCPAdapter(dependencies)
 	require.NoError(t, err)
 	concrete, ok := adapter.(*tcpAdapter)
 	require.True(t, ok)

@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 )
 
 func TestMockCoordinatorService_Subscribe(t *testing.T) {
@@ -81,7 +82,7 @@ func TestMockCoordinatorService_RequestRebuild(t *testing.T) {
 		m := &MockCoordinatorService{}
 
 		assert.NotPanics(t, func() {
-			m.RequestRebuild(context.Background(), nil)
+			m.RequestRebuild(t.Context(), coordinator_dto.NewFullBuild(nil, ""))
 		})
 
 		assert.Equal(t, int64(1), m.RequestRebuildCallCount.Load())
@@ -91,82 +92,79 @@ func TestMockCoordinatorService_RequestRebuild(t *testing.T) {
 		t.Parallel()
 
 		var (
-			capturedCtx  context.Context
-			capturedEPs  []annotator_dto.EntryPoint
-			capturedOpts []BuildOption
+			capturedCtx     context.Context
+			capturedRequest coordinator_dto.PreparedRequest
 		)
 
 		eps := []annotator_dto.EntryPoint{{Path: "page.pk"}}
-		opt := WithCausationID("rebuild-1")
 
 		m := &MockCoordinatorService{
-			RequestRebuildFunc: func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...BuildOption) {
+			RequestRebuildFunc: func(ctx context.Context, request coordinator_dto.PreparedRequest) {
 				capturedCtx = ctx
-				capturedEPs = entryPoints
-				capturedOpts = opts
+				capturedRequest = request
 			},
 		}
 
-		ctx := context.Background()
-		m.RequestRebuild(ctx, eps, opt)
+		ctx := t.Context()
+		m.RequestRebuild(ctx, coordinator_dto.NewFullBuild(eps, "rebuild-1"))
 
 		assert.Equal(t, ctx, capturedCtx)
-		assert.Equal(t, eps, capturedEPs)
-		require.Len(t, capturedOpts, 1)
+		assert.Equal(t, eps, capturedRequest.EntryPoints())
+		assert.Equal(t, "rebuild-1", capturedRequest.BuildRequest().CausationID)
 		assert.Equal(t, int64(1), m.RequestRebuildCallCount.Load())
 	})
 }
 
-func TestMockCoordinatorService_GetResult(t *testing.T) {
+func TestMockCoordinatorService_LastResultOrBuild(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nil GetResultFunc returns zero values", func(t *testing.T) {
+	t.Run("nil LastResultOrBuildFunc returns zero values", func(t *testing.T) {
 		t.Parallel()
 
 		m := &MockCoordinatorService{}
-		result, err := m.GetResult(context.Background(), nil)
+		result, err := m.LastResultOrBuild(t.Context(), coordinator_dto.NewFullBuild(nil, ""))
 
 		assert.Nil(t, result)
 		assert.NoError(t, err)
-		assert.Equal(t, int64(1), m.GetResultCallCount.Load())
+		assert.Equal(t, int64(1), m.LastResultOrBuildCallCount.Load())
 	})
 
-	t.Run("delegates to GetResultFunc", func(t *testing.T) {
+	t.Run("delegates to LastResultOrBuildFunc", func(t *testing.T) {
 		t.Parallel()
 
 		want := &annotator_dto.ProjectAnnotationResult{}
 		eps := []annotator_dto.EntryPoint{{Path: "index.pk"}}
 
 		m := &MockCoordinatorService{
-			GetResultFunc: func(_ context.Context, entryPoints []annotator_dto.EntryPoint, _ ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
-				assert.Equal(t, eps, entryPoints)
+			LastResultOrBuildFunc: func(_ context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
+				assert.Equal(t, eps, request.EntryPoints())
 				return want, nil
 			},
 		}
 
-		got, err := m.GetResult(context.Background(), eps)
+		got, err := m.LastResultOrBuild(t.Context(), coordinator_dto.NewFullBuild(eps, ""))
 
 		assert.NoError(t, err)
 		assert.Same(t, want, got)
-		assert.Equal(t, int64(1), m.GetResultCallCount.Load())
+		assert.Equal(t, int64(1), m.LastResultOrBuildCallCount.Load())
 	})
 
-	t.Run("propagates error from GetResultFunc", func(t *testing.T) {
+	t.Run("propagates error from LastResultOrBuildFunc", func(t *testing.T) {
 		t.Parallel()
 
 		sentinel := errors.New("build failed")
 
 		m := &MockCoordinatorService{
-			GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+			LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 				return nil, sentinel
 			},
 		}
 
-		result, err := m.GetResult(context.Background(), nil)
+		result, err := m.LastResultOrBuild(t.Context(), coordinator_dto.NewFullBuild(nil, ""))
 
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, sentinel)
-		assert.Equal(t, int64(1), m.GetResultCallCount.Load())
+		assert.Equal(t, int64(1), m.LastResultOrBuildCallCount.Load())
 	})
 }
 
@@ -177,7 +175,7 @@ func TestMockCoordinatorService_GetOrBuildProject(t *testing.T) {
 		t.Parallel()
 
 		m := &MockCoordinatorService{}
-		result, err := m.GetOrBuildProject(context.Background(), nil)
+		result, err := m.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(nil, ""))
 
 		assert.Nil(t, result)
 		assert.NoError(t, err)
@@ -191,13 +189,13 @@ func TestMockCoordinatorService_GetOrBuildProject(t *testing.T) {
 		eps := []annotator_dto.EntryPoint{{Path: "app.pk"}}
 
 		m := &MockCoordinatorService{
-			GetOrBuildProjectFunc: func(_ context.Context, entryPoints []annotator_dto.EntryPoint, _ ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
-				assert.Equal(t, eps, entryPoints)
+			GetOrBuildProjectFunc: func(_ context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
+				assert.Equal(t, eps, request.EntryPoints())
 				return want, nil
 			},
 		}
 
-		got, err := m.GetOrBuildProject(context.Background(), eps, WithFaultTolerance())
+		got, err := m.GetOrBuildProject(t.Context(), coordinator_dto.NewEditorAnalysis(eps, nil, ""))
 
 		assert.NoError(t, err)
 		assert.Same(t, want, got)
@@ -210,12 +208,12 @@ func TestMockCoordinatorService_GetOrBuildProject(t *testing.T) {
 		sentinel := errors.New("context cancelled")
 
 		m := &MockCoordinatorService{
-			GetOrBuildProjectFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+			GetOrBuildProjectFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 				return nil, sentinel
 			},
 		}
 
-		result, err := m.GetOrBuildProject(context.Background(), nil)
+		result, err := m.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(nil, ""))
 
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, sentinel)
@@ -263,7 +261,7 @@ func TestMockCoordinatorService_Invalidate(t *testing.T) {
 		t.Parallel()
 
 		m := &MockCoordinatorService{}
-		err := m.Invalidate(context.Background())
+		err := m.Invalidate(t.Context())
 
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.InvalidateCallCount.Load())
@@ -281,7 +279,7 @@ func TestMockCoordinatorService_Invalidate(t *testing.T) {
 			},
 		}
 
-		ctx := context.Background()
+		ctx := t.Context()
 		err := m.Invalidate(ctx)
 
 		assert.NoError(t, err)
@@ -300,7 +298,7 @@ func TestMockCoordinatorService_Invalidate(t *testing.T) {
 			},
 		}
 
-		err := m.Invalidate(context.Background())
+		err := m.Invalidate(t.Context())
 
 		assert.ErrorIs(t, err, sentinel)
 		assert.Equal(t, int64(1), m.InvalidateCallCount.Load())
@@ -315,7 +313,7 @@ func TestMockCoordinatorService_Shutdown(t *testing.T) {
 
 		m := &MockCoordinatorService{}
 
-		assert.NotPanics(t, func() { m.Shutdown(context.Background()) })
+		assert.NotPanics(t, func() { m.Shutdown(t.Context()) })
 		assert.Equal(t, int64(1), m.ShutdownCallCount.Load())
 	})
 
@@ -330,7 +328,7 @@ func TestMockCoordinatorService_Shutdown(t *testing.T) {
 			},
 		}
 
-		m.Shutdown(context.Background())
+		m.Shutdown(t.Context())
 
 		assert.True(t, called)
 		assert.Equal(t, int64(1), m.ShutdownCallCount.Load())
@@ -344,7 +342,7 @@ func TestMockCoordinatorService_ZeroValueIsUsable(t *testing.T) {
 
 	var _ CoordinatorService = &m
 
-	ctx := context.Background()
+	ctx := t.Context()
 	eps := []annotator_dto.EntryPoint{{Path: "index.pk"}}
 
 	notificationChannel, unsub := m.Subscribe("test")
@@ -352,13 +350,13 @@ func TestMockCoordinatorService_ZeroValueIsUsable(t *testing.T) {
 	require.NotNil(t, unsub)
 	unsub()
 
-	m.RequestRebuild(ctx, eps)
+	m.RequestRebuild(ctx, coordinator_dto.NewFullBuild(eps, ""))
 
-	result, err := m.GetResult(ctx, eps)
+	result, err := m.LastResultOrBuild(ctx, coordinator_dto.NewFullBuild(eps, ""))
 	assert.Nil(t, result)
 	assert.NoError(t, err)
 
-	result, err = m.GetOrBuildProject(ctx, eps, WithCausationID("zero"))
+	result, err = m.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(eps, "zero"))
 	assert.Nil(t, result)
 	assert.NoError(t, err)
 
@@ -368,11 +366,11 @@ func TestMockCoordinatorService_ZeroValueIsUsable(t *testing.T) {
 
 	assert.NoError(t, m.Invalidate(ctx))
 
-	assert.NotPanics(t, func() { m.Shutdown(context.Background()) })
+	assert.NotPanics(t, func() { m.Shutdown(t.Context()) })
 
 	assert.Equal(t, int64(1), m.SubscribeCallCount.Load())
 	assert.Equal(t, int64(1), m.RequestRebuildCallCount.Load())
-	assert.Equal(t, int64(1), m.GetResultCallCount.Load())
+	assert.Equal(t, int64(1), m.LastResultOrBuildCallCount.Load())
 	assert.Equal(t, int64(1), m.GetOrBuildProjectCallCount.Load())
 	assert.Equal(t, int64(1), m.GetLastSuccessfulBuildCallCount.Load())
 	assert.Equal(t, int64(1), m.InvalidateCallCount.Load())
@@ -390,11 +388,11 @@ func TestMockCoordinatorService_ConcurrentAccess(t *testing.T) {
 			close(notificationChannel)
 			return notificationChannel, func() {}
 		},
-		RequestRebuildFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...BuildOption) {},
-		GetResultFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+		RequestRebuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) {},
+		LastResultOrBuildFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 			return nil, nil
 		},
-		GetOrBuildProjectFunc: func(_ context.Context, _ []annotator_dto.EntryPoint, _ ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error) {
+		GetOrBuildProjectFunc: func(_ context.Context, _ coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error) {
 			return nil, nil
 		},
 		GetLastSuccessfulBuildFunc: func() (*annotator_dto.ProjectAnnotationResult, bool) {
@@ -404,7 +402,7 @@ func TestMockCoordinatorService_ConcurrentAccess(t *testing.T) {
 		ShutdownFunc:   func(_ context.Context) {},
 	}
 
-	ctx := context.Background()
+	ctx := t.Context()
 	eps := []annotator_dto.EntryPoint{{Path: "concurrent.pk"}}
 
 	var wg sync.WaitGroup
@@ -416,13 +414,13 @@ func TestMockCoordinatorService_ConcurrentAccess(t *testing.T) {
 			_ = notificationChannel
 			unsub()
 
-			m.RequestRebuild(ctx, eps)
+			m.RequestRebuild(ctx, coordinator_dto.NewFullBuild(eps, ""))
 
-			_, _ = m.GetResult(ctx, eps)
-			_, _ = m.GetOrBuildProject(ctx, eps)
+			_, _ = m.LastResultOrBuild(ctx, coordinator_dto.NewFullBuild(eps, ""))
+			_, _ = m.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(eps, ""))
 			_, _ = m.GetLastSuccessfulBuild()
 			_ = m.Invalidate(ctx)
-			m.Shutdown(context.Background())
+			m.Shutdown(t.Context())
 		})
 	}
 
@@ -430,7 +428,7 @@ func TestMockCoordinatorService_ConcurrentAccess(t *testing.T) {
 
 	assert.Equal(t, int64(goroutines), m.SubscribeCallCount.Load())
 	assert.Equal(t, int64(goroutines), m.RequestRebuildCallCount.Load())
-	assert.Equal(t, int64(goroutines), m.GetResultCallCount.Load())
+	assert.Equal(t, int64(goroutines), m.LastResultOrBuildCallCount.Load())
 	assert.Equal(t, int64(goroutines), m.GetOrBuildProjectCallCount.Load())
 	assert.Equal(t, int64(goroutines), m.GetLastSuccessfulBuildCallCount.Load())
 	assert.Equal(t, int64(goroutines), m.InvalidateCallCount.Load())

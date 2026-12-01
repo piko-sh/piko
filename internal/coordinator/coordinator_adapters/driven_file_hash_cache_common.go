@@ -36,6 +36,7 @@ import (
 // Takes spanName (string) which identifies the tracing span.
 // Takes path (string) which is the file path to look up.
 // Takes modTime (time.Time) which is the current modification time of the file.
+// Takes size (int64) which is the current size of the file in bytes.
 //
 // Returns string which is the cached hash value, or empty if not found.
 // Returns bool which indicates whether a valid cache entry was found.
@@ -48,6 +49,7 @@ func getFromFileHashCache(
 	spanName string,
 	path string,
 	modTime time.Time,
+	size int64,
 ) (string, bool) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, spanName,
@@ -69,8 +71,8 @@ func getFromFileHashCache(
 		return "", false
 	}
 
-	if !entry.ModTime.Equal(modTime) {
-		l.Trace("Cache MISS: modification time changed.",
+	if !entry.ModTime.Equal(modTime) || entry.Size != size {
+		l.Trace("Cache MISS: modification time or size changed.",
 			logger_domain.String(logKeyPath, cleanPath),
 			logger_domain.String("cached_mod_time", entry.ModTime.Format(time.RFC3339Nano)),
 			logger_domain.String("actual_mod_time", modTime.Format(time.RFC3339Nano)),
@@ -96,8 +98,7 @@ func getFromFileHashCache(
 // Takes cache (map[string]cacheEntry) which stores the hash entries.
 // Takes spanName (string) which identifies the tracing span.
 // Takes path (string) which is the file path to use as the cache key.
-// Takes modTime (time.Time) which is the file modification time.
-// Takes hash (string) which is the computed hash value to store.
+// Takes entry (cacheEntry) which holds the modification time, size and hash to store.
 //
 // Safe for concurrent use. Uses the provided mutex to serialise cache writes.
 func setInFileHashCache(
@@ -106,28 +107,24 @@ func setInFileHashCache(
 	cache map[string]cacheEntry,
 	spanName string,
 	path string,
-	modTime time.Time,
-	hash string,
+	entry cacheEntry,
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, spanName,
 		logger_domain.String(logKeyPath, path),
-		logger_domain.String("hash", hash),
+		logger_domain.String("hash", entry.Hash),
 	)
 	defer span.End()
 
 	cleanPath := filepath.Clean(path)
 
 	mu.Lock()
-	cache[cleanPath] = cacheEntry{
-		ModTime: modTime,
-		Hash:    hash,
-	}
+	cache[cleanPath] = entry
 	mu.Unlock()
 
 	l.Trace("Cache entry updated.",
 		logger_domain.String(logKeyPath, cleanPath),
-		logger_domain.String("mod_time", modTime.Format(time.RFC3339Nano)),
+		logger_domain.String("mod_time", entry.ModTime.Format(time.RFC3339Nano)),
 	)
 	span.SetStatus(codes.Ok, "Cache set successfully")
 }

@@ -25,6 +25,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -422,4 +423,17 @@ type StaticPrerenderer interface {
 	// Returns []byte which contains the rendered HTML.
 	// Returns error when rendering fails, which should not happen for valid static nodes.
 	RenderStaticNode(node *ast_domain.TemplateNode) ([]byte, error)
+}
+
+// AnnotationProvider retrieves project annotation, building on a cold start.
+type AnnotationProvider interface {
+	// LastResultOrBuild returns the last successful annotation result.
+	//
+	// Takes request (coordinator_dto.PreparedRequest) which specifies what to build on a
+	// cold start.
+	//
+	// Returns *annotator_dto.ProjectAnnotationResult which holds the most recent successful
+	// project annotation.
+	// Returns error when the cold-start build fails.
+	LastResultOrBuild(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 }

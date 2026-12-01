@@ -19,7 +19,6 @@
 package annotator_domain
 
 import (
-	"context"
 	"maps"
 	"sync"
 	"testing"
@@ -99,7 +98,7 @@ func TestRefreshMutableComponentData_UnchangedContentReusesSnapshot(t *testing.T
 
 	fixture := newRefreshTestFixture()
 
-	snapshot, err := fixture.service.refreshMutableComponentData(context.Background(), fixture.cached, nil)
+	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.cached, nil)
 
 	require.NoError(t, err)
 	assert.Same(t, fixture.cached, snapshot, "with no file changed there is nothing to refresh, so no fork is made")
@@ -118,7 +117,7 @@ func TestRefreshMutableComponentData_ForksInsteadOfWriting(t *testing.T) {
 	cachedPageVirtual := *cached.VirtualModule.ComponentsByHash[refreshTestPageHash]
 
 	fixture.editPage()
-	snapshot, err := fixture.service.refreshMutableComponentData(context.Background(), cached, nil)
+	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, cached, nil)
 	require.NoError(t, err)
 
 	assert.Equal(t, cachedComponents, cached.ComponentGraph.Components, "the cached graph's map must not be written")
@@ -152,7 +151,7 @@ func TestRefreshMutableComponentData_ForksInsteadOfWriting(t *testing.T) {
 		"unchanged components are shared with the cached snapshot")
 	assert.Same(t, cached.VirtualModule.ComponentsByHash[refreshTestPartialHash], snapshot.VirtualModule.ComponentsByHash[refreshTestPartialHash])
 
-	again, err := fixture.service.refreshMutableComponentData(context.Background(), snapshot, nil)
+	again, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, snapshot, nil)
 	require.NoError(t, err)
 	assert.Same(t, snapshot, again, "the fork records the content it was parsed from, so refreshing it again finds nothing new")
 }
@@ -163,7 +162,7 @@ func TestRefreshMutableComponentData_OnlyConsidersChangedComponents(t *testing.T
 	fixture := newRefreshTestFixture()
 	fixture.editPage()
 
-	snapshot, err := fixture.service.refreshMutableComponentData(context.Background(), fixture.cached,
+	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.cached,
 		map[string]bool{refreshTestPartialHash: true})
 
 	require.NoError(t, err)
@@ -200,7 +199,7 @@ func TestRefreshMutableComponentData_ConcurrentReadersOfCachedSnapshot(t *testin
 	}
 
 	for range 20 {
-		_, err := fixture.service.refreshMutableComponentData(context.Background(), cached, nil)
+		_, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, cached, nil)
 		require.NoError(t, err)
 	}
 	close(stop)

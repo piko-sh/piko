@@ -43,83 +43,67 @@ const (
 //
 // Actions are auto-discovered from the actions/ directory during annotation.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the entry points for the
-// build.
-// Takes opts (...BuildOption) which configures the build behaviour.
+// Takes preparedRequest (coordinator_dto.PreparedRequest) which describes the build.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the build result, either
 // from cache or a fresh build, or nil when there are no entry points to build.
 // Returns error when the hash calculation or build fails.
 func (s *coordinatorService) GetOrBuildProject(
 	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	opts ...BuildOption,
+	preparedRequest coordinator_dto.PreparedRequest,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
-	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "CoordinatorService.GetOrBuildProject")
-	defer span.End()
-
-	if len(entryPoints) == 0 {
-		l.Trace("Skipping build with no entry points")
-		return nil, nil
-	}
-
-	buildOpts := applyBuildOptions(opts)
-	s.setLastBuildRequest(ctx, entryPoints, buildOpts)
-
-	inputHash, err := s.calculateHashForBuild(ctx, span, entryPoints, buildOpts)
-	if err != nil {
-		return nil, fmt.Errorf("calculating hash for build: %w", err)
-	}
-	l = l.With(logger_domain.String("inputHash", inputHash))
-
-	if cachedResult := s.checkCacheHit(ctx, span, inputHash, buildOpts); cachedResult != nil {
-		return cachedResult, nil
-	}
-
-	return s.waitForBuildResult(ctx, inputHash, entryPoints, opts)
+	outcome, err := s.GetOrBuildGeneration(ctx, preparedRequest)
+	return outcome.Result, err
 }
 
-// setLastBuildRequest stores the build request for the build loop.
+// GetOrBuildGeneration retrieves or builds an annotation result with its generation.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the code locations to
-// analyse.
-// Takes buildOpts (*buildOptions) which controls build behaviour.
+// Takes preparedRequest (coordinator_dto.PreparedRequest) which describes the build.
 //
-// Safe for concurrent use; holds the service mutex while updating state.
-func (s *coordinatorService) setLastBuildRequest(
-	_ context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	buildOpts *buildOptions,
-) {
-	s.mu.Lock()
-	s.lastBuildRequest = &coordinator_dto.BuildRequest{
-		EntryPoints:    entryPoints,
-		AllEntryPoints: buildOpts.AllEntryPoints,
-		CausationID:    buildOpts.CausationID,
-		Resolver:       buildOpts.Resolver,
-		FaultTolerant:  buildOpts.FaultTolerant,
+// Returns coordinator_dto.BuildOutcome which pairs the annotation with its generation, or
+// is empty for a request without entry points.
+// Returns error when preparing inputs, building or waiting for the result fails.
+func (s *coordinatorService) GetOrBuildGeneration(
+	ctx context.Context,
+	preparedRequest coordinator_dto.PreparedRequest,
+) (coordinator_dto.BuildOutcome, error) {
+	ctx, l := logger_domain.From(ctx, log)
+	ctx, span, l := l.Span(ctx, "CoordinatorService.GetOrBuildGeneration")
+	defer span.End()
+
+	request := preparedRequest.BuildRequest()
+	if len(request.EntryPoints) == 0 {
+		l.Trace("Skipping build with no entry points")
+		return coordinator_dto.BuildOutcome{}, nil
 	}
-	s.mu.Unlock()
+
+	prepared, err := s.calculateHashForBuild(ctx, span, request)
+	if err != nil {
+		return coordinator_dto.BuildOutcome{}, fmt.Errorf("calculating hash for build: %w", err)
+	}
+
+	if outcome, hit := s.checkCacheHit(ctx, span, prepared, request); hit {
+		return outcome, nil
+	}
+
+	return s.waitForBuildResult(ctx, prepared, request)
 }
 
 // calculateHashForBuild calculates the input hash, handling context cancellation
 // gracefully.
 //
 // Takes span (trace.Span) which records tracing attributes for the build.
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the build entry points.
-// Takes buildOpts (*buildOptions) which may contain a resolver override.
+// Takes request (*coordinator_dto.BuildRequest) which describes the build.
 //
-// Returns string which is the calculated input hash.
+// Returns *preparedSources which holds the snapshot and the calculated input hash.
 // Returns error when hash calculation fails or the context is cancelled.
 func (s *coordinatorService) calculateHashForBuild(
 	ctx context.Context,
 	span trace.Span,
-	entryPoints []annotator_dto.EntryPoint,
-	buildOpts *buildOptions,
-) (string, error) {
+	request *coordinator_dto.BuildRequest,
+) (*preparedSources, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	inputHash, _, err := s.calculateInputHash(ctx, entryPoints, buildOpts)
+	prepared, err := s.prepareSources(ctx, request)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			cause := context.Cause(ctx)
@@ -128,69 +112,79 @@ func (s *coordinatorService) calculateHashForBuild(
 			}
 			l.Trace("Input hash calculation cancelled (expected during rapid edits).",
 				logger_domain.String("cause", cause.Error()))
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
 		l.ReportError(span, err, "Failed to calculate input hash")
-		return "", fmt.Errorf("failed to calculate build input hash: %w", err)
+		return nil, fmt.Errorf("failed to calculate build input hash: %w", err)
 	}
-	span.SetAttributes(attribute.String("build.input_hash", inputHash))
+	span.SetAttributes(attribute.String("build.input_hash", prepared.inputHash))
 	l.Trace("Calculated build input hash")
-	return inputHash, nil
+	return prepared, nil
 }
 
-// checkCacheHit checks if a cached result exists and returns it, or nil if not found.
+// checkCacheHit looks up cached annotation for the prepared sources.
+//
+// A hit carries the generation assigned to this read of the sources.
 //
 // Takes span (trace.Span) which records cache status attributes.
-// Takes inputHash (string) which identifies the cached entry to look up.
-// Takes buildOpts (*buildOptions) which provides the causation ID for status updates.
+// Takes prepared (*preparedSources) which holds the input hash and generation.
+// Takes request (*coordinator_dto.BuildRequest) which provides the causation and
+// targeting for status updates.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which is the cached result, or nil when
-// no cache entry exists.
+// Returns coordinator_dto.BuildOutcome which is the cached result and its generation.
+// Returns bool which is false when no cache entry exists.
 func (s *coordinatorService) checkCacheHit(
 	ctx context.Context,
 	span trace.Span,
-	inputHash string,
-	buildOpts *buildOptions,
-) *annotator_dto.ProjectAnnotationResult {
+	prepared *preparedSources,
+	request *coordinator_dto.BuildRequest,
+) (coordinator_dto.BuildOutcome, bool) {
 	ctx, l := logger_domain.From(ctx, log)
-	cachedResult, err := s.cache.Get(ctx, inputHash)
+	cachedResult, err := s.cache.Get(ctx, prepared.inputHash)
 	if err != nil {
-		return nil
+		return coordinator_dto.BuildOutcome{}, false
 	}
 	l.Trace("Cache HIT (fast path).")
 	span.SetAttributes(attribute.String("cache.status", "HIT"))
-	s.markReady(ctx, cachedResult, buildOpts.CausationID, len(buildOpts.AllEntryPoints) > 0)
-	return cachedResult
+	s.markReadyFor(withBuildGeneration(ctx, prepared.generation), cachedResult, request)
+	return coordinator_dto.BuildOutcome{Result: cachedResult, Generation: prepared.generation}, true
 }
 
 // waitForBuildResult registers a waiter and blocks until the build completes or context
 // cancels.
 //
-// Takes inputHash (string) which identifies the build to wait for.
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies files to annotate if
-// this is the first request.
-// Takes opts ([]BuildOption) which configures the build behaviour.
+// Takes prepared (*preparedSources) which identifies the build to wait for and carries
+// the snapshot its input hash was derived from, so the build reuses it.
+// Takes request (*coordinator_dto.BuildRequest) which is queued if this is the first
+// request for these inputs.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which contains the annotation data when
-// the build completes.
-// Returns error when the context is cancelled or an unexpected type is stored.
+// Returns coordinator_dto.BuildOutcome which contains the build's result and generation
+// when the waiter is notified.
+// Returns error when the build fails, the wait ends, the build is invalidated or the
+// stored waiter has an unexpected type.
 func (s *coordinatorService) waitForBuildResult(
 	ctx context.Context,
-	inputHash string,
-	entryPoints []annotator_dto.EntryPoint,
-	opts []BuildOption,
-) (*annotator_dto.ProjectAnnotationResult, error) {
+	prepared *preparedSources,
+	request *coordinator_dto.BuildRequest,
+) (coordinator_dto.BuildOutcome, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	waiter := &buildWaiter{result: nil, err: nil, done: make(chan struct{}), signature: entryPointsSignature(entryPoints)}
+	inputHash := prepared.inputHash
+	waiter := &buildWaiter{
+		result:     nil,
+		err:        nil,
+		done:       make(chan struct{}),
+		signature:  signatureOf(request, prepared),
+		generation: coordinator_dto.BuildGeneration{},
+	}
 	waiterChan, loaded := s.waiters.LoadOrStore(inputHash, waiter)
 	actualWaiter, waiterOK := waiterChan.(*buildWaiter)
 	if !waiterOK {
-		return nil, errors.New("unexpected type in waiters map, expected *buildWaiter")
+		return coordinator_dto.BuildOutcome{}, errors.New("unexpected type in waiters map, expected *buildWaiter")
 	}
 
 	if !loaded {
-		l.Trace("This is the first request for this build hash. Triggering build.")
-		s.RequestRebuild(ctx, entryPoints, opts...)
+		l.Trace("This is the first request for this build hash. Triggering build unless it is already running.")
+		s.requestRebuildForWaiter(ctx, request, prepared)
 	} else {
 		l.Trace("Another request for this build hash is already in progress. Waiting.")
 	}
@@ -201,40 +195,39 @@ func (s *coordinatorService) waitForBuildResult(
 	select {
 	case <-actualWaiter.done:
 		l.Trace("Received build result from waiting channel.")
-		return actualWaiter.result, actualWaiter.err
+		return coordinator_dto.BuildOutcome{Result: actualWaiter.result, Generation: actualWaiter.generation}, actualWaiter.err
 	case <-ctx.Done():
 		l.Trace("Caller context cancelled while waiting for build result (expected during rapid edits).")
 		if !loaded {
 			s.waiters.CompareAndDelete(inputHash, waiter)
 		}
-		return nil, ctx.Err()
+		return coordinator_dto.BuildOutcome{}, ctx.Err()
 	case <-s.shutdown:
 		l.Trace("Coordinator shut down while waiting for build result.")
 		if !loaded {
 			s.waiters.CompareAndDelete(inputHash, waiter)
 		}
-		return nil, ErrBuildInvalidated
+		return coordinator_dto.BuildOutcome{}, ErrBuildInvalidated
 	case <-timeout.C():
 		l.Warn("Build wait timed out. Request likely superseded by newer build due to debouncing.")
 		if !loaded {
 			s.waiters.CompareAndDelete(inputHash, waiter)
 		}
-		return nil, context.DeadlineExceeded
+		return coordinator_dto.BuildOutcome{}, context.DeadlineExceeded
 	}
 }
 
-// updateStatus sets the build status and sends a notice when done.
+// updateStatus records a build's status unless invalidation has overtaken the build.
+//
+// A ready result also notifies subscribers.
 //
 // Takes st (state) which is the new build state.
 // Takes result (*annotator_dto.ProjectAnnotationResult) which holds the build output.
 // Takes buildErr (error) which holds any build failure.
 // Takes causationID (string) which tracks the original request.
 //
-// Updates from a build that Invalidate has overtaken (see withBuildEpoch) are dropped, so
-// a stale build can neither restore its result nor publish it.
-//
-// Not safe for use at the same time as reads of the status field. Calls publish when the
-// state is ready and the result is not nil.
+// Concurrency: The coordinator locks its status for the update and releases it before
+// notifying subscribers.
 func (s *coordinatorService) updateStatus(ctx context.Context, st state, result *annotator_dto.ProjectAnnotationResult, buildErr error, causationID string) {
 	if s.isStaleBuild(ctx) {
 		_, l := logger_domain.From(ctx, log)
@@ -243,9 +236,10 @@ func (s *coordinatorService) updateStatus(ctx context.Context, st state, result 
 	}
 
 	s.mu.Lock()
+	s.results.record(st, result)
 	s.status = buildStatus{
 		State:          st,
-		Result:         result,
+		Result:         s.results.current,
 		LastBuildError: buildErr,
 		LastBuildTime:  time.Now(),
 	}
@@ -255,6 +249,7 @@ func (s *coordinatorService) updateStatus(ctx context.Context, st state, result 
 		s.publish(ctx, BuildNotification{
 			Result:      result,
 			CausationID: causationID,
+			Generation:  generationOf(ctx),
 			Targeted:    false,
 		})
 	}
@@ -262,16 +257,6 @@ func (s *coordinatorService) updateStatus(ctx context.Context, st state, result 
 
 // buildEpochKey is the context key carrying the invalidation epoch a build started in.
 type buildEpochKey struct{}
-
-// withBuildEpoch returns a context recording the invalidation epoch a build started in,
-// so status updates made by the build can be dropped once Invalidate has moved past it.
-//
-// Takes epoch (uint64) which is the epoch the build started in.
-//
-// Returns context.Context which carries the epoch.
-func withBuildEpoch(ctx context.Context, epoch uint64) context.Context {
-	return context.WithValue(ctx, buildEpochKey{}, epoch)
-}
 
 // isStaleBuild reports whether ctx belongs to a build that started before the latest
 // Invalidate. Contexts that carry no build epoch are never stale.
@@ -314,21 +299,18 @@ func (s *coordinatorService) markReady(ctx context.Context, result *annotator_dt
 		s.publish(ctx, BuildNotification{
 			Result:      result,
 			CausationID: causationID,
+			Generation:  generationOf(ctx),
 			Targeted:    true,
 		})
 	}
 }
 
-// applyBuildOptions processes functional options and returns the configured build
-// options.
+// withBuildEpoch returns a context recording the invalidation epoch a build started in,
+// so status updates made by the build can be dropped once Invalidate has moved past it.
 //
-// Takes opts ([]BuildOption) which specifies the functional options to apply.
+// Takes epoch (uint64) which is the epoch the build started in.
 //
-// Returns *buildOptions which contains the configured settings.
-func applyBuildOptions(opts []BuildOption) *buildOptions {
-	buildOpts := &buildOptions{}
-	for _, opt := range opts {
-		opt(buildOpts)
-	}
-	return buildOpts
+// Returns context.Context which carries the epoch.
+func withBuildEpoch(ctx context.Context, epoch uint64) context.Context {
+	return context.WithValue(ctx, buildEpochKey{}, epoch)
 }

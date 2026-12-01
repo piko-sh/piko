@@ -72,13 +72,13 @@ func NewAnalyser(config AnalyserConfig, opts ...Option) *Analyser {
 		phonetic = NewPhoneticEncoder(DefaultPhoneticCodeLength)
 	}
 
-	return NewAnalyserWithDeps(tokeniser, stemmer, phonetic, config)
+	return NewAnalyserWithDependencies(tokeniser, stemmer, phonetic, config)
 }
 
-// NewAnalyserWithDeps creates a new analyser with injected dependencies. This constructor
-// enables dependency injection for testing and custom implementations.
+// NewAnalyserWithDependencies creates a new analyser with injected dependencies. This
+// constructor enables dependency injection for testing and custom implementations.
 //
-// Use this in tests to inject mocks: analyser := NewAnalyserWithDeps(
+// Use this in tests to inject mocks: analyser := NewAnalyserWithDependencies(
 //
 //	mockTokeniser,
 //	mockStemmer,
@@ -93,7 +93,7 @@ func NewAnalyser(config AnalyserConfig, opts ...Option) *Analyser {
 // Takes config (AnalyserConfig) which specifies analyser behaviour.
 //
 // Returns *Analyser which is ready for text analysis.
-func NewAnalyserWithDeps(
+func NewAnalyserWithDependencies(
 	tokeniser TokeniserPort,
 	stemmer StemmerPort,
 	phonetic PhoneticEncoderPort,

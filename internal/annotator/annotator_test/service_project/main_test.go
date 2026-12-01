@@ -22,6 +22,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"piko.sh/piko/internal/annotator/annotator_domain"
 )
 
 func TestAnnotatorService_ProjectIntegration(t *testing.T) {
@@ -60,7 +62,10 @@ func TestAnnotatorService_ProjectIntegration(t *testing.T) {
 				return
 			}
 
-			runProjectTestCase(t, tc)
+			t.Run("direct reader", func(t *testing.T) { runProjectTestCase(t, tc) })
+			t.Run("per-build source reader", func(t *testing.T) {
+				runProjectTestCase(t, tc, annotator_domain.WithSourceReader(newMemoReader(&realFSReader{})))
+			})
 		})
 	}
 }

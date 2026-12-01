@@ -263,8 +263,8 @@ func (p *HealthPanel) rebuildDisplayItems() {
 		})
 
 		if p.IsExpanded(probeKeyLiveness) {
-			sortedDeps := sortHealthDependencies(p.liveness.Dependencies)
-			for i, dependency := range sortedDeps {
+			sortedDependencies := sortHealthDependencies(p.liveness.Dependencies)
+			for i, dependency := range sortedDependencies {
 				items = append(items, healthDisplayItem{
 					probeKey:        probeKeyLiveness,
 					probeStatus:     p.liveness,
@@ -286,8 +286,8 @@ func (p *HealthPanel) rebuildDisplayItems() {
 		})
 
 		if p.IsExpanded(probeKeyReadiness) {
-			sortedDeps := sortHealthDependencies(p.readiness.Dependencies)
-			for i, dependency := range sortedDeps {
+			sortedDependencies := sortHealthDependencies(p.readiness.Dependencies)
+			for i, dependency := range sortedDependencies {
 				items = append(items, healthDisplayItem{
 					probeKey:        probeKeyReadiness,
 					probeStatus:     p.readiness,
@@ -755,12 +755,12 @@ func (r *healthRenderer) ExpandedLineCount(item healthDisplayItem) int {
 
 // sortHealthDependencies returns a sorted copy of the given dependencies.
 //
-// Takes deps ([]*HealthStatus) which contains the dependencies to sort.
+// Takes dependencies ([]*HealthStatus) which contains the dependencies to sort.
 //
 // Returns []*HealthStatus which is a new slice sorted by name.
-func sortHealthDependencies(deps []*HealthStatus) []*HealthStatus {
-	sorted := make([]*HealthStatus, len(deps))
-	copy(sorted, deps)
+func sortHealthDependencies(dependencies []*HealthStatus) []*HealthStatus {
+	sorted := make([]*HealthStatus, len(dependencies))
+	copy(sorted, dependencies)
 	slices.SortFunc(sorted, func(a, b *HealthStatus) int {
 		return cmp.Compare(a.Name, b.Name)
 	})

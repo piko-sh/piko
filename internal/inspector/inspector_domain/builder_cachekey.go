@@ -22,15 +22,12 @@ package inspector_domain
 // on project dependencies, environment, and source code content.
 
 import (
+	"context"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"hash"
-	"io"
-	"io/fs"
 	"maps"
 	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 
@@ -39,9 +36,7 @@ import (
 	"piko.sh/safedisk"
 )
 
-// generateCacheKey creates a stable hash from project dependencies, source content, and
-// script block hashes. This is the core logic used by the default
-// builderCacheKeyGenerator implementation.
+// generateCacheKey hashes the type universe, source contents and component scripts.
 //
 // Uses xxhash for speed and to make clear this is not for cryptographic use.
 //
@@ -54,17 +49,26 @@ import (
 // Takes sourceContents (map[string][]byte) which holds virtualised Go files.
 // Takes scriptHashes (map[string]string) which maps script paths to their content hashes.
 // Takes factory (safedisk.Factory) which creates sandboxes for reading dependency files.
+// Takes options (...FingerprintOption) which configure the type universe fingerprint.
 //
 // Returns string which is the hex-encoded xxhash of all inputs.
 // Returns error when hashing any part fails.
-func generateCacheKey(config inspector_dto.Config, sourceContents map[string][]byte, scriptHashes map[string]string, factory safedisk.Factory) (string, error) {
+func generateCacheKey(
+	ctx context.Context,
+	config inspector_dto.Config,
+	sourceContents map[string][]byte,
+	scriptHashes map[string]string,
+	factory safedisk.Factory,
+	options ...FingerprintOption,
+) (string, error) {
 	hasher := xxhash.New()
 
-	if err := hashDependencyFiles(hasher, config.BaseDir, factory); err != nil {
-		return "", fmt.Errorf("hashing dependency files: %w", err)
+	fingerprint, err := TypeUniverseFingerprint(ctx, config, factory, options...)
+	if err != nil {
+		return "", fmt.Errorf("fingerprinting the type universe: %w", err)
 	}
-	if err := hashEnvironmentVariables(hasher); err != nil {
-		return "", fmt.Errorf("hashing environment variables: %w", err)
+	if _, err := hasher.WriteString(fingerprint); err != nil {
+		return "", fmt.Errorf("writing type universe fingerprint to hasher: %w", err)
 	}
 	if err := hashSourceContents(hasher, sourceContents); err != nil {
 		return "", fmt.Errorf("hashing source contents: %w", err)
@@ -72,28 +76,8 @@ func generateCacheKey(config inspector_dto.Config, sourceContents map[string][]b
 	if err := hashScriptHashes(hasher, scriptHashes); err != nil {
 		return "", fmt.Errorf("hashing script hashes: %w", err)
 	}
-	if err := hashBuildFlags(hasher, config.BuildFlags); err != nil {
-		return "", fmt.Errorf("hashing build flags: %w", err)
-	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
-}
-
-// hashDependencyFiles adds the contents of go.mod and go.sum to the hash.
-//
-// Takes hasher (hash.Hash) which collects the hash of the file contents.
-// Takes baseDir (string) which is the folder that contains the files.
-// Takes factory (safedisk.Factory) which creates sandboxes for reading dependency files.
-//
-// Returns error when a dependency file cannot be hashed.
-func hashDependencyFiles(hasher hash.Hash, baseDir string, factory safedisk.Factory) error {
-	for _, filename := range []string{"go.mod", "go.sum"} {
-		path := filepath.Join(baseDir, filename)
-		if err := hashFile(hasher, path, factory); err != nil {
-			return fmt.Errorf("could not hash dependency file %s: %w", filename, err)
-		}
-	}
-	return nil
 }
 
 // hashEnvironmentVariables writes Go build environment variables to the given hasher for
@@ -181,47 +165,6 @@ func hashBuildFlags(hasher hash.Hash, flags []string) error {
 		if _, err := hasher.Write([]byte(flag)); err != nil {
 			return fmt.Errorf("writing build flag %q to hasher: %w", flag, err)
 		}
-	}
-	return nil
-}
-
-// hashFile reads a file and writes its contents to the given hash.
-//
-// When the file does not exist, returns nil without error. The path argument comes from
-// trusted internal sources (go.mod, go.sum paths), not from user input.
-//
-// Takes h (hash.Hash) which receives the file contents for hashing.
-// Takes path (string) which specifies the file path to read.
-// Takes factory (safedisk.Factory) which creates sandboxes for reading dependency files.
-//
-// Returns error when the file exists but cannot be read or copied.
-func hashFile(h hash.Hash, path string, factory safedisk.Factory) error {
-	parentDir := filepath.Dir(path)
-	fileName := filepath.Base(path)
-
-	var sandbox safedisk.Sandbox
-	var sandboxErr error
-	if factory != nil {
-		sandbox, sandboxErr = factory.Create("hash file", parentDir, safedisk.ModeReadOnly)
-	} else {
-		sandbox, sandboxErr = safedisk.NewNoOpSandbox(parentDir, safedisk.ModeReadOnly)
-	}
-	if sandboxErr != nil {
-		return nil
-	}
-	defer func() { _ = sandbox.Close() }()
-
-	f, err := sandbox.Open(fileName)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("opening file %q for hashing: %w", path, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("copying file %q to hasher: %w", path, err)
 	}
 	return nil
 }

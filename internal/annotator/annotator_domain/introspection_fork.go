@@ -25,9 +25,7 @@ import (
 	"maps"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/sfcparser"
 )
 
 // IntrospectionSnapshot holds an immutable component graph, virtual module, and type
@@ -49,6 +47,7 @@ type IntrospectionSnapshot struct {
 // Unchanged snapshots are returned directly; changed components are copied into a fork
 // that shares their script data.
 //
+// Takes reader (FSReaderPort) which reads the component files.
 // Takes cached (*IntrospectionSnapshot) which is the published introspection state.
 // Takes changedComponents (map[string]bool) which limits the refresh to these hashed
 // names, or is nil to consider all components.
@@ -56,8 +55,9 @@ type IntrospectionSnapshot struct {
 // Returns *IntrospectionSnapshot which is cached when nothing changed, or a fork holding
 // the refreshed components.
 // Returns error when reading or parsing a component file fails.
-func (s *AnnotatorService) refreshMutableComponentData(
+func (*AnnotatorService) refreshMutableComponentData(
 	ctx context.Context,
+	reader FSReaderPort,
 	cached *IntrospectionSnapshot,
 	changedComponents map[string]bool,
 ) (*IntrospectionSnapshot, error) {
@@ -84,7 +84,7 @@ func (s *AnnotatorService) refreshMutableComponentData(
 			continue
 		}
 
-		fileData, err := s.fsReader.ReadFile(ctx, sourcePath)
+		fileData, err := reader.ReadFile(ctx, sourcePath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to read component file '%s': %w", sourcePath, err)
 		}
@@ -113,53 +113,6 @@ func (s *AnnotatorService) refreshMutableComponentData(
 	l.Internal("Refreshed mutable content into a forked introspection snapshot",
 		logger_domain.Int("refreshed_count", len(refreshed)))
 	return forkIntrospectionSnapshot(cached, refreshed, freshContents), nil
-}
-
-// reparseMutableComponentData parses the template, styles, and i18n blocks of a component
-// file into a shallow copy of the cached component.
-//
-// Takes component (*annotator_dto.ParsedComponent) which is the cached component; it is
-// not written to.
-// Takes fileData ([]byte) which is the component file's current content.
-//
-// Returns *annotator_dto.ParsedComponent which is the refreshed copy.
-// Returns error when the SFC or its i18n blocks cannot be parsed.
-func reparseMutableComponentData(
-	ctx context.Context,
-	component *annotator_dto.ParsedComponent,
-	fileData []byte,
-) (*annotator_dto.ParsedComponent, error) {
-	_, l := logger_domain.From(ctx, log)
-	sourcePath := component.SourcePath
-
-	sfcResult, err := sfcparser.Parse(fileData)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse SFC for '%s': %w", sourcePath, err)
-	}
-
-	templateStartLocation := ast_domain.Location{
-		Line:   sfcResult.TemplateContentLocation.Line,
-		Column: sfcResult.TemplateContentLocation.Column,
-		Offset: 0,
-	}
-
-	freshTemplate, err := parseTemplateBlock(ctx, sfcResult.Template, sourcePath, templateStartLocation)
-	if err != nil {
-		l.Warn("Template parse error during refresh (will be caught in annotation phase)",
-			logger_domain.String(logKeyPath, sourcePath),
-			logger_domain.Error(err))
-	}
-
-	freshTranslations, err := parseI18nBlocksInto(freshTemplate, sfcResult, sourcePath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse i18n blocks for '%s': %w", sourcePath, err)
-	}
-
-	refreshed := new(*component)
-	refreshed.Template = freshTemplate
-	refreshed.StyleBlocks = sfcResult.Styles
-	refreshed.LocalTranslations = freshTranslations
-	return refreshed, nil
 }
 
 // forkIntrospectionSnapshot replaces refreshed components in a copy of the cached

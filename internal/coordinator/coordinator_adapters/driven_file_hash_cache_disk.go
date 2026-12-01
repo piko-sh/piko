@@ -52,6 +52,9 @@ type cacheEntry struct {
 
 	// Hash is the stored hash value for the file content.
 	Hash string `json:"hash"`
+
+	// Size records the file size in bytes at hashing time. Older entries default to zero.
+	Size int64 `json:"size"`
 }
 
 // diskFileHashCache provides a file hash cache that stores data on disk. It implements
@@ -83,17 +86,16 @@ var (
 // DiskFileHashCacheOption configures a DiskFileHashCache during construction.
 type DiskFileHashCacheOption func(*diskFileHashCache)
 
-// Get retrieves the cached hash for a file if its modification time matches. This uses
-// the "stat-then-read" pattern by letting the caller check the cache using only the
-// file's metadata (ModTime from os.Stat).
+// Get looks up a hash by path, modification time and size.
 //
 // Takes path (string) which is the file path to look up in the cache.
 // Takes modTime (time.Time) which is the current modification time to compare.
+// Takes size (int64) which is the current size in bytes to compare.
 //
-// Returns hash (string) which is the cached hash value if found and valid.
-// Returns found (bool) which indicates whether a valid cache entry exists.
-func (d *diskFileHashCache) Get(ctx context.Context, path string, modTime time.Time) (hash string, found bool) {
-	return getFromFileHashCache(ctx, &d.mu, d.cache, "DiskFileHashCache.Get", path, modTime)
+// Returns hash (string) which holds the cached hash on a hit.
+// Returns found (bool) which reports whether the path, size and modification time match.
+func (d *diskFileHashCache) Get(ctx context.Context, path string, modTime time.Time, size int64) (hash string, found bool) {
+	return getFromFileHashCache(ctx, &d.mu, d.cache, "DiskFileHashCache.Get", path, modTime, size)
 }
 
 // Set stores or updates the hash for a file with its change time. Call this after
@@ -101,9 +103,10 @@ func (d *diskFileHashCache) Get(ctx context.Context, path string, modTime time.T
 //
 // Takes path (string) which is the file path to store the hash for.
 // Takes modTime (time.Time) which is the file's last change time.
+// Takes size (int64) which is the file size in bytes.
 // Takes hash (string) which is the computed hash of the file's contents.
-func (d *diskFileHashCache) Set(ctx context.Context, path string, modTime time.Time, hash string) {
-	setInFileHashCache(ctx, &d.mu, d.cache, "DiskFileHashCache.Set", path, modTime, hash)
+func (d *diskFileHashCache) Set(ctx context.Context, path string, modTime time.Time, size int64, hash string) {
+	setInFileHashCache(ctx, &d.mu, d.cache, "DiskFileHashCache.Set", path, cacheEntry{ModTime: modTime, Hash: hash, Size: size})
 }
 
 // Load reads the cache from its stored JSON file into memory. Call this when setting up

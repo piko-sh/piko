@@ -65,3 +65,14 @@ func Contains(dir, target string) bool {
 	_, within := RelWithin(dir, target)
 	return within
 }
+
+// HasSuffixFold reports whether name ends with suffix, ignoring case, without allocating
+// the lowered copy strings.ToLower would.
+//
+// Takes name (string) which is the path or file name to check.
+// Takes suffix (string) which is the suffix, typically an ASCII extension like ".pk".
+//
+// Returns bool which is true when name ends with suffix in any case.
+func HasSuffixFold(name, suffix string) bool {
+	return len(name) >= len(suffix) && strings.EqualFold(name[len(name)-len(suffix):], suffix)
+}

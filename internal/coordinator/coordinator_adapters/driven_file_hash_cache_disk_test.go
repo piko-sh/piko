@@ -19,7 +19,6 @@
 package coordinator_adapters
 
 import (
-	"context"
 	"errors"
 	"testing"
 	"time"
@@ -75,7 +74,7 @@ func TestDiskFileHashCache_Load(t *testing.T) {
 			cacheFileName: "hashes.json",
 		}
 
-		err := cache.Load(context.Background())
+		err := cache.Load(t.Context())
 
 		require.NoError(t, err)
 	})
@@ -91,7 +90,7 @@ func TestDiskFileHashCache_Load(t *testing.T) {
 			WithCacheSandbox(sandbox),
 		)
 
-		err := cache.Load(context.Background())
+		err := cache.Load(t.Context())
 
 		require.NoError(t, err)
 	})
@@ -117,11 +116,11 @@ func TestDiskFileHashCache_Load(t *testing.T) {
 			WithCacheSandbox(sandbox),
 		)
 
-		err := cache.Load(context.Background())
+		err := cache.Load(t.Context())
 
 		require.NoError(t, err)
 
-		hash, found := cache.Get(context.Background(), "/project/src/main.go", modTime)
+		hash, found := cache.Get(t.Context(), "/project/src/main.go", modTime, 0)
 		assert.True(t, found)
 		assert.Equal(t, "abc123def456", hash)
 	})
@@ -138,7 +137,7 @@ func TestDiskFileHashCache_Load(t *testing.T) {
 			WithCacheSandbox(sandbox),
 		)
 
-		err := cache.Load(context.Background())
+		err := cache.Load(t.Context())
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "parsing cache file JSON")
@@ -161,7 +160,7 @@ func TestDiskFileHashCache_Load_Errors(t *testing.T) {
 			WithCacheSandbox(sandbox),
 		)
 
-		err := cache.Load(context.Background())
+		err := cache.Load(t.Context())
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "reading cache file")
@@ -180,7 +179,7 @@ func TestDiskFileHashCache_Persist(t *testing.T) {
 			cacheFileName: "hashes.json",
 		}
 
-		err := cache.Persist(context.Background())
+		err := cache.Persist(t.Context())
 
 		require.NoError(t, err)
 	})
@@ -197,9 +196,9 @@ func TestDiskFileHashCache_Persist(t *testing.T) {
 		)
 
 		modTime := time.Date(2026, 1, 15, 10, 30, 0, 0, time.UTC)
-		cache.Set(context.Background(), "/project/src/main.go", modTime, "abc123")
+		cache.Set(t.Context(), "/project/src/main.go", modTime, 0, "abc123")
 
-		err := cache.Persist(context.Background())
+		err := cache.Persist(t.Context())
 
 		require.NoError(t, err)
 
@@ -259,9 +258,9 @@ func TestDiskFileHashCache_Persist_Errors(t *testing.T) {
 			)
 
 			modTime := time.Now()
-			cache.Set(context.Background(), "/project/file.go", modTime, "hash123")
+			cache.Set(t.Context(), "/project/file.go", modTime, 0, "hash123")
 
-			err := cache.Persist(context.Background())
+			err := cache.Persist(t.Context())
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), tc.wantContains)
@@ -282,7 +281,7 @@ func TestDiskFileHashCache_GetSet(t *testing.T) {
 			WithCacheSandbox(sandbox),
 		)
 
-		hash, found := cache.Get(context.Background(), "/unknown/file.go", time.Now())
+		hash, found := cache.Get(t.Context(), "/unknown/file.go", time.Now(), 0)
 
 		assert.False(t, found)
 		assert.Empty(t, hash)
@@ -301,8 +300,8 @@ func TestDiskFileHashCache_GetSet(t *testing.T) {
 		cachedTime := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 		newTime := time.Date(2026, 1, 15, 11, 0, 0, 0, time.UTC)
 
-		cache.Set(context.Background(), "/project/file.go", cachedTime, "oldhash")
-		hash, found := cache.Get(context.Background(), "/project/file.go", newTime)
+		cache.Set(t.Context(), "/project/file.go", cachedTime, 0, "oldhash")
+		hash, found := cache.Get(t.Context(), "/project/file.go", newTime, 0)
 
 		assert.False(t, found)
 		assert.Empty(t, hash)
@@ -319,9 +318,9 @@ func TestDiskFileHashCache_GetSet(t *testing.T) {
 		)
 
 		modTime := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
-		cache.Set(context.Background(), "/project/file.go", modTime, "myhash")
+		cache.Set(t.Context(), "/project/file.go", modTime, 0, "myhash")
 
-		hash, found := cache.Get(context.Background(), "/project/file.go", modTime)
+		hash, found := cache.Get(t.Context(), "/project/file.go", modTime, 0)
 
 		assert.True(t, found)
 		assert.Equal(t, "myhash", hash)
@@ -338,9 +337,9 @@ func TestDiskFileHashCache_GetSet(t *testing.T) {
 		)
 
 		modTime := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
-		cache.Set(context.Background(), "/project/../project/file.go", modTime, "normalised")
+		cache.Set(t.Context(), "/project/../project/file.go", modTime, 0, "normalised")
 
-		hash, found := cache.Get(context.Background(), "/project/file.go", modTime)
+		hash, found := cache.Get(t.Context(), "/project/file.go", modTime, 0)
 
 		assert.True(t, found)
 		assert.Equal(t, "normalised", hash)
@@ -363,23 +362,36 @@ func TestDiskFileHashCache_RoundTrip(t *testing.T) {
 
 		modTime1 := time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC)
 		modTime2 := time.Date(2026, 1, 16, 12, 0, 0, 0, time.UTC)
-		cache1.Set(context.Background(), "/project/file1.go", modTime1, "hash1")
-		cache1.Set(context.Background(), "/project/file2.go", modTime2, "hash2")
+		cache1.Set(t.Context(), "/project/file1.go", modTime1, 0, "hash1")
+		cache1.Set(t.Context(), "/project/file2.go", modTime2, 0, "hash2")
 
-		require.NoError(t, cache1.Persist(context.Background()))
+		require.NoError(t, cache1.Persist(t.Context()))
 
 		cache2 := NewDiskFileHashCache(
 			"/cache/hashes.json",
 			WithCacheSandbox(sandbox),
 		)
-		require.NoError(t, cache2.Load(context.Background()))
+		require.NoError(t, cache2.Load(t.Context()))
 
-		hash1, found1 := cache2.Get(context.Background(), "/project/file1.go", modTime1)
+		hash1, found1 := cache2.Get(t.Context(), "/project/file1.go", modTime1, 0)
 		assert.True(t, found1)
 		assert.Equal(t, "hash1", hash1)
 
-		hash2, found2 := cache2.Get(context.Background(), "/project/file2.go", modTime2)
+		hash2, found2 := cache2.Get(t.Context(), "/project/file2.go", modTime2, 0)
 		assert.True(t, found2)
 		assert.Equal(t, "hash2", hash2)
 	})
+}
+
+func TestFileHashCache_SizeMismatchMisses(t *testing.T) {
+	t.Parallel()
+
+	cache := NewMemoryFileHashCache()
+	modTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	cache.Set(t.Context(), "/project/file.go", modTime, 12, "hash")
+
+	_, found := cache.Get(t.Context(), "/project/file.go", modTime, 12)
+	assert.True(t, found)
+	_, found = cache.Get(t.Context(), "/project/file.go", modTime, 13)
+	assert.False(t, found, "a different size with the same modification time is not trusted")
 }

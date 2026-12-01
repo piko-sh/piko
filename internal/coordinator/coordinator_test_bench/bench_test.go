@@ -25,7 +25,10 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -36,12 +39,17 @@ import (
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 func newTestCacheService() cache_domain.Service {
 	return cache_domain.NewService("")
 }
+
+const (
+	benchmarkModule = "benchmark-module"
+)
 
 type mockAnnotator struct {
 	ResultToReturn *annotator_dto.ProjectAnnotationResult
@@ -67,12 +75,25 @@ func (m *mockAnnotator) Annotate(_ context.Context, _ string, _ bool) (*annotato
 }
 
 func (m *mockAnnotator) RunPhase1IntrospectionAndAnnotate(
-	_ context.Context,
+	ctx context.Context,
 	_ []annotator_dto.EntryPoint,
 	_ map[string]string,
 	_ ...annotator_domain.AnnotationOption,
 ) (*annotator_domain.Phase1Result, error) {
-	return nil, errors.New("RunPhase1IntrospectionAndAnnotate not implemented in mock")
+	m.Calls.Add(1)
+	if m.BuildDelay > 0 {
+		time.Sleep(m.BuildDelay)
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if m.ErrorToReturn != nil {
+		return nil, m.ErrorToReturn
+	}
+	return &annotator_domain.Phase1Result{
+		Annotations: m.ResultToReturn,
+		Logs:        annotator_domain.NewCompilationLogStore(false, "", slog.LevelDebug),
+	}, nil
 }
 
 func (m *mockAnnotator) AnnotateProjectWithCachedIntrospection(
@@ -153,18 +174,25 @@ func newBenchmarkHarness(b *testing.B, numFiles int, fileSize int) *benchmarkHar
 
 	fsReader := &mockFSReader{Files: make(map[string][]byte, numFiles)}
 	entryPoints := make([]annotator_dto.EntryPoint, numFiles)
-	baseDir := "/project"
+	baseDir := b.TempDir()
 
 	for i := range numFiles {
 
-		var path string
+		var relPath string
 		if i%10 == 0 {
-			path = fmt.Sprintf("%s/pages/page_%d.pk", baseDir, i)
+			relPath = fmt.Sprintf("pages/page_%d.pk", i)
 		} else {
-			path = fmt.Sprintf("%s/components/comp_%d.pk", baseDir, i)
+			relPath = fmt.Sprintf("components/comp_%d.pk", i)
 		}
-		fsReader.Files[path] = fileContent
-		entryPoints[i] = annotator_dto.EntryPoint{Path: path, IsPage: true}
+		absPath := baseDir + "/" + relPath
+		if mkErr := os.MkdirAll(filepath.Dir(absPath), 0o755); mkErr != nil {
+			b.Fatalf("creating fixture directory: %v", mkErr)
+		}
+		if writeErr := os.WriteFile(absPath, fileContent, 0o600); writeErr != nil {
+			b.Fatalf("writing fixture file: %v", writeErr)
+		}
+		fsReader.Files[absPath] = fileContent
+		entryPoints[i] = annotator_dto.EntryPoint{Path: benchmarkModule + "/" + relPath, IsPage: true}
 	}
 
 	h := &benchmarkHarness{
@@ -176,8 +204,11 @@ func newBenchmarkHarness(b *testing.B, numFiles int, fileSize int) *benchmarkHar
 		fsReader: fsReader,
 		resolver: &resolver_domain.MockResolver{
 			GetBaseDirFunc:    func() string { return baseDir },
-			GetModuleNameFunc: func() string { return "benchmark-module" },
+			GetModuleNameFunc: func() string { return benchmarkModule },
 			ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
+				if relPath, ok := strings.CutPrefix(importPath, benchmarkModule+"/"); ok {
+					return baseDir + "/" + relPath, nil
+				}
 				return importPath, nil
 			},
 			ResolveAssetPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
@@ -220,7 +251,7 @@ func BenchmarkGetOrBuild_CacheMiss(b *testing.B) {
 		h.cache.Clear(ctx)
 		b.StartTimer()
 
-		_, err := h.service.GetOrBuildProject(ctx, h.entryPoints)
+		_, err := h.service.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(h.entryPoints, "bench"))
 		if err != nil {
 			b.Fatalf("GetOrBuildProject failed: %v", err)
 		}
@@ -231,7 +262,7 @@ func BenchmarkGetOrBuild_CacheHit(b *testing.B) {
 	h := newBenchmarkHarness(b, 100, 4096)
 	ctx := context.Background()
 
-	_, err := h.service.GetOrBuildProject(ctx, h.entryPoints)
+	_, err := h.service.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(h.entryPoints, "bench"))
 	if err != nil {
 		b.Fatalf("Initial build to populate cache failed: %v", err)
 	}
@@ -240,7 +271,7 @@ func BenchmarkGetOrBuild_CacheHit(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_, err := h.service.GetOrBuildProject(ctx, h.entryPoints)
+		_, err := h.service.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(h.entryPoints, "bench"))
 		if err != nil {
 			b.Fatalf("GetOrBuildProject failed: %v", err)
 		}
@@ -260,7 +291,7 @@ func BenchmarkGetOrBuild_CacheMiss_Concurrent(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			_, err := h.service.GetOrBuildProject(ctx, h.entryPoints)
+			_, err := h.service.GetOrBuildProject(ctx, coordinator_dto.NewFullBuild(h.entryPoints, "bench"))
 			if err != nil {
 
 				b.Errorf("GetOrBuildProject failed: %v", err)
@@ -307,7 +338,7 @@ func BenchmarkTimeToReady_AsyncRebuild(b *testing.B) {
 
 		b.StartTimer()
 
-		serviceWithDebounce.RequestRebuild(ctx, h.entryPoints)
+		serviceWithDebounce.RequestRebuild(ctx, coordinator_dto.NewFullBuild(h.entryPoints, "bench"))
 
 		select {
 		case <-subChan:

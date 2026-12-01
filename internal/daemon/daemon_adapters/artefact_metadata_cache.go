@@ -90,13 +90,6 @@ func (c *artefactMetadataCache) Invalidate(ctx context.Context, artefactID strin
 	}
 }
 
-// Close releases all resources held by the cache.
-func (c *artefactMetadataCache) Close(ctx context.Context) {
-	if c.cache != nil {
-		_ = c.cache.Close(ctx)
-	}
-}
-
 // Stats returns cache statistics for monitoring.
 //
 // Returns cache_dto.Stats which contains the current cache metrics.

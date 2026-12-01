@@ -291,9 +291,9 @@ func readinessSnapshotFrom(ctx context.Context, status monitoring_domain.HealthP
 	if r, ok := inspector.(monitoring_domain.ProviderProbeResolver); ok {
 		resolver = r
 	}
-	deps := make([]readiness.Dependency, 0, len(status.Dependencies))
+	dependencies := make([]readiness.Dependency, 0, len(status.Dependencies))
 	for _, dep := range status.Dependencies {
-		deps = append(deps, readiness.Dependency{
+		dependencies = append(dependencies, readiness.Dependency{
 			Name:     dep.Name,
 			State:    readiness.State(dep.State),
 			Message:  dep.Message,
@@ -306,7 +306,7 @@ func readinessSnapshotFrom(ctx context.Context, status monitoring_domain.HealthP
 		State:        readiness.State(status.State),
 		Message:      status.Message,
 		Duration:     status.Duration,
-		Dependencies: deps,
+		Dependencies: dependencies,
 	}
 }
 

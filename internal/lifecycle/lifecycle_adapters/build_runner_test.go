@@ -250,7 +250,7 @@ func (s *stubTaskDispatcher) DispatchDelayed(_ context.Context, _ *orchestrator_
 func (s *stubTaskDispatcher) RegisterExecutor(_ context.Context, _ string, _ orchestrator_domain.TaskExecutor) {
 }
 func (s *stubTaskDispatcher) Start(_ context.Context) error { return nil }
-func (s *stubTaskDispatcher) SetBuildTag(_ string)          {}
+func (s *stubTaskDispatcher) BeginBuild(_ string) func()    { return func() {} }
 func (s *stubTaskDispatcher) BuildTag() string              { return "" }
 
 type stubOrchestratorService struct {
@@ -294,7 +294,7 @@ func TestBuildService_buildResult(t *testing.T) {
 		}
 
 		zeroStats := orchestrator_domain.DispatcherStats{}
-		result := bs.buildResult(context.Background(), time.Now(), zeroStats)
+		result := bs.buildResult(t.Context(), time.Now(), zeroStats)
 
 		require.NotNil(t, result)
 		assert.Equal(t, int64(0), result.TotalDispatched)
@@ -323,7 +323,7 @@ func TestBuildService_buildResult(t *testing.T) {
 		}
 
 		zeroStats := orchestrator_domain.DispatcherStats{}
-		result := bs.buildResult(context.Background(), time.Now(), zeroStats)
+		result := bs.buildResult(t.Context(), time.Now(), zeroStats)
 
 		require.NotNil(t, result)
 		assert.Equal(t, int64(20), result.TotalDispatched)
@@ -369,7 +369,7 @@ func TestBuildService_buildResult(t *testing.T) {
 		}
 
 		zeroStats := orchestrator_domain.DispatcherStats{}
-		result := bs.buildResult(context.Background(), time.Now(), zeroStats)
+		result := bs.buildResult(t.Context(), time.Now(), zeroStats)
 
 		require.NotNil(t, result)
 		assert.Equal(t, int64(2), result.TotalFailed)
@@ -407,7 +407,7 @@ func TestBuildService_buildResult(t *testing.T) {
 		}
 
 		zeroStats := orchestrator_domain.DispatcherStats{}
-		result := bs.buildResult(context.Background(), time.Now(), zeroStats)
+		result := bs.buildResult(t.Context(), time.Now(), zeroStats)
 
 		require.NotNil(t, result)
 		assert.Equal(t, int64(1), result.TotalFailed)
@@ -448,7 +448,7 @@ func TestBuildService_buildResult(t *testing.T) {
 			TasksFatalFailed: 0,
 			TasksRetried:     1,
 		}
-		result := bs.buildResult(context.Background(), time.Now(), startStats)
+		result := bs.buildResult(t.Context(), time.Now(), startStats)
 
 		require.NotNil(t, result)
 		assert.Equal(t, int64(10), result.TotalDispatched, "should be delta: 30-20")
@@ -476,7 +476,7 @@ func TestBuildService_buildResult(t *testing.T) {
 
 		startTime := time.Now().Add(-500 * time.Millisecond)
 		zeroStats := orchestrator_domain.DispatcherStats{}
-		result := bs.buildResult(context.Background(), startTime, zeroStats)
+		result := bs.buildResult(t.Context(), startTime, zeroStats)
 
 		require.NotNil(t, result)
 		assert.Greater(t, result.Duration, time.Duration(0), "Duration should be positive")

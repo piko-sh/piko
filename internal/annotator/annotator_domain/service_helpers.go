@@ -203,16 +203,16 @@ func (s *AnnotatorService) runSrcsetAnnotation(
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal("--- [STAGE 10/10] Starting: Srcset Annotation for Responsive Images ---")
 
-	allAssetDeps := make([]*annotator_dto.StaticAssetDependency, 0)
+	allAssetDependencies := make([]*annotator_dto.StaticAssetDependency, 0)
 	for _, result := range finalResult.ComponentResults {
 		if result.AssetDependencies != nil {
-			allAssetDeps = append(allAssetDeps, result.AssetDependencies...)
+			allAssetDependencies = append(allAssetDependencies, result.AssetDependencies...)
 		}
 	}
 
 	for _, result := range finalResult.ComponentResults {
 		if result.AnnotatedAST != nil {
-			AnnotateSrcsetForWebImages(ctx, result.AnnotatedAST, allAssetDeps, s.pathsConfig)
+			AnnotateSrcsetForWebImages(ctx, result.AnnotatedAST, allAssetDependencies, s.pathsConfig)
 		}
 	}
 

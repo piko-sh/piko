@@ -297,13 +297,13 @@ func envTruthy(key string) bool {
 // Returns lspServices which contains the initialised container, config provider, document
 // cache, and LSP file reader.
 func initialiseLSP() lspServices {
-	deps := &bootstrap.Dependencies{
+	dependencies := &bootstrap.Dependencies{
 		AppRouter:           chi.NewRouter(),
 		InterpreterPool:     nil,
 		InterpreterProvider: nil,
 	}
 
-	container, err := bootstrap.ConfigAndContainer(context.Background(), deps)
+	container, err := bootstrap.ConfigAndContainer(context.Background(), dependencies)
 	if err != nil {
 		fatalf("Failed to bootstrap container: %v", err)
 	}
@@ -359,7 +359,7 @@ func createDriver(driverMode, tcpAddr, version, protocolLogPath string, service 
 	switch driverMode {
 	case "tcp":
 		getLog().Info("Creating TCP driver adapter", logger.String("address", tcpAddr))
-		driver, driverErr := lsp_adapters.NewTCPAdapter(lsp_adapters.TCPAdapterDeps{
+		driver, driverErr := lsp_adapters.NewTCPAdapter(lsp_adapters.TCPAdapterDependencies{
 			Addr:                        tcpAddr,
 			CoordinatorService:          coordinatorService,
 			Resolver:                    resolver,
@@ -380,7 +380,7 @@ func createDriver(driverMode, tcpAddr, version, protocolLogPath string, service 
 		}
 		return driver
 	case "stdio":
-		return createStdioDriver(lsp_adapters.StdioAdapterDeps{
+		return createStdioDriver(lsp_adapters.StdioAdapterDependencies{
 			CoordinatorService:   coordinatorService,
 			Resolver:             resolver,
 			TypeInspectorManager: typeInspectorMgr,
@@ -402,12 +402,13 @@ func createDriver(driverMode, tcpAddr, version, protocolLogPath string, service 
 // createStdioDriver builds the stdio driver adapter, exiting the process when the
 // dependencies are invalid.
 //
-// Takes deps (lsp_adapters.StdioAdapterDeps) which supplies the adapter dependencies.
+// Takes dependencies (lsp_adapters.StdioAdapterDependencies) which supplies the adapter
+// dependencies.
 //
 // Returns lsp_domain.LSPServerPort which is the configured stdio driver.
-func createStdioDriver(deps lsp_adapters.StdioAdapterDeps) lsp_domain.LSPServerPort {
+func createStdioDriver(dependencies lsp_adapters.StdioAdapterDependencies) lsp_domain.LSPServerPort {
 	getLog().Info("Creating STDIO driver adapter")
-	driver, err := lsp_adapters.NewStdioAdapter(deps)
+	driver, err := lsp_adapters.NewStdioAdapter(dependencies)
 	if err != nil {
 		fatalf("Failed to create STDIO driver adapter: %v", err)
 	}

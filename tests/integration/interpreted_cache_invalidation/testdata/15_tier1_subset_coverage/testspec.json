@@ -14,7 +14,7 @@
     {
       "stage": 1,
       "description": "Script edit to main.pk rebuilt with only main.pk as an entry point - misses Tier 1 and caches introspection built from that subset under the project-wide hash",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["testcase_cache_staged_15/pages/main.pk"],
       "expectTier1Miss": true
     },

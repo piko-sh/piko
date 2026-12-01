@@ -428,6 +428,7 @@ func (s *orchestratorService) Run(ctx context.Context) {
 		l.Internal("Orchestrator Service was stopped before it started")
 		return
 	}
+	defer s.wg.Done()
 
 	l.Internal("Starting Orchestrator Service with TaskDispatcher")
 
@@ -488,7 +489,9 @@ func (s *orchestratorService) Stop() {
 	stl.Internal("Orchestrator Service stopped gracefully")
 }
 
-// beginRun records the run context unless Stop has already run.
+// beginRun registers an active Run call unless the service has already stopped.
+//
+// Stop waits for Run to finish starting its workers and release its wait-group slot.
 //
 // Returns bool which is false when the service was stopped before it started.
 //
@@ -500,6 +503,7 @@ func (s *orchestratorService) beginRun(ctx context.Context) bool {
 		return false
 	}
 	s.runCtx, s.cancel = context.WithCancelCause(ctx)
+	s.wg.Add(1)
 	return true
 }
 

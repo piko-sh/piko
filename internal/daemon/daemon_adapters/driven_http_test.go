@@ -33,6 +33,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -372,7 +373,7 @@ func TestStreamChunkToResponse_WritesHeaders(t *testing.T) {
 	}
 	data := io.NopCloser(strings.NewReader("chunk-data"))
 
-	streamChunkToResponse(context.Background(), recorder, data, chunk)
+	streamChunkToResponse(t.Context(), recorder, data, chunk)
 
 	assert.Equal(t, "video/mp2t", recorder.Header().Get("Content-Type"))
 	assert.Equal(t, "public, max-age=31536000, immutable", recorder.Header().Get("Cache-Control"))
@@ -395,7 +396,7 @@ func TestStreamChunkToResponse_ClosesReader(t *testing.T) {
 			return nil
 		},
 	}
-	streamChunkToResponse(context.Background(), recorder, data, chunk)
+	streamChunkToResponse(t.Context(), recorder, data, chunk)
 
 	assert.True(t, closed, "Reader should be closed after streaming")
 }
@@ -426,7 +427,7 @@ func TestLookupArtefactByStorageKey_Found(t *testing.T) {
 	}
 	span := newNoopSpan()
 
-	result := lookupArtefactByStorageKey(context.Background(), span, registryService, "my-storage-key")
+	result := lookupArtefactByStorageKey(t.Context(), span, registryService, "my-storage-key")
 
 	assert.Nil(t, result.err)
 	assert.Equal(t, 0, result.httpStatus)
@@ -444,7 +445,7 @@ func TestLookupArtefactByStorageKey_NotFound(t *testing.T) {
 	}
 	span := newNoopSpan()
 
-	result := lookupArtefactByStorageKey(context.Background(), span, registryService, "missing-key")
+	result := lookupArtefactByStorageKey(t.Context(), span, registryService, "missing-key")
 
 	assert.NotNil(t, result.err)
 	assert.Equal(t, http.StatusNotFound, result.httpStatus)
@@ -462,7 +463,7 @@ func TestLookupArtefactByStorageKey_OtherError(t *testing.T) {
 	}
 	span := newNoopSpan()
 
-	result := lookupArtefactByStorageKey(context.Background(), span, registryService, "key")
+	result := lookupArtefactByStorageKey(t.Context(), span, registryService, "key")
 
 	assert.NotNil(t, result.err)
 	assert.Equal(t, http.StatusInternalServerError, result.httpStatus)
@@ -483,6 +484,28 @@ func TestNewHTTPRouterBuilder_ImplementsInterface(t *testing.T) {
 	builder := NewHTTPRouterBuilder(nil, "")
 	_, ok := builder.(*HTTPRouterBuilder)
 	assert.True(t, ok)
+}
+
+type closeCountingArtefactCache struct {
+	cache_domain.Cache[string, *registry_dto.ArtefactMeta]
+	closes int
+}
+
+func (c *closeCountingArtefactCache) Close(context.Context) error {
+	c.closes++
+	return nil
+}
+
+func TestHTTPRouterBuilder_Close_LeavesTheInjectedCacheOpen(t *testing.T) {
+	t.Parallel()
+
+	shared := &closeCountingArtefactCache{}
+	builder := &HTTPRouterBuilder{artefactCache: shared}
+	builder.metadataCache = newArtefactMetadataCache(shared, &registry_domain.MockRegistryService{})
+
+	builder.Close()
+
+	assert.Zero(t, shared.closes, "the router manager closes every replaced builder; the cache they share belongs to its caller")
 }
 
 func TestHTTPRouterBuilder_Close_NilCache_DoesNotPanic(t *testing.T) {
@@ -1157,7 +1180,7 @@ func TestQueueRemainingVariants_GeneratesMissingProfilesAfterTheRequest(t *testi
 
 	pctx := daemon_dto.AcquirePikoRequestCtx()
 	pctx.ClientIP = "10.0.0.1"
-	requestCtx, cancelRequest := context.WithCancelCause(daemon_dto.WithPikoRequestCtx(context.Background(), pctx))
+	requestCtx, cancelRequest := context.WithCancelCause(daemon_dto.WithPikoRequestCtx(t.Context(), pctx))
 
 	builder.queueRemainingVariants(requestCtx, registry, generator, artefact, "webp")
 	cancelRequest(errors.New("request finished"))
@@ -1180,7 +1203,7 @@ func TestQueueRemainingVariants_DoesNothingWithoutMissingProfiles(t *testing.T) 
 	require.True(t, ok)
 	artefact := &registry_dto.ArtefactMeta{DesiredProfiles: []registry_dto.NamedProfile{{Name: "webp"}}}
 
-	builder.queueRemainingVariants(context.Background(), &registry_domain.MockRegistryService{}, generator, artefact, "webp")
+	builder.queueRemainingVariants(t.Context(), &registry_domain.MockRegistryService{}, generator, artefact, "webp")
 
 	assert.Zero(t, generator.GenerateVariantCallCount.Load())
 }

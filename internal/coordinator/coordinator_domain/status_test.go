@@ -143,77 +143,6 @@ func TestNewIntrospectionCacheEntry(t *testing.T) {
 	assert.WithinDuration(t, time.Now(), entry.Timestamp, 5*time.Second)
 }
 
-func TestApplyBuildOptions(t *testing.T) {
-	t.Parallel()
-
-	t.Run("defaults", func(t *testing.T) {
-		t.Parallel()
-
-		opts := applyBuildOptions(nil)
-		require.NotNil(t, opts)
-		assert.Empty(t, opts.CausationID)
-		assert.Nil(t, opts.ChangedFiles)
-		assert.Nil(t, opts.Resolver)
-		assert.Nil(t, opts.InspectionCacheHints)
-		assert.False(t, opts.SkipInspection)
-		assert.False(t, opts.FaultTolerant)
-	})
-
-	t.Run("with causation ID", func(t *testing.T) {
-		t.Parallel()
-
-		opts := applyBuildOptions([]BuildOption{WithCausationID("test-123")})
-		assert.Equal(t, "test-123", opts.CausationID)
-	})
-
-	t.Run("with fault tolerance", func(t *testing.T) {
-		t.Parallel()
-
-		opts := applyBuildOptions([]BuildOption{WithFaultTolerance()})
-		assert.True(t, opts.FaultTolerant)
-	})
-
-	t.Run("with skip inspection", func(t *testing.T) {
-		t.Parallel()
-
-		files := []string{"a.pk", "b.pk"}
-		opts := applyBuildOptions([]BuildOption{withSkipInspection(files)})
-		assert.True(t, opts.SkipInspection)
-		assert.Equal(t, files, opts.ChangedFiles)
-	})
-
-	t.Run("with inspection cache hints", func(t *testing.T) {
-		t.Parallel()
-
-		hints := map[string]string{"a.pk": "hash1"}
-		opts := applyBuildOptions([]BuildOption{withInspectionCacheHints(hints)})
-		assert.Equal(t, hints, opts.InspectionCacheHints)
-	})
-
-	t.Run("with full inspection overrides skip", func(t *testing.T) {
-		t.Parallel()
-
-		opts := applyBuildOptions([]BuildOption{
-			withSkipInspection([]string{"a.pk"}),
-			withFullInspection(),
-		})
-		assert.False(t, opts.SkipInspection)
-	})
-
-	t.Run("multiple options", func(t *testing.T) {
-		t.Parallel()
-
-		opts := applyBuildOptions([]BuildOption{
-			WithCausationID("evt-1"),
-			WithFaultTolerance(),
-			withInspectionCacheHints(map[string]string{"x": "y"}),
-		})
-		assert.Equal(t, "evt-1", opts.CausationID)
-		assert.True(t, opts.FaultTolerant)
-		assert.Equal(t, map[string]string{"x": "y"}, opts.InspectionCacheHints)
-	})
-}
-
 func TestApplyCoordinatorOptions(t *testing.T) {
 	t.Parallel()
 
@@ -224,7 +153,6 @@ func TestApplyCoordinatorOptions(t *testing.T) {
 		assert.NotNil(t, opts.clock)
 		assert.Equal(t, 750*time.Millisecond, opts.debounceDuration)
 		assert.Nil(t, opts.fileHashCache)
-		assert.Nil(t, opts.codeEmitter)
 		assert.Nil(t, opts.diagnosticOutput)
 		assert.Nil(t, opts.baseDirSandbox)
 	})

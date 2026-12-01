@@ -20,29 +20,18 @@ package bootstrap
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
-	"log/slog"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"sync"
 
-	"piko.sh/piko/internal/annotator/annotator_adapters"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/cache/cache_domain"
-	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_adapters"
 	"piko.sh/piko/internal/daemon/daemon_domain"
-	"piko.sh/piko/internal/esbuild/compat"
-	esbuildconfig "piko.sh/piko/internal/esbuild/config"
-	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/lifecycle/lifecycle_adapters"
@@ -51,22 +40,17 @@ import (
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
-	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
-	"piko.sh/piko/internal/security/security_domain"
-	"piko.sh/piko/internal/shutdown"
-	"piko.sh/piko/internal/spamdetect/spamdetect_domain"
 	"piko.sh/piko/internal/templater/templater_adapters"
 	"piko.sh/piko/internal/templater/templater_domain"
-	"piko.sh/safedisk"
 )
 
 // interpretedDaemonBuilder holds the state and logic needed to build the daemon in
 // interpreted development mode.
 type interpretedDaemonBuilder struct {
-	// variantGenerator creates image variants on demand. Nil disables this feature.
-	variantGenerator daemon_domain.OnDemandVariantGenerator
+	// services holds the request-path services, resolved once and shared with the router.
+	services *requestPathServices
 
 	// registryService provides access to the template registry for builds and routing.
 	registryService registry_domain.RegistryService
@@ -83,15 +67,6 @@ type interpretedDaemonBuilder struct {
 	// renderRegistry holds the registry used to flush data loaders.
 	renderRegistry render_domain.RegistryPort
 
-	// csrfService creates and checks CSRF tokens for forms.
-	csrfService security_domain.CSRFTokenService
-
-	// captchaService verifies captcha tokens. Nil when captcha is disabled.
-	captchaService captcha_domain.CaptchaServicePort
-
-	// spamdetectService analyses form content for spam. Nil when disabled.
-	spamdetectService spamdetect_domain.SpamDetectServicePort
-
 	// generatorService provides content generation capabilities.
 	generatorService generator_domain.GeneratorService
 
@@ -101,8 +76,8 @@ type interpretedDaemonBuilder struct {
 	// runner runs manifest templates for page and email rendering.
 	runner templater_domain.ManifestRunnerPort
 
-	// latestStore holds the current manifest store used for hot-reloading routes.
-	latestStore templater_domain.ManifestStoreView
+	// publisher applies every build, from the initial one on, to the runner and router.
+	publisher *lifecycle_domain.GenerationPublisher
 
 	// templaterService provides template rendering with hot-swappable runners.
 	templaterService templater_domain.TemplaterService
@@ -110,8 +85,8 @@ type interpretedDaemonBuilder struct {
 	// resolver provides module path lookup and module name retrieval.
 	resolver resolver_domain.ResolverPort
 
-	// routerManager sets up HTTP routes and reloads them when files change.
-	routerManager daemon_domain.RouterManager
+	// routerManager builds the routers each published generation serves.
+	routerManager *daemon_adapters.RouterManager
 
 	// buildOrchestrator creates and installs interpreted runners from build results.
 	buildOrchestrator *lifecycle_adapters.InterpretedBuildOrchestrator
@@ -127,13 +102,14 @@ type interpretedDaemonBuilder struct {
 	// c is the dependency injection container for retrieving services.
 	c *Container
 
-	// deps holds external dependencies from the application layer.
-	deps *Dependencies
+	// dependencies holds external dependencies from the application layer.
+	dependencies *Dependencies
 
 	// interpreterPool provides a pool of interpreters for JIT compilation.
 	interpreterPool templater_domain.InterpreterPoolPort
 
-	// entryPoints stores the entry points found for the daemon.
+	// entryPoints stores the entry points found for the daemon, handed to the lifecycle
+	// service as its initial set.
 	entryPoints []annotator_dto.EntryPoint
 
 	// mu guards the builder's shared state during concurrent operations.
@@ -195,6 +171,9 @@ func (b *interpretedDaemonBuilder) build(ctx context.Context) (daemon_domain.Dae
 // assembleBuildService constructs the lifecycle build service from the container's
 // resolved dependencies.
 //
+// Dev-i serves pages itself without running the runtime start-up tasks, so its build also
+// seeds captcha init scripts.
+//
 // Returns lifecycle_domain.BuilderAdapter which is ready to run an initial asset seeding
 // pass.
 // Returns error when the event bus or sandbox factory cannot be resolved.
@@ -210,9 +189,14 @@ func (b *interpretedDaemonBuilder) assembleBuildService() (lifecycle_domain.Buil
 		return nil, fmt.Errorf("getting sandbox factory for interpreted build service: %w", err)
 	}
 
+	var opts []lifecycle_adapters.BuildServiceOption
+	if b.services.captcha != nil {
+		opts = append(opts, lifecycle_adapters.WithCaptchaSeeding(b.services.captcha))
+	}
+
 	return lifecycle_adapters.NewBuildService(
 		&b.c.websiteConfig,
-		b.buildLifecyclePathsConfig(),
+		NewLifecyclePathsConfig(&b.c.serverConfig),
 		b.registryService,
 		b.orchestratorService,
 		bridge,
@@ -221,6 +205,7 @@ func (b *interpretedDaemonBuilder) assembleBuildService() (lifecycle_domain.Buil
 		b.resolver,
 		b.c.externalComponents,
 		factory,
+		opts...,
 	), nil
 }
 
@@ -232,13 +217,13 @@ func (b *interpretedDaemonBuilder) resolveServices(ctx context.Context) error {
 	if err := b.resolveCoreServices(); err != nil {
 		return fmt.Errorf("resolving core services: %w", err)
 	}
-	if err := b.setupCoordinatorOverrides(ctx); err != nil {
+	if err := b.setupCoordinatorOverrides(); err != nil {
 		return fmt.Errorf("setting up coordinator overrides: %w", err)
 	}
 	if err := b.resolveGeneratorAndCoordinator(); err != nil {
 		return fmt.Errorf("resolving generator and coordinator: %w", err)
 	}
-	if err := b.resolveRenderingServices(); err != nil {
+	if err := b.resolveRenderingServices(ctx); err != nil {
 		return fmt.Errorf("resolving rendering services: %w", err)
 	}
 	if err := b.resolveResolverService(); err != nil {
@@ -276,23 +261,14 @@ func (b *interpretedDaemonBuilder) resolveCoreServices() error {
 	return nil
 }
 
-// setupCoordinatorOverrides configures coordinator overrides before generator creation.
+// setupCoordinatorOverrides selects the daemon's annotator and in-memory file hash cache.
 //
-// Set these overrides before GetGeneratorService creates the coordinator through
-// sync.Once.
-//
-// Returns error when the interpreted annotator service or code emitter cannot be created.
-func (b *interpretedDaemonBuilder) setupCoordinatorOverrides(ctx context.Context) error {
-	if err := b.createInterpretedAnnotatorService(ctx); err != nil {
+// Returns error when the interpreted annotator service cannot be created.
+func (b *interpretedDaemonBuilder) setupCoordinatorOverrides() error {
+	if err := b.createInterpretedAnnotatorService(); err != nil {
 		return fmt.Errorf("failed to create interpreted annotator service: %w", err)
 	}
 	b.c.coordinatorFileHashCacheOverride = coordinator_adapters.NewMemoryFileHashCache()
-	codeEmitter, err := b.c.GetCodeEmitter()
-	if err != nil {
-		return fmt.Errorf("failed to get code emitter for interpreted mode: %w", err)
-	}
-	b.c.coordinatorCodeEmitterOverride = codeEmitter
-	b.c.coordinatorClientScriptEmitterOverride = b.c.createPKJSEmitter()
 	return nil
 }
 
@@ -313,32 +289,21 @@ func (b *interpretedDaemonBuilder) resolveGeneratorAndCoordinator() error {
 	return nil
 }
 
-// resolveRenderingServices sets up the renderer, render registry, and CSRF services from
-// the container.
+// resolveRenderingServices configures the renderer, render registry and request services
+// for this daemon.
 //
-// Returns error when the CSRF service cannot be created.
-func (b *interpretedDaemonBuilder) resolveRenderingServices() error {
+// Resetting the interpreted services closes their resources.
+//
+// Returns error when a required request-path service cannot be created.
+func (b *interpretedDaemonBuilder) resolveRenderingServices(ctx context.Context) error {
 	b.renderer = b.c.GetRenderer()
 	b.renderRegistry = b.c.GetRenderRegistry()
-	csrfService, err := b.c.GetCSRFService()
+	services, err := b.c.resolveRequestPathServices(ctx)
 	if err != nil {
-		return fmt.Errorf("getting CSRF service: %w", err)
+		return fmt.Errorf("resolving request-path services: %w", err)
 	}
-	b.csrfService = csrfService
-	captchaService, captchaErr := b.c.GetCaptchaService()
-	if captchaErr != nil {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("Captcha service unavailable; captcha-protected actions will be rejected with 403",
-			logger_domain.Error(captchaErr))
-	}
-	b.captchaService = captchaService
-	spamdetectService, spamdetectErr := b.c.GetSpamDetectService()
-	if spamdetectErr != nil {
-		_, sdl := logger_domain.From(b.c.GetAppContext(), log)
-		sdl.Warn("Spam detection service unavailable; spam-protected actions will skip detection",
-			logger_domain.Error(spamdetectErr))
-	}
-	b.spamdetectService = spamdetectService
+	b.c.registerResettableCloser("InterpretedRequestPathServices", services.Close)
+	b.services = services
 	return nil
 }
 
@@ -359,117 +324,28 @@ func (b *interpretedDaemonBuilder) resolveResolverService() error {
 //
 // Returns error when the resolver, reader, processor, or service instance cannot be
 // created.
-func (b *interpretedDaemonBuilder) createInterpretedAnnotatorService(ctx context.Context) error {
+func (b *interpretedDaemonBuilder) createInterpretedAnnotatorService() error {
 	resolver, err := b.c.GetResolver()
 	if err != nil {
 		return fmt.Errorf("getting resolver for annotator: %w", err)
 	}
-
-	fsReader, cssProcessor, err := b.createAnnotatorReaderAndProcessor(resolver)
+	fsReader, err := b.c.createAnnotatorFSReader(deref(b.c.serverConfig.Paths.BaseDir, "."))
 	if err != nil {
-		return fmt.Errorf("creating annotator reader and processor: %w", err)
+		return fmt.Errorf("creating annotator reader: %w", err)
 	}
-
-	annotatorService, err := b.createAnnotatorServiceInstance(ctx, resolver, fsReader, cssProcessor)
+	annotatorService, err := b.c.createAnnotatorServiceInstance(resolver, fsReader, b.c.annotatorProfile())
 	if err != nil {
 		return fmt.Errorf("creating annotator service instance: %w", err)
 	}
-
 	b.c.annotatorServiceOverride = annotatorService
 	return nil
-}
-
-// createAnnotatorReaderAndProcessor creates the filesystem reader and CSS processor for
-// the annotator.
-//
-// Takes resolver (resolver_domain.ResolverPort) which resolves CSS imports.
-//
-// Returns annotator_domain.FSReaderPort which reads source files from the sandboxed
-// filesystem.
-// Returns *annotator_domain.CSSProcessor which processes and minifies CSS.
-// Returns error when sandbox factory or source sandbox creation fails.
-func (b *interpretedDaemonBuilder) createAnnotatorReaderAndProcessor(
-	resolver resolver_domain.ResolverPort,
-) (annotator_domain.FSReaderPort, *annotator_domain.CSSProcessor, error) {
-	serverConfig := b.c.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-	sandboxFactory, err := safedisk.NewFactory(safedisk.FactoryConfig{
-		Enabled:           deref(serverConfig.Security.Sandbox.Enabled, true),
-		AllowedPaths:      serverConfig.Security.Sandbox.AllowedPaths,
-		CWD:               baseDir,
-		RequireSingleLink: false,
-		NoSymlinks:        !deref(serverConfig.Security.Sandbox.AllowSymlinks, true),
-	})
-	if err != nil {
-		return nil, nil, fmt.Errorf("creating sandbox factory: %w", err)
-	}
-	sourceSandbox, err := sandboxFactory.Create("dev-i-source", baseDir, safedisk.ModeReadOnly)
-	if err != nil {
-		return nil, nil, fmt.Errorf("creating source sandbox: %w", err)
-	}
-	fsReader := generator_adapters.NewFSReader(sourceSandbox)
-	cssProcessor := annotator_domain.NewCSSProcessor(
-		esbuildconfig.LoaderLocalCSS,
-		&esbuildconfig.Options{
-			MinifyWhitespace:       true,
-			MinifySyntax:           true,
-			UnsupportedCSSFeatures: compat.Nesting,
-		},
-		resolver,
-	)
-	return fsReader, cssProcessor, nil
-}
-
-// createAnnotatorServiceInstance creates the annotator service with all dependencies.
-//
-// Takes resolver (resolver_domain.ResolverPort) which resolves references.
-// Takes fsReader (annotator_domain.FSReaderPort) which reads files.
-// Takes cssProcessor (*annotator_domain.CSSProcessor) which processes CSS.
-//
-// Returns annotator_domain.AnnotatorPort which is the configured service.
-// Returns error when the type inspector cannot be obtained.
-func (b *interpretedDaemonBuilder) createAnnotatorServiceInstance(
-	ctx context.Context,
-	resolver resolver_domain.ResolverPort,
-	fsReader annotator_domain.FSReaderPort,
-	cssProcessor *annotator_domain.CSSProcessor,
-) (annotator_domain.AnnotatorPort, error) {
-	typeInspectorManager, err := b.c.GetTypeInspectorManager()
-	if err != nil {
-		return nil, fmt.Errorf("getting type inspector: %w", err)
-	}
-
-	ctx, l := logger_domain.From(ctx, log)
-	collectionService, err := b.c.GetCollectionService()
-	if err != nil {
-		l.Warn("Collection service not available, GetCollection() calls will fail",
-			logger_domain.Error(err))
-		collectionService = nil
-	}
-
-	return annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:              resolver,
-		FSReader:              fsReader,
-		TypeInspector:         annotator_domain.NewTypeInspectorBuilderAdapter(typeInspectorManager),
-		CSSProcessor:          cssProcessor,
-		PathsConfig:           NewAnnotatorPathsConfig(&b.c.serverConfig),
-		AssetsConfig:          b.c.GetAssetsConfig(),
-		Cache:                 annotator_adapters.NewComponentCache(),
-		CompilationLogLevel:   slog.LevelWarn,
-		CollectionService:     collectionService,
-		ComponentRegistry:     b.c.GetComponentRegistry(),
-		GlobalTranslationKeys: b.c.loadGlobalTranslationKeys(ctx),
-		DebugLogDir:           "",
-		EnableDebugLogFiles:   false,
-		InMemoryMode:          false,
-	}), nil
 }
 
 // prepareProviders sets up the interpreter pool for the just-in-time compilation
 // pipeline.
 func (b *interpretedDaemonBuilder) prepareProviders(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
-	b.interpreterPool = b.deps.InterpreterPool
+	b.interpreterPool = b.dependencies.InterpreterPool
 
 	if b.interpreterPool == nil {
 		l.Warn("No interpreter pool provided; interpreted mode may not function correctly")
@@ -487,8 +363,7 @@ func (b *interpretedDaemonBuilder) buildTemplaterAndRunner() error {
 		return fmt.Errorf("failed to get absolute project root: %w", err)
 	}
 
-	genPathsConfig := b.buildGeneratorPathsConfig()
-	i18nLocale := deref(b.c.serverConfig.I18nDefaultLocale, "en")
+	defaultLocale := deref(b.c.serverConfig.I18nDefaultLocale, "en")
 
 	orchFactory, orchFactoryErr := b.c.GetSandboxFactory()
 	if orchFactoryErr != nil {
@@ -497,13 +372,14 @@ func (b *interpretedDaemonBuilder) buildTemplaterAndRunner() error {
 
 	moduleName := b.resolver.GetModuleName()
 	b.buildOrchestrator = lifecycle_adapters.NewInterpretedBuildOrchestrator(
-		lifecycle_adapters.InterpretedBuildOrchestratorDeps{
+		lifecycle_adapters.InterpretedBuildOrchestratorDependencies{
 			InterpreterPool:     b.interpreterPool,
-			InterpreterProvider: b.deps.InterpreterProvider,
+			Emission:            b.c.newInterpretedEmission(b.resolver.GetBaseDir(), moduleName),
+			InterpreterProvider: b.dependencies.InterpreterProvider,
 			Clock:               nil,
 			I18nService:         b.i18nService,
-			PathsConfig:         genPathsConfig,
-			I18nDefaultLocale:   i18nLocale,
+			PathsConfig:         NewGeneratorPathsConfig(&b.c.serverConfig),
+			I18nDefaultLocale:   defaultLocale,
 			ModuleName:          moduleName,
 			ProjectRoot:         projectRoot,
 			SandboxFactory:      orchFactory,
@@ -511,7 +387,6 @@ func (b *interpretedDaemonBuilder) buildTemplaterAndRunner() error {
 		},
 	)
 
-	defaultLocale := deref(b.c.serverConfig.I18nDefaultLocale, "en")
 	b.runner = templater_adapters.NewInterpretedManifestRunner(
 		b.i18nService,
 		nil,
@@ -555,6 +430,10 @@ func (b *interpretedDaemonBuilder) buildRouter(ctx context.Context) error {
 	if b.c.IsDevWidgetEnabled() {
 		systemCollector := monitoring_domain.NewSystemCollector()
 		systemCollector.Start(b.c.GetAppContext())
+		b.c.registerResettableCloser("DevSystemCollector", func(context.Context) error {
+			systemCollector.Stop()
+			return nil
+		})
 		if b.devEventBroadcaster != nil {
 			b.devEventBroadcaster.SetSystemStatsProvider(systemCollector)
 			b.devEventBroadcaster.SetOrchestratorInspector(b.c.GetOrchestratorInspector())
@@ -563,23 +442,19 @@ func (b *interpretedDaemonBuilder) buildRouter(ctx context.Context) error {
 			systemCollector,
 			b.c.GetOrchestratorInspector(),
 		)
-		b.wireDevAPIOptionalDeps(ctx)
+		b.wireDevAPIOptionalDependencies(ctx)
 	}
 
-	b.createVariantGenerator(ctx)
-
-	managerConfig, err := b.newRouterManagerConfig(ctx)
+	managerConfig, err := b.newRouterManagerConfig()
 	if err != nil {
 		return err
 	}
-	b.routerManager = daemon_adapters.NewRouterManager(managerConfig)
-
-	if closer, ok := b.routerManager.(interface{ Close() }); ok {
-		shutdown.Register(b.c.GetAppContext(), "InterpretedRouterManager", func(_ context.Context) error {
-			closer.Close()
-			return nil
-		})
-	}
+	routerManager := daemon_adapters.NewRouterManager(managerConfig)
+	b.routerManager = routerManager
+	b.c.registerResettableCloser("InterpretedRouterManager", func(_ context.Context) error {
+		routerManager.Close()
+		return nil
+	})
 
 	return nil
 }
@@ -588,125 +463,80 @@ func (b *interpretedDaemonBuilder) buildRouter(ctx context.Context) error {
 // request-path services the compiled router installs.
 //
 // Returns *daemon_adapters.RouterManagerConfig which configures the router manager.
-// Returns error when the rate limit service cannot be created.
-func (b *interpretedDaemonBuilder) newRouterManagerConfig(ctx context.Context) (*daemon_adapters.RouterManagerConfig, error) {
-	rateLimitService, err := b.c.GetRateLimitService()
-	if err != nil {
-		return nil, fmt.Errorf("getting rate limit service for interpreted router: %w", err)
+// Returns error when the request-path services have not been resolved.
+func (b *interpretedDaemonBuilder) newRouterManagerConfig() (*daemon_adapters.RouterManagerConfig, error) {
+	if b.services == nil {
+		return nil, errRequestPathServicesUnresolved
 	}
-	presignUploadHandler, presignDownloadHandler, publicDownloadHandler := newPresignHandlers(ctx, b.c, rateLimitService)
-	instanceRelease, _ := buildReleaseIdentity(b.c.releaseIDOverride)
-
 	return &daemon_adapters.RouterManagerConfig{
 		RouterConfig:  b.buildRouterConfig(),
 		RouteSettings: buildRouteSettings(&b.c.serverConfig),
 		CSPConfig:     buildCSPRuntimeConfig(b.c),
-		Deps: &daemon_domain.HTTPHandlerDependencies{
+		Dependencies: &daemon_domain.HTTPHandlerDependencies{
 			Templater: b.templaterService,
 		},
-		CSRFService:            b.csrfService,
+		CSRFService:            b.services.csrf,
 		SiteSettings:           &b.c.websiteConfig,
 		Actions:                b.c.GetActionRegistry(),
 		CacheMiddleware:        nil,
-		RegistryService:        b.registryService,
-		VariantGenerator:       b.variantGenerator,
-		RouteProviders:         nil,
-		AppRouter:              b.deps.AppRouter,
-		AuthGuardConfig:        b.c.authGuardConfig,
-		AuthProvider:           b.c.authProvider,
-		AnalyticsService:       b.c.GetAnalyticsService(),
-		CaptchaService:         b.captchaService,
-		SpamDetectService:      b.spamdetectService,
-		ArtefactCache:          b.buildArtefactMetadataCache(ctx),
-		ActionResponseCache:    newActionResponseCache(ctx, b.c),
-		PresignDownloadHandler: presignDownloadHandler,
-		PresignUploadHandler:   presignUploadHandler,
-		PublicDownloadHandler:  publicDownloadHandler,
-		RateLimitService:       rateLimitService,
+		RegistryService:        b.services.registry,
+		VariantGenerator:       b.services.variantGenerator,
+		AppRouter:              b.dependencies.AppRouter,
+		AuthGuardConfig:        b.services.authGuardConfig,
+		AuthProvider:           b.services.authProvider,
+		AnalyticsService:       b.services.analytics,
+		CaptchaService:         b.services.captcha,
+		SpamDetectService:      b.services.spamDetect,
+		ArtefactCache:          b.services.artefactCache,
+		ActionResponseCache:    b.services.actionResponseCache,
+		PresignDownloadHandler: b.services.presignDownload,
+		PresignUploadHandler:   b.services.presignUpload,
+		PublicDownloadHandler:  b.services.publicDownload,
+		RateLimitService:       b.services.rateLimit,
 		RateLimitConfig:        NewRateLimitValues(&b.c.serverConfig.Security.RateLimit),
-		InstanceRelease:        instanceRelease,
+		InstanceRelease:        b.services.instanceRelease,
 	}, nil
-}
-
-// buildArtefactMetadataCache creates the shared cache and subscribes to artefact changes.
-//
-// Returns cache_domain.Cache[string, *registry_dto.ArtefactMeta] which is the
-// artefact-metadata cache, or nil when no cache service is available.
-func (b *interpretedDaemonBuilder) buildArtefactMetadataCache(ctx context.Context) cache_domain.Cache[string, *registry_dto.ArtefactMeta] {
-	ctx, l := logger_domain.From(ctx, log)
-
-	cacheService, err := b.c.GetCacheService()
-	if err != nil {
-		l.Warn("Failed to get cache service, artefact metadata caching disabled for interpreted mode",
-			logger_domain.Error(err))
-		b.c.subscribeArtefactInvalidation(ctx, nil)
-		return nil
-	}
-
-	artefactMetaCache, err := cache_domain.NewCacheBuilder[string, *registry_dto.ArtefactMeta](cacheService).
-		FactoryBlueprint("artefact-metadata").
-		Namespace("artefact-metadata").
-		MaximumEntries(defaultArtefactMetadataCacheMaxEntries).
-		WriteExpiration(defaultArtefactMetadataCacheTTL).
-		Build(ctx)
-	if err != nil {
-		l.Warn("Failed to create artefact metadata cache, metadata caching disabled for interpreted mode",
-			logger_domain.Error(err))
-		b.c.subscribeArtefactInvalidation(ctx, nil)
-		return nil
-	}
-
-	shutdown.Register(b.c.GetAppContext(), "InterpretedArtefactMetadataCache", func(shutdownCtx context.Context) error {
-		return artefactMetaCache.Close(shutdownCtx)
-	})
-
-	b.c.subscribeArtefactInvalidation(ctx, artefactMetaCache)
-	return artefactMetaCache
 }
 
 // setupDevEventBroadcaster creates the dev event broadcaster if dev widget or hot-reload
 // mode is enabled, and registers it for shutdown cleanup.
 func (b *interpretedDaemonBuilder) setupDevEventBroadcaster() {
 	if b.c.IsDevWidgetEnabled() || b.c.IsDevHotreloadEnabled() {
-		b.devEventBroadcaster = daemon_adapters.NewDevEventBroadcaster()
-		shutdown.Register(b.c.GetAppContext(), "DevEventBroadcaster", func(_ context.Context) error {
-			return b.devEventBroadcaster.Close()
+		broadcaster := daemon_adapters.NewDevEventBroadcaster()
+		b.devEventBroadcaster = broadcaster
+		b.c.registerResettableCloser("DevEventBroadcaster", func(_ context.Context) error {
+			return broadcaster.Close()
 		})
 	}
 }
 
-// wireDevAPIOptionalDeps attaches optional monitoring providers to the dev API handler.
-func (b *interpretedDaemonBuilder) wireDevAPIOptionalDeps(ctx context.Context) {
-	wireDevAPIOptionalDeps(ctx, b.c, b.devAPIHandler, b.devEventBroadcaster)
+// wireDevAPIOptionalDependencies attaches optional monitoring providers to the dev API
+// handler.
+func (b *interpretedDaemonBuilder) wireDevAPIOptionalDependencies(ctx context.Context) {
+	wireDevAPIOptionalDependencies(ctx, b.c, b.devAPIHandler, b.devEventBroadcaster)
 }
 
 // buildRouterConfig constructs the typed RouterConfig for the HTTP router.
 //
 // Returns *daemon_domain.RouterConfig which contains the assembled router settings.
 func (b *interpretedDaemonBuilder) buildRouterConfig() *daemon_domain.RouterConfig {
-	serverConfig := b.c.serverConfig
+	return b.c.newRouterConfig(b.c.GetAppContext(), b.devRouterHandlers(), true)
+}
 
-	securityHeaders := serverConfig.Security.Headers
-	corpOverride := b.c.GetCrossOriginResourcePolicy()
-	if corpOverride != "" {
-		securityHeaders.CrossOriginResourcePolicy = &corpOverride
-	}
-	shValues := NewSecurityHeadersValues(&securityHeaders)
-
-	routerConfig := NewRouterConfig(&serverConfig, shValues, b.c.GetReportingConfig())
-	routerConfig.DisableHTTPCache = true
-	routerConfig.CoreRuntimeBuild = b.c.coreRuntimeBuild
-	routerConfig.SitemapCacheMaxAgeSeconds = sitemapCacheMaxAge(b.c.seoConfigOverride)
-	routerConfig.RobotsTxtBlock = robotsTxtBlock(b.c.GetAppContext(), b.c.seoConfigOverride)
+// devRouterHandlers collects dev-i's dev handlers, leaving out any that were not created.
+//
+// Returns devRouterHandlers which holds the handlers.
+func (b *interpretedDaemonBuilder) devRouterHandlers() devRouterHandlers {
+	var handlers devRouterHandlers
 	if b.devEventBroadcaster != nil {
-		routerConfig.DevEventsBroadcaster = b.devEventBroadcaster
+		handlers.eventsBroadcaster = b.devEventBroadcaster
 	}
 	if b.devAPIHandler != nil {
-		routerConfig.DevAPIHandler = b.devAPIHandler
+		handlers.apiHandler = b.devAPIHandler
 	}
 	if b.c.IsDevWidgetEnabled() {
 		if interpRunner, ok := b.runner.(*templater_adapters.InterpretedManifestRunner); ok {
-			routerConfig.DevPreviewHandler = daemon_adapters.NewDevPreviewHandler(
+			handlers.previewHandler = daemon_adapters.NewDevPreviewHandler(
 				templater_adapters.NewInterpretedManifestStoreView(interpRunner),
 				b.runner,
 				templater_adapters.NewDrivenRenderer(b.renderer),
@@ -716,27 +546,7 @@ func (b *interpretedDaemonBuilder) buildRouterConfig() *daemon_domain.RouterConf
 			)
 		}
 	}
-	return routerConfig
-}
-
-// createVariantGenerator sets up the variant generator for creating image variants on
-// demand.
-func (b *interpretedDaemonBuilder) createVariantGenerator(ctx context.Context) {
-	_, l := logger_domain.From(ctx, log)
-	capabilityService, err := b.c.GetCapabilityService()
-	if err != nil {
-		l.Warn("Failed to get capability service for on-demand variant generation",
-			logger_domain.Error(err))
-		b.variantGenerator = nil
-		return
-	}
-
-	b.variantGenerator = daemon_domain.NewOnDemandVariantGenerator(
-		b.registryService,
-		capabilityService,
-		daemon_domain.DefaultOnDemandGeneratorConfig(),
-	)
-	l.Internal("On-demand variant generator initialised successfully")
+	return handlers
 }
 
 // buildFinalDaemon builds the final daemon service with all its parts, including the file
@@ -751,20 +561,20 @@ func (b *interpretedDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon
 		return nil, fmt.Errorf("getting sandbox factory for interpreted mode watcher: %w", err)
 	}
 
-	return buildDaemonWithWatcher(ctx, "interpreted mode", factory, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDeps, error) {
-		return b.buildInterpretedDaemonDeps(ctx, fsWatcher)
+	return buildDaemonWithWatcher(ctx, "interpreted mode", factory, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
+		return b.buildInterpretedDaemonDependencies(ctx, fsWatcher)
 	})
 }
 
-// buildInterpretedDaemonDeps creates the daemon service dependencies' struct.
+// buildInterpretedDaemonDependencies creates the daemon service dependencies' struct.
 //
 // Takes fsWatcher (lifecycle_domain.FileSystemWatcher) which monitors for file system
 // changes.
 //
-// Returns *daemon_domain.DaemonServiceDeps which contains all configured dependencies for
-// the daemon service.
+// Returns *daemon_domain.DaemonServiceDependencies which contains all configured
+// dependencies for the daemon service.
 // Returns error when health probe server setup fails.
-func (b *interpretedDaemonBuilder) buildInterpretedDaemonDeps(ctx context.Context, fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDeps, error) {
+func (b *interpretedDaemonBuilder) buildInterpretedDaemonDependencies(ctx context.Context, fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
 	_, l := logger_domain.From(ctx, log)
 	seoService, err := b.c.GetSEOService()
 	if err != nil {
@@ -782,10 +592,6 @@ func (b *interpretedDaemonBuilder) buildInterpretedDaemonDeps(ctx context.Contex
 		return nil, err
 	}
 
-	if b.runner != nil {
-		lifecycleService.SetCurrentRunner(b.runner)
-	}
-
 	appCtx := b.c.GetAppContext()
 	if err := lifecycleService.Start(appCtx); err != nil {
 		return nil, fmt.Errorf("failed to start lifecycle service: %w", err)
@@ -798,13 +604,13 @@ func (b *interpretedDaemonBuilder) buildInterpretedDaemonDeps(ctx context.Contex
 		return nil, fmt.Errorf("setting up TLS server adapter: %w", err)
 	}
 
-	return &daemon_domain.DaemonServiceDeps{
+	return &daemon_domain.DaemonServiceDependencies{
 		DaemonConfig:        daemonConfig,
 		WatchMode:           b.c.serverConfig.Build.WatchMode,
 		Server:              serverAdapter,
 		OrchestratorService: b.orchestratorService,
 		FinalRouter:         b.routerManager,
-		CoordinatorService:  b.coordinatorService,
+		BuildEvents:         b.coordinatorService,
 		SEOService:          seoService,
 		I18nLocales:         b.c.GetWebsiteConfig().I18n.Locales,
 		HealthServer:        healthServer,
@@ -834,7 +640,7 @@ func (b *interpretedDaemonBuilder) setupTLSServerAdapter(ctx context.Context, da
 	if err != nil {
 		return nil, fmt.Errorf("initialising server TLS: %w", err)
 	}
-	shutdown.Register(ctx, "TLSCertificateLoader", func(_ context.Context) error {
+	b.c.registerResettableCloser("TLSCertificateLoader", func(_ context.Context) error {
 		return tlsCleanup()
 	})
 	return serverAdapter, nil
@@ -849,6 +655,7 @@ func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) erro
 	_, l := logger_domain.From(ctx, log)
 	appCtx := b.c.GetAppContext()
 	l.Internal("Performing BLOCKING initial build via coordinator...")
+	b.publisher = b.newGenerationPublisher()
 
 	if appCtx.Err() != nil {
 		l.Internal("Initial build cancelled; application is shutting down.")
@@ -865,12 +672,17 @@ func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) erro
 		return nil
 	}
 
-	result, err := b.executeBuild(appCtx, entryPoints)
+	outcome, err := b.executeBuild(appCtx, entryPoints)
 	if err != nil {
 		return fmt.Errorf("executing initial build: %w", err)
 	}
 
-	return b.installRunnerAndRoutes(appCtx, result)
+	if _, err := b.publisher.Publish(appCtx, lifecycle_domain.NewFullUpdate(outcome.Result, outcome.Generation)); err != nil {
+		return fmt.Errorf("publishing the initial build: %w", err)
+	}
+	b.runner = b.publisher.Runner()
+	l.Internal("Service is now READY.")
+	return nil
 }
 
 // discoverAndStoreEntryPoints finds entry points and stores them in the builder.
@@ -882,14 +694,13 @@ func (b *interpretedDaemonBuilder) triggerInitialBuild(ctx context.Context) erro
 func (b *interpretedDaemonBuilder) discoverAndStoreEntryPoints(ctx context.Context) ([]annotator_dto.EntryPoint, error) {
 	_, l := logger_domain.From(ctx, log)
 	l.Internal("Discovering entry points...")
-	b.mu.Lock()
-	defer b.mu.Unlock()
-
-	entryPoints, err := b.discoverInitialEntryPoints(ctx)
+	entryPoints, err := b.c.discoverDevServerEntryPoints(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to discover entry points: %w", err)
 	}
+	b.mu.Lock()
 	b.entryPoints = entryPoints
+	b.mu.Unlock()
 	l.Internal("Entry points discovered", logger_domain.Int("count", len(entryPoints)))
 	return entryPoints, nil
 }
@@ -899,255 +710,18 @@ func (b *interpretedDaemonBuilder) discoverAndStoreEntryPoints(ctx context.Conte
 // Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the entry points for the
 // build.
 //
-// Returns *annotator_dto.ProjectAnnotationResult which contains the build output.
+// Returns coordinator_dto.BuildOutcome which contains the build output and its
+// generation.
 // Returns error when the coordinator build fails.
-func (b *interpretedDaemonBuilder) executeBuild(ctx context.Context, entryPoints []annotator_dto.EntryPoint) (*annotator_dto.ProjectAnnotationResult, error) {
+func (b *interpretedDaemonBuilder) executeBuild(ctx context.Context, entryPoints []annotator_dto.EntryPoint) (coordinator_dto.BuildOutcome, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal("Requesting build from coordinator...")
-	result, err := b.coordinatorService.GetOrBuildProject(ctx, entryPoints)
+	outcome, err := b.coordinatorService.GetOrBuildGeneration(ctx, coordinator_dto.NewFullBuild(entryPoints, "dev-i-initial-build"))
 	if err != nil {
-		l.Error("Initial coordinator build failed", logger_domain.Error(err))
-		return nil, fmt.Errorf("initial build failed: %w", err)
+		return coordinator_dto.BuildOutcome{}, fmt.Errorf("initial build failed: %w", err)
 	}
 	l.Internal("Coordinator build completed successfully")
-	return result, nil
-}
-
-// installRunnerAndRoutes builds the runner, installs it, and loads routes.
-//
-// Takes result (*annotator_dto.ProjectAnnotationResult) which provides the build items
-// used to create the runner.
-//
-// Returns error when building the runner fails or loading routes fails.
-func (b *interpretedDaemonBuilder) installRunnerAndRoutes(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) error {
-	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Building interpreted runner from build artefacts...")
-	newRunner, err := b.buildOrchestrator.BuildRunner(ctx, result)
-	if err != nil {
-		l.Error("Failed to build runner from initial build", logger_domain.Error(err))
-		return fmt.Errorf("failed to build runner: %w", err)
-	}
-
-	b.templaterService.SetRunner(newRunner)
-	b.runner = newRunner
-	l.Internal("Interpreted runner built and installed")
-
-	interpretedRunner, ok := newRunner.(*templater_adapters.InterpretedManifestRunner)
-	if !ok {
-		return errors.New("runner is not an InterpretedManifestRunner")
-	}
-	manifestStore := templater_adapters.NewInterpretedManifestStoreView(interpretedRunner)
-	if b.routerManager != nil {
-		l.Internal("Loading routes from manifest...")
-		if err := b.routerManager.ReloadRoutes(ctx, manifestStore); err != nil {
-			l.Error("Failed to load initial routes", logger_domain.Error(err))
-			return fmt.Errorf("failed to load initial routes: %w", err)
-		}
-		l.Internal("Routes loaded successfully")
-	}
-
-	b.latestStore = manifestStore
-	l.Internal("Initial build completed successfully",
-		logger_domain.Int("page_count", len(manifestStore.GetKeys())))
-	l.Internal("Service is now READY.")
-	return nil
-}
-
-// discoverInitialEntryPoints walks all configured source directories to find .pk files
-// that should be part of the build.
-//
-// Returns []annotator_dto.EntryPoint which contains the discovered entry points sorted
-// for consistent ordering.
-// Returns error when no resolver is provided or directory walking fails.
-func (b *interpretedDaemonBuilder) discoverInitialEntryPoints(ctx context.Context) ([]annotator_dto.EntryPoint, error) {
-	if b.resolver == nil {
-		return nil, errors.New("cannot discover entry points: no resolver provided")
-	}
-
-	serverConfig := b.c.serverConfig
-	entryPointMap := make(map[string]annotator_dto.EntryPoint)
-
-	for _, source := range []struct {
-		directory string
-		kind      sourceKind
-	}{
-		{directory: deref(serverConfig.Paths.PagesSourceDir, "pages"), kind: sourceKind{isPage: true, isEmail: false, isPdf: false}},
-		{directory: deref(serverConfig.Paths.PartialsSourceDir, "partials"), kind: sourceKind{isPage: false, isEmail: false, isPdf: false}},
-		{directory: deref(serverConfig.Paths.EmailsSourceDir, "emails"), kind: sourceKind{isPage: false, isEmail: true, isPdf: false}},
-		{directory: deref(serverConfig.Paths.PdfsSourceDir, "pdfs"), kind: sourceKind{isPage: false, isEmail: false, isPdf: true}},
-	} {
-		if err := b.discoverSourceDir(ctx, source.directory, source.kind, entryPointMap); err != nil {
-			return nil, fmt.Errorf("discovering source directory %q: %w", source.directory, err)
-		}
-	}
-
-	return b.sortedEntryPoints(entryPointMap), nil
-}
-
-// discoverSourceDir walks a single source directory and populates the entry point map.
-//
-// Takes directory (string) which specifies the directory path relative to base.
-// Takes kind (sourceKind) which classifies the source directory.
-// Takes entryPointMap (map[string]annotator_dto.EntryPoint) which collects the discovered
-// entry points.
-//
-// Returns error when walking the directory fails.
-func (b *interpretedDaemonBuilder) discoverSourceDir(
-	ctx context.Context,
-	directory string,
-	kind sourceKind,
-	entryPointMap map[string]annotator_dto.EntryPoint,
-) error {
-	if directory == "" {
-		return nil
-	}
-
-	serverConfig := b.c.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-	absDir := filepath.Join(baseDir, directory)
-
-	if !b.sourceDirectoryExists(ctx, directory, baseDir, absDir) {
-		return nil
-	}
-
-	sfCtx := &sourceFileContext{
-		baseDir:       baseDir,
-		moduleName:    b.resolver.GetModuleName(),
-		kind:          kind,
-		entryPointMap: entryPointMap,
-	}
-	return filepath.WalkDir(absDir, func(absPath string, d os.DirEntry, err error) error {
-		return b.processSourceFile(ctx, absPath, d, err, sfCtx)
-	})
-}
-
-// sourceDirectoryExists checks whether a source directory exists.
-//
-// Takes directory (string) which is the relative path to check.
-// Takes baseDir (string) which is the base path for creating the sandbox.
-// Takes absDir (string) which is the absolute path for logging.
-//
-// Returns bool which is true if the directory exists, false otherwise.
-func (b *interpretedDaemonBuilder) sourceDirectoryExists(ctx context.Context, directory, baseDir, absDir string) bool {
-	_, l := logger_domain.From(ctx, log)
-	baseSandbox, sandboxErr := b.c.createSandbox("devmode-source-check", baseDir, safedisk.ModeReadOnly)
-	if sandboxErr != nil {
-		l.Warn("Failed to create sandbox for directory check", logger_domain.Error(sandboxErr))
-		return false
-	}
-	_, statErr := baseSandbox.Stat(directory)
-	_ = baseSandbox.Close()
-	if errors.Is(statErr, fs.ErrNotExist) {
-		l.Internal("Skipping discovery in non-existent directory", logger_domain.String("dir", absDir))
-		return false
-	}
-	return true
-}
-
-// sourceFileContext holds context for processing a source file during discovery.
-type sourceFileContext struct {
-	// entryPointMap stores entry point details keyed by Piko module path.
-	entryPointMap map[string]annotator_dto.EntryPoint
-
-	// baseDir is the base directory for computing relative paths.
-	baseDir string
-
-	// moduleName is the Go module name used as a prefix for Piko paths.
-	moduleName string
-
-	// kind classifies the directory this file was discovered in.
-	kind sourceKind
-}
-
-// sourceKind classifies a source directory by the kind of entry point its files become.
-type sourceKind struct {
-	// isPage marks a pages directory, whose files are public routes.
-	isPage bool
-
-	// isEmail marks an emails directory.
-	isEmail bool
-
-	// isPdf marks a PDF templates directory.
-	isPdf bool
-}
-
-// processSourceFile handles a single file during directory walking.
-//
-// Takes absPath (string) which is the full path to the file.
-// Takes d (os.DirEntry) which provides file information.
-// Takes err (error) which is any error from the walk step.
-// Takes sfCtx (*sourceFileContext) which holds the results.
-//
-// Returns error which is nil. Walk errors are logged without stopping discovery.
-func (*interpretedDaemonBuilder) processSourceFile(
-	ctx context.Context,
-	absPath string,
-	d os.DirEntry,
-	err error,
-	sfCtx *sourceFileContext,
-) error {
-	_, l := logger_domain.From(ctx, log)
-	if err != nil {
-		l.Warn("Error during initial directory walk", logger_domain.Error(err), logger_domain.String("path", absPath))
-		return nil
-	}
-	if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".pk") {
-		return nil
-	}
-
-	relPath, err := filepath.Rel(sfCtx.baseDir, absPath)
-	if err != nil {
-		l.Error("Could not compute relative path for entry point",
-			logger_domain.String("baseDir", sfCtx.baseDir),
-			logger_domain.String("absPath", absPath),
-			logger_domain.Error(err))
-		return nil
-	}
-	relPath = filepath.ToSlash(relPath)
-
-	errResult := isErrorPage(d.Name())
-	if !errResult.isErrorPage && strings.HasPrefix(d.Name(), "!") {
-		return fmt.Errorf(
-			"invalid error page filename %q: files starting with '!' must follow the error page convention. "+
-				"Valid formats: !NNN.pk (e.g., !404.pk), !NNN-NNN.pk (e.g., !400-499.pk), or !error.pk (catch-all). "+
-				"Only error pages may start with '!'",
-			d.Name(),
-		)
-	}
-
-	pikoPath := filepath.ToSlash(filepath.Join(sfCtx.moduleName, relPath))
-	sfCtx.entryPointMap[pikoPath] = annotator_dto.EntryPoint{
-		Path:               pikoPath,
-		IsPage:             sfCtx.kind.isPage && !errResult.isErrorPage,
-		IsEmail:            sfCtx.kind.isEmail,
-		IsPublic:           sfCtx.kind.isPage,
-		IsErrorPage:        errResult.isErrorPage,
-		ErrorStatusCode:    errResult.statusCode,
-		ErrorStatusCodeMin: errResult.rangeMin,
-		ErrorStatusCodeMax: errResult.rangeMax,
-		IsCatchAllError:    errResult.isCatchAll,
-		VirtualPageSource:  nil,
-		IsPdf:              sfCtx.kind.isPdf,
-		IsE2EOnly:          false,
-	}
-	return nil
-}
-
-// sortedEntryPoints converts the entry point map to a sorted slice.
-//
-// Takes entryPointMap (map[string]annotator_dto.EntryPoint) which contains the entry
-// points keyed by their paths.
-//
-// Returns []annotator_dto.EntryPoint which contains the entry points sorted
-// alphabetically by path.
-func (*interpretedDaemonBuilder) sortedEntryPoints(entryPointMap map[string]annotator_dto.EntryPoint) []annotator_dto.EntryPoint {
-	sortedPaths := slices.Sorted(maps.Keys(entryPointMap))
-
-	entryPoints := make([]annotator_dto.EntryPoint, 0, len(entryPointMap))
-	for _, path := range sortedPaths {
-		entryPoints = append(entryPoints, entryPointMap[path])
-	}
-	return entryPoints
+	return outcome, nil
 }
 
 // buildLifecycleService constructs the lifecycle service, attaching the dev event
@@ -1158,71 +732,43 @@ func (*interpretedDaemonBuilder) sortedEntryPoints(entryPointMap map[string]anno
 //
 // Returns lifecycle_domain.LifecycleService which is ready to start.
 // Returns error when service creation fails.
+//
+// Concurrency: The builder copies the initial entry points under its read lock.
 func (b *interpretedDaemonBuilder) buildLifecycleService(fsWatcher lifecycle_domain.FileSystemWatcher) (lifecycle_domain.LifecycleService, error) {
+	b.mu.RLock()
+	initialEntryPoints := slices.Clone(b.entryPoints)
+	b.mu.RUnlock()
+
 	config := &lifecycleServiceConfig{
-		PathsConfig:             b.buildLifecyclePathsConfig(),
+		InitialEntryPoints:      initialEntryPoints,
+		PathsConfig:             NewLifecyclePathsConfig(&b.c.serverConfig),
 		WatcherAdapter:          fsWatcher,
-		RouterManager:           b.routerManager,
-		TemplaterService:        b.templaterService,
 		InterpretedOrchestrator: b.buildOrchestrator,
-		BuildCacheInvalidator:   nil,
 		DevEventNotifier:        nil,
+		Publisher:               b.publisher,
 		Clock:                   nil,
 	}
 
 	if b.devEventBroadcaster != nil {
 		config.DevEventNotifier = b.devEventBroadcaster
 	}
-	service, err := b.c.createLifecycleService(config)
+	service, err := b.c.createLifecycleService(roleInterpretedDev, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create lifecycle service: %w", err)
 	}
 	return service, nil
 }
 
-// buildLifecyclePathsConfig constructs a LifecyclePathsConfig by dereferencing the
-// pointer fields from the server configuration.
-//
-// Returns lifecycle_domain.LifecyclePathsConfig which holds the resolved path values for
-// file system operations.
-func (b *interpretedDaemonBuilder) buildLifecyclePathsConfig() lifecycle_domain.LifecyclePathsConfig {
-	paths := b.c.serverConfig.Paths
-	return lifecycle_domain.LifecyclePathsConfig{
-		BaseDir:             deref(paths.BaseDir, "."),
-		PagesSourceDir:      deref(paths.PagesSourceDir, "pages"),
-		PartialsSourceDir:   deref(paths.PartialsSourceDir, "partials"),
-		ComponentsSourceDir: deref(paths.ComponentsSourceDir, "components"),
-		EmailsSourceDir:     deref(paths.EmailsSourceDir, "emails"),
-		AssetsSourceDir:     deref(paths.AssetsSourceDir, "lib"),
-		I18nSourceDir:       deref(paths.I18nSourceDir, "locales"),
-	}
-}
-
-// buildGeneratorPathsConfig constructs a GeneratorPathsConfig by dereferencing the
-// pointer fields from the server configuration.
-//
-// Returns generator_domain.GeneratorPathsConfig which holds the resolved path values for
-// the generator.
-func (b *interpretedDaemonBuilder) buildGeneratorPathsConfig() generator_domain.GeneratorPathsConfig {
-	paths := b.c.serverConfig.Paths
-	return generator_domain.GeneratorPathsConfig{
-		BaseDir:        deref(paths.BaseDir, "."),
-		PagesSourceDir: deref(paths.PagesSourceDir, "pages"),
-		E2ESourceDir:   deref(paths.E2ESourceDir, "e2e"),
-		BaseServePath:  deref(paths.BaseServePath, ""),
-	}
-}
-
 // buildDevInterpretedDaemon is the entry point for the interpreted development strategy.
 //
 // Takes c (*Container) which provides the dependency injection container.
-// Takes deps (*Dependencies) which holds the resolved dependencies.
+// Takes dependencies (*Dependencies) which holds the resolved dependencies.
 //
 // Returns daemon_domain.DaemonService which is the assembled daemon service.
 // Returns error when the builder fails to construct the daemon.
-func buildDevInterpretedDaemon(ctx context.Context, c *Container, deps *Dependencies) (daemon_domain.DaemonService, error) {
+func buildDevInterpretedDaemon(ctx context.Context, c *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error) {
 	builder := &interpretedDaemonBuilder{}
 	builder.c = c
-	builder.deps = deps
+	builder.dependencies = dependencies
 	return builder.build(ctx)
 }

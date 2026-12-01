@@ -22,9 +22,11 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"iter"
 	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -247,7 +249,7 @@ func (r *InterpretedManifestRunner) GetPageEntryByPath(path string) (templater_d
 // Returns templater_domain.PageEntryView which is the matching error page entry.
 // Returns bool which is true when a matching error page was found.
 func (r *InterpretedManifestRunner) FindErrorPage(statusCode int, requestPath string) (templater_domain.PageEntryView, bool) {
-	return findErrorPageInEntries(r.liveEntries(), statusCode, requestPath)
+	return findErrorPageInEntries(r.liveEntrySeq(), statusCode, requestPath)
 }
 
 // ListPreviewEntries returns all cached entries that expose a Preview function, scanning
@@ -256,6 +258,49 @@ func (r *InterpretedManifestRunner) FindErrorPage(statusCode int, requestPath st
 // Returns []templater_domain.PreviewCatalogueEntry sorted by source path.
 func (r *InterpretedManifestRunner) ListPreviewEntries() []templater_domain.PreviewCatalogueEntry {
 	return listPreviewEntriesFromCache(r.liveEntries())
+}
+
+// cachedKeys returns the cached component paths, sorted, without reading any entry.
+//
+// Returns []string which holds the paths.
+//
+// Concurrency: Safe for concurrent use.
+func (r *InterpretedManifestRunner) cachedKeys() []string {
+	if r.orchestrator != nil {
+		return slices.Sorted(slices.Values(r.orchestrator.GetAllCachedKeys()))
+	}
+	r.cacheLock.RLock()
+	defer r.cacheLock.RUnlock()
+	return slices.Sorted(maps.Keys(r.progCache))
+}
+
+// liveEntrySeq yields cached page entries without copying the manifest.
+//
+// Local iteration holds the read lock while yielding. When a compiler owns the cache,
+// iteration looks up entries through the compiler.
+//
+// Returns iter.Seq[*PageEntry] which yields the current entries.
+//
+// Concurrency: Local iteration holds the read lock while yielding. Avoid other local
+// cache calls from the callback.
+func (r *InterpretedManifestRunner) liveEntrySeq() iter.Seq[*PageEntry] {
+	return func(yield func(*PageEntry) bool) {
+		if r.orchestrator != nil {
+			for _, key := range r.orchestrator.GetAllCachedKeys() {
+				if entry, found := r.orchestrator.GetCachedEntry(key); found && !yield(entry) {
+					return
+				}
+			}
+			return
+		}
+		r.cacheLock.RLock()
+		defer r.cacheLock.RUnlock()
+		for _, entry := range r.progCache {
+			if !yield(entry) {
+				return
+			}
+		}
+	}
 }
 
 // liveEntries returns a snapshot of all cached page entries keyed by component path.

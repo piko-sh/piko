@@ -48,6 +48,9 @@ type PikoRequestCtx struct {
 	// subsequent calls read it through CachedLoggerValue.
 	cachedLogger any
 
+	// pinnedRunner holds the first manifest runner selected for this request under mu.
+	pinnedRunner any
+
 	// CachedAuth stores the resolved authentication context (as AuthContext). Nil when no
 	// provider is registered or the request is unauthenticated.
 	CachedAuth any
@@ -311,6 +314,37 @@ func (p *PikoRequestCtx) SetAnalyticsRevenue(revenue *maths.Money) {
 	p.AnalyticsRevenue = revenue
 }
 
+// PinnedRunnerValue returns the manifest runner pinned for this request, or nil.
+//
+// Returns any which is the runner, typed by the templater.
+//
+// Concurrency: The request mutex protects the runner lookup.
+func (p *PikoRequestCtx) PinnedRunnerValue() any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	return p.pinnedRunner
+}
+
+// StorePinnedRunner pins the first runner supplied for the request.
+//
+// Takes runner (any) which is the runner to pin.
+//
+// Returns any which is the runner the request uses.
+//
+// Concurrency: The request mutex serialises callers so the first runner stays pinned.
+func (p *PikoRequestCtx) StorePinnedRunner(runner any) any {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	if p.pinnedRunner != nil {
+		return p.pinnedRunner
+	}
+	p.pinnedRunner = runner
+
+	return runner
+}
+
 // CachedLoggerValue returns the request-scoped logger cached on the carrier.
 //
 // Returns any which is the cached logger (as logger_domain.Logger), or nil when none has
@@ -399,6 +433,7 @@ func (p *PikoRequestCtx) reset() {
 	defer p.mu.Unlock()
 
 	p.cachedLogger = nil
+	p.pinnedRunner = nil
 	p.CachedAuth = nil
 	p.ResponseWriter = nil
 	p.ErrorPage = nil

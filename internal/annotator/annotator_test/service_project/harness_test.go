@@ -28,6 +28,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -114,7 +115,8 @@ type PropDataSourceAssertion struct {
 	BaseCodeGenVarName string `json:"baseCodeGenVarName"`
 }
 
-func runProjectTestCase(t *testing.T, tc testCase) {
+func runProjectTestCase(t *testing.T, tc testCase, opts ...annotator_domain.AnnotationOption) {
+	t.Helper()
 	specBytes, err := os.ReadFile(filepath.Join(tc.Path, "testspec.json"))
 	require.NoError(t, err)
 
@@ -161,7 +163,7 @@ func runProjectTestCase(t *testing.T, tc testCase) {
 		}
 	}
 
-	projectResult, compilationLogs, err := service.AnnotateProject(context.Background(), entryPoints, nil)
+	projectResult, compilationLogs, err := service.AnnotateProject(context.Background(), entryPoints, nil, opts...)
 
 	if err != nil {
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
@@ -630,4 +632,28 @@ func getAnnotationFromExpression(expression ast_domain.Expression) *ast_domain.G
 		return nil
 	}
 	return expression.GetGoAnnotation()
+}
+
+type memoReader struct {
+	inner    annotator_domain.FSReaderPort
+	contents map[string][]byte
+	mu       sync.Mutex
+}
+
+func newMemoReader(inner annotator_domain.FSReaderPort) *memoReader {
+	return &memoReader{inner: inner, contents: make(map[string][]byte)}
+}
+
+func (m *memoReader) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if content, ok := m.contents[path]; ok {
+		return content, nil
+	}
+	content, err := m.inner.ReadFile(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	m.contents[path] = content
+	return content, nil
 }

@@ -13,7 +13,7 @@
     {
       "stage": 1,
       "description": "Template-only change to main.pk - only main.pk should be annotated and generated, not about.pk or contact.pk",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["pages/main.pk"],
       "expectTier1Hit": true,
       "expectFastPath": true,

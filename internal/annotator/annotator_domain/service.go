@@ -57,6 +57,9 @@ type annotationOptions struct {
 	// per-module resolvers.
 	resolver resolver_domain.ResolverPort
 
+	// sourceReader overrides the service's source reader for one request.
+	sourceReader FSReaderPort
+
 	// changedComponents limits the fast-path rebuild to only the specified components (by
 	// hashed name).
 	//
@@ -136,6 +139,60 @@ type AnnotatorService struct {
 	inMemoryMode bool
 }
 
+// NewAnnotatorService creates a new AnnotatorService with the provided configuration.
+//
+// Use slog.LevelDebug for development and compiled modes, slog.LevelWarn for interpreted
+// mode.
+//
+// Construction performs no I/O; the compilation log directory is prepared when the first
+// annotation runs.
+//
+// Takes serviceConfig (*AnnotatorServiceConfig) which specifies the service settings.
+// Takes opts (...AnnotatorServiceOption) which provides optional settings such as
+// WithCompilationLogSandboxFactory.
+//
+// Returns *AnnotatorService which is the configured service ready for use.
+func NewAnnotatorService(serviceConfig *AnnotatorServiceConfig, opts ...AnnotatorServiceOption) *AnnotatorService {
+	excludePatterns := []string{}
+
+	options := annotatorServiceOptions{}
+	for _, opt := range opts {
+		opt(&options)
+	}
+
+	var logStoreOptions []CompilationLogStoreOption
+	if options.compilationLogSandboxFactory != nil {
+		logStoreOptions = append(logStoreOptions, WithLogStoreSandboxFactory(options.compilationLogSandboxFactory))
+	}
+	logStore := NewCompilationLogStore(
+		serviceConfig.EnableDebugLogFiles,
+		serviceConfig.DebugLogDir,
+		serviceConfig.CompilationLogLevel,
+		logStoreOptions...,
+	)
+
+	var assetsConfig config.AssetsConfig
+	if serviceConfig.AssetsConfig != nil {
+		assetsConfig = *serviceConfig.AssetsConfig
+	}
+
+	return &AnnotatorService{
+		resolver:              serviceConfig.Resolver,
+		fsReader:              serviceConfig.FSReader,
+		typeInspector:         serviceConfig.TypeInspector,
+		cssProcessor:          serviceConfig.CSSProcessor,
+		pathsConfig:           serviceConfig.PathsConfig,
+		assetsConfig:          assetsConfig,
+		globalTranslationKeys: serviceConfig.GlobalTranslationKeys,
+		cache:                 serviceConfig.Cache,
+		ignoreMatcher:         newIgnoreMatcher(serviceConfig.Resolver.GetBaseDir(), excludePatterns),
+		logStore:              logStore,
+		collectionService:     serviceConfig.CollectionService,
+		componentRegistry:     serviceConfig.ComponentRegistry,
+		inMemoryMode:          serviceConfig.InMemoryMode,
+	}
+}
+
 // AnnotatorServiceConfig groups the dependencies needed to create an AnnotatorService.
 type AnnotatorServiceConfig struct {
 	// Resolver provides path resolution and base directory lookup.
@@ -189,60 +246,6 @@ type AnnotatorServiceConfig struct {
 	// InMemoryMode skips filesystem operations such as walking the directory for Go files.
 	// Use this for WASM or testing where file I/O is not available.
 	InMemoryMode bool
-}
-
-// NewAnnotatorService creates a new AnnotatorService with the provided configuration.
-//
-// Use slog.LevelDebug for development and compiled modes, slog.LevelWarn for interpreted
-// mode.
-//
-// Construction performs no I/O; the compilation log directory is prepared when the first
-// annotation runs.
-//
-// Takes serviceConfig (*AnnotatorServiceConfig) which specifies the service settings.
-// Takes opts (...AnnotatorServiceOption) which provides optional settings such as
-// WithCompilationLogSandboxFactory.
-//
-// Returns *AnnotatorService which is the configured service ready for use.
-func NewAnnotatorService(serviceConfig *AnnotatorServiceConfig, opts ...AnnotatorServiceOption) *AnnotatorService {
-	excludePatterns := []string{}
-
-	options := annotatorServiceOptions{}
-	for _, opt := range opts {
-		opt(&options)
-	}
-
-	var logStoreOptions []CompilationLogStoreOption
-	if options.compilationLogSandboxFactory != nil {
-		logStoreOptions = append(logStoreOptions, WithLogStoreSandboxFactory(options.compilationLogSandboxFactory))
-	}
-	logStore := NewCompilationLogStore(
-		serviceConfig.EnableDebugLogFiles,
-		serviceConfig.DebugLogDir,
-		serviceConfig.CompilationLogLevel,
-		logStoreOptions...,
-	)
-
-	var assetsConfig config.AssetsConfig
-	if serviceConfig.AssetsConfig != nil {
-		assetsConfig = *serviceConfig.AssetsConfig
-	}
-
-	return &AnnotatorService{
-		resolver:              serviceConfig.Resolver,
-		fsReader:              serviceConfig.FSReader,
-		typeInspector:         serviceConfig.TypeInspector,
-		cssProcessor:          serviceConfig.CSSProcessor,
-		pathsConfig:           serviceConfig.PathsConfig,
-		assetsConfig:          assetsConfig,
-		globalTranslationKeys: serviceConfig.GlobalTranslationKeys,
-		cache:                 serviceConfig.Cache,
-		ignoreMatcher:         newIgnoreMatcher(serviceConfig.Resolver.GetBaseDir(), excludePatterns),
-		logStore:              logStore,
-		collectionService:     serviceConfig.CollectionService,
-		componentRegistry:     serviceConfig.ComponentRegistry,
-		inMemoryMode:          serviceConfig.InMemoryMode,
-	}
 }
 
 // AnnotateProject is the primary entry point for a full project build.
@@ -305,9 +308,7 @@ func (s *AnnotatorService) AnnotateProject(
 			AllSourceContents:       componentGraph.AllSourceContents,
 			FinalAssetManifest:      nil,
 			VirtualModule:           nil,
-			FinalGeneratedArtefacts: nil,
 			AnnotatedComponentCount: 0,
-			GeneratedArtefactCount:  0,
 		}, s.logStore, NewSemanticError(phase1Diagnostics)
 	}
 	l.Internal("--- [PHASE 1] Finished: Type Introspection Complete ---")
@@ -362,7 +363,12 @@ func (s *AnnotatorService) AnnotateProjectWithCachedIntrospection(
 	}
 
 	l.Internal("[FAST PATH] Re-parsing changed templates, styles, and i18n from current disk state...")
-	snapshot, err := s.refreshMutableComponentData(ctx, cached, options.changedComponents)
+	snapshot, err := s.refreshMutableComponentData(ctx, s.readerFor(options), cached, options.changedComponents)
+	if errors.Is(err, ErrIntrospectionStale) {
+		l.Internal("[FAST PATH] Edit changed an input of type introspection; cached introspection is stale",
+			logger_domain.Error(err))
+		return nil, nil, s.logStore, fmt.Errorf("fast path cannot reuse cached introspection: %w", err)
+	}
 	if err != nil {
 		l.ReportError(span, err, "Failed to refresh mutable component data")
 		return nil, nil, s.logStore, fmt.Errorf("fast path failed to refresh templates/styles: %w", err)
@@ -584,9 +590,7 @@ func (s *AnnotatorService) runPhase2Annotation(
 		AllSourceContents:       componentGraph.AllSourceContents,
 		FinalAssetManifest:      nil,
 		VirtualModule:           virtualModule,
-		FinalGeneratedArtefacts: nil,
 		AnnotatedComponentCount: 0,
-		GeneratedArtefactCount:  0,
 	}
 
 	severeErrors := aggregateAnnotationResults(resultsChan, finalResult)
@@ -679,27 +683,6 @@ func (s *AnnotatorService) handlePhase1Error(
 		Annotations:    nil,
 		Logs:           s.logStore,
 	}, phase1Err
-}
-
-// phase1ErrorDiagnostics recovers the diagnostics that explain a phase-1 failure.
-//
-// They may live on the result (the graph and expansion stages append them there) or only
-// inside the error: the type-resolver stage wraps them in a SemanticError without also
-// appending them to the result, leaving phase1Result.Diagnostics empty.
-//
-// Takes phase1Result (*Phase1IntrospectionResult) which carries any diagnostics the
-// introspection stage already appended.
-// Takes phase1Err (error) which may wrap a SemanticError holding the diagnostics.
-//
-// Returns the diagnostics that describe the failure, or nil when none are available.
-func phase1ErrorDiagnostics(phase1Result *Phase1IntrospectionResult, phase1Err error) []*ast_domain.Diagnostic {
-	if phase1Result != nil && len(phase1Result.Diagnostics) > 0 {
-		return phase1Result.Diagnostics
-	}
-	if semanticErr, ok := errors.AsType[*SemanticError](phase1Err); ok {
-		return semanticErr.Diagnostics
-	}
-	return nil
 }
 
 // Phase1IntrospectionResult contains the artefacts produced by the introspection stage of
@@ -847,7 +830,7 @@ func (s *AnnotatorService) buildUnifiedGraph(
 		allPaths[i] = ep.Path
 	}
 
-	graphBuilder := NewGraphBuilder(s.getEffectiveResolver(options), s.fsReader, s.cache, s.pathsConfig, options.faultTolerant)
+	graphBuilder := NewGraphBuilder(s.getEffectiveResolver(options), s.readerFor(options), s.cache, s.pathsConfig, options.faultTolerant)
 	componentGraph, graphDiags, err := graphBuilder.Build(ctx, allPaths)
 	if err != nil {
 		return componentGraph, graphDiags, fmt.Errorf("stage 1 (GraphBuilder) failed fatally: %w", err)
@@ -1037,45 +1020,6 @@ func (s *AnnotatorService) expandCollectionDirectives(
 	return expandedEntryPoints, diagnostics, nil
 }
 
-// providerNotFoundDiagnostic builds a warning diagnostic for a collection component whose
-// provider is not registered.
-//
-// Takes comp (*annotator_dto.ParsedComponent) which provides the source path and provider
-// name for the diagnostic.
-//
-// Returns *ast_domain.Diagnostic which is a warning-severity diagnostic with code T153.
-func providerNotFoundDiagnostic(comp *annotator_dto.ParsedComponent) *ast_domain.Diagnostic {
-	return ast_domain.NewDiagnosticWithCode(
-		ast_domain.Warning,
-		fmt.Sprintf(
-			"Collection provider %q is not registered. "+
-				"Pages using p-collection with this provider will not be available. "+
-				"To enable it, %s",
-			comp.CollectionProvider,
-			providerEnableHint(comp.CollectionProvider),
-		),
-		fmt.Sprintf("p-collection provider=%q", comp.CollectionProvider),
-		annotator_dto.CodeCollectionProviderNotFound,
-		ast_domain.Location{},
-		comp.SourcePath,
-	)
-}
-
-// providerEnableHint returns a user-facing hint for how to enable a given collection
-// provider.
-//
-// Takes providerName (string) which is the name of the missing provider.
-//
-// Returns string which is the hint text.
-func providerEnableHint(providerName string) string {
-	switch providerName {
-	case "markdown":
-		return "pass piko.WithMarkdownParser(...) to piko.New()."
-	default:
-		return fmt.Sprintf("register a provider named %q with piko.New().", providerName)
-	}
-}
-
 // discoverActions scans the actions/ directory and discovers action structs that embed
 // piko.ActionMetadata. This is stage 1.6 of the introspection pipeline.
 //
@@ -1096,7 +1040,7 @@ func (s *AnnotatorService) discoverActions(
 	if s.inMemoryMode {
 		opts = append(opts, WithActionDiscovererInMemoryMode())
 	}
-	discoverer := NewActionDiscoverer(resolver, s.fsReader, s.pathsConfig, opts...)
+	discoverer := NewActionDiscoverer(resolver, s.readerFor(options), s.pathsConfig, opts...)
 
 	manifest, diagnostics := discoverer.Discover(ctx)
 
@@ -1164,7 +1108,7 @@ func (s *AnnotatorService) virtualiseModule(
 	l.Internal("--- [STAGE 2/9] Starting: Module Virtualisation ---")
 
 	resolver := s.getEffectiveResolver(options)
-	originalGoFiles, err := s.collectOriginalGoFilesWithResolver(ctx, resolver)
+	originalGoFiles, err := s.collectOriginalGoFilesWithResolver(ctx, resolver, s.readerFor(options))
 	if err != nil {
 		return nil, fmt.Errorf("stage 2 (ModuleVirtualiser) failed to collect Go files: %w", err)
 	}
@@ -1238,12 +1182,14 @@ func (s *AnnotatorService) initialiseTypeResolver(
 //
 // Takes resolver (resolver_domain.ResolverPort) which provides the base directory to
 // walk.
+// Takes reader (FSReaderPort) which reads the files.
 //
 // Returns map[string][]byte which contains the file paths and their contents.
 // Returns error when walking the directory fails or a file cannot be read.
 func (s *AnnotatorService) collectOriginalGoFilesWithResolver(
 	ctx context.Context,
 	resolver resolver_domain.ResolverPort,
+	reader FSReaderPort,
 ) (map[string][]byte, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	_, span, _ := l.Span(ctx, "AnnotatorService.collectOriginalGoFiles")
@@ -1272,7 +1218,7 @@ func (s *AnnotatorService) collectOriginalGoFilesWithResolver(
 		}
 
 		if shouldIncludeGoFile(d.Name()) {
-			return readAndStoreGoFile(ctx, s.fsReader, path, goFiles)
+			return readAndStoreGoFile(ctx, reader, path, goFiles)
 		}
 
 		return nil
@@ -1282,6 +1228,118 @@ func (s *AnnotatorService) collectOriginalGoFilesWithResolver(
 		return nil, fmt.Errorf("collecting Go files from %q: %w", baseDir, err)
 	}
 	return goFiles, nil
+}
+
+// readerFor returns the reader a request reads sources through.
+//
+// Takes options (*annotationOptions) which may carry a per-request reader.
+//
+// Returns FSReaderPort which is that reader, or the service's reader.
+func (s *AnnotatorService) readerFor(options *annotationOptions) FSReaderPort {
+	if options != nil && options.sourceReader != nil {
+		return options.sourceReader
+	}
+	return s.fsReader
+}
+
+// resolveChangedEntryPoints maps requested entry points to the component hashes that
+// restrict annotation.
+//
+// Takes options (*annotationOptions) which is updated in place.
+// Takes graph (*annotator_dto.ComponentGraph) which maps source paths to hashed names.
+func (s *AnnotatorService) resolveChangedEntryPoints(ctx context.Context, options *annotationOptions, graph *annotator_dto.ComponentGraph) {
+	if options.changedComponents != nil || len(options.changedEntryPoints) == 0 || graph == nil {
+		return
+	}
+	ctx, l := logger_domain.From(ctx, log)
+
+	resolver := s.getEffectiveResolver(options)
+	changed := make(map[string]bool, len(options.changedEntryPoints))
+	for _, entryPoint := range options.changedEntryPoints {
+		path := entryPoint.Path
+		if entryPoint.VirtualPageSource != nil && entryPoint.VirtualPageSource.TemplatePath != "" {
+			path = entryPoint.VirtualPageSource.TemplatePath
+		}
+		if !filepath.IsAbs(path) {
+			resolved, err := resolver.ResolvePKPath(ctx, path, "")
+			if err != nil {
+				continue
+			}
+			path = resolved
+		}
+		if hashedName, ok := graph.PathToHashedName[path]; ok {
+			changed[hashedName] = true
+		}
+	}
+
+	if len(changed) == 0 {
+		l.Internal("No changed entry point matched a component; annotating every component")
+		return
+	}
+	l.Internal("Scoped annotation to the changed entry points",
+		logger_domain.Int("targeted_components", len(changed)),
+		logger_domain.Int("total_components", len(graph.Components)))
+	options.changedComponents = changed
+}
+
+// phase1ErrorDiagnostics recovers the diagnostics that explain a phase-1 failure.
+//
+// They may live on the result (the graph and expansion stages append them there) or only
+// inside the error: the type-resolver stage wraps them in a SemanticError without also
+// appending them to the result, leaving phase1Result.Diagnostics empty.
+//
+// Takes phase1Result (*Phase1IntrospectionResult) which carries any diagnostics the
+// introspection stage already appended.
+// Takes phase1Err (error) which may wrap a SemanticError holding the diagnostics.
+//
+// Returns the diagnostics that describe the failure, or nil when none are available.
+func phase1ErrorDiagnostics(phase1Result *Phase1IntrospectionResult, phase1Err error) []*ast_domain.Diagnostic {
+	if phase1Result != nil && len(phase1Result.Diagnostics) > 0 {
+		return phase1Result.Diagnostics
+	}
+	if semanticErr, ok := errors.AsType[*SemanticError](phase1Err); ok {
+		return semanticErr.Diagnostics
+	}
+	return nil
+}
+
+// providerNotFoundDiagnostic builds a warning diagnostic for a collection component whose
+// provider is not registered.
+//
+// Takes comp (*annotator_dto.ParsedComponent) which provides the source path and provider
+// name for the diagnostic.
+//
+// Returns *ast_domain.Diagnostic which is a warning-severity diagnostic with code T153.
+func providerNotFoundDiagnostic(comp *annotator_dto.ParsedComponent) *ast_domain.Diagnostic {
+	return ast_domain.NewDiagnosticWithCode(
+		ast_domain.Warning,
+		fmt.Sprintf(
+			"Collection provider %q is not registered. "+
+				"Pages using p-collection with this provider will not be available. "+
+				"To enable it, %s",
+			comp.CollectionProvider,
+			providerEnableHint(comp.CollectionProvider),
+		),
+		fmt.Sprintf("p-collection provider=%q", comp.CollectionProvider),
+		annotator_dto.CodeCollectionProviderNotFound,
+		ast_domain.Location{},
+		comp.SourcePath,
+	)
+}
+
+// providerEnableHint returns a user-facing hint for how to enable a given collection
+// provider.
+//
+// Takes providerName (string) which is the name of the missing provider.
+//
+// Returns string which is the hint text.
+func providerEnableHint(providerName string) string {
+	switch providerName {
+	case "markdown":
+		return "pass piko.WithMarkdownParser(...) to piko.New()."
+	default:
+		return fmt.Sprintf("register a provider named %q with piko.New().", providerName)
+	}
 }
 
 // WithCompilationLogSandboxFactory sets the sandbox factory the compilation log store
@@ -1324,6 +1382,18 @@ func WithResolver(resolver resolver_domain.ResolverPort) AnnotationOption {
 	}
 }
 
+// WithSourceReader makes this request read source files through reader instead of the
+// service's reader.
+//
+// Takes reader (FSReaderPort) which reads the sources, typically a per-build snapshot.
+//
+// Returns AnnotationOption which applies it.
+func WithSourceReader(reader FSReaderPort) AnnotationOption {
+	return func(opts *annotationOptions) {
+		opts.sourceReader = reader
+	}
+}
+
 // WithChangedComponents limits a fast-path rebuild to only the specified components
 // (identified by their hashed names).
 //
@@ -1359,46 +1429,6 @@ func WithChangedEntryPoints(entryPoints []annotator_dto.EntryPoint) AnnotationOp
 	return func(opts *annotationOptions) {
 		opts.changedEntryPoints = entryPoints
 	}
-}
-
-// resolveChangedEntryPoints maps requested entry points to the component hashes that
-// restrict annotation.
-//
-// Takes options (*annotationOptions) which is updated in place.
-// Takes graph (*annotator_dto.ComponentGraph) which maps source paths to hashed names.
-func (s *AnnotatorService) resolveChangedEntryPoints(ctx context.Context, options *annotationOptions, graph *annotator_dto.ComponentGraph) {
-	if options.changedComponents != nil || len(options.changedEntryPoints) == 0 || graph == nil {
-		return
-	}
-	ctx, l := logger_domain.From(ctx, log)
-
-	resolver := s.getEffectiveResolver(options)
-	changed := make(map[string]bool, len(options.changedEntryPoints))
-	for _, entryPoint := range options.changedEntryPoints {
-		path := entryPoint.Path
-		if entryPoint.VirtualPageSource != nil && entryPoint.VirtualPageSource.TemplatePath != "" {
-			path = entryPoint.VirtualPageSource.TemplatePath
-		}
-		if !filepath.IsAbs(path) {
-			resolved, err := resolver.ResolvePKPath(ctx, path, "")
-			if err != nil {
-				continue
-			}
-			path = resolved
-		}
-		if hashedName, ok := graph.PathToHashedName[path]; ok {
-			changed[hashedName] = true
-		}
-	}
-
-	if len(changed) == 0 {
-		l.Internal("No changed entry point matched a component; annotating every component")
-		return
-	}
-	l.Internal("Scoped annotation to the changed entry points",
-		logger_domain.Int("targeted_components", len(changed)),
-		logger_domain.Int("total_components", len(graph.Components)))
-	options.changedComponents = changed
 }
 
 // newPhase1Result creates a Phase1IntrospectionResult with fields in a set order.

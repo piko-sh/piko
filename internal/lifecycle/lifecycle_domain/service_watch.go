@@ -28,9 +28,12 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pathutil"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/goroutine"
@@ -100,7 +103,7 @@ func (ls *lifecycleService) handleFileEvent(ctx context.Context, event lifecycle
 		return
 	}
 
-	if isCoreSourceFile(change.relPath, &ls.pathsConfig) {
+	if ls.sourceClassifier().IsCoreSource(change.relPath) {
 		ls.handleCoreSourceChange(ctx, change, initialSeed)
 		return
 	}
@@ -111,14 +114,15 @@ func (ls *lifecycleService) handleFileEvent(ctx context.Context, event lifecycle
 // maybeHandleStyleDependencyChange rebuilds components that import the changed
 // stylesheet.
 //
-// The style lookup uses styleDepsMu, and queued rebuilds are tracked by rebuildWG.
+// The style lookup reads the coordinator's record, and queued rebuilds are tracked by
+// rebuildWG.
 //
 // Takes event (lifecycle_dto.FileEvent) which describes the file system event.
 //
 // Returns bool which is true when the event was handled as a stylesheet dependency
 // change.
 func (ls *lifecycleService) maybeHandleStyleDependencyChange(ctx context.Context, event lifecycle_dto.FileEvent) bool {
-	if !strings.HasSuffix(strings.ToLower(event.Path), ".css") {
+	if !pathutil.HasSuffixFold(event.Path, ".css") {
 		return false
 	}
 	importers := ls.importersOfStyle(event.Path)
@@ -163,7 +167,7 @@ func (ls *lifecycleService) buildFileEvent(ctx context.Context, event lifecycle_
 	}
 	relPathSlash := filepath.ToSlash(relPath)
 
-	if !isRelevantFileForProcessing(relPathSlash, &ls.pathsConfig) {
+	if !ls.sourceClassifier().IsRelevant(relPathSlash) {
 		l.Trace("Ignoring event for irrelevant file")
 		return fileEvent{}, false
 	}
@@ -213,8 +217,12 @@ func (ls *lifecycleService) handleCoreSourceChange(ctx context.Context, change f
 		return
 	}
 
-	isPageRemoval := isRemovalEvent(change.event.Type) && strings.HasSuffix(strings.ToLower(change.relPath), ".pk")
-	isPageCreate := change.event.Type == lifecycle_dto.FileEventTypeCreate && strings.HasSuffix(strings.ToLower(change.relPath), ".pk")
+	isPage := pathutil.HasSuffixFold(change.relPath, ".pk")
+	isPageRemoval := isPage && isRemovalEvent(change.event.Type)
+	isPageCreate := isPage && change.event.Type == lifecycle_dto.FileEventTypeCreate
+	if isPage && !isPageRemoval && ls.publisher != nil {
+		ls.publisher.restorePage(change.relPath)
+	}
 
 	if ls.interpretedOrchestrator != nil && ls.interpretedOrchestrator.IsInitialised() && ls.coordinatorService != nil {
 		if isPageRemoval {
@@ -226,13 +234,7 @@ func (ls *lifecycleService) handleCoreSourceChange(ctx context.Context, change f
 	}
 
 	if isPageRemoval {
-		ls.removeComponentStyleDeps(change.relPath)
-	}
-
-	if ls.buildCacheInvalidator != nil {
-		l.Trace("Core source file changed, invalidating JIT build cache.")
-		ls.buildCacheInvalidator.InvalidateBuildCache()
-		return
+		ls.forgetComponentStyles(change.relPath)
 	}
 
 	if ls.coordinatorService != nil {
@@ -269,13 +271,11 @@ func (ls *lifecycleService) handlePageRemoval(ctx context.Context, relPath strin
 	l.Internal("Page removed, cleaning up dependencies and reloading routes",
 		logger_domain.String(fieldPath, relPath))
 
-	ls.removeComponentStyleDeps(relPath)
+	ls.forgetComponentStyles(relPath)
 
-	if ls.interpretedOrchestrator != nil && ls.interpretedOrchestrator.IsInitialised() {
-		ls.interpretedOrchestrator.RemoveComponent(ctx, relPath)
-
-		if runner := ls.currentRunnerSnapshot(); ls.routerManager != nil && runner != nil {
-			ls.reloadRoutesIfNeeded(ctx, runner)
+	if ls.publisher != nil {
+		if err := ls.publisher.removePage(ctx, relPath); err != nil {
+			l.Error("Failed to reload routes after a page was removed", logger_domain.Error(err))
 		}
 	}
 }
@@ -375,8 +375,8 @@ func (ls *lifecycleService) upsertAssetArtefact(ctx context.Context, change file
 	}
 	defer func() { _ = file.Close() }()
 
-	profiles := GetProfilesForFile(change.artefactID, ResolverModuleName(ls.resolver), nil)
-	normalisedID := NormaliseAssetArtefactID(change.artefactID)
+	profiles := assetprofile_domain.GetProfilesForFile(change.artefactID, ResolverModuleName(ls.resolver))
+	normalisedID := assetprofile_domain.NormaliseAssetArtefactID(change.artefactID)
 	_, err = ls.registryService.UpsertArtefact(ctx, normalisedID, change.relPath, file, "local_disk_cache", profiles,
 		registry_domain.WithProfileMerge())
 	if err != nil {
@@ -390,24 +390,11 @@ func (ls *lifecycleService) upsertAssetArtefact(ctx context.Context, change file
 func (ls *lifecycleService) deleteAssetArtefact(ctx context.Context, change fileEvent) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	normalisedID := NormaliseAssetArtefactID(change.artefactID)
+	normalisedID := assetprofile_domain.NormaliseAssetArtefactID(change.artefactID)
 	err := ls.registryService.DeleteArtefact(ctx, normalisedID)
 	if err != nil && !errors.Is(err, registry_domain.ErrArtefactNotFound) {
 		l.Error("Failed to delete asset artefact", logger_domain.Error(err))
 	}
-}
-
-// componentType represents the kind of component file, such as page, partial, or email
-// template.
-type componentType struct {
-	// isPage indicates whether the component is a page template.
-	isPage bool
-
-	// isPartial indicates the file is in the partials source folder.
-	isPartial bool
-
-	// isEmail indicates whether the component is an email template.
-	isEmail bool
 }
 
 // updateBuildContext adds or removes entry points based on file events.
@@ -419,77 +406,53 @@ type componentType struct {
 //
 // Concurrency: A mutex protects build-context updates.
 func (ls *lifecycleService) updateBuildContext(ctx context.Context, event lifecycle_dto.FileEvent, relPath string) {
-	if ls.resolver == nil || !strings.HasSuffix(strings.ToLower(relPath), ".pk") {
+	if ls.resolver == nil || !pathutil.HasSuffixFold(relPath, ".pk") {
 		return
 	}
 
-	compType := ls.determineComponentType(relPath)
-	if !compType.isPage && !compType.isPartial && !compType.isEmail {
+	entryPoint, _, ok, err := ls.sourceClassifier().Classify(relPath)
+	if err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn("Ignoring a source file whose name is not a valid entry point",
+			logger_domain.String(fieldPath, relPath), logger_domain.Error(err))
 		return
 	}
-
-	entryPointPath := filepath.ToSlash(filepath.Join(ls.resolver.GetModuleName(), relPath))
+	if !ok {
+		return
+	}
 
 	ls.mu.Lock()
 	defer ls.mu.Unlock()
 
 	switch event.Type {
 	case lifecycle_dto.FileEventTypeCreate:
-		ls.addEntryPointIfNotExists(ctx, entryPointPath, compType)
+		ls.addEntryPointIfNotExists(ctx, entryPoint)
 	case lifecycle_dto.FileEventTypeRemove, lifecycle_dto.FileEventTypeRename:
-		ls.removeEntryPoint(entryPointPath)
+		ls.removeEntryPoint(entryPoint.Path)
 	case lifecycle_dto.FileEventTypeWrite:
 	default:
 		_, l := logger_domain.From(ctx, log)
 		l.Warn("Unknown file event type for component change",
 			logger_domain.Int("event_type", int(event.Type)),
-			logger_domain.String("path", entryPointPath))
+			logger_domain.String("path", entryPoint.Path))
 	}
-}
-
-// determineComponentType determines the type of component based on its path.
-//
-// Takes relPath (string) which is the relative path to check against configured source
-// directories.
-//
-// Returns componentType which indicates whether the path matches a page, partial, or
-// email source directory.
-func (ls *lifecycleService) determineComponentType(relPath string) componentType {
-	paths := &ls.pathsConfig
-	var ct componentType
-
-	if paths.PagesSourceDir != "" && hasPrefix(relPath, paths.PagesSourceDir) {
-		ct.isPage = true
-	} else if paths.PartialsSourceDir != "" && hasPrefix(relPath, paths.PartialsSourceDir) {
-		ct.isPartial = true
-	} else if paths.EmailsSourceDir != "" && hasPrefix(relPath, paths.EmailsSourceDir) {
-		ct.isEmail = true
-	}
-
-	return ct
 }
 
 // addEntryPointIfNotExists adds an entry point if it is not already present.
 //
 // Callers must hold ls.mu.
 //
-// Takes entryPointPath (string) which specifies the path of the entry point.
-// Takes compType (componentType) which describes the component type.
-func (ls *lifecycleService) addEntryPointIfNotExists(ctx context.Context, entryPointPath string, compType componentType) {
-	for _, ep := range ls.entryPoints {
-		if ep.Path == entryPointPath {
-			return
-		}
+// Takes entryPoint (annotator_dto.EntryPoint) which is the classified entry point.
+func (ls *lifecycleService) addEntryPointIfNotExists(ctx context.Context, entryPoint annotator_dto.EntryPoint) {
+	if slices.ContainsFunc(ls.entryPoints, func(existing annotator_dto.EntryPoint) bool {
+		return existing.Path == entryPoint.Path
+	}) {
+		return
 	}
 
 	_, l := logger_domain.From(ctx, log)
 	l.Trace("New component file created, adding to entry points.",
-		logger_domain.String(fieldPath, entryPointPath))
-	entryPoint := annotator_dto.EntryPoint{}
-	entryPoint.Path = entryPointPath
-	entryPoint.IsPage = compType.isPage
-	entryPoint.IsEmail = compType.isEmail
-	entryPoint.IsPublic = compType.isPage
+		logger_domain.String(fieldPath, entryPoint.Path))
 	ls.entryPoints = append(ls.entryPoints, entryPoint)
 }
 
@@ -579,9 +542,8 @@ func (ls *lifecycleService) runTargetedRebuild(ctx context.Context, changedLabel
 		logger_domain.String("changed", changedLabel),
 		logger_domain.Int("affected_count", len(targetedEntryPoints)))
 
-	result, err := ls.coordinatorService.GetOrBuildProject(ctx, targetedEntryPoints,
-		coordinator_domain.WithCausationID(fmt.Sprintf("targeted:%s", changedLabel)),
-		coordinator_domain.WithTargeted(ls.GetEntryPoints()))
+	outcome, err := ls.coordinatorService.GetOrBuildGeneration(ctx,
+		coordinator_dto.NewTargetedBuild(targetedEntryPoints, ls.GetEntryPoints(), fmt.Sprintf("targeted:%s", changedLabel)))
 	if errors.Is(err, coordinator_domain.ErrBuildInvalidated) || (err != nil && ctx.Err() != nil) {
 		l.Internal("Targeted rebuild abandoned; the build was invalidated or the service is stopping",
 			logger_domain.String(fieldPath, changedLabel),
@@ -596,26 +558,7 @@ func (ls *lifecycleService) runTargetedRebuild(ctx context.Context, changedLabel
 		return
 	}
 
-	if err := ls.interpretedOrchestrator.MarkComponentsDirty(ctx, result); err != nil {
-		l.Error("Failed to mark components dirty after targeted rebuild",
-			logger_domain.Error(err))
-		return
-	}
-
-	if err := ls.interpretedOrchestrator.ProactiveRecompile(ctx); err != nil {
-		l.Error("Proactive recompile failed after targeted rebuild",
-			logger_domain.Error(err))
-	}
-
-	if reloadRoutes {
-		if runner := ls.currentRunnerSnapshot(); ls.routerManager != nil && runner != nil {
-			ls.reloadRoutesIfNeeded(ctx, runner)
-		}
-	}
-
-	if ls.devEventNotifier != nil {
-		ls.devEventNotifier.NotifyRebuildComplete(ctx, allPaths)
-	}
+	ls.publishBuild(ctx, newTargetedUpdate(outcome.Result, outcome.Generation, allPaths, reloadRoutes))
 
 	l.Internal("Targeted rebuild complete",
 		logger_domain.String("changed", changedLabel))

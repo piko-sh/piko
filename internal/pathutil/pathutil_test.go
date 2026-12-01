@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestRelWithin(t *testing.T) {
@@ -103,4 +104,14 @@ func TestContains(t *testing.T) {
 	assert.True(t, Contains("/work/polite", "/work/polite/x.pk"))
 	assert.False(t, Contains("/work/polite", "/work/politeperch/x.pk"))
 	assert.False(t, Contains("", "/work/polite/x.pk"))
+}
+
+func TestHasSuffixFold(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, HasSuffixFold("components/MyButton.PKC", ".pkc"))
+	assert.True(t, HasSuffixFold("page.pk", ".pk"))
+	assert.False(t, HasSuffixFold("page.pkx", ".pk"))
+	assert.False(t, HasSuffixFold("k", ".pk"), "shorter than the suffix")
+	allocbudget.Assert(t, allocbudget.Budget{Allocs: 0, Runs: 10}, func() { _ = HasSuffixFold("/Users/Me/Site/Page.PK", ".pk") })
 }

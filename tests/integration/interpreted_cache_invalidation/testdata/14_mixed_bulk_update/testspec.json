@@ -13,7 +13,7 @@
     {
       "stage": 1,
       "description": "Simultaneous change to about.pk AND nav.pk - should rebuild nav + home (imports nav) + about (directly changed), NOT contact",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["pages/about.pk", "partials/nav.pk", "pages/home.pk"],
       "expectTier1Hit": true,
       "expectFastPath": true,

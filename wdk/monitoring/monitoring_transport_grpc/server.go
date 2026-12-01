@@ -73,8 +73,8 @@ type ServerOption func(*ServerConfig)
 
 // Server wraps a gRPC server for monitoring services.
 type Server struct {
-	// deps holds the monitoring dependencies injected into the server.
-	deps monitoring_domain.MonitoringDeps
+	// dependencies holds the monitoring dependencies injected into the server.
+	dependencies monitoring_domain.MonitoringDependencies
 
 	// grpcServer is the underlying gRPC server instance.
 	grpcServer *grpc.Server
@@ -89,16 +89,17 @@ type Server struct {
 
 // serviceRegistrar is a function type that registers gRPC services on a server. This is
 // package-private; external users go through Transport().
-type serviceRegistrar func(server *grpc.Server, deps monitoring_domain.MonitoringDeps)
+type serviceRegistrar func(server *grpc.Server, dependencies monitoring_domain.MonitoringDependencies)
 
 // NewServer creates a new monitoring gRPC server.
 //
-// Takes deps (MonitoringDeps) which provides access to inspectors and telemetry.
+// Takes dependencies (monitoring_domain.MonitoringDependencies) which provides access to
+// inspectors and telemetry.
 // Takes registrar (serviceRegistrar) which registers the gRPC services.
-// Takes opts (...ServerOption) for configuration.
+// Takes opts (...ServerOption) which configures the gRPC server.
 //
-// Returns *Server ready to be started.
-func NewServer(deps monitoring_domain.MonitoringDeps, registrar serviceRegistrar, opts ...ServerOption) *Server {
+// Returns *Server which is ready to serve monitoring requests.
+func NewServer(dependencies monitoring_domain.MonitoringDependencies, registrar serviceRegistrar, opts ...ServerOption) *Server {
 	config := ServerConfig{
 		Address:          ":9091",
 		EnableReflection: true,
@@ -132,12 +133,12 @@ func NewServer(deps monitoring_domain.MonitoringDeps, registrar serviceRegistrar
 	server := &Server{
 		grpcServer:    grpcServer,
 		config:        config,
-		deps:          deps,
+		dependencies:  dependencies,
 		actualAddress: atomic.Pointer[string]{},
 	}
 
 	if registrar != nil {
-		registrar(grpcServer, deps)
+		registrar(grpcServer, dependencies)
 	}
 
 	if config.EnableReflection {

@@ -145,8 +145,8 @@ var (
 	_ lsp_domain.LSPServerPort = (*tcpAdapter)(nil)
 )
 
-// TCPAdapterDeps holds the dependencies for creating a TCP adapter.
-type TCPAdapterDeps struct {
+// TCPAdapterDependencies holds the dependencies for creating a TCP adapter.
+type TCPAdapterDependencies struct {
 	// Resolver finds symbol definitions for LSP operations.
 	Resolver resolver_domain.ResolverPort
 
@@ -357,7 +357,7 @@ func (a *tcpAdapter) handleConnection(ctx context.Context, conn net.Conn) {
 	stream := jsonrpc2.NewStream(capped)
 	formatter := formatter_domain.NewFormatterService()
 
-	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDeps{
+	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDependencies{
 		Coordinator:          a.coordinatorService,
 		Resolver:             a.resolver,
 		TypeInspectorManager: a.typeInspectorManager,
@@ -408,59 +408,60 @@ func logConnectionClose(ctx context.Context, remoteAddr string, connErr error) {
 	}
 }
 
-// NewTCPAdapter creates a new TCP adapter for the LSP server.
+// NewTCPAdapter configures the TCP language server.
 //
-// Takes deps (TCPAdapterDeps) which provides all dependencies the LSP server needs.
-// Optional knobs (MaxMessageBytes, MaxConcurrentConnections, ConnectionInactivityTimeout)
-// fall back to high defaults when zero or negative.
+// Nonpositive message size, connection count and inactivity limits use their defaults.
+//
+// Takes dependencies (TCPAdapterDependencies) which supplies the language services,
+// listener address and connection limits.
 //
 // Returns lsp_domain.LSPServerPort which is the configured adapter ready for use.
-// Returns error when any required dependency field in deps is nil, including
+// Returns error when any required dependency field in dependencies is nil, including
 // CoordinatorService, Resolver, TypeInspectorManager, DocCache, LSPReader, or
 // PathsConfig.
-func NewTCPAdapter(deps TCPAdapterDeps) (lsp_domain.LSPServerPort, error) {
+func NewTCPAdapter(dependencies TCPAdapterDependencies) (lsp_domain.LSPServerPort, error) {
 	switch {
-	case deps.CoordinatorService == nil:
+	case dependencies.CoordinatorService == nil:
 		return nil, errors.New("NewTCPAdapter: coordinatorService cannot be nil")
-	case deps.Resolver == nil:
+	case dependencies.Resolver == nil:
 		return nil, errors.New("NewTCPAdapter: resolver cannot be nil")
-	case deps.TypeInspectorManager == nil:
+	case dependencies.TypeInspectorManager == nil:
 		return nil, errors.New("NewTCPAdapter: typeInspectorManager cannot be nil")
-	case deps.DocCache == nil:
+	case dependencies.DocCache == nil:
 		return nil, errors.New("NewTCPAdapter: docCache cannot be nil")
-	case deps.LSPReader == nil:
+	case dependencies.LSPReader == nil:
 		return nil, errors.New("NewTCPAdapter: lspReader cannot be nil")
-	case deps.PathsConfig == nil:
+	case dependencies.PathsConfig == nil:
 		return nil, errors.New("NewTCPAdapter: pathsConfig cannot be nil")
 	}
 
-	maxMessageBytes := deps.MaxMessageBytes
+	maxMessageBytes := dependencies.MaxMessageBytes
 	if maxMessageBytes <= 0 {
 		maxMessageBytes = defaultMaxLSPMessageBytes
 	}
 
-	maxConnections := deps.MaxConcurrentConnections
+	maxConnections := dependencies.MaxConcurrentConnections
 	if maxConnections <= 0 {
 		maxConnections = DefaultMaxConcurrentLSPConnections
 	}
 
-	inactivity := deps.ConnectionInactivityTimeout
+	inactivity := dependencies.ConnectionInactivityTimeout
 	if inactivity <= 0 {
 		inactivity = defaultLSPConnectionInactivityTimeout
 	}
 
 	return &tcpAdapter{
-		addr:                        deps.Addr,
-		coordinatorService:          deps.CoordinatorService,
-		resolver:                    deps.Resolver,
-		typeInspectorManager:        deps.TypeInspectorManager,
-		docCache:                    deps.DocCache,
-		lspReader:                   deps.LSPReader,
-		pathsConfig:                 deps.PathsConfig,
-		goplsManager:                deps.GoplsManager,
-		formattingEnabled:           deps.FormattingEnabled,
-		goplsBridgeEnabled:          deps.GoplsBridgeEnabled,
-		serverVersion:               deps.ServerVersion,
+		addr:                        dependencies.Addr,
+		coordinatorService:          dependencies.CoordinatorService,
+		resolver:                    dependencies.Resolver,
+		typeInspectorManager:        dependencies.TypeInspectorManager,
+		docCache:                    dependencies.DocCache,
+		lspReader:                   dependencies.LSPReader,
+		pathsConfig:                 dependencies.PathsConfig,
+		goplsManager:                dependencies.GoplsManager,
+		formattingEnabled:           dependencies.FormattingEnabled,
+		goplsBridgeEnabled:          dependencies.GoplsBridgeEnabled,
+		serverVersion:               dependencies.ServerVersion,
 		maxMessageBytes:             maxMessageBytes,
 		connectionInactivityTimeout: inactivity,
 		connectionSemaphore:         make(chan struct{}, maxConnections),

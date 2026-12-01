@@ -307,19 +307,19 @@ func TestHealthRenderer_IsExpandable(t *testing.T) {
 }
 
 func TestSortHealthDependencies(t *testing.T) {
-	deps := []*HealthStatus{
+	dependencies := []*HealthStatus{
 		{Name: "zebra"},
 		{Name: "alpha"},
 		{Name: "beta"},
 	}
 
-	sorted := sortHealthDependencies(deps)
+	sorted := sortHealthDependencies(dependencies)
 
 	if sorted[0].Name != "alpha" || sorted[1].Name != "beta" || sorted[2].Name != "zebra" {
 		t.Error("expected sorted by name")
 	}
 
-	if deps[0].Name != "zebra" {
+	if dependencies[0].Name != "zebra" {
 		t.Error("original slice should not be modified")
 	}
 }

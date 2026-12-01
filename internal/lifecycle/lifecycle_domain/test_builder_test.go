@@ -28,14 +28,14 @@ import (
 )
 
 type lifecycleTestBuilder struct {
-	mockClock *clock.MockClock
-	deps      LifecycleServiceDeps
+	mockClock    *clock.MockClock
+	dependencies LifecycleServiceDependencies
 }
 
 func newLifecycleTestBuilder() *lifecycleTestBuilder {
 
 	return &lifecycleTestBuilder{
-		deps: LifecycleServiceDeps{
+		dependencies: LifecycleServiceDependencies{
 			PathsConfig: LifecyclePathsConfig{
 				BaseDir: "/test",
 			},
@@ -45,76 +45,61 @@ func newLifecycleTestBuilder() *lifecycleTestBuilder {
 }
 
 func (b *lifecycleTestBuilder) WithWebsiteConfig(wc config.WebsiteConfig) *lifecycleTestBuilder {
-	b.deps.WebsiteConfig = wc
+	b.dependencies.WebsiteConfig = wc
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithBaseDir(baseDir string) *lifecycleTestBuilder {
-	b.deps.PathsConfig.BaseDir = baseDir
+	b.dependencies.PathsConfig.BaseDir = baseDir
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithFileSystem(fs FileSystem) *lifecycleTestBuilder {
-	b.deps.FileSystem = fs
+	b.dependencies.FileSystem = fs
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithMockFileSystem() *lifecycleTestBuilder {
-	b.deps.FileSystem = NewMockFileSystem()
+	b.dependencies.FileSystem = NewMockFileSystem()
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithWatcher(watcher FileSystemWatcher) *lifecycleTestBuilder {
-	b.deps.WatcherAdapter = watcher
+	b.dependencies.WatcherAdapter = watcher
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithMockWatcher() *lifecycleTestBuilder {
-	b.deps.WatcherAdapter = &MockFileSystemWatcher{}
+	b.dependencies.WatcherAdapter = &MockFileSystemWatcher{}
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithAssetPipeline(pipeline AssetPipelinePort) *lifecycleTestBuilder {
-	b.deps.AssetPipeline = pipeline
-	return b
-}
-
-func (b *lifecycleTestBuilder) WithBuildCacheInvalidator(invalidator BuildCacheInvalidator) *lifecycleTestBuilder {
-	b.deps.BuildCacheInvalidator = invalidator
+	b.dependencies.AssetPipeline = pipeline
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithInterpretedOrchestrator(orchestrator InterpretedBuildOrchestrator) *lifecycleTestBuilder {
-	b.deps.InterpretedOrchestrator = orchestrator
-	return b
-}
-
-func (b *lifecycleTestBuilder) WithTemplaterService(service TemplaterRunnerSwapper) *lifecycleTestBuilder {
-	b.deps.TemplaterService = service
-	return b
-}
-
-func (b *lifecycleTestBuilder) WithRouterManager(manager RouterReloadNotifier) *lifecycleTestBuilder {
-	b.deps.RouterManager = manager
+	b.dependencies.InterpretedOrchestrator = orchestrator
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithClock(clk clock.Clock) *lifecycleTestBuilder {
-	b.deps.Clock = clk
+	b.dependencies.Clock = clk
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithMockClock() *lifecycleTestBuilder {
 	mockClock := clock.NewMockClock(time.Now())
 	b.mockClock = mockClock
-	b.deps.Clock = mockClock
+	b.dependencies.Clock = mockClock
 	return b
 }
 
 func (b *lifecycleTestBuilder) WithMockClockAt(t time.Time) *lifecycleTestBuilder {
 	mockClock := clock.NewMockClock(t)
 	b.mockClock = mockClock
-	b.deps.Clock = mockClock
+	b.dependencies.Clock = mockClock
 	return b
 }
 
@@ -123,17 +108,17 @@ func (b *lifecycleTestBuilder) GetMockClock() *clock.MockClock {
 }
 
 func (b *lifecycleTestBuilder) Build() LifecycleService {
-	return NewLifecycleService(&b.deps)
+	return NewLifecycleService(&b.dependencies)
 }
 
 func (b *lifecycleTestBuilder) BuildInternal(t *testing.T) *lifecycleService {
 	t.Helper()
-	service := NewLifecycleService(&b.deps)
+	service := NewLifecycleService(&b.dependencies)
 	ls, ok := service.(*lifecycleService)
 	require.True(t, ok, "expected *lifecycleService")
 	return ls
 }
 
-func (b *lifecycleTestBuilder) GetDeps() *LifecycleServiceDeps {
-	return &b.deps
+func (b *lifecycleTestBuilder) GetDependencies() *LifecycleServiceDependencies {
+	return &b.dependencies
 }

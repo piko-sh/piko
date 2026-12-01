@@ -70,12 +70,12 @@ func TestNoOpComponentCache(t *testing.T) {
 			return expected, nil
 		}
 
-		result1, err1 := cache.GetOrSet(context.Background(), "key1", loader)
+		result1, err1 := cache.GetOrSet(t.Context(), "key1", loader)
 		require.NoError(t, err1)
 		assert.Equal(t, expected, result1)
 		assert.Equal(t, 1, loaderCalled)
 
-		result2, err2 := cache.GetOrSet(context.Background(), "key1", loader)
+		result2, err2 := cache.GetOrSet(t.Context(), "key1", loader)
 		require.NoError(t, err2)
 		assert.Equal(t, expected, result2)
 		assert.Equal(t, 2, loaderCalled)
@@ -89,7 +89,7 @@ func TestNoOpComponentCache(t *testing.T) {
 			return nil, expectedErr
 		}
 
-		result, err := cache.GetOrSet(context.Background(), "key1", loader)
+		result, err := cache.GetOrSet(t.Context(), "key1", loader)
 		assert.Nil(t, result)
 		assert.ErrorIs(t, err, expectedErr)
 	})
@@ -110,14 +110,14 @@ func TestInMemoryFSReader(t *testing.T) {
 		}
 		reader := NewInMemoryFSReader(files)
 
-		content, err := reader.ReadFile(context.Background(), "test.txt")
+		content, err := reader.ReadFile(t.Context(), "test.txt")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("hello world"), content)
 	})
 
 	t.Run("returns error for missing file", func(t *testing.T) {
 		reader := NewInMemoryFSReader(map[string]string{})
-		_, err := reader.ReadFile(context.Background(), "missing.txt")
+		_, err := reader.ReadFile(t.Context(), "missing.txt")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "file not found")
 	})
@@ -126,7 +126,7 @@ func TestInMemoryFSReader(t *testing.T) {
 		reader := NewInMemoryFSReader(map[string]string{})
 		reader.AddFile("new.txt", []byte("new content"))
 
-		content, err := reader.ReadFile(context.Background(), "new.txt")
+		content, err := reader.ReadFile(t.Context(), "new.txt")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("new content"), content)
 	})
@@ -140,7 +140,7 @@ func TestInMemoryFSWriter(t *testing.T) {
 
 	t.Run("WriteFile stores content", func(t *testing.T) {
 		writer := NewInMemoryFSWriter()
-		err := writer.WriteFile(context.Background(), "test.txt", []byte("content"))
+		err := writer.WriteFile(t.Context(), "test.txt", []byte("content"))
 		require.NoError(t, err)
 
 		content, ok := writer.GetWrittenFile("test.txt")
@@ -150,7 +150,7 @@ func TestInMemoryFSWriter(t *testing.T) {
 
 	t.Run("Clear removes all files", func(t *testing.T) {
 		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(context.Background(), "file1.txt", []byte("content1"))
+		_ = writer.WriteFile(t.Context(), "file1.txt", []byte("content1"))
 		writer.Clear()
 
 		files := writer.GetWrittenFiles()
@@ -159,8 +159,8 @@ func TestInMemoryFSWriter(t *testing.T) {
 
 	t.Run("RemoveAll removes children", func(t *testing.T) {
 		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(context.Background(), "dir/file1.txt", []byte("content1"))
-		_ = writer.WriteFile(context.Background(), "other.txt", []byte("other"))
+		_ = writer.WriteFile(t.Context(), "dir/file1.txt", []byte("content1"))
+		_ = writer.WriteFile(t.Context(), "other.txt", []byte("other"))
 
 		err := writer.RemoveAll("dir")
 		require.NoError(t, err)
@@ -227,7 +227,7 @@ func TestInMemoryFSReader_ReadFile_PathNormalisation(t *testing.T) {
 			"pages/index.pk": "<p>hello</p>",
 		})
 
-		content, err := reader.ReadFile(context.Background(), "/pages/index.pk")
+		content, err := reader.ReadFile(t.Context(), "/pages/index.pk")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("<p>hello</p>"), content)
 	})
@@ -239,7 +239,7 @@ func TestInMemoryFSReader_ReadFile_PathNormalisation(t *testing.T) {
 			"/pages/index.pk": "<p>hello</p>",
 		})
 
-		content, err := reader.ReadFile(context.Background(), "pages/index.pk")
+		content, err := reader.ReadFile(t.Context(), "pages/index.pk")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("<p>hello</p>"), content)
 	})
@@ -251,7 +251,7 @@ func TestInMemoryFSReader_ReadFile_PathNormalisation(t *testing.T) {
 			"pages/index.pk": "<p>hello</p>",
 		})
 
-		content, err := reader.ReadFile(context.Background(), "pages//index.pk")
+		content, err := reader.ReadFile(t.Context(), "pages//index.pk")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("<p>hello</p>"), content)
 	})
@@ -263,7 +263,7 @@ func TestInMemoryFSReader_ReadFile_PathNormalisation(t *testing.T) {
 			"pages/index.pk": "<p>hello</p>",
 		})
 
-		content, err := reader.ReadFile(context.Background(), "pages/./index.pk")
+		content, err := reader.ReadFile(t.Context(), "pages/./index.pk")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("<p>hello</p>"), content)
 	})
@@ -280,7 +280,7 @@ func TestInMemoryFSReaderFromBytes(t *testing.T) {
 		})
 		require.NotNil(t, reader)
 
-		content, err := reader.ReadFile(context.Background(), "file.txt")
+		content, err := reader.ReadFile(t.Context(), "file.txt")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("content"), content)
 	})
@@ -321,9 +321,9 @@ func TestInMemoryFSWriter_ReadDir(t *testing.T) {
 		t.Parallel()
 
 		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(context.Background(), "src/pages/index.pk", []byte("page"))
-		_ = writer.WriteFile(context.Background(), "src/pages/about.pk", []byte("about"))
-		_ = writer.WriteFile(context.Background(), "src/other.txt", []byte("other"))
+		_ = writer.WriteFile(t.Context(), "src/pages/index.pk", []byte("page"))
+		_ = writer.WriteFile(t.Context(), "src/pages/about.pk", []byte("about"))
+		_ = writer.WriteFile(t.Context(), "src/other.txt", []byte("other"))
 
 		entries, err := writer.ReadDir("src/pages")
 		require.NoError(t, err)
@@ -334,8 +334,8 @@ func TestInMemoryFSWriter_ReadDir(t *testing.T) {
 		t.Parallel()
 
 		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(context.Background(), "src/sub/deep/file.txt", []byte("deep"))
-		_ = writer.WriteFile(context.Background(), "src/top.txt", []byte("top"))
+		_ = writer.WriteFile(t.Context(), "src/sub/deep/file.txt", []byte("deep"))
+		_ = writer.WriteFile(t.Context(), "src/top.txt", []byte("top"))
 
 		entries, err := writer.ReadDir("src")
 		require.NoError(t, err)
@@ -354,9 +354,9 @@ func TestInMemoryFSWriter_ReadDir(t *testing.T) {
 		t.Parallel()
 
 		writer := NewInMemoryFSWriter()
-		_ = writer.WriteFile(context.Background(), "dir/zebra.txt", []byte("z"))
-		_ = writer.WriteFile(context.Background(), "dir/alpha.txt", []byte("a"))
-		_ = writer.WriteFile(context.Background(), "dir/middle.txt", []byte("m"))
+		_ = writer.WriteFile(t.Context(), "dir/zebra.txt", []byte("z"))
+		_ = writer.WriteFile(t.Context(), "dir/alpha.txt", []byte("a"))
+		_ = writer.WriteFile(t.Context(), "dir/middle.txt", []byte("m"))
 
 		entries, err := writer.ReadDir("dir")
 		require.NoError(t, err)
@@ -380,7 +380,7 @@ func TestInMemoryFSWriter_GetWrittenFiles_ReturnsCopy(t *testing.T) {
 	t.Parallel()
 
 	writer := NewInMemoryFSWriter()
-	_ = writer.WriteFile(context.Background(), "test.txt", []byte("content"))
+	_ = writer.WriteFile(t.Context(), "test.txt", []byte("content"))
 
 	files := writer.GetWrittenFiles()
 	files["injected.txt"] = []byte("injected")
@@ -402,7 +402,7 @@ func TestInMemoryFSWriter_RemoveAll_ExactFile(t *testing.T) {
 	t.Parallel()
 
 	writer := NewInMemoryFSWriter()
-	_ = writer.WriteFile(context.Background(), "standalone.txt", []byte("alone"))
+	_ = writer.WriteFile(t.Context(), "standalone.txt", []byte("alone"))
 
 	err := writer.RemoveAll("standalone.txt")
 	require.NoError(t, err)
@@ -460,7 +460,7 @@ func TestNoOpEmitters(t *testing.T) {
 		t.Parallel()
 
 		emitter := NewNoOpCollectionEmitter()
-		path, err := emitter.EmitCollection(context.Background(), "", nil, "")
+		path, err := emitter.EmitCollection(t.Context(), "", nil, "")
 		require.NoError(t, err)
 		assert.Empty(t, path)
 	})
@@ -469,7 +469,7 @@ func TestNoOpEmitters(t *testing.T) {
 		t.Parallel()
 
 		emitter := NewNoOpSearchIndexEmitter()
-		err := emitter.EmitSearchIndex(context.Background(), "", nil, "", nil)
+		err := emitter.EmitSearchIndex(t.Context(), "", nil, "", nil)
 		require.NoError(t, err)
 	})
 
@@ -477,7 +477,7 @@ func TestNoOpEmitters(t *testing.T) {
 		t.Parallel()
 
 		emitter := NewNoOpI18nEmitter()
-		err := emitter.EmitI18n(context.Background(), "")
+		err := emitter.EmitI18n(t.Context(), "")
 		require.NoError(t, err)
 	})
 
@@ -485,7 +485,7 @@ func TestNoOpEmitters(t *testing.T) {
 		t.Parallel()
 
 		generator := NewNoOpActionGenerator()
-		err := generator.GenerateActions(context.Background(), nil, "", "")
+		err := generator.GenerateActions(t.Context(), nil, "", "")
 		require.NoError(t, err)
 	})
 
@@ -493,7 +493,7 @@ func TestNoOpEmitters(t *testing.T) {
 		t.Parallel()
 
 		service := NewNoOpSEOService()
-		err := service.GenerateArtefacts(context.Background(), nil)
+		err := service.GenerateArtefacts(t.Context(), nil)
 		require.NoError(t, err)
 	})
 }
@@ -507,7 +507,7 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 		fsWriter := NewInMemoryFSWriter()
 		emitter := NewInMemoryRegisterEmitter(fsWriter)
 
-		content, err := emitter.Generate(context.Background(), nil)
+		content, err := emitter.Generate(t.Context(), nil)
 		require.NoError(t, err)
 		assert.Contains(t, string(content), "package dist")
 		assert.NotContains(t, string(content), "import (")
@@ -519,7 +519,7 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 		fsWriter := NewInMemoryFSWriter()
 		emitter := NewInMemoryRegisterEmitter(fsWriter)
 
-		content, err := emitter.Generate(context.Background(), []string{
+		content, err := emitter.Generate(t.Context(), []string{
 			"example.com/project/dist/pages/index",
 			"example.com/project/dist/pages/about",
 		})
@@ -538,7 +538,7 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 		fsWriter := NewInMemoryFSWriter()
 		emitter := NewInMemoryRegisterEmitter(fsWriter)
 
-		err := emitter.Emit(context.Background(), "dist/register.go", []string{
+		err := emitter.Emit(t.Context(), "dist/register.go", []string{
 			"example.com/project/dist/pages/index",
 		})
 		require.NoError(t, err)
@@ -556,7 +556,7 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 
 		assert.Nil(t, emitter.GetContent())
 
-		_ = emitter.Emit(context.Background(), "dist/register.go", []string{"pkg/a"})
+		_ = emitter.Emit(t.Context(), "dist/register.go", []string{"pkg/a"})
 		content := emitter.GetContent()
 		assert.NotNil(t, content)
 		assert.Contains(t, string(content), `_ "pkg/a"`)
@@ -724,7 +724,7 @@ func TestInterpreterStub(t *testing.T) {
 		t.Parallel()
 
 		adapter := NewInterpreterAdapter()
-		response, err := adapter.Interpret(context.Background(), nil)
+		response, err := adapter.Interpret(t.Context(), nil)
 		require.Error(t, err)
 		assert.Nil(t, response)
 		assert.Contains(t, err.Error(), "not available in non-WASM builds")
@@ -799,7 +799,7 @@ func TestNoOpComponentCache_Clear(t *testing.T) {
 
 	cache := NewNoOpComponentCache()
 	assert.NotPanics(t, func() {
-		cache.Clear(context.Background())
+		cache.Clear(t.Context())
 	})
 }
 
@@ -863,7 +863,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		err := resolver.DetectLocalModule(context.Background())
+		err := resolver.DetectLocalModule(t.Context())
 		require.NoError(t, err)
 	})
 
@@ -871,7 +871,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		resolved, err := resolver.ResolvePKPath(context.Background(), "example.com/project/pages/index.pk", "")
+		resolved, err := resolver.ResolvePKPath(t.Context(), "example.com/project/pages/index.pk", "")
 		require.NoError(t, err)
 		assert.Equal(t, "pages/index.pk", resolved)
 	})
@@ -880,7 +880,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		resolved, err := resolver.ResolvePKPath(context.Background(), "@/pages/index.pk", "")
+		resolved, err := resolver.ResolvePKPath(t.Context(), "@/pages/index.pk", "")
 		require.NoError(t, err)
 		assert.Equal(t, "pages/index.pk", resolved)
 	})
@@ -889,7 +889,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		resolved, err := resolver.ResolveCSSPath(context.Background(), "@/styles/main.css", "")
+		resolved, err := resolver.ResolveCSSPath(t.Context(), "@/styles/main.css", "")
 		require.NoError(t, err)
 		assert.Equal(t, "styles/main.css", resolved)
 	})
@@ -898,7 +898,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		resolved, err := resolver.ResolveCSSPath(context.Background(), "../styles/main.css", "pages")
+		resolved, err := resolver.ResolveCSSPath(t.Context(), "../styles/main.css", "pages")
 		require.NoError(t, err)
 		assert.Equal(t, "styles/main.css", resolved)
 	})
@@ -907,7 +907,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		resolved, err := resolver.ResolveAssetPath(context.Background(), "example.com/project/assets/logo.png", "")
+		resolved, err := resolver.ResolveAssetPath(t.Context(), "example.com/project/assets/logo.png", "")
 		require.NoError(t, err)
 		assert.Equal(t, "assets/logo.png", resolved)
 	})
@@ -916,7 +916,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		resolved, err := resolver.ResolveAssetPath(context.Background(), "@/assets/logo.png", "")
+		resolved, err := resolver.ResolveAssetPath(t.Context(), "@/assets/logo.png", "")
 		require.NoError(t, err)
 		assert.Equal(t, "assets/logo.png", resolved)
 	})
@@ -941,7 +941,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		dir, err := resolver.GetModuleDir(context.Background(), "github.com/other/module")
+		dir, err := resolver.GetModuleDir(t.Context(), "github.com/other/module")
 		require.Error(t, err)
 		assert.Empty(t, dir)
 		assert.Contains(t, err.Error(), "not available in in-memory resolver")
@@ -951,7 +951,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		modulePath, subpath, err := resolver.FindModuleBoundary(context.Background(), "example.com/project/pages/index")
+		modulePath, subpath, err := resolver.FindModuleBoundary(t.Context(), "example.com/project/pages/index")
 		require.NoError(t, err)
 		assert.Equal(t, "example.com/project", modulePath)
 		assert.Equal(t, "pages/index", subpath)
@@ -961,7 +961,7 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		modulePath, subpath, err := resolver.FindModuleBoundary(context.Background(), "github.com/other/module/pkg")
+		modulePath, subpath, err := resolver.FindModuleBoundary(t.Context(), "github.com/other/module/pkg")
 		require.NoError(t, err)
 		assert.Equal(t, "github.com/other/module", modulePath)
 		assert.Equal(t, "pkg", subpath)
@@ -971,59 +971,10 @@ func TestInMemoryResolver(t *testing.T) {
 		t.Parallel()
 
 		resolver := newInMemoryResolver("example.com/project", "")
-		modulePath, subpath, err := resolver.FindModuleBoundary(context.Background(), "short")
+		modulePath, subpath, err := resolver.FindModuleBoundary(t.Context(), "short")
 		require.NoError(t, err)
 		assert.Equal(t, "short", modulePath)
 		assert.Empty(t, subpath)
-	})
-}
-
-func TestInMemoryCoordinator(t *testing.T) {
-	t.Parallel()
-
-	t.Run("Subscribe returns nil channel and no-op unsubscribe", func(t *testing.T) {
-		t.Parallel()
-
-		coordinator := NewInMemoryCoordinator(nil)
-		channel, unsubscribe := coordinator.Subscribe("test")
-		assert.Nil(t, channel)
-		assert.NotNil(t, unsubscribe)
-		assert.NotPanics(t, func() { unsubscribe() })
-	})
-
-	t.Run("RequestRebuild is no-op", func(t *testing.T) {
-		t.Parallel()
-
-		coordinator := NewInMemoryCoordinator(nil)
-		assert.NotPanics(t, func() {
-			coordinator.RequestRebuild(context.Background(), nil)
-		})
-	})
-
-	t.Run("GetLastSuccessfulBuild returns nil and false", func(t *testing.T) {
-		t.Parallel()
-
-		coordinator := NewInMemoryCoordinator(nil)
-		result, found := coordinator.GetLastSuccessfulBuild()
-		assert.Nil(t, result)
-		assert.False(t, found)
-	})
-
-	t.Run("Invalidate returns nil", func(t *testing.T) {
-		t.Parallel()
-
-		coordinator := NewInMemoryCoordinator(nil)
-		err := coordinator.Invalidate(context.Background())
-		assert.NoError(t, err)
-	})
-
-	t.Run("Shutdown is no-op", func(t *testing.T) {
-		t.Parallel()
-
-		coordinator := NewInMemoryCoordinator(nil)
-		assert.NotPanics(t, func() {
-			coordinator.Shutdown(context.Background())
-		})
 	})
 }
 
@@ -1059,7 +1010,7 @@ func TestRenderAdapter_RenderFromAST_NilAST(t *testing.T) {
 	t.Parallel()
 
 	adapter := NewRenderAdapter()
-	response, err := adapter.RenderFromAST(context.Background(), &wasm_dto.RenderFromASTRequest{
+	response, err := adapter.RenderFromAST(t.Context(), &wasm_dto.RenderFromASTRequest{
 		AST: nil,
 		CSS: "body { colour: red; }",
 	})
@@ -1075,7 +1026,7 @@ func TestRenderAdapter_RenderFromAST_NoRenderer(t *testing.T) {
 	t.Parallel()
 
 	adapter := NewRenderAdapter()
-	response, err := adapter.RenderFromAST(context.Background(), &wasm_dto.RenderFromASTRequest{
+	response, err := adapter.RenderFromAST(t.Context(), &wasm_dto.RenderFromASTRequest{
 		AST: &ast_domain.TemplateAST{},
 	})
 

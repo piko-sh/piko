@@ -284,8 +284,8 @@ type loaderPkg struct {
 	// importPaths is the list of raw import paths from go list.
 	importPaths []string
 
-	// unfinishedDeps is the count of dependencies not yet type-checked.
-	unfinishedDeps atomic.Int32
+	// unfinishedDependencies is the count of dependencies not yet type-checked.
+	unfinishedDependencies atomic.Int32
 
 	// processing guards against double-enqueue.
 	processing atomic.Int32
@@ -547,7 +547,7 @@ func wireImports(pkgMap map[string]*loaderPkg) {
 				lp.Imports[srcPath] = dep
 			}
 		}
-		lp.unfinishedDeps.Store(safeconv.IntToInt32(depCount))
+		lp.unfinishedDependencies.Store(safeconv.IntToInt32(depCount))
 	}
 }
 
@@ -640,7 +640,7 @@ func parseAndTypeCheck(
 	}
 
 	for _, lp := range pkgMap {
-		if lp.unfinishedDeps.Load() == 0 {
+		if lp.unfinishedDependencies.Load() == 0 {
 			st.enqueue(ctx, lp)
 		}
 	}
@@ -649,7 +649,7 @@ func parseAndTypeCheck(
 	return nil
 }
 
-// enqueue starts processing a package once all its deps are ready.
+// enqueue starts processing a package once all its dependencies are ready.
 //
 // Takes lp (*loaderPkg) which is the package to process.
 func (st *typeCheckState) enqueue(ctx context.Context, lp *loaderPkg) {
@@ -664,7 +664,7 @@ func (st *typeCheckState) enqueue(ctx context.Context, lp *loaderPkg) {
 		st.loadSinglePackage(ctx, lp)
 
 		for _, pred := range lp.preds {
-			if pred.unfinishedDeps.Add(-1) == 0 {
+			if pred.unfinishedDependencies.Add(-1) == 0 {
 				st.enqueue(ctx, pred)
 			}
 		}
@@ -881,7 +881,8 @@ func (st *typeCheckState) typeCheckPackage(ctx context.Context, lp *loaderPkg) {
 //
 // Takes initial (bool) which indicates whether this is a root package.
 //
-// Returns *Info which is the type information collector, or nil for deps.
+// Returns *types.Info which collects root-package type information, or is nil for a
+// dependency.
 func newTypesInfo(initial bool) *types.Info {
 	if !initial {
 		return nil

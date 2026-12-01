@@ -13,7 +13,7 @@
     {
       "stage": 1,
       "description": "Template change to card.pk - should rebuild card + home (importer), NOT about",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["partials/card.pk", "pages/home.pk"],
       "expectTier1Hit": true,
       "expectFastPath": true,

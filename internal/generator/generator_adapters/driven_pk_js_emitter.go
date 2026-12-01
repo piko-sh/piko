@@ -25,9 +25,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 )
 
@@ -118,7 +118,7 @@ func (e *PKJSEmitter) EmitJS(
 
 	artefactID := fmt.Sprintf("pk-js/%s.js", cleanPath)
 
-	desiredProfiles := lifecycle_domain.GetProfilesForFile(artefactID, moduleName, nil)
+	desiredProfiles := assetprofile_domain.GetProfilesForFile(artefactID, moduleName)
 
 	blobSourcePath := "pk/" + filepath.Base(cleanPath) + ".js"
 

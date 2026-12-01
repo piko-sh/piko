@@ -93,8 +93,8 @@ func (m *mockTaskDispatcher) IsIdle() bool { return true }
 func (m *mockTaskDispatcher) FailedTasks(_ context.Context) ([]orchestrator_domain.FailedTaskSummary, error) {
 	return nil, nil
 }
-func (m *mockTaskDispatcher) SetBuildTag(_ string) {}
-func (m *mockTaskDispatcher) BuildTag() string     { return "" }
+func (m *mockTaskDispatcher) BeginBuild(_ string) func() { return func() {} }
+func (m *mockTaskDispatcher) BuildTag() string           { return "" }
 
 func TestHandleEvent_MissingArtefactID(t *testing.T) {
 	t.Parallel()
@@ -160,7 +160,7 @@ func TestHandleEvent_FetchArtefactFails(t *testing.T) {
 func TestHandleEvent_ProfileAlreadyReady(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -170,7 +170,7 @@ func TestHandleEvent_ProfileAlreadyReady(t *testing.T) {
 						Name: "thumb",
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
-							DependsOn:      deps,
+							DependsOn:      dependencies,
 						},
 					},
 				},
@@ -198,7 +198,7 @@ func TestHandleEvent_ProfileAlreadyReady(t *testing.T) {
 func TestHandleEvent_DependenciesNotMet(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source", "medium"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source", "medium"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -208,7 +208,7 @@ func TestHandleEvent_DependenciesNotMet(t *testing.T) {
 						Name: "thumb",
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
-							DependsOn:      deps,
+							DependsOn:      dependencies,
 						},
 					},
 				},
@@ -235,7 +235,7 @@ func TestHandleEvent_DependenciesNotMet(t *testing.T) {
 func TestHandleEvent_DispatchesTask(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -246,7 +246,7 @@ func TestHandleEvent_DispatchesTask(t *testing.T) {
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
 							Priority:       registry_dto.PriorityNeed,
-							DependsOn:      deps,
+							DependsOn:      dependencies,
 						},
 					},
 				},
@@ -276,13 +276,13 @@ func TestHandleEvent_DispatchesTask(t *testing.T) {
 func TestHandleEvent_ProfileBuiltAfterSnapshotIsNotDispatched(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	profiles := []registry_dto.NamedProfile{
 		{
 			Name: "thumb",
 			Profile: registry_dto.DesiredProfile{
 				CapabilityName: "resize",
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 			},
 		},
 	}
@@ -318,9 +318,9 @@ func TestHandleEvent_ProfileBuiltAfterSnapshotIsNotDispatched(t *testing.T) {
 func TestArtefactWorkflowBridge_ProfileDispatchRequirement(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	desired := []registry_dto.NamedProfile{
-		{Name: "thumb", Profile: registry_dto.DesiredProfile{CapabilityName: "resize", DependsOn: deps}},
+		{Name: "thumb", Profile: registry_dto.DesiredProfile{CapabilityName: "resize", DependsOn: dependencies}},
 	}
 
 	testCases := []struct {
@@ -377,7 +377,7 @@ func TestArtefactWorkflowBridge_ProfileDispatchRequirement(t *testing.T) {
 func TestHandleEvent_DispatchReturnsDedup(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -387,7 +387,7 @@ func TestHandleEvent_DispatchReturnsDedup(t *testing.T) {
 						Name: "thumb",
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
-							DependsOn:      deps,
+							DependsOn:      dependencies,
 						},
 					},
 				},
@@ -417,7 +417,7 @@ func TestHandleEvent_DispatchReturnsDedup(t *testing.T) {
 func TestHandleEvent_DispatchFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -427,7 +427,7 @@ func TestHandleEvent_DispatchFails(t *testing.T) {
 						Name: "thumb",
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
-							DependsOn:      deps,
+							DependsOn:      dependencies,
 						},
 					},
 				},
@@ -457,7 +457,7 @@ func TestHandleEvent_DispatchFails(t *testing.T) {
 func TestHandleEvent_MultipleProfiles(t *testing.T) {
 	t.Parallel()
 
-	sourceDeps := registry_dto.DependenciesFromSlice([]string{"source"})
+	sourceDependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -468,7 +468,7 @@ func TestHandleEvent_MultipleProfiles(t *testing.T) {
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
 							Priority:       registry_dto.PriorityNeed,
-							DependsOn:      sourceDeps,
+							DependsOn:      sourceDependencies,
 						},
 					},
 					{
@@ -476,7 +476,7 @@ func TestHandleEvent_MultipleProfiles(t *testing.T) {
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "convert",
 							Priority:       registry_dto.PriorityWant,
-							DependsOn:      sourceDeps,
+							DependsOn:      sourceDependencies,
 						},
 					},
 				},
@@ -711,7 +711,7 @@ func TestCompilerExecutor_Execute_Success(t *testing.T) {
 	blobStore := &registry_domain.MockBlobStore{
 		PutFunc: drainReader,
 	}
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	var resultTags registry_dto.Tags
 	resultTags.SetByName("storageBackendId", "default")
 	resultTags.SetByName("mimeType", "image/webp")
@@ -727,7 +727,7 @@ func TestCompilerExecutor_Execute_Success(t *testing.T) {
 						Name: "thumb",
 						Profile: registry_dto.DesiredProfile{
 							CapabilityName: "resize",
-							DependsOn:      deps,
+							DependsOn:      dependencies,
 							ResultingTags:  resultTags,
 						},
 					},
@@ -848,7 +848,7 @@ func TestCompilerExecutor_Execute_SourceVariantNotFound(t *testing.T) {
 func TestCompilerExecutor_Execute_CapabilityFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -856,7 +856,7 @@ func TestCompilerExecutor_Execute_CapabilityFails(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "thumb", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "resize",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 					}},
 				},
 				ActualVariants: []registry_dto.Variant{
@@ -894,7 +894,7 @@ func TestCompilerExecutor_Execute_CapabilityFails(t *testing.T) {
 func TestCompilerExecutor_Execute_GetVariantDataFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -902,7 +902,7 @@ func TestCompilerExecutor_Execute_GetVariantDataFails(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "thumb", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "resize",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 					}},
 				},
 				ActualVariants: []registry_dto.Variant{
@@ -934,7 +934,7 @@ func TestCompilerExecutor_Execute_GetVariantDataFails(t *testing.T) {
 func TestCompilerExecutor_Execute_GetBlobStoreFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	var resultTags registry_dto.Tags
 	resultTags.SetByName("storageBackendId", "default")
 
@@ -946,7 +946,7 @@ func TestCompilerExecutor_Execute_GetBlobStoreFails(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "thumb", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "resize",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 						ResultingTags:  resultTags,
 					}},
 				},
@@ -988,7 +988,7 @@ func TestCompilerExecutor_Execute_GetBlobStoreFails(t *testing.T) {
 func TestCompilerExecutor_Execute_PutBlobFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	var resultTags registry_dto.Tags
 	resultTags.SetByName("storageBackendId", "default")
 	resultTags.SetByName("fileExtension", ".webp")
@@ -1007,7 +1007,7 @@ func TestCompilerExecutor_Execute_PutBlobFails(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "thumb", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "resize",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 						ResultingTags:  resultTags,
 					}},
 				},
@@ -1049,7 +1049,7 @@ func TestCompilerExecutor_Execute_PutBlobFails(t *testing.T) {
 func TestCompilerExecutor_Execute_RenameBlobFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	var resultTags registry_dto.Tags
 	resultTags.SetByName("storageBackendId", "default")
 	resultTags.SetByName("fileExtension", ".webp")
@@ -1069,7 +1069,7 @@ func TestCompilerExecutor_Execute_RenameBlobFails(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "thumb", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "resize",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 						ResultingTags:  resultTags,
 					}},
 				},
@@ -1111,7 +1111,7 @@ func TestCompilerExecutor_Execute_RenameBlobFails(t *testing.T) {
 func TestCompilerExecutor_Execute_AddVariantFails(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	var resultTags registry_dto.Tags
 	resultTags.SetByName("storageBackendId", "default")
 	resultTags.SetByName("mimeType", "image/webp")
@@ -1129,7 +1129,7 @@ func TestCompilerExecutor_Execute_AddVariantFails(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "thumb", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "resize",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 						ResultingTags:  resultTags,
 					}},
 				},
@@ -1239,7 +1239,7 @@ func TestCompilerExecutor_Execute_DesiredProfileNotFound(t *testing.T) {
 func TestCompilerExecutor_Execute_CapabilityFatalError(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -1247,7 +1247,7 @@ func TestCompilerExecutor_Execute_CapabilityFatalError(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "compiled", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "compile-component",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 					}},
 				},
 				ActualVariants: []registry_dto.Variant{
@@ -1299,7 +1299,7 @@ func (r *fatalLazyReader) Read(_ []byte) (int, error) {
 func TestCompilerExecutor_Execute_LazyFatalError(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	var resultTags registry_dto.Tags
 	resultTags.SetByName("storageBackendId", "default")
 	resultTags.SetByName("fileExtension", ".min.js")
@@ -1323,7 +1323,7 @@ func TestCompilerExecutor_Execute_LazyFatalError(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "minified", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "minify-js",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 						ResultingTags:  resultTags,
 					}},
 				},
@@ -1374,7 +1374,7 @@ func TestCompilerExecutor_Execute_LazyFatalError(t *testing.T) {
 func TestCompilerExecutor_Execute_NonFatalCapabilityError(t *testing.T) {
 	t.Parallel()
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	reg := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return &registry_dto.ArtefactMeta{
@@ -1382,7 +1382,7 @@ func TestCompilerExecutor_Execute_NonFatalCapabilityError(t *testing.T) {
 				DesiredProfiles: []registry_dto.NamedProfile{
 					{Name: "compiled", Profile: registry_dto.DesiredProfile{
 						CapabilityName: "compile-component",
-						DependsOn:      deps,
+						DependsOn:      dependencies,
 					}},
 				},
 				ActualVariants: []registry_dto.Variant{

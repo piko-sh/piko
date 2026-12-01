@@ -16,22 +16,24 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package coordinator_domain orchestrates the build lifecycle for Piko projects.
+// Package coordinator_domain schedules and caches project annotation builds.
 //
-// It manages intelligent caching, debounced rebuilds, concurrent build protection (cache
-// stampede prevention), and pub/sub notifications for build results. Port interfaces for
-// caching and diagnostics are defined here for adapters to implement.
+// Requests with matching inputs can share a build. Targeted builds preserve the last full
+// result. Each build receives a generation before reading its sources, including builds
+// served from the annotation cache.
 //
 // # Two-tier caching system
 //
-// The coordinator implements a two-tier caching strategy. Tier 1 caches expensive type
-// introspection results from packages.Load and is only invalidated when script blocks or
-// .go files change, avoiding the introspection cost for template-only changes. Tier 2
-// caches complete annotation results and is invalidated on any source file change.
+// Tier 1 caches type information for the project's Go files, scripts, type environment
+// and template inputs to introspection. When an edit changes those inputs, the
+// coordinator repeats introspection. Tier 2 caches complete annotation results by
+// request, source and imported stylesheet.
+//
+// Hashing and annotation share a source snapshot. On first read, a file must match any
+// hash previously trusted from its metadata. The coordinator retries a changed source
+// with a fresh snapshot.
 //
 // # Thread safety
 //
-// The coordinatorService is safe for concurrent use. All public methods use appropriate
-// synchronisation. The service uses singleflight to prevent cache stampedes when multiple
-// goroutines request the same build simultaneously.
+// The coordinator serialises builds and notifies callers waiting for matching inputs.
 package coordinator_domain

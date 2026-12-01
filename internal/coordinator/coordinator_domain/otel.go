@@ -71,6 +71,10 @@ var (
 	// (Tier 1).
 	introspectionHashDuration metric.Float64Histogram
 
+	// fastPathFallbackCount counts builds that repeated introspection because cached type
+	// information was stale.
+	fastPathFallbackCount metric.Int64Counter
+
 	// fastPathBuildCount counts builds with a Tier 1 cache hit (fast path). These builds
 	// skip the type introspection step and only run the annotation step.
 	fastPathBuildCount metric.Int64Counter
@@ -163,6 +167,15 @@ func init() {
 		"piko.coordinator.introspection_hash.duration",
 		metric.WithDescription("The duration of calculating the introspection hash (Tier 1, script blocks + .go files only)."),
 		metric.WithUnit("ms"),
+	)
+	if err != nil {
+		otel.Handle(err)
+	}
+
+	fastPathFallbackCount, err = meter.Int64Counter(
+		"piko.coordinator.build.fast_path.fallback.count",
+		metric.WithDescription("Total number of fast path builds that fell back to the slow path because the cached introspection was stale."),
+		metric.WithUnit("{build}"),
 	)
 	if err != nil {
 		otel.Handle(err)

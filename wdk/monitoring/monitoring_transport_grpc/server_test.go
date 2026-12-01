@@ -79,9 +79,9 @@ func TestWithAddress(t *testing.T) {
 func TestNewServer_DefaultConfig(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil)
+	server := NewServer(dependencies, nil)
 
 	require.NotNil(t, server)
 	assert.Equal(t, ":9091", server.config.Address)
@@ -91,9 +91,9 @@ func TestNewServer_DefaultConfig(t *testing.T) {
 func TestNewServer_WithOptions(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil, WithAddress("127.0.0.1:5555"))
+	server := NewServer(dependencies, nil, WithAddress("127.0.0.1:5555"))
 
 	require.NotNil(t, server)
 	assert.Equal(t, "127.0.0.1:5555", server.config.Address)
@@ -103,13 +103,13 @@ func TestNewServer_WithRegistrar(t *testing.T) {
 	t.Parallel()
 
 	registrarCalled := false
-	registrar := func(_ *grpc.Server, _ monitoring_domain.MonitoringDeps) {
+	registrar := func(_ *grpc.Server, _ monitoring_domain.MonitoringDependencies) {
 		registrarCalled = true
 	}
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, registrar)
+	server := NewServer(dependencies, registrar)
 
 	require.NotNil(t, server)
 	assert.True(t, registrarCalled)
@@ -118,9 +118,9 @@ func TestNewServer_WithRegistrar(t *testing.T) {
 func TestNewServer_NilRegistrar(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil)
+	server := NewServer(dependencies, nil)
 
 	require.NotNil(t, server)
 	assert.NotNil(t, server.grpcServer)
@@ -155,9 +155,9 @@ func TestServer_Address(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			deps := monitoring_domain.MonitoringDeps{}
+			dependencies := monitoring_domain.MonitoringDependencies{}
 
-			server := NewServer(deps, nil, WithAddress(tt.address))
+			server := NewServer(dependencies, nil, WithAddress(tt.address))
 
 			assert.Equal(t, tt.expected, server.Address())
 		})
@@ -167,9 +167,9 @@ func TestServer_Address(t *testing.T) {
 func TestServer_StartAndStop(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil, WithAddress("127.0.0.1:0"))
+	server := NewServer(dependencies, nil, WithAddress("127.0.0.1:0"))
 
 	ctx, cancel := context.WithCancelCause(context.Background())
 
@@ -189,9 +189,9 @@ func TestServer_StartAndStop(t *testing.T) {
 func TestServer_StartFailsOnBadAddress(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil, WithAddress("invalid-address-no-port"))
+	server := NewServer(dependencies, nil, WithAddress("invalid-address-no-port"))
 
 	ctx := context.Background()
 	err := server.Start(ctx)
@@ -203,9 +203,9 @@ func TestServer_StartFailsOnBadAddress(t *testing.T) {
 func TestServer_Stop(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil, WithAddress("127.0.0.1:0"))
+	server := NewServer(dependencies, nil, WithAddress("127.0.0.1:0"))
 
 	server.Stop(context.Background())
 }
@@ -229,9 +229,9 @@ func TestServer_AutoNextPort_SkipsOccupiedPort(t *testing.T) {
 	defer func() { _ = blocker.Close() }()
 
 	blockedAddr := blocker.Addr().String()
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil,
+	server := NewServer(dependencies, nil,
 		WithAddress(blockedAddr),
 		WithAutoNextPort(true),
 	)
@@ -262,9 +262,9 @@ func TestServer_AutoNextPort_Disabled_FailsOnOccupiedPort(t *testing.T) {
 	defer func() { _ = blocker.Close() }()
 
 	blockedAddr := blocker.Addr().String()
-	deps := monitoring_domain.MonitoringDeps{}
+	dependencies := monitoring_domain.MonitoringDependencies{}
 
-	server := NewServer(deps, nil, WithAddress(blockedAddr))
+	server := NewServer(dependencies, nil, WithAddress(blockedAddr))
 
 	err = server.Start(context.Background())
 	require.Error(t, err)
@@ -274,8 +274,8 @@ func TestServer_AutoNextPort_Disabled_FailsOnOccupiedPort(t *testing.T) {
 func TestServer_Address_ReturnsActualAfterStart(t *testing.T) {
 	t.Parallel()
 
-	deps := monitoring_domain.MonitoringDeps{}
-	server := NewServer(deps, nil, WithAddress("127.0.0.1:0"))
+	dependencies := monitoring_domain.MonitoringDependencies{}
+	server := NewServer(dependencies, nil, WithAddress("127.0.0.1:0"))
 
 	assert.Equal(t, "127.0.0.1:0", server.Address())
 

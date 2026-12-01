@@ -118,9 +118,9 @@ func (*LineariseTransformer) Transform(_ context.Context, pdf []byte, options an
 	}
 
 	firstPageObjNum := pageRefs[0]
-	firstPageDeps := collectFirstPageDeps(doc, firstPageObjNum, buildPagesTreeSet(doc))
+	firstPageDependencies := collectFirstPageDependencies(doc, firstPageObjNum, buildPagesTreeSet(doc))
 
-	writer, oldToNew, newFirstPageNum, err := buildLinearisedWriter(doc, firstPageDeps, len(pageRefs))
+	writer, oldToNew, newFirstPageNum, err := buildLinearisedWriter(doc, firstPageDependencies, len(pageRefs))
 	if err != nil {
 		return nil, fmt.Errorf("linearise: building writer: %w", err)
 	}
@@ -314,8 +314,8 @@ func collectPagesTreeNodes(doc *pdfparse.Document, objNum int, set map[int]bool,
 	}
 }
 
-// collectFirstPageDeps walks the first page's dictionary recursively and returns the set
-// of object numbers that the first page depends on.
+// collectFirstPageDependencies walks the first page's dictionary recursively and returns
+// the set of object numbers that the first page depends on.
 //
 // This includes the page object itself, its content streams, resources, fonts, and
 // images. The pagesTree set prevents recursion into the Pages tree which would pull in
@@ -326,25 +326,25 @@ func collectPagesTreeNodes(doc *pdfparse.Document, objNum int, set map[int]bool,
 // Takes pagesTree (map[int]bool) which holds Pages tree nodes to exclude.
 //
 // Returns map[int]bool which holds the set of dependency object numbers.
-func collectFirstPageDeps(doc *pdfparse.Document, pageObjNum int, pagesTree map[int]bool) map[int]bool {
-	deps := make(map[int]bool)
+func collectFirstPageDependencies(doc *pdfparse.Document, pageObjNum int, pagesTree map[int]bool) map[int]bool {
+	dependencies := make(map[int]bool)
 	visited := make(map[int]bool)
-	collectDepsRecursive(doc, pageObjNum, deps, visited, pagesTree)
-	return deps
+	collectDependenciesRecursive(doc, pageObjNum, dependencies, visited, pagesTree)
+	return dependencies
 }
 
-// collectDepsRecursive adds objNum to deps and recursively follows all references found
-// in the object's value.
+// collectDependenciesRecursive adds objNum to dependencies and recursively follows all
+// references found in the object's value.
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
 // Takes objNum (int) which is the object number to process.
-// Takes deps (map[int]bool) which accumulates dependency object numbers.
+// Takes dependencies (map[int]bool) which accumulates dependency object numbers.
 // Takes visited (map[int]bool) which tracks already-visited objects.
 // Takes pagesTree (map[int]bool) which holds Pages tree nodes to skip.
-func collectDepsRecursive(
+func collectDependenciesRecursive(
 	doc *pdfparse.Document,
 	objNum int,
-	deps map[int]bool,
+	dependencies map[int]bool,
 	visited map[int]bool,
 	pagesTree map[int]bool,
 ) {
@@ -357,14 +357,14 @@ func collectDepsRecursive(
 		return
 	}
 
-	deps[objNum] = true
+	dependencies[objNum] = true
 
 	obj, err := doc.GetObject(objNum)
 	if err != nil {
 		return
 	}
 
-	collectRefsFromObject(doc, obj, deps, visited, pagesTree)
+	collectRefsFromObject(doc, obj, dependencies, visited, pagesTree)
 }
 
 // collectRefsFromObject extracts all indirect references from a PDF object and
@@ -372,23 +372,23 @@ func collectDepsRecursive(
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
 // Takes obj (pdfparse.Object) which is the object to inspect.
-// Takes deps (map[int]bool) which accumulates dependency object numbers.
+// Takes dependencies (map[int]bool) which accumulates dependency object numbers.
 // Takes visited (map[int]bool) which tracks already-visited objects.
 // Takes pagesTree (map[int]bool) which holds Pages tree nodes to skip.
 func collectRefsFromObject(
 	doc *pdfparse.Document,
 	obj pdfparse.Object,
-	deps map[int]bool,
+	dependencies map[int]bool,
 	visited map[int]bool,
 	pagesTree map[int]bool,
 ) {
 	switch obj.Type { //nolint:exhaustive // exhaustive case-set intentionally partial; missing entries are no-ops
 	case pdfparse.ObjectReference:
-		collectRefFromReference(doc, obj, deps, visited, pagesTree)
+		collectRefFromReference(doc, obj, dependencies, visited, pagesTree)
 	case pdfparse.ObjectArray:
-		collectRefsFromArray(doc, obj, deps, visited, pagesTree)
+		collectRefsFromArray(doc, obj, dependencies, visited, pagesTree)
 	case pdfparse.ObjectDictionary, pdfparse.ObjectStream:
-		collectRefsFromDictPairs(doc, obj, deps, visited, pagesTree)
+		collectRefsFromDictPairs(doc, obj, dependencies, visited, pagesTree)
 	}
 }
 
@@ -397,19 +397,19 @@ func collectRefsFromObject(
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
 // Takes obj (pdfparse.Object) which is the reference object to follow.
-// Takes deps (map[int]bool) which accumulates dependency object numbers.
+// Takes dependencies (map[int]bool) which accumulates dependency object numbers.
 // Takes visited (map[int]bool) which tracks already-visited objects.
 // Takes pagesTree (map[int]bool) which holds Pages tree nodes to skip.
 func collectRefFromReference(
 	doc *pdfparse.Document,
 	obj pdfparse.Object,
-	deps map[int]bool,
+	dependencies map[int]bool,
 	visited map[int]bool,
 	pagesTree map[int]bool,
 ) {
 	ref, ok := obj.Value.(pdfparse.Ref)
 	if ok {
-		collectDepsRecursive(doc, ref.Number, deps, visited, pagesTree)
+		collectDependenciesRecursive(doc, ref.Number, dependencies, visited, pagesTree)
 	}
 }
 
@@ -418,13 +418,13 @@ func collectRefFromReference(
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
 // Takes obj (pdfparse.Object) which is the array object to inspect.
-// Takes deps (map[int]bool) which accumulates dependency object numbers.
+// Takes dependencies (map[int]bool) which accumulates dependency object numbers.
 // Takes visited (map[int]bool) which tracks already-visited objects.
 // Takes pagesTree (map[int]bool) which holds Pages tree nodes to skip.
 func collectRefsFromArray(
 	doc *pdfparse.Document,
 	obj pdfparse.Object,
-	deps map[int]bool,
+	dependencies map[int]bool,
 	visited map[int]bool,
 	pagesTree map[int]bool,
 ) {
@@ -433,7 +433,7 @@ func collectRefsFromArray(
 		return
 	}
 	for _, item := range items {
-		collectRefsFromObject(doc, item, deps, visited, pagesTree)
+		collectRefsFromObject(doc, item, dependencies, visited, pagesTree)
 	}
 }
 
@@ -442,13 +442,13 @@ func collectRefsFromArray(
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
 // Takes obj (pdfparse.Object) which is the dictionary or stream object.
-// Takes deps (map[int]bool) which accumulates dependency object numbers.
+// Takes dependencies (map[int]bool) which accumulates dependency object numbers.
 // Takes visited (map[int]bool) which tracks already-visited objects.
 // Takes pagesTree (map[int]bool) which holds Pages tree nodes to skip.
 func collectRefsFromDictPairs(
 	doc *pdfparse.Document,
 	obj pdfparse.Object,
-	deps map[int]bool,
+	dependencies map[int]bool,
 	visited map[int]bool,
 	pagesTree map[int]bool,
 ) {
@@ -460,7 +460,7 @@ func collectRefsFromDictPairs(
 		if pair.Key == "Parent" {
 			continue
 		}
-		collectRefsFromObject(doc, pair.Value, deps, visited, pagesTree)
+		collectRefsFromObject(doc, pair.Value, dependencies, visited, pagesTree)
 	}
 }
 
@@ -468,7 +468,7 @@ func collectRefsFromDictPairs(
 // linearisation dictionary is object 1.
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
-// Takes firstPageDeps (map[int]bool) which holds the first page dependency set.
+// Takes firstPageDependencies (map[int]bool) which holds the first page dependency set.
 // Takes pageCount (int) which is the total number of pages.
 //
 // Returns *pdfparse.Writer which is the new writer with renumbered objects.
@@ -477,12 +477,12 @@ func collectRefsFromDictPairs(
 // Returns error when copying objects fails.
 func buildLinearisedWriter(
 	doc *pdfparse.Document,
-	firstPageDeps map[int]bool,
+	firstPageDependencies map[int]bool,
 	pageCount int,
 ) (*pdfparse.Writer, map[int]int, int, error) {
-	firstPageNums, remainingNums := partitionObjects(doc, firstPageDeps)
+	firstPageNums, remainingNums := partitionObjects(doc, firstPageDependencies)
 	oldToNew := buildRenumberMap(firstPageNums, remainingNums)
-	newFirstPageNum := findNewFirstPageNum(doc, firstPageDeps, oldToNew)
+	newFirstPageNum := findNewFirstPageNum(doc, firstPageDependencies, oldToNew)
 
 	writer := pdfparse.NewWriter()
 	addLinearisationDict(writer, pageCount, newFirstPageNum)
@@ -499,16 +499,16 @@ func buildLinearisedWriter(
 // remaining objects, both sorted.
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
-// Takes firstPageDeps (map[int]bool) which holds the first page dependency set.
+// Takes firstPageDependencies (map[int]bool) which holds the first page dependency set.
 //
 // Returns firstPage ([]int) which holds the first page dependency object numbers.
 // Returns remaining ([]int) which holds all other object numbers.
-func partitionObjects(doc *pdfparse.Document, firstPageDeps map[int]bool) (firstPage, remaining []int) {
+func partitionObjects(doc *pdfparse.Document, firstPageDependencies map[int]bool) (firstPage, remaining []int) {
 	allObjNums := doc.ObjectNumbers()
 	slices.Sort(allObjNums)
 
 	for _, num := range allObjNums {
-		if firstPageDeps[num] {
+		if firstPageDependencies[num] {
 			firstPage = append(firstPage, num)
 		} else {
 			remaining = append(remaining, num)
@@ -543,13 +543,13 @@ func buildRenumberMap(firstPageNums, remainingNums []int) map[int]int {
 // first-page dependencies.
 //
 // Takes doc (*pdfparse.Document) which is the parsed PDF document.
-// Takes firstPageDeps (map[int]bool) which holds the first page dependency set.
+// Takes firstPageDependencies (map[int]bool) which holds the first page dependency set.
 // Takes oldToNew (map[int]int) which maps old object numbers to new numbers.
 //
 // Returns int which is the new object number of the first page, or zero if not found.
-func findNewFirstPageNum(doc *pdfparse.Document, firstPageDeps map[int]bool, oldToNew map[int]int) int {
+func findNewFirstPageNum(doc *pdfparse.Document, firstPageDependencies map[int]bool, oldToNew map[int]int) int {
 	for oldNum, newNum := range oldToNew {
-		if !firstPageDeps[oldNum] {
+		if !firstPageDependencies[oldNum] {
 			continue
 		}
 		obj, err := doc.GetObject(oldNum)

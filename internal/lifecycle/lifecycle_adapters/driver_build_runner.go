@@ -19,14 +19,11 @@
 package lifecycle_adapters
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -37,11 +34,10 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
+	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
-	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -51,9 +47,6 @@ import (
 )
 
 const (
-	// themeArtefactPath is the artefact path for the generated theme CSS file.
-	themeArtefactPath = "theme.css"
-
 	// fieldError is the logging field name for error messages.
 	fieldError = "error"
 
@@ -67,8 +60,8 @@ const (
 	// still to build once its tasks have settled.
 	maxReconcileRounds = 2
 
-	// localDiskCacheSource is the origin label for artefacts loaded from disk.
-	localDiskCacheSource = "local_disk_cache"
+	// buildSeedWorkers is how many files a build seeds at once.
+	buildSeedWorkers = 2
 
 	// gcHintDrainBatchSize is the number of GC hints to pop per iteration when draining
 	// hints after a build.
@@ -104,17 +97,18 @@ type buildService struct {
 	// sandboxFactory creates sandboxes for filesystem access within the build service.
 	sandboxFactory safedisk.Factory
 
-	// externalSandboxFactory creates sandboxes scoped to resolved external module
-	// directories. It is built lazily by seedExternalComponentFiles from the module roots
-	// discovered by the resolver, so external .pkc and asset files get a real sandbox rather
-	// than falling back to NoOp.
-	externalSandboxFactory safedisk.Factory
-
 	// websiteConfig provides theme/font/favicon metadata for theme building.
 	websiteConfig *config.WebsiteConfig
 
 	// seedBarrier closes when another producer finishes upserting the build's artefacts.
 	seedBarrier <-chan struct{}
+
+	// seeder supplies the build's system artefacts.
+	seeder *lifecycle_domain.AssetSeeder
+
+	// captchaService lists providers whose initialisation scripts are included in the build
+	// when configured.
+	captchaService captcha_domain.CaptchaServicePort
 
 	// pathsConfig holds the resolved path settings for file system operations.
 	pathsConfig lifecycle_domain.LifecyclePathsConfig
@@ -193,26 +187,19 @@ func (bs *buildService) RunBuild(ctx context.Context) (*lifecycle_domain.BuildRe
 
 	dispatcher := bs.orchestratorService.GetTaskDispatcher()
 	buildTag := uuid.NewString()
-	dispatcher.SetBuildTag(buildTag)
+	endBuild := dispatcher.BeginBuild(buildTag)
+	defer endBuild()
 	startStats := dispatcher.Stats()
 
 	l.Internal("Starting full build process...")
 
-	if err := bs.buildThemeArtefact(ctx); err != nil {
-		return nil, fmt.Errorf("building theme artefact: %w", err)
-	}
-
-	fileCount, err := bs.processFilesInPipeline(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("processing files in pipeline: %w", err)
-	}
-
-	if err := bs.seedExternalComponentFiles(ctx); err != nil {
-		return nil, fmt.Errorf("seeding external component files: %w", err)
+	sink := &buildSeedSink{bs: bs, external: atomic.Pointer[externalSandboxes]{}, files: atomic.Int64{}}
+	if err := bs.assetSeeder().SeedForBuild(ctx, bs.seedPlan(), sink); err != nil {
+		return nil, fmt.Errorf("seeding build artefacts: %w", err)
 	}
 
 	l.Internal("All assets have been seeded into the registry.",
-		logger_domain.Int64("fileCount", fileCount))
+		logger_domain.Int64("fileCount", sink.files.Load()))
 
 	if err := bs.awaitSeedBarrier(ctx); err != nil {
 		return nil, buildWaitError(ctx, l, err)
@@ -238,182 +225,6 @@ func (bs *buildService) RunBuild(ctx context.Context) (*lifecycle_domain.BuildRe
 		span.SetStatus(codes.Ok, "Build completed successfully")
 	}
 	return result, nil
-}
-
-// buildWaitError wraps a failure from waiting for, or reconciling, a build's tasks. A
-// cancelled or timed-out build context is logged with its cause.
-//
-// Takes l (logger_domain.Logger) which logs the cancellation within the build's span.
-// Takes err (error) which is the failure returned while waiting.
-//
-// Returns error which wraps err with the stage that failed.
-func buildWaitError(ctx context.Context, l logger_domain.Logger, err error) error {
-	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		cause := context.Cause(ctx)
-		if cause == nil {
-			cause = err
-		}
-		l.Warn("Build context cancelled while waiting for tasks to complete.",
-			logger_domain.Error(err),
-			logger_domain.String("cause", cause.Error()))
-		return fmt.Errorf("waiting for build tasks to complete: %w", err)
-	}
-	return fmt.Errorf("asset processing failed while waiting for completion: %w", err)
-}
-
-// buildThemeArtefact creates and stores the theme.css file.
-//
-// Returns error when building the CSS fails or storing the file fails.
-func (bs *buildService) buildThemeArtefact(ctx context.Context) error {
-	themeCtx, themeSpan, themeLog := log.Span(ctx, "generateThemeArtefact")
-	defer themeSpan.End()
-
-	cssBytes, err := bs.renderer.BuildThemeCSS(themeCtx, bs.websiteConfig)
-	if err != nil {
-		themeLog.Error("Failed to build theme CSS", logger_domain.Error(err))
-		themeSpan.RecordError(err)
-		return fmt.Errorf("failed to build theme CSS: %w", err)
-	}
-
-	desiredProfiles := lifecycle_domain.GetProfilesForFile(themeArtefactPath, lifecycle_domain.ResolverModuleName(bs.resolver), nil)
-	_, err = bs.registryService.UpsertArtefact(themeCtx, themeArtefactPath, themeArtefactPath, bytes.NewReader(cssBytes), localDiskCacheSource, desiredProfiles)
-	if err == nil {
-		bs.upserted.record(themeArtefactPath)
-	}
-	if err != nil {
-		themeLog.Error("Failed to upsert theme artefact", logger_domain.Error(err))
-		themeSpan.RecordError(err)
-		return fmt.Errorf("failed to upsert theme artefact: %w", err)
-	}
-
-	themeLog.Trace("Successfully generated and seeded theme.css artefact.")
-	themeSpan.SetStatus(codes.Ok, "Theme artefact seeded")
-	return nil
-}
-
-// processFilesInPipeline walks directories and processes files using a worker pool.
-//
-// Returns int64 which is the total number of files processed.
-// Returns error when the directory walk or file processing fails.
-func (bs *buildService) processFilesInPipeline(ctx context.Context) (int64, error) {
-	const numWorkers = 2
-	fileEvents := make(chan lifecycle_dto.FileEvent, numWorkers*2)
-	var fileCount atomic.Int64
-	var wg sync.WaitGroup
-
-	ctx, walkSpan, _ := log.Span(ctx, "walkAndProcessFiles",
-		logger_domain.String("operation", "pipelinedProcessing"),
-		logger_domain.Int("workerCount", numWorkers),
-	)
-	defer walkSpan.End()
-
-	bs.startFileProcessingWorkers(ctx, numWorkers, fileEvents, &wg)
-
-	if err := bs.walkAndStreamFiles(ctx, fileEvents, &fileCount); err != nil {
-		close(fileEvents)
-		wg.Wait()
-		return 0, fmt.Errorf("walking and streaming files: %w", err)
-	}
-
-	close(fileEvents)
-
-	wg.Wait()
-
-	walkSpan.SetAttributes(attribute.Int64("fileCount", fileCount.Load()))
-	return fileCount.Load(), nil
-}
-
-// startFileProcessingWorkers starts the specified number of worker goroutines to process
-// file events.
-//
-// Takes numWorkers (int) which specifies how many goroutines to spawn.
-// Takes fileEvents (<-chan lifecycle_dto.FileEvent) which provides the events to process.
-// Takes wg (*sync.WaitGroup) which tracks worker completion.
-func (bs *buildService) startFileProcessingWorkers(
-	ctx context.Context,
-	numWorkers int,
-	fileEvents <-chan lifecycle_dto.FileEvent,
-	wg *sync.WaitGroup,
-) {
-	for i := range numWorkers {
-		wg.Go(func() {
-			for event := range fileEvents {
-				select {
-				case <-ctx.Done():
-					return
-				default:
-					bs.handleFileEvent(ctx, event)
-				}
-			}
-		})
-		_ = i
-	}
-}
-
-// walkAndStreamFiles walks directories and streams file events to the channel.
-//
-// A path the walk cannot read is recorded as a seed failure and skipped, so the walk
-// carries on and the build still fails.
-//
-// Takes fileEvents (chan<- lifecycle_dto.FileEvent) which receives file events for each
-// file found during the walk.
-// Takes fileCount (*atomic.Int64) which is incremented for each file streamed.
-//
-// Returns error when a directory walk fails.
-func (bs *buildService) walkAndStreamFiles(
-	ctx context.Context,
-	fileEvents chan<- lifecycle_dto.FileEvent,
-	fileCount *atomic.Int64,
-) error {
-	ctx, walkLog := logger_domain.From(ctx, log)
-
-	dirs := bs.getDirectories()
-	for _, directory := range dirs {
-		walkLog.Trace("Walking directory", logger_domain.String(fieldDir, directory))
-
-		err := filepath.WalkDir(directory, bs.streamFilesWalkFunc(ctx, walkLog, fileEvents, fileCount))
-		if err != nil {
-			walkLog.Error("Failed to walk directory", logger_domain.String(fieldDir, directory), logger_domain.Error(err))
-			return fmt.Errorf("walking directory %q: %w", directory, err)
-		}
-	}
-	return nil
-}
-
-// streamFilesWalkFunc records walk failures and skips entries it cannot read.
-//
-// Takes walkLog (logger_domain.Logger) which logs skipped temporary files.
-// Takes fileEvents (chan<- lifecycle_dto.FileEvent) which receives a file event for each
-// file found during the walk.
-// Takes fileCount (*atomic.Int64) which is incremented for each file streamed.
-//
-// Returns fs.WalkDirFunc which stops the walk only when the context is cancelled.
-func (bs *buildService) streamFilesWalkFunc(
-	ctx context.Context,
-	walkLog logger_domain.Logger,
-	fileEvents chan<- lifecycle_dto.FileEvent,
-	fileCount *atomic.Int64,
-) fs.WalkDirFunc {
-	return func(path string, d os.DirEntry, err error) error {
-		if err != nil {
-			bs.recordSeedFailure(ctx, seedStageWalk, path, err)
-			return nil
-		}
-		if d.IsDir() {
-			return nil
-		}
-		if lifecycle_domain.IsTemporaryFile(path) {
-			walkLog.Trace("Skipping editor temporary file", logger_domain.String("path", path))
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case fileEvents <- lifecycle_dto.FileEvent{Path: path, Type: lifecycle_dto.FileEventTypeCreate}:
-			fileCount.Add(1)
-		}
-		return nil
-	}
 }
 
 // waitForBuild waits until every task of the build has settled.
@@ -488,33 +299,6 @@ type settleSignaller interface {
 	//
 	// Returns <-chan struct{} which receives task settlement notifications.
 	SettleSignal() <-chan struct{}
-}
-
-// settleSignalOf returns the dispatcher's settle signal, or nil when it has none.
-//
-// Takes dispatcher (orchestrator_domain.TaskDispatcher) which runs the build's tasks.
-//
-// Returns <-chan struct{} which receives after tasks settle, or nil.
-func settleSignalOf(dispatcher orchestrator_domain.TaskDispatcher) <-chan struct{} {
-	if signaller, ok := dispatcher.(settleSignaller); ok {
-		return signaller.SettleSignal()
-	}
-	return nil
-}
-
-// waitForSettle waits until a task settles or pollInterval passes, whichever is first.
-// The interval bounds the wait for changes that do not signal, such as artefact events.
-//
-// Takes signal (<-chan struct{}) which receives after tasks settle; nil waits the
-// interval.
-func waitForSettle(ctx context.Context, signal <-chan struct{}) {
-	timer := time.NewTimer(pollInterval)
-	defer timer.Stop()
-	select {
-	case <-signal:
-	case <-timer.C:
-	case <-ctx.Done():
-	}
 }
 
 // reconcileArtefacts dispatches any required artefact work missing from the build.
@@ -594,26 +378,6 @@ func (bs *buildService) outstandingArtefactEvents() int64 {
 	return max(bs.registryService.ArtefactEventsIssued()-bs.bridge.ArtefactEventsProcessed(), 0)
 }
 
-// buildProgressAttrs converts build progress into log attributes.
-//
-// Takes progress (orchestrator_domain.BuildProgress) which is the snapshot to describe.
-//
-// Returns []logger_domain.Attr which holds one attribute per counter.
-func buildProgressAttrs(progress orchestrator_domain.BuildProgress) []logger_domain.Attr {
-	return []logger_domain.Attr{
-		logger_domain.Int64("tasksDispatched", progress.Dispatched),
-		logger_domain.Int64("tasksCompleted", progress.Completed),
-		logger_domain.Int64("tasksFailed", progress.Failed),
-		logger_domain.Int64("tasksRetried", progress.Retried),
-		logger_domain.Int("tasksHeld", progress.Held),
-		logger_domain.Int("tasksInFlight", progress.InFlight),
-		logger_domain.Int("tasksDelayed", progress.Delayed),
-		logger_domain.Int("pendingReruns", progress.PendingReruns),
-		logger_domain.Int64("artefactEventsOutstanding", progress.Outstanding),
-		logger_domain.Int64("tasksUnsettled", progress.Unsettled),
-	}
-}
-
 // buildResult collects dispatcher statistics and any failure details into a BuildResult
 // struct for the caller to inspect and format. It also takes the seed failures recorded
 // during the walk, so they are reported once.
@@ -667,68 +431,6 @@ func (bs *buildService) buildResult(
 	}
 
 	return result
-}
-
-// handleFileEvent processes a file system event and updates the artefact store.
-//
-// A file that cannot be resolved, opened or upserted is recorded as a seed failure.
-//
-// Takes event (lifecycle_dto.FileEvent) which contains the file path and event type to
-// process.
-func (bs *buildService) handleFileEvent(ctx context.Context, event lifecycle_dto.FileEvent) {
-	ctx, span, l := log.Span(ctx, "handleFileEvent",
-		logger_domain.String("path", event.Path),
-		logger_domain.Field("eventType", event.Type),
-	)
-	defer span.End()
-
-	artefactID, relPath, err := bs.computeArtefactID(ctx, event.Path, span)
-	if err != nil {
-		bs.recordSeedFailure(ctx, seedStageRead, event.Path, err)
-		return
-	}
-
-	l = l.With(logger_domain.String("artefactID", artefactID))
-	l.Trace("Processing file")
-
-	fileData, err := bs.openFileForProcessing(ctx, event.Path, span)
-	if err != nil {
-		bs.recordSeedFailure(ctx, seedStageRead, event.Path, err)
-		return
-	}
-	defer func() { _ = fileData.Close() }()
-
-	if err := bs.upsertFileArtefact(ctx, artefactID, relPath, fileData, span); err != nil {
-		bs.recordSeedFailure(ctx, seedStageUpsert, event.Path, err)
-	}
-}
-
-// computeArtefactID computes the module-absolute artefact ID and relative path from a
-// file path. This keeps artefact IDs matching what templates specify (e.g.,
-// "mymodule/lib/icons/arrow.svg").
-//
-// Takes filePath (string) which is the absolute path to the file.
-// Takes span (trace.Span) which records errors for tracing.
-//
-// Returns artefactID (string) which is the module-prefixed artefact ID.
-// Returns relPath (string) which is the project-relative path for use as sourcePath.
-// Returns error when the relative path cannot be computed.
-func (bs *buildService) computeArtefactID(
-	ctx context.Context,
-	filePath string,
-	span trace.Span,
-) (artefactID string, relPath string, err error) {
-	ctx, l := logger_domain.From(ctx, log)
-	relPath, err = filepath.Rel(bs.pathsConfig.BaseDir, filePath)
-	if err != nil {
-		l.Warn("Failed to compute relative path", logger_domain.String(fieldError, err.Error()))
-		span.RecordError(err)
-		span.SetStatus(codes.Error, "Failed to compute relative path")
-		return "", "", fmt.Errorf("computing relative path for %q: %w", filePath, err)
-	}
-	relPathSlash := filepath.ToSlash(relPath)
-	moduleName := bs.resolver.GetModuleName()
-	return moduleName + "/" + relPathSlash, relPathSlash, nil
 }
 
 // sandboxedFile wraps a file handle and its sandbox, ensuring both are closed when the
@@ -842,59 +544,6 @@ func (bs *buildService) openFileForProcessing(
 	return &opened, nil
 }
 
-// upsertFileArtefact seeds a file while preserving the artefact's existing desired
-// profiles.
-//
-// Takes artefactID (string) which identifies the artefact to upsert.
-// Takes sourcePath (string) which is the project-relative path for storage key
-// generation.
-// Takes fileData (io.ReadCloser) which provides the artefact content.
-// Takes parentSpan (trace.Span) which receives error status on failure.
-//
-// Returns error when the registry upsert fails.
-func (bs *buildService) upsertFileArtefact(
-	ctx context.Context,
-	artefactID string,
-	sourcePath string,
-	fileData io.ReadCloser,
-	parentSpan trace.Span,
-) error {
-	ctx, l := logger_domain.From(ctx, log)
-	profiles := lifecycle_domain.GetProfilesForFile(artefactID, lifecycle_domain.ResolverModuleName(bs.resolver), nil)
-	artefactID = lifecycle_domain.NormaliseAssetArtefactID(artefactID)
-	l.Trace("Upserting artefact with profiles", logger_domain.Int("profileCount", len(profiles)))
-
-	upsertCtx, upsertSpan, upsertLog := log.Span(ctx, "upsertArtefact",
-		logger_domain.String("artefactID", artefactID),
-		logger_domain.Int("profileCount", len(profiles)),
-	)
-	defer upsertSpan.End()
-
-	meta, err := bs.registryService.UpsertArtefact(upsertCtx, artefactID, sourcePath, fileData, localDiskCacheSource, profiles,
-		registry_domain.WithProfileMerge())
-	if err != nil {
-		upsertSpan.RecordError(err)
-		upsertSpan.SetStatus(codes.Error, "Failed to upsert artefact")
-		parentSpan.RecordError(err)
-		parentSpan.SetStatus(codes.Error, "File event processing failed")
-		return fmt.Errorf("upserting artefact %q: %w", artefactID, err)
-	}
-
-	bs.upserted.record(artefactID)
-	if meta != nil {
-		for i := range meta.ActualVariants {
-			if meta.ActualVariants[i].SRIHash != "" {
-				daemon_frontend.SetSRIHash(artefactID, meta.ActualVariants[i].SRIHash)
-				break
-			}
-		}
-	}
-
-	upsertLog.Trace("Successfully upserted artefact")
-	upsertSpan.SetStatus(codes.Ok, "Artefact upserted successfully")
-	return nil
-}
-
 // getDirectories returns the list of source directories to watch for changes.
 //
 // Returns []string which contains the full paths for assets and components directories
@@ -926,546 +575,46 @@ func (bs *buildService) getDirectories() []string {
 	return dirs
 }
 
-// seedExternalComponentFiles resolves external component module directories and seeds
-// their .pkc files into the registry with module-path-based artefact IDs. This mirrors
-// the lifecycle service's seeding but uses the build service's direct file access instead
-// of the filesystem abstraction.
-//
-// Returns error when directory resolution fails fatally.
-func (bs *buildService) seedExternalComponentFiles(ctx context.Context) error {
-	ctx, l := logger_domain.From(ctx, log)
-	dirMap := bs.resolveExternalComponentDirs(ctx)
-	assetDirMap := bs.resolveExternalAssetDirs(ctx)
-
-	if err := bs.buildExternalSandboxFactory(ctx, dirMap, assetDirMap); err != nil {
-		l.Warn("Failed to create sandbox factory for external modules, external files will be skipped",
-			logger_domain.Error(err))
-		return nil
-	}
-
-	for absDir, modulePath := range dirMap {
-		if err := bs.walkAndSeedExternalDir(ctx, absDir, modulePath); err != nil {
-			return fmt.Errorf("seeding external component directory %q: %w", absDir, err)
-		}
-	}
-
-	for absDir, artefactPrefix := range assetDirMap {
-		if err := bs.walkAndSeedExternalAssetDir(ctx, absDir, artefactPrefix); err != nil {
-			return fmt.Errorf("seeding external asset directory %q: %w", absDir, err)
-		}
-	}
-
-	return nil
-}
-
-// buildExternalSandboxFactory creates a sandbox factory scoped to the resolved external
-// module directories. This gives external component and asset files a proper sandbox
-// backed by os.Root, without needing the project's sandbox factory (which is scoped to
-// the project's source directory).
-//
-// Takes componentDirs (map[string]string) which maps absolute directory paths to their
-// external component module identifiers.
-// Takes assetDirs (map[string]string) which maps absolute directory paths to their
-// external asset module identifiers.
-//
-// Returns error when the sandbox factory cannot be created.
-func (bs *buildService) buildExternalSandboxFactory(
-	ctx context.Context,
-	componentDirs map[string]string,
-	assetDirs map[string]string,
-) error {
-	if len(componentDirs) == 0 && len(assetDirs) == 0 {
-		return nil
-	}
-
-	seen := make(map[string]struct{})
-	var allowedPaths []string
-	for absDir := range componentDirs {
-		if _, ok := seen[absDir]; !ok {
-			seen[absDir] = struct{}{}
-			allowedPaths = append(allowedPaths, absDir)
-		}
-	}
-	for absDir := range assetDirs {
-		if _, ok := seen[absDir]; !ok {
-			seen[absDir] = struct{}{}
-			allowedPaths = append(allowedPaths, absDir)
-		}
-	}
-
-	factory, err := safedisk.NewFactory(safedisk.FactoryConfig{
-		Enabled:      true,
-		AllowedPaths: allowedPaths,
-		CWD:          "",
-	})
-	if err != nil {
-		return fmt.Errorf("creating external sandbox factory: %w", err)
-	}
-
-	_, l := logger_domain.From(ctx, log)
-	l.Internal("Created sandbox factory for external modules",
-		logger_domain.Int("allowed_paths", len(allowedPaths)))
-
-	bs.externalSandboxFactory = factory
-	return nil
-}
-
-// resolveExternalComponentDirs returns a map of absolute directory paths to their module
-// paths by resolving each unique ModulePath in the external component definitions.
-//
-// Returns map[string]string where keys are absolute directories and values are the
-// original module paths.
-func (bs *buildService) resolveExternalComponentDirs(ctx context.Context) map[string]string {
-	if len(bs.externalComponents) == 0 || bs.resolver == nil {
-		return nil
-	}
-
-	ctx, l := logger_domain.From(ctx, log)
-
-	seen := make(map[string]struct{}, len(bs.externalComponents))
-	var modulePaths []string
-	for _, definition := range bs.externalComponents {
-		if definition.ModulePath == "" {
-			continue
-		}
-		if _, ok := seen[definition.ModulePath]; !ok {
-			seen[definition.ModulePath] = struct{}{}
-			modulePaths = append(modulePaths, definition.ModulePath)
-		}
-	}
-
-	result := make(map[string]string, len(modulePaths))
-	for _, mp := range modulePaths {
-		moduleBase, subpath, err := bs.resolver.FindModuleBoundary(ctx, mp)
-		if err != nil {
-			l.Warn("Failed to find module boundary for external component",
-				logger_domain.String("module_path", mp),
-				logger_domain.Error(err))
-			continue
-		}
-
-		moduleDir, err := bs.resolver.GetModuleDir(ctx, moduleBase)
-		if err != nil {
-			l.Warn("Failed to resolve module directory for external component",
-				logger_domain.String("module_base", moduleBase),
-				logger_domain.Error(err))
-			continue
-		}
-
-		absDir := filepath.Join(moduleDir, subpath)
-		result[absDir] = mp
-		l.Internal("Resolved external component directory",
-			logger_domain.String("module_path", mp),
-			logger_domain.String("resolved_dir", absDir))
-	}
-
-	return result
-}
-
-// walkSeedParams groups the parameters that differ between directory-seeding call sites,
-// keeping the shared walkAndSeedDirectory method's signature short.
-type walkSeedParams struct {
-	// spanName is the OpenTelemetry span identifier.
-	spanName string
-
-	// labelKey is the structured-logging field key for the second span attribute.
-	labelKey string
-
-	// labelValue is the structured-logging field value for the second span attribute.
-	labelValue string
-
-	// walkFunction is the callback passed to filepath.WalkDir.
-	walkFunction fs.WalkDirFunc
-
-	// warnMessage is logged when the directory walk encounters an error.
-	warnMessage string
-
-	// statusMessage is recorded on the span when seeding completes.
-	statusMessage string
-}
-
-// walkAndSeedDirectory walks a single directory and seeds its entries into the registry,
-// using the callback and labelling provided by the given parameters.
-//
-// Takes absDir (string) which is the absolute path to walk.
-// Takes parameters (walkSeedParams) which configures span names, labels, walk callback,
-// and log messages.
-//
-// Returns error when the directory walk itself fails fatally.
-func (*buildService) walkAndSeedDirectory(
-	ctx context.Context,
-	absDir string,
-	parameters walkSeedParams,
-) error {
-	_, span, l := log.Span(ctx, parameters.spanName,
-		logger_domain.String(fieldDir, absDir),
-		logger_domain.String(parameters.labelKey, parameters.labelValue),
-	)
-	defer span.End()
-
-	walkErr := filepath.WalkDir(absDir, parameters.walkFunction)
-
-	if walkErr != nil {
-		l.Warn(parameters.warnMessage,
-			logger_domain.String(fieldDir, absDir),
-			logger_domain.Error(walkErr))
-	}
-
-	span.SetStatus(codes.Ok, parameters.statusMessage)
-	return nil
-}
-
-// walkAndSeedExternalDir walks a single external directory and seeds .pkc files into the
-// registry with artefact IDs prefixed by the module path.
-//
-// Takes absDir (string) which is the absolute path to walk.
-// Takes modulePath (string) which provides the artefact ID prefix.
-//
-// Returns error when the directory walk itself fails fatally.
-func (bs *buildService) walkAndSeedExternalDir(
-	ctx context.Context,
-	absDir, modulePath string,
-) error {
-	return bs.walkAndSeedDirectory(ctx, absDir, walkSeedParams{
-		spanName:   "seedExternalComponentDir",
-		labelKey:   "module_path",
-		labelValue: modulePath,
-		walkFunction: func(absPath string, entry os.DirEntry, err error) error {
-			return bs.seedExternalComponentEntry(ctx, absDir, modulePath, absPath, entry, err)
-		},
-		warnMessage:   "Failed to walk external component directory",
-		statusMessage: "External component directory seeded",
-	})
-}
-
-// seedExternalComponentEntry processes a single directory entry during an external
-// component directory walk, seeding .pkc files into the registry.
-//
-// Takes absDir (string) which is the root directory being walked.
-// Takes modulePath (string) which provides the artefact ID prefix.
-// Takes absPath (string) which is the absolute path of the current entry.
-// Takes entry (os.DirEntry) which holds details about the directory entry.
-// Takes walkError (error) which is any error encountered during the walk.
-//
-// Returns error which is always nil; failures are recorded as seed failures and the walk
-// continues.
-func (bs *buildService) seedExternalComponentEntry(
-	ctx context.Context,
-	absDir, modulePath, absPath string,
-	entry os.DirEntry,
-	walkError error,
-) error {
-	if walkError != nil {
-		bs.recordSeedFailure(ctx, seedStageWalk, absPath, walkError)
-		return nil
-	}
-	if entry.IsDir() || filepath.Ext(entry.Name()) != ".pkc" {
-		return nil
-	}
-
-	relPath, relErr := filepath.Rel(absDir, absPath)
-	if relErr != nil {
-		bs.recordSeedFailure(ctx, seedStageRead, absPath, relErr)
-		return nil
-	}
-	relPathSlash := filepath.ToSlash(relPath)
-	artefactID := modulePath + "/" + relPathSlash
-
-	parentDir := filepath.Dir(absPath)
-	fileName := filepath.Base(absPath)
-
-	sandbox, sandboxErr := bs.createExternalSandbox("build-external-component", parentDir)
-	if sandboxErr != nil {
-		bs.recordSeedFailure(ctx, seedStageRead, absPath,
-			fmt.Errorf("creating sandbox for external component file: %w", sandboxErr))
-		return nil
-	}
-
-	file, openErr := sandbox.Open(fileName)
-	if openErr != nil {
-		_ = sandbox.Close()
-		bs.recordSeedFailure(ctx, seedStageRead, absPath, openErr)
-		return nil
-	}
-	defer func() { _ = file.Close(); _ = sandbox.Close() }()
-
-	profiles := lifecycle_domain.GetProfilesForFile(artefactID, lifecycle_domain.ResolverModuleName(bs.resolver), nil)
-	if _, upsertErr := bs.registryService.UpsertArtefact(ctx, artefactID, relPathSlash, file, localDiskCacheSource, profiles); upsertErr != nil {
-		bs.recordSeedFailure(ctx, seedStageUpsert, absPath,
-			fmt.Errorf("seeding external component artefact %q: %w", artefactID, upsertErr))
-	} else {
-		bs.upserted.record(artefactID)
-	}
-
-	return nil
-}
-
-// externalAssetKey identifies a unique (moduleBase, assetPath) pair for external asset
-// directory deduplication.
-type externalAssetKey struct {
-	// moduleBase is the Go module path prefix for the external component.
-	moduleBase string
-
-	// assetPath is the relative path to the asset directory within the module.
-	assetPath string
-}
-
-// resolveExternalAssetDirs collects unique (moduleBase, assetPath) pairs from external
-// component definitions and resolves them to absolute directories.
-//
-// Returns map[string]string which maps absolute asset directory paths to their artefact
-// ID prefixes (e.g. "piko.sh/piko/lib/icons").
-func (bs *buildService) resolveExternalAssetDirs(ctx context.Context) map[string]string {
-	if len(bs.externalComponents) == 0 || bs.resolver == nil {
-		return nil
-	}
-
-	ctx, l := logger_domain.From(ctx, log)
-
-	pairs := bs.collectExternalAssetPairs(ctx)
-	return bs.resolveAssetPairsToDirectories(ctx, l, pairs)
-}
-
-// collectExternalAssetPairs builds a deduplicated list of (moduleBase, assetPath) pairs
-// from the external component definitions.
-//
-// Returns []externalAssetKey which contains the unique pairs.
-func (bs *buildService) collectExternalAssetPairs(ctx context.Context) []externalAssetKey {
-	seen := make(map[externalAssetKey]struct{})
-	var pairs []externalAssetKey
-
-	for _, definition := range bs.externalComponents {
-		if definition.ModulePath == "" || len(definition.AssetPaths) == 0 {
-			continue
-		}
-		moduleBase, _, err := bs.resolver.FindModuleBoundary(ctx, definition.ModulePath)
-		if err != nil {
-			continue
-		}
-		for _, ap := range definition.AssetPaths {
-			key := externalAssetKey{moduleBase: moduleBase, assetPath: ap}
-			if _, ok := seen[key]; !ok {
-				seen[key] = struct{}{}
-				pairs = append(pairs, key)
-			}
-		}
-	}
-
-	return pairs
-}
-
-// resolveAssetPairsToDirectories resolves each (moduleBase, assetPath) pair to an
-// absolute directory and its artefact ID prefix.
-//
-// Takes l (logger_domain.Logger) which provides structured logging.
-// Takes pairs ([]externalAssetKey) which contains the pairs to resolve.
-//
-// Returns map[string]string which maps absolute directories to artefact prefixes.
-func (bs *buildService) resolveAssetPairsToDirectories(ctx context.Context, l logger_domain.Logger, pairs []externalAssetKey) map[string]string {
-	result := make(map[string]string, len(pairs))
-	for _, p := range pairs {
-		moduleDir, err := bs.resolver.GetModuleDir(ctx, p.moduleBase)
-		if err != nil {
-			l.Warn("Failed to resolve module directory for external asset",
-				logger_domain.String("module_base", p.moduleBase),
-				logger_domain.Error(err))
-			continue
-		}
-		absDir := filepath.Join(moduleDir, p.assetPath)
-		artefactPrefix := p.moduleBase + "/" + filepath.ToSlash(p.assetPath)
-		result[absDir] = artefactPrefix
-		l.Internal("Resolved external asset directory",
-			logger_domain.String("module_base", p.moduleBase),
-			logger_domain.String("asset_path", p.assetPath),
-			logger_domain.String("resolved_dir", absDir))
-	}
-	return result
-}
-
-// walkAndSeedExternalAssetDir walks a single external asset directory and seeds all files
-// into the registry with artefact IDs prefixed by artefactPrefix.
-//
-// Takes absDir (string) which is the absolute path to walk.
-// Takes artefactPrefix (string) which provides the artefact ID prefix (e.g.
-// "piko.sh/piko/lib/icons").
-//
-// Returns error when the directory walk itself fails fatally.
-func (bs *buildService) walkAndSeedExternalAssetDir(
-	ctx context.Context,
-	absDir, artefactPrefix string,
-) error {
-	return bs.walkAndSeedDirectory(ctx, absDir, walkSeedParams{
-		spanName:   "seedExternalAssetDir",
-		labelKey:   "artefact_prefix",
-		labelValue: artefactPrefix,
-		walkFunction: func(absPath string, entry os.DirEntry, err error) error {
-			return bs.seedExternalAssetEntry(ctx, absDir, artefactPrefix, absPath, entry, err)
-		},
-		warnMessage:   "Failed to walk external asset directory",
-		statusMessage: "External asset directory seeded",
-	})
-}
-
-// seedExternalAssetEntry seeds an external asset while preserving its existing desired
-// profiles.
-//
-// Takes absDir (string) which is the root directory being walked.
-// Takes artefactPrefix (string) which provides the artefact ID prefix.
-// Takes absPath (string) which is the absolute path of the current entry.
-// Takes entry (os.DirEntry) which holds details about the directory entry.
-// Takes walkError (error) which is any error encountered during the walk.
-//
-// Returns error which is always nil; failures are recorded as seed failures and the walk
-// continues.
-func (bs *buildService) seedExternalAssetEntry(
-	ctx context.Context,
-	absDir, artefactPrefix, absPath string,
-	entry os.DirEntry,
-	walkError error,
-) error {
-	if walkError != nil {
-		bs.recordSeedFailure(ctx, seedStageWalk, absPath, walkError)
-		return nil
-	}
-	if entry.IsDir() {
-		return nil
-	}
-
-	relPath, relErr := filepath.Rel(absDir, absPath)
-	if relErr != nil {
-		bs.recordSeedFailure(ctx, seedStageRead, absPath, relErr)
-		return nil
-	}
-	relPathSlash := filepath.ToSlash(relPath)
-	artefactID := artefactPrefix + "/" + relPathSlash
-
-	parentDir := filepath.Dir(absPath)
-	fileName := filepath.Base(absPath)
-
-	sandbox, sandboxErr := bs.createExternalSandbox("build-external-asset", parentDir)
-	if sandboxErr != nil {
-		bs.recordSeedFailure(ctx, seedStageRead, absPath,
-			fmt.Errorf("creating sandbox for external asset file: %w", sandboxErr))
-		return nil
-	}
-
-	file, openErr := sandbox.Open(fileName)
-	if openErr != nil {
-		_ = sandbox.Close()
-		bs.recordSeedFailure(ctx, seedStageRead, absPath, openErr)
-		return nil
-	}
-	defer func() { _ = file.Close(); _ = sandbox.Close() }()
-
-	profiles := lifecycle_domain.GetProfilesForFile(artefactID, lifecycle_domain.ResolverModuleName(bs.resolver), nil)
-	artefactID = lifecycle_domain.NormaliseAssetArtefactID(artefactID)
-	if _, upsertErr := bs.registryService.UpsertArtefact(ctx, artefactID, relPathSlash, file, localDiskCacheSource, profiles,
-		registry_domain.WithProfileMerge()); upsertErr != nil {
-		bs.recordSeedFailure(ctx, seedStageUpsert, absPath,
-			fmt.Errorf("seeding external asset artefact %q: %w", artefactID, upsertErr))
-	} else {
-		bs.upserted.record(artefactID)
-	}
-
-	return nil
-}
-
-// createExternalSandbox creates a read-only sandbox for an external module path using the
-// externalSandboxFactory. Falls back to NoOpSandbox when no external factory is
-// available.
-//
-// Takes purpose (string) which describes the sandbox's intended use.
-// Takes path (string) which is the directory to sandbox.
-//
-// Returns safedisk.Sandbox which is the read-only sandbox scoped to the given path.
-// Returns error when sandbox creation fails.
-func (bs *buildService) createExternalSandbox(purpose, path string) (safedisk.Sandbox, error) {
-	if bs.externalSandboxFactory != nil {
-		return bs.externalSandboxFactory.Create(purpose, path, safedisk.ModeReadOnly)
-	}
-	return safedisk.NewNoOpSandbox(path, safedisk.ModeReadOnly)
-}
-
-// NewBuildService creates a new build service for running full builds.
-//
-// Takes websiteConfig (*config.WebsiteConfig) which provides theme/font/ favicon metadata
-// for theme building.
-// Takes pathsConfig (lifecycle_domain.LifecyclePathsConfig) which holds the resolved path
-// settings for filesystem operations.
-// Takes registry (registry_domain.RegistryService) which manages component registration.
-// Takes orchestratorService (orchestrator_domain.OrchestratorService) which coordinates
-// build operations.
-// Takes bridge (lifecycle_domain.BridgeWithCounter) which handles lifecycle transitions.
-// Takes eventBus (orchestrator_domain.EventBus) which dispatches build events.
-// Takes renderer (render_domain.RenderService) which handles output rendering.
-// Takes resolver (resolver_domain.ResolverPort) which resolves dependencies.
-// Takes externalComponents ([]component_dto.ComponentDefinition) which holds component
-// definitions needing module resolution.
-// Takes sandboxFactory (safedisk.Factory) which creates sandboxes for filesystem access.
-// Takes opts (...BuildServiceOption) which adjust the build.
-//
-// Returns lifecycle_domain.BuilderAdapter which is the configured build service ready for
-// use.
-//
-//nolint:revive // DI constructor
-func NewBuildService(
-	websiteConfig *config.WebsiteConfig,
-	pathsConfig lifecycle_domain.LifecyclePathsConfig,
-	registry registry_domain.RegistryService,
-	orchestratorService orchestrator_domain.OrchestratorService,
-	bridge lifecycle_domain.BridgeWithCounter,
-	eventBus orchestrator_domain.EventBus,
-	renderer render_domain.RenderService,
-	resolver resolver_domain.ResolverPort,
-	externalComponents []component_dto.ComponentDefinition,
-	sandboxFactory safedisk.Factory,
-	opts ...BuildServiceOption,
-) lifecycle_domain.BuilderAdapter {
-	bs := &buildService{
-		websiteConfig:          websiteConfig,
-		pathsConfig:            pathsConfig,
-		registryService:        registry,
-		orchestratorService:    orchestratorService,
-		bridge:                 bridge,
-		eventBus:               eventBus,
-		renderer:               renderer,
-		resolver:               resolver,
-		externalComponents:     externalComponents,
-		sandboxFactory:         sandboxFactory,
-		externalSandboxFactory: nil,
-		seedFailures:           seedFailureLog{},
-		upserted:               upsertedArtefacts{},
-		adoptLeftovers:         false,
-		seedBarrier:            nil,
-	}
-	for _, opt := range opts {
-		opt(bs)
-	}
-	return bs
-}
-
 // BuildServiceOption configures a build service.
 type BuildServiceOption func(*buildService)
 
-// WithLeftoverAdoption makes a build wait for all unsettled foreground tasks in its
-// store, including work from earlier builds.
+// assetSeeder returns the configured build seeder or creates one for this call.
 //
-// Returns BuildServiceOption which applies the setting.
-func WithLeftoverAdoption() BuildServiceOption {
-	return func(bs *buildService) {
-		bs.adoptLeftovers = true
+// Returns *lifecycle_domain.AssetSeeder which seeds the build.
+func (bs *buildService) assetSeeder() *lifecycle_domain.AssetSeeder {
+	if bs.seeder != nil {
+		return bs.seeder
 	}
+	return bs.newAssetSeeder()
 }
 
-// WithSeedBarrier makes a build wait for done to close before it checks for completion.
+// newAssetSeeder builds a seeder from the build's own collaborators.
 //
-// Takes done (<-chan struct{}) which is closed once the other producer has finished
-// upserting.
+// Returns *lifecycle_domain.AssetSeeder which seeds the build.
+func (bs *buildService) newAssetSeeder() *lifecycle_domain.AssetSeeder {
+	return lifecycle_domain.NewAssetSeeder(lifecycle_domain.AssetSeederDependencies{
+		Renderer:           bs.renderer,
+		Resolver:           bs.resolver,
+		CaptchaService:     bs.captchaService,
+		FileSystem:         nil,
+		WebsiteConfig:      bs.websiteConfig,
+		ExternalComponents: bs.externalComponents,
+	})
+}
+
+// seedPlan selects theme, source and external artefacts for the build, plus captcha
+// scripts when configured.
 //
-// Returns BuildServiceOption which applies the setting.
-func WithSeedBarrier(done <-chan struct{}) BuildServiceOption {
-	return func(bs *buildService) {
-		bs.seedBarrier = done
+// Returns lifecycle_domain.SeedPlan which is the build's plan.
+func (bs *buildService) seedPlan() lifecycle_domain.SeedPlan {
+	return lifecycle_domain.SeedPlan{
+		SourceFilter:    nil,
+		BaseDir:         bs.pathsConfig.BaseDir,
+		SourceRoots:     bs.getDirectories(),
+		Workers:         buildSeedWorkers,
+		Theme:           true,
+		Captcha:         bs.captchaService != nil,
+		ExternalSources: true,
 	}
 }
 
@@ -1516,5 +665,167 @@ func (bs *buildService) drainGCHints(ctx context.Context) {
 	if totalDeleted > 0 {
 		l.Internal("Cleaned up obsolete blobs after build",
 			logger_domain.Int("deleted_count", totalDeleted))
+	}
+}
+
+// buildWaitError wraps a failure from waiting for, or reconciling, a build's tasks. A
+// cancelled or timed-out build context is logged with its cause.
+//
+// Takes l (logger_domain.Logger) which logs the cancellation within the build's span.
+// Takes err (error) which is the failure returned while waiting.
+//
+// Returns error which wraps err with the stage that failed.
+func buildWaitError(ctx context.Context, l logger_domain.Logger, err error) error {
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		cause := context.Cause(ctx)
+		if cause == nil {
+			cause = err
+		}
+		l.Warn("Build context cancelled while waiting for tasks to complete.",
+			logger_domain.Error(err),
+			logger_domain.String("cause", cause.Error()))
+		return fmt.Errorf("waiting for build tasks to complete: %w", err)
+	}
+	return fmt.Errorf("asset processing failed while waiting for completion: %w", err)
+}
+
+// settleSignalOf returns the dispatcher's settle signal, or nil when it has none.
+//
+// Takes dispatcher (orchestrator_domain.TaskDispatcher) which runs the build's tasks.
+//
+// Returns <-chan struct{} which receives after tasks settle, or nil.
+func settleSignalOf(dispatcher orchestrator_domain.TaskDispatcher) <-chan struct{} {
+	if signaller, ok := dispatcher.(settleSignaller); ok {
+		return signaller.SettleSignal()
+	}
+	return nil
+}
+
+// waitForSettle waits until a task settles or pollInterval passes, whichever is first.
+// The interval bounds the wait for changes that do not signal, such as artefact events.
+//
+// Takes signal (<-chan struct{}) which receives after tasks settle; nil waits the
+// interval.
+func waitForSettle(ctx context.Context, signal <-chan struct{}) {
+	timer := time.NewTimer(pollInterval)
+	defer timer.Stop()
+	select {
+	case <-signal:
+	case <-timer.C:
+	case <-ctx.Done():
+	}
+}
+
+// buildProgressAttrs converts build progress into log attributes.
+//
+// Takes progress (orchestrator_domain.BuildProgress) which is the snapshot to describe.
+//
+// Returns []logger_domain.Attr which holds one attribute per counter.
+func buildProgressAttrs(progress orchestrator_domain.BuildProgress) []logger_domain.Attr {
+	return []logger_domain.Attr{
+		logger_domain.Int64("tasksDispatched", progress.Dispatched),
+		logger_domain.Int64("tasksCompleted", progress.Completed),
+		logger_domain.Int64("tasksFailed", progress.Failed),
+		logger_domain.Int64("tasksRetried", progress.Retried),
+		logger_domain.Int("tasksHeld", progress.Held),
+		logger_domain.Int("tasksInFlight", progress.InFlight),
+		logger_domain.Int("tasksDelayed", progress.Delayed),
+		logger_domain.Int("pendingReruns", progress.PendingReruns),
+		logger_domain.Int64("artefactEventsOutstanding", progress.Outstanding),
+		logger_domain.Int64("tasksUnsettled", progress.Unsettled),
+	}
+}
+
+// NewBuildService creates a new build service for running full builds.
+//
+// Takes websiteConfig (*config.WebsiteConfig) which provides theme/font/ favicon metadata
+// for theme building.
+// Takes pathsConfig (lifecycle_domain.LifecyclePathsConfig) which holds the resolved path
+// settings for filesystem operations.
+// Takes registry (registry_domain.RegistryService) which manages component registration.
+// Takes orchestratorService (orchestrator_domain.OrchestratorService) which coordinates
+// build operations.
+// Takes bridge (lifecycle_domain.BridgeWithCounter) which handles lifecycle transitions.
+// Takes eventBus (orchestrator_domain.EventBus) which dispatches build events.
+// Takes renderer (render_domain.RenderService) which handles output rendering.
+// Takes resolver (resolver_domain.ResolverPort) which resolves dependencies.
+// Takes externalComponents ([]component_dto.ComponentDefinition) which holds component
+// definitions needing module resolution.
+// Takes sandboxFactory (safedisk.Factory) which creates sandboxes for filesystem access.
+// Takes opts (...BuildServiceOption) which adjust the build.
+//
+// Returns lifecycle_domain.BuilderAdapter which is the configured build service ready for
+// use.
+//
+//nolint:revive // DI constructor
+func NewBuildService(
+	websiteConfig *config.WebsiteConfig,
+	pathsConfig lifecycle_domain.LifecyclePathsConfig,
+	registry registry_domain.RegistryService,
+	orchestratorService orchestrator_domain.OrchestratorService,
+	bridge lifecycle_domain.BridgeWithCounter,
+	eventBus orchestrator_domain.EventBus,
+	renderer render_domain.RenderService,
+	resolver resolver_domain.ResolverPort,
+	externalComponents []component_dto.ComponentDefinition,
+	sandboxFactory safedisk.Factory,
+	opts ...BuildServiceOption,
+) lifecycle_domain.BuilderAdapter {
+	bs := &buildService{
+		websiteConfig:       websiteConfig,
+		pathsConfig:         pathsConfig,
+		registryService:     registry,
+		orchestratorService: orchestratorService,
+		bridge:              bridge,
+		eventBus:            eventBus,
+		renderer:            renderer,
+		resolver:            resolver,
+		externalComponents:  externalComponents,
+		sandboxFactory:      sandboxFactory,
+		seedFailures:        seedFailureLog{},
+		upserted:            upsertedArtefacts{},
+		adoptLeftovers:      false,
+		seedBarrier:         nil,
+		seeder:              nil,
+		captchaService:      nil,
+	}
+	for _, opt := range opts {
+		opt(bs)
+	}
+	bs.seeder = bs.newAssetSeeder()
+	return bs
+}
+
+// WithLeftoverAdoption makes a build wait for all unsettled foreground tasks in its
+// store, including work from earlier builds.
+//
+// Returns BuildServiceOption which applies the setting.
+func WithLeftoverAdoption() BuildServiceOption {
+	return func(bs *buildService) {
+		bs.adoptLeftovers = true
+	}
+}
+
+// WithSeedBarrier makes a build wait for done to close before it checks for completion.
+//
+// Takes done (<-chan struct{}) which is closed once the other producer has finished
+// upserting.
+//
+// Returns BuildServiceOption which applies the setting.
+func WithSeedBarrier(done <-chan struct{}) BuildServiceOption {
+	return func(bs *buildService) {
+		bs.seedBarrier = done
+	}
+}
+
+// WithCaptchaSeeding enables build-time seeding of client-side captcha initialisation
+// scripts.
+//
+// Takes service (captcha_domain.CaptchaServicePort) which lists the providers.
+//
+// Returns BuildServiceOption which applies the setting.
+func WithCaptchaSeeding(service captcha_domain.CaptchaServicePort) BuildServiceOption {
+	return func(bs *buildService) {
+		bs.captchaService = service
 	}
 }

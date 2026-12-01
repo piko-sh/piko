@@ -43,7 +43,7 @@ func TestBuildRunnerCompilesAndLinksEveryComponent(t *testing.T) {
 	first := newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")
 	second := newTestArtefact(projectRoot, moduleName, "pages/b.pk", "package b\n")
 
-	runner, err := orchestrator.BuildRunner(context.Background(), newProjectResult(first, second))
+	runner, err := orchestrator.BuildRunner(t.Context(), newProjectResult(first, second))
 	require.NoError(t, err)
 	require.NotNil(t, runner)
 
@@ -73,7 +73,7 @@ func TestBuildRunnerReportsFailures(t *testing.T) {
 			t.Parallel()
 			moduleName := "build_runner_failure_" + testCase.name
 			orchestrator, projectRoot := newTestOrchestrator(t, moduleName, testCase.pool, nil)
-			_, err := orchestrator.BuildRunner(context.Background(), newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")))
+			_, err := orchestrator.BuildRunner(t.Context(), newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")))
 			require.ErrorContains(t, err, testCase.wantErr)
 			assert.False(t, orchestrator.IsInitialised())
 		})
@@ -84,7 +84,7 @@ func TestBuildRunnerWithoutPool(t *testing.T) {
 	t.Parallel()
 	const moduleName = "build_runner_no_pool"
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, nil, nil)
-	_, err := orchestrator.BuildRunner(context.Background(), newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")))
+	_, err := orchestrator.BuildRunner(t.Context(), newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")))
 	require.ErrorIs(t, err, errNoInterpreterPool)
 }
 
@@ -98,7 +98,7 @@ func TestBuildRunnerUsesFreshPoolAfterUserPackagesChange(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, initialPool, provider)
 	result := newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n"))
 
-	_, err := orchestrator.BuildRunner(context.Background(), result)
+	_, err := orchestrator.BuildRunner(t.Context(), result)
 	require.NoError(t, err)
 	require.True(t, orchestrator.IsInitialised())
 	assert.Zero(t, provider.created.Load(), "the first build uses the pool it was given")
@@ -106,7 +106,7 @@ func TestBuildRunnerUsesFreshPoolAfterUserPackagesChange(t *testing.T) {
 	orchestrator.InvalidateUserPackages()
 	assert.False(t, orchestrator.IsInitialised(), "changed user packages force a full build")
 
-	_, err = orchestrator.BuildRunner(context.Background(), result)
+	_, err = orchestrator.BuildRunner(t.Context(), result)
 	require.NoError(t, err)
 	assert.True(t, orchestrator.IsInitialised())
 	assert.Equal(t, int32(1), provider.created.Load())
@@ -124,11 +124,11 @@ func TestBuildRunnerKeepsCurrentPoolWhenFreshPoolFails(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, initialPool, provider)
 	result := newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n"))
 
-	_, err := orchestrator.BuildRunner(context.Background(), result)
+	_, err := orchestrator.BuildRunner(t.Context(), result)
 	require.NoError(t, err)
 	orchestrator.InvalidateUserPackages()
 
-	_, err = orchestrator.BuildRunner(context.Background(), result)
+	_, err = orchestrator.BuildRunner(t.Context(), result)
 	require.ErrorContains(t, err, "module failed to load")
 	assert.Same(t, initialPool, orchestrator.interpreterPool)
 	assert.False(t, orchestrator.IsInitialised(), "the next build retries with a fresh pool")
@@ -141,10 +141,10 @@ func TestBuildRunnerWithoutProviderKeepsPoolAfterUserPackagesChange(t *testing.T
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, pool, nil)
 	result := newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n"))
 
-	_, err := orchestrator.BuildRunner(context.Background(), result)
+	_, err := orchestrator.BuildRunner(t.Context(), result)
 	require.NoError(t, err)
 	orchestrator.InvalidateUserPackages()
-	_, err = orchestrator.BuildRunner(context.Background(), result)
+	_, err = orchestrator.BuildRunner(t.Context(), result)
 	require.NoError(t, err)
 	assert.True(t, orchestrator.IsInitialised())
 	assert.Same(t, pool, orchestrator.interpreterPool)
@@ -153,7 +153,7 @@ func TestBuildRunnerWithoutProviderKeepsPoolAfterUserPackagesChange(t *testing.T
 func TestBuildRunnerEmptyResults(t *testing.T) {
 	t.Parallel()
 	orchestrator, _ := newTestOrchestrator(t, "build_runner_empty", &fakePool{interpreter: &fakeInterpreter{}}, nil)
-	runner, err := orchestrator.BuildRunner(context.Background(), newProjectResult())
+	runner, err := orchestrator.BuildRunner(t.Context(), newProjectResult())
 	require.NoError(t, err)
 	require.NotNil(t, runner)
 	assert.False(t, orchestrator.IsInitialised())
@@ -187,7 +187,7 @@ func TestDiscoverUserPackages(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			orchestrator := NewInterpretedBuildOrchestrator(InterpretedBuildOrchestratorDeps{
+			orchestrator := NewInterpretedBuildOrchestrator(InterpretedBuildOrchestratorDependencies{
 				ModuleName:  moduleName,
 				ProjectRoot: projectRoot,
 				Clock:       clock.RealClock(),
@@ -198,7 +198,7 @@ func TestDiscoverUserPackages(t *testing.T) {
 			interpreter := &fakeInterpreter{registered: testCase.registered, compilesFile: func(_ string, source []byte) (bool, error) {
 				return !strings.Contains(string(source), "//go:build !interp"), nil
 			}}
-			orchestrator.discoverUserPackages(context.Background(), packages, interpreter)
+			orchestrator.discoverUserPackages(t.Context(), packages, interpreter)
 			got := make([]string, 0, len(packages))
 			for relativePath := range packages {
 				got = append(got, relativePath)
@@ -221,16 +221,16 @@ func TestMarkDirtyPropagatesToDependentsAndJITCompilesThem(t *testing.T) {
 	card := newTestArtefact(projectRoot, moduleName, "partials/card.pk", "package card\n")
 	page := withPikoImports(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n"), moduleName+"/partials/card.pk")
 
-	_, err := orchestrator.BuildRunner(context.Background(), newProjectResult(card, page))
+	_, err := orchestrator.BuildRunner(t.Context(), newProjectResult(card, page))
 	require.NoError(t, err)
 	assert.Equal(t, []string{"pages/a.pk"}, orchestrator.GetAffectedComponents("partials/card.pk"))
 
 	changedCard := newTestArtefact(projectRoot, moduleName, "partials/card.pk", "package card // edited\n")
-	require.NoError(t, orchestrator.MarkDirty(context.Background(), newProjectResult(changedCard)))
+	require.NoError(t, orchestrator.MarkDirty(t.Context(), newProjectResult(changedCard)))
 	assert.Equal(t, "package card // edited\n", string(orchestrator.dirtyCodeCache["partials/card.pk"]))
 	assert.Contains(t, orchestrator.dirtyCodeCache, "pages/a.pk", "the page importing the card is dirty too")
 
-	require.NoError(t, orchestrator.JITCompile(context.Background(), "pages/a.pk"))
+	require.NoError(t, orchestrator.JITCompile(t.Context(), "pages/a.pk"))
 	assert.Empty(t, orchestrator.dirtyCodeCache)
 	calls := interpreter.compileCalls()
 	require.Len(t, calls, 2)
@@ -244,15 +244,15 @@ func TestMarkComponentsDirtyMergesTheManifest(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	first := newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n")
 	second := newTestArtefact(projectRoot, moduleName, "pages/b.pk", "package b\n")
-	_, err := orchestrator.BuildRunner(context.Background(), newProjectResult(first, second))
+	_, err := orchestrator.BuildRunner(t.Context(), newProjectResult(first, second))
 	require.NoError(t, err)
 
 	changed := newTestArtefact(projectRoot, moduleName, "pages/b.pk", "package b // edited\n")
-	require.NoError(t, orchestrator.MarkComponentsDirty(context.Background(), newProjectResult(changed)))
+	require.NoError(t, orchestrator.MarkComponentsDirty(t.Context(), newProjectResult(changed)))
 	assert.Equal(t, []string{"pages/b.pk"}, keysOf(orchestrator.dirtyCodeCache))
 	assert.Contains(t, orchestrator.artefactByPackagePath, first.Component.CanonicalGoPackagePath)
 
-	orchestrator.RemoveComponent(context.Background(), "pages/b.pk")
+	orchestrator.RemoveComponent(t.Context(), "pages/b.pk")
 	assert.NotContains(t, orchestrator.dirtyCodeCache, "pages/b.pk")
 	assert.NotContains(t, orchestrator.progCache, "pages/b.pk")
 	assert.NotContains(t, orchestrator.artefactByPackagePath, changed.Component.CanonicalGoPackagePath)
@@ -261,21 +261,21 @@ func TestMarkComponentsDirtyMergesTheManifest(t *testing.T) {
 func TestMarkDirtyIgnoresEmptyResults(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
-		artefacts any
+		artefacts []*generator_dto.GeneratedArtefact
 		name      string
 		wantErr   bool
 	}{
 		{name: "nil artefacts", artefacts: nil},
 		{name: "no artefacts", artefacts: []*generator_dto.GeneratedArtefact{}},
-		{name: "wrong artefact type", artefacts: "unexpected", wantErr: true},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			orchestrator, _ := newTestOrchestrator(t, "mark_dirty_empty", &fakePool{}, nil)
-			result := &annotator_dto.ProjectAnnotationResult{FinalGeneratedArtefacts: testCase.artefacts}
+			result := &annotator_dto.ProjectAnnotationResult{VirtualModule: &annotator_dto.VirtualModule{}}
+			seedArtefacts(result, testCase.artefacts)
 			for _, mark := range []func(context.Context, *annotator_dto.ProjectAnnotationResult) error{orchestrator.MarkDirty, orchestrator.MarkComponentsDirty} {
-				err := mark(context.Background(), result)
+				err := mark(t.Context(), result)
 				if testCase.wantErr {
 					require.Error(t, err)
 					continue
@@ -290,11 +290,10 @@ func TestMarkDirtyIgnoresEmptyResults(t *testing.T) {
 func TestBuildRunnerRejectsMissingArtefacts(t *testing.T) {
 	t.Parallel()
 	testCases := []struct {
-		artefacts any
+		artefacts []*generator_dto.GeneratedArtefact
 		name      string
 	}{
 		{name: "nil artefacts", artefacts: nil},
-		{name: "wrong artefact type", artefacts: "unexpected"},
 		{name: "no artefacts", artefacts: []*generator_dto.GeneratedArtefact{}},
 	}
 	for _, testCase := range testCases {
@@ -303,8 +302,8 @@ func TestBuildRunnerRejectsMissingArtefacts(t *testing.T) {
 			const moduleName = "build_runner_missing_artefacts"
 			orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{}, nil)
 			result := newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n"))
-			result.FinalGeneratedArtefacts = testCase.artefacts
-			_, err := orchestrator.BuildRunner(context.Background(), result)
+			seedArtefacts(result, testCase.artefacts)
+			_, err := orchestrator.BuildRunner(t.Context(), result)
 			require.Error(t, err)
 		})
 	}
@@ -325,12 +324,12 @@ func TestJITCompileUsesBuiltCodeForCleanDependencies(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: interpreter}, nil)
 	card := newTestArtefact(projectRoot, moduleName, "partials/card.pk", "package card\n")
 	page := withPikoImports(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a\n"), moduleName+"/partials/card.pk")
-	_, err := orchestrator.BuildRunner(context.Background(), newProjectResult(card, page))
+	_, err := orchestrator.BuildRunner(t.Context(), newProjectResult(card, page))
 	require.NoError(t, err)
 
 	changedPage := withPikoImports(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a // edited\n"), moduleName+"/partials/card.pk")
-	require.NoError(t, orchestrator.MarkComponentsDirty(context.Background(), newProjectResult(changedPage)))
-	require.NoError(t, orchestrator.JITCompile(context.Background(), "pages/a.pk"))
+	require.NoError(t, orchestrator.MarkComponentsDirty(t.Context(), newProjectResult(changedPage)))
+	require.NoError(t, orchestrator.JITCompile(t.Context(), "pages/a.pk"))
 
 	calls := interpreter.compileCalls()
 	require.Len(t, calls, 2)
@@ -399,7 +398,7 @@ func TestInterpretedBuildOrchestrator_ReadUserGoFiles(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			files := (&InterpretedBuildOrchestrator{}).readUserGoFiles(context.Background(), sandbox, testCase.directory, interpreter)
+			files := (&InterpretedBuildOrchestrator{}).readUserGoFiles(t.Context(), sandbox, testCase.directory, interpreter)
 
 			assert.Equal(t, testCase.want, files)
 		})
@@ -457,4 +456,17 @@ func TestInterpretedBuildOrchestrator_MergeManifest(t *testing.T) {
 			assert.ElementsMatch(t, testCase.wantPages, pagePaths)
 		})
 	}
+}
+
+func TestInterpretedBuildOrchestrator_WithoutAnEmitterFailsInsteadOfPanicking(t *testing.T) {
+	t.Parallel()
+
+	orchestrator := NewInterpretedBuildOrchestrator(InterpretedBuildOrchestratorDependencies{})
+	result := newEmissionTestResult()
+
+	_, buildErr := orchestrator.extractArtefacts(t.Context(), result)
+	_, markErr := orchestrator.extractMarkDirtyArtefacts(t.Context(), result)
+
+	require.ErrorIs(t, buildErr, errNoEmission)
+	require.ErrorIs(t, markErr, errNoEmission)
 }

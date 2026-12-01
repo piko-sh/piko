@@ -373,19 +373,19 @@ func TestInfoLabelKeyLowercasesSectionAndKey(t *testing.T) {
 
 func TestCollectCapsDependencies(t *testing.T) {
 	h := newHarness(t)
-	deps := make([]readiness.Dependency, maxDeps+50)
-	for i := range deps {
-		deps[i] = readiness.Dependency{Name: "dep", State: readiness.StateHealthy, Message: "", Duration: "0s"}
+	dependencies := make([]readiness.Dependency, maxDependencies+50)
+	for i := range dependencies {
+		dependencies[i] = readiness.Dependency{Name: "dep", State: readiness.StateHealthy, Message: "", Duration: "0s"}
 	}
 	probe := &fakeProbe{snapshot: readiness.Snapshot{
-		Name: "readiness", State: readiness.StateHealthy, Message: "", Duration: "0s", Dependencies: deps,
+		Name: "readiness", State: readiness.StateHealthy, Message: "", Duration: "0s", Dependencies: dependencies,
 	}}
 	r := NewReadiness(h.client, probe, time.Hour, WithClock(clock.NewMockClock(time.Unix(0, 0))))
 
 	r.collect(context.Background())
 
 	points := h.drain(t)
-	assert.Len(t, points, maxDeps, "dependency count is capped at maxDeps")
+	assert.Len(t, points, maxDependencies, "dependency count is capped at maxDeps")
 }
 
 func TestCollectBoundsLongStrings(t *testing.T) {

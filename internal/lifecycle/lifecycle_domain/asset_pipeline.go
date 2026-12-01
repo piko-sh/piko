@@ -30,6 +30,7 @@ import (
 	"unicode"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/capabilities/capabilities_dto"
 	"piko.sh/piko/internal/config"
@@ -183,21 +184,6 @@ type AssetPipelineOrchestrator struct {
 	variantsOnDemand bool
 }
 
-// AssetPipelineOption configures an AssetPipelineOrchestrator.
-type AssetPipelineOption func(*AssetPipelineOrchestrator)
-
-// WithImageVariantsOnDemand leaves the width variants a responsive image's srcset names
-// to be generated when they are first requested, rather than building them. A build
-// process with no image transformer cannot build them, while the server it builds for
-// can.
-//
-// Returns AssetPipelineOption which applies the setting.
-func WithImageVariantsOnDemand() AssetPipelineOption {
-	return func(p *AssetPipelineOrchestrator) {
-		p.variantsOnDemand = true
-	}
-}
-
 // NewAssetPipelineOrchestrator creates a new asset pipeline orchestrator.
 //
 // Takes registry (RegistryService) which provides access to registry services.
@@ -229,6 +215,9 @@ func NewAssetPipelineOrchestrator(
 	}
 	return p
 }
+
+// AssetPipelineOption configures an AssetPipelineOrchestrator.
+type AssetPipelineOption func(*AssetPipelineOrchestrator)
 
 // ProcessBuildResult is the main entry point for asset processing. It iterates through
 // the final asset manifest from a build, generates the necessary DesiredProfiles for each
@@ -275,80 +264,6 @@ func (p *AssetPipelineOrchestrator) ProcessBuildResult(ctx context.Context, resu
 	return verifySrcsetProfiles(result.ComponentResults, produced)
 }
 
-// srcsetVariantKeys collects the image variants the generated templates' srcsets
-// reference, by the image's source path.
-//
-// Takes components (map[string]*annotator_dto.AnnotationResult) which holds the annotated
-// templates.
-//
-// Returns map[string][]string which maps each image's source path to its referenced
-// variant keys, each once.
-func srcsetVariantKeys(components map[string]*annotator_dto.AnnotationResult) map[string][]string {
-	keys := make(map[string][]string)
-	for _, component := range components {
-		if component == nil || component.AnnotatedAST == nil {
-			continue
-		}
-		component.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
-			addSrcsetVariantKeys(keys, node)
-			return true
-		})
-	}
-	return keys
-}
-
-// addSrcsetVariantKeys records the image variants one template node's srcset references
-// under the node's src attribute, skipping variants already recorded.
-//
-// Takes keys (map[string][]string) which maps each image's source path to its referenced
-// variant keys, and is updated in place.
-// Takes node (*ast_domain.TemplateNode) which is the template node to inspect.
-func addSrcsetVariantKeys(keys map[string][]string, node *ast_domain.TemplateNode) {
-	if node.GoAnnotations == nil || len(node.GoAnnotations.Srcset) == 0 {
-		return
-	}
-	src, _ := node.GetAttribute("src")
-	for _, variant := range node.GoAnnotations.Srcset {
-		if !slices.Contains(keys[src], variant.VariantKey) {
-			keys[src] = append(keys[src], variant.VariantKey)
-		}
-	}
-}
-
-// verifySrcsetProfiles checks that every image variant a generated srcset references is a
-// profile the build registers for that image, so no srcset URL serves nothing.
-//
-// Takes components (map[string]*annotator_dto.AnnotationResult) which holds the annotated
-// templates whose srcset entries are checked.
-// Takes produced (map[string]map[string]struct{}) which maps each image's source path to
-// the profile names registered for it.
-//
-// Returns error which wraps ErrMissingSrcsetProfiles and names the missing variants, or
-// nil when every referenced variant is produced.
-func verifySrcsetProfiles(
-	components map[string]*annotator_dto.AnnotationResult,
-	produced map[string]map[string]struct{},
-) error {
-	var missing []string
-	for src, keys := range srcsetVariantKeys(components) {
-		for _, key := range keys {
-			if _, ok := produced[src][key]; !ok {
-				missing = append(missing, src+"?v="+key)
-			}
-		}
-	}
-	if len(missing) == 0 {
-		return nil
-	}
-	slices.Sort(missing)
-	total := len(missing)
-	const listed = 10
-	if total > listed {
-		missing = append(missing[:listed], fmt.Sprintf("and %d more", total-listed))
-	}
-	return fmt.Errorf("%w: %s", ErrMissingSrcsetProfiles, strings.Join(missing, ", "))
-}
-
 // processManifestAsset registers an asset and its profiles, logging failures without
 // aborting the remaining assets.
 //
@@ -374,7 +289,7 @@ func (p *AssetPipelineOrchestrator) processManifestAsset(
 	case "video":
 		desiredProfiles = p.generateVideoProfiles(asset)
 	default:
-		desiredProfiles = GetProfilesForFile(asset.SourcePath, ResolverModuleName(p.resolver), nil)
+		desiredProfiles = assetprofile_domain.GetProfilesForFile(asset.SourcePath, ResolverModuleName(p.resolver))
 	}
 
 	var sourceData io.Reader
@@ -570,30 +485,6 @@ func (p *AssetPipelineOrchestrator) addSrcsetVariants(
 	return profiles
 }
 
-// parseVariantKey reads the width and format from an image variant key such as
-// image_w600_webp.
-//
-// Takes key (string) which is the variant key.
-//
-// Returns int which is the width in pixels.
-// Returns string which is the format.
-// Returns bool which is false when key is not an image variant key.
-func parseVariantKey(key string) (int, string, bool) {
-	rest, found := strings.CutPrefix(key, imageProfileNamePrefix+"_w")
-	if !found {
-		return 0, "", false
-	}
-	widthText, format, found := strings.Cut(rest, "_")
-	if !found || format == "" {
-		return 0, "", false
-	}
-	width, err := strconv.Atoi(widthText)
-	if err != nil || width <= 0 {
-		return 0, "", false
-	}
-	return width, format, true
-}
-
 // shouldGeneratePlaceholder reports whether LQIP generation is enabled in the params.
 //
 // Takes params (map[string][]string) which contains the request parameters.
@@ -669,15 +560,15 @@ func (*AssetPipelineOrchestrator) generatePlaceholderProfile(
 	resultingTags.SetByName("fileExtension", ".placeholder"+imageFileExtension(placeholderFormat))
 	resultingTags.SetByName("mimeType", imageMimeType(placeholderFormat))
 
-	var deps registry_dto.Dependencies
-	deps.Add(assetDependencySource)
+	var dependencies registry_dto.Dependencies
+	dependencies.Add(assetDependencySource)
 
 	return &registry_dto.NamedProfile{
 		Name: "placeholder",
 		Profile: registry_dto.DesiredProfile{
 			CapabilityName: string(imageCapabilityName),
 			Params:         capabilityParams,
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 			Priority:       registry_dto.PriorityNeed,
 			ResultingTags:  resultingTags,
 		},
@@ -909,7 +800,7 @@ func (*AssetPipelineOrchestrator) buildVideoProfiles(
 
 		profileName := videoProfileNamePrefix + "_" + quality
 
-		profiles = append(profiles, makeProfile(
+		profiles = append(profiles, assetprofile_domain.MakeProfile(
 			profileName,
 			registry_dto.PriorityNeed,
 			videoCapabilityName.String(),
@@ -928,6 +819,116 @@ func (*AssetPipelineOrchestrator) buildVideoProfiles(
 	}
 
 	return profiles
+}
+
+// WithImageVariantsOnDemand leaves the width variants a responsive image's srcset names
+// to be generated when they are first requested, rather than building them. A build
+// process with no image transformer cannot build them, while the server it builds for
+// can.
+//
+// Returns AssetPipelineOption which applies the setting.
+func WithImageVariantsOnDemand() AssetPipelineOption {
+	return func(p *AssetPipelineOrchestrator) {
+		p.variantsOnDemand = true
+	}
+}
+
+// srcsetVariantKeys collects the image variants the generated templates' srcsets
+// reference, by the image's source path.
+//
+// Takes components (map[string]*annotator_dto.AnnotationResult) which holds the annotated
+// templates.
+//
+// Returns map[string][]string which maps each image's source path to its referenced
+// variant keys, each once.
+func srcsetVariantKeys(components map[string]*annotator_dto.AnnotationResult) map[string][]string {
+	keys := make(map[string][]string)
+	for _, component := range components {
+		if component == nil || component.AnnotatedAST == nil {
+			continue
+		}
+		component.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+			addSrcsetVariantKeys(keys, node)
+			return true
+		})
+	}
+	return keys
+}
+
+// addSrcsetVariantKeys records the image variants one template node's srcset references
+// under the node's src attribute, skipping variants already recorded.
+//
+// Takes keys (map[string][]string) which maps each image's source path to its referenced
+// variant keys, and is updated in place.
+// Takes node (*ast_domain.TemplateNode) which is the template node to inspect.
+func addSrcsetVariantKeys(keys map[string][]string, node *ast_domain.TemplateNode) {
+	if node.GoAnnotations == nil || len(node.GoAnnotations.Srcset) == 0 {
+		return
+	}
+	src, _ := node.GetAttribute("src")
+	for _, variant := range node.GoAnnotations.Srcset {
+		if !slices.Contains(keys[src], variant.VariantKey) {
+			keys[src] = append(keys[src], variant.VariantKey)
+		}
+	}
+}
+
+// verifySrcsetProfiles checks that every image variant a generated srcset references is a
+// profile the build registers for that image, so no srcset URL serves nothing.
+//
+// Takes components (map[string]*annotator_dto.AnnotationResult) which holds the annotated
+// templates whose srcset entries are checked.
+// Takes produced (map[string]map[string]struct{}) which maps each image's source path to
+// the profile names registered for it.
+//
+// Returns error which wraps ErrMissingSrcsetProfiles and names the missing variants, or
+// nil when every referenced variant is produced.
+func verifySrcsetProfiles(
+	components map[string]*annotator_dto.AnnotationResult,
+	produced map[string]map[string]struct{},
+) error {
+	var missing []string
+	for src, keys := range srcsetVariantKeys(components) {
+		for _, key := range keys {
+			if _, ok := produced[src][key]; !ok {
+				missing = append(missing, src+"?v="+key)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	slices.Sort(missing)
+	total := len(missing)
+	const listed = 10
+	if total > listed {
+		missing = append(missing[:listed], fmt.Sprintf("and %d more", total-listed))
+	}
+	return fmt.Errorf("%w: %s", ErrMissingSrcsetProfiles, strings.Join(missing, ", "))
+}
+
+// parseVariantKey reads the width and format from an image variant key such as
+// image_w600_webp.
+//
+// Takes key (string) which is the variant key.
+//
+// Returns int which is the width in pixels.
+// Returns string which is the format.
+// Returns bool which is false when key is not an image variant key.
+func parseVariantKey(key string) (int, string, bool) {
+	rest, found := strings.CutPrefix(key, imageProfileNamePrefix+"_w")
+	if !found {
+		return 0, "", false
+	}
+	widthText, format, found := strings.Cut(rest, "_")
+	if !found || format == "" {
+		return 0, "", false
+	}
+	width, err := strconv.Atoi(widthText)
+	if err != nil || width <= 0 {
+		return 0, "", false
+	}
+	return width, format, true
 }
 
 // createVariantProfile builds a single image variant profile for the given width and
@@ -950,15 +951,15 @@ func createVariantProfile(width int, format string, imageConfig imageProfileConf
 	resultingTags.SetByName("fileExtension", imageFileExtension(format))
 	resultingTags.SetByName("mimeType", imageMimeType(format))
 
-	var deps registry_dto.Dependencies
-	deps.Add(assetDependencySource)
+	var dependencies registry_dto.Dependencies
+	dependencies.Add(assetDependencySource)
 
 	return registry_dto.NamedProfile{
 		Name: profileName,
 		Profile: registry_dto.DesiredProfile{
 			CapabilityName: string(imageCapabilityName),
 			Params:         capabilityParams,
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 			Priority:       defaultImagePriority,
 			ResultingTags:  resultingTags,
 		},

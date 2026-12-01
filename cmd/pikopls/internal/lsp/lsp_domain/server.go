@@ -32,7 +32,6 @@ import (
 	"piko.sh/piko/cmd/pikopls/internal/lsp/gopls_bridge"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/formatter/formatter_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -80,7 +79,7 @@ type Server struct {
 	client protocol.Client
 
 	// coordinator provides core service dependencies set up during bootstrap.
-	coordinator coordinator_domain.CoordinatorService
+	coordinator ProjectBuilder
 
 	// resolver looks up module and import paths.
 	resolver resolver_domain.ResolverPort
@@ -170,10 +169,59 @@ type Server struct {
 	watchedRunning bool
 }
 
-// ServerDeps holds the dependencies for creating a new LSP server instance.
-type ServerDeps struct {
+// NewServer creates a new language server with the given dependencies.
+//
+// Takes dependencies (ServerDependencies) which provides all required dependencies for
+// the server.
+//
+// Returns *Server which is the configured language server ready for use.
+func NewServer(dependencies ServerDependencies) *Server {
+	clk := dependencies.Clock
+	if clk == nil {
+		clk = clock.RealClock()
+	}
+	serverVersion := dependencies.ServerVersion
+	if serverVersion == "" {
+		serverVersion = defaultServerVersion
+	}
+	return &Server{
+		coordinator:              dependencies.Coordinator,
+		resolver:                 dependencies.Resolver,
+		typeInspectorManager:     dependencies.TypeInspectorManager,
+		docCache:                 dependencies.DocCache,
+		fsReader:                 dependencies.FSReader,
+		pathsConfig:              dependencies.PathsConfig,
+		formatter:                dependencies.Formatter,
+		formattingEnabled:        dependencies.FormattingEnabled,
+		goplsManager:             dependencies.GoplsManager,
+		goplsBridgeEnabled:       dependencies.GoplsBridgeEnabled,
+		clock:                    clk,
+		analysisSemaphore:        make(chan struct{}, maxConcurrentAnalysis),
+		conn:                     nil,
+		serverCtx:                nil,
+		client:                   nil,
+		watchedPending:           nil,
+		initialisationParameters: nil,
+		serverCancel:             nil,
+		workspace:                nil,
+		goplsUnsubscribe:         nil,
+		goplsSatellites:          nil,
+		moduleRoot:               "",
+		serverVersion:            serverVersion,
+		backgroundWg:             sync.WaitGroup{},
+		goplsConnectionID:        0,
+		goplsShutdownOnce:        sync.Once{},
+		watchedMu:                sync.Mutex{},
+		mu:                       sync.Mutex{},
+		shuttingDown:             false,
+		watchedRunning:           false,
+	}
+}
+
+// ServerDependencies holds the dependencies for creating a new LSP server instance.
+type ServerDependencies struct {
 	// Coordinator runs and controls server tasks.
-	Coordinator coordinator_domain.CoordinatorService
+	Coordinator ProjectBuilder
 
 	// Resolver provides symbol lookup for the server.
 	Resolver resolver_domain.ResolverPort
@@ -209,54 +257,6 @@ type ServerDeps struct {
 
 	// GoplsBridgeEnabled is the process-level default for the Go-block bridge.
 	GoplsBridgeEnabled bool
-}
-
-// NewServer creates a new language server with the given dependencies.
-//
-// Takes deps (ServerDeps) which provides all required dependencies for the server.
-//
-// Returns *Server which is the configured language server ready for use.
-func NewServer(deps ServerDeps) *Server {
-	clk := deps.Clock
-	if clk == nil {
-		clk = clock.RealClock()
-	}
-	serverVersion := deps.ServerVersion
-	if serverVersion == "" {
-		serverVersion = defaultServerVersion
-	}
-	return &Server{
-		coordinator:              deps.Coordinator,
-		resolver:                 deps.Resolver,
-		typeInspectorManager:     deps.TypeInspectorManager,
-		docCache:                 deps.DocCache,
-		fsReader:                 deps.FSReader,
-		pathsConfig:              deps.PathsConfig,
-		formatter:                deps.Formatter,
-		formattingEnabled:        deps.FormattingEnabled,
-		goplsManager:             deps.GoplsManager,
-		goplsBridgeEnabled:       deps.GoplsBridgeEnabled,
-		clock:                    clk,
-		analysisSemaphore:        make(chan struct{}, maxConcurrentAnalysis),
-		conn:                     nil,
-		serverCtx:                nil,
-		client:                   nil,
-		watchedPending:           nil,
-		initialisationParameters: nil,
-		serverCancel:             nil,
-		workspace:                nil,
-		goplsUnsubscribe:         nil,
-		goplsSatellites:          nil,
-		moduleRoot:               "",
-		serverVersion:            serverVersion,
-		backgroundWg:             sync.WaitGroup{},
-		goplsConnectionID:        0,
-		goplsShutdownOnce:        sync.Once{},
-		watchedMu:                sync.Mutex{},
-		mu:                       sync.Mutex{},
-		shuttingDown:             false,
-		watchedRunning:           false,
-	}
 }
 
 // SetClient assigns the LSP client interface for server-to-client messages.
@@ -333,7 +333,7 @@ func (s *Server) Initialize(ctx context.Context, params *protocol.InitializePara
 	s.moduleRoot = rootPath
 	moduleManager := NewModuleContextManager(s.pathsConfig, rootPath, nil)
 
-	s.workspace = newWorkspace(workspaceDeps{
+	s.workspace = newWorkspace(workspaceDependencies{
 		Coordinator:          s.coordinator,
 		TypeInspectorManager: s.typeInspectorManager,
 		ModuleManager:        moduleManager,

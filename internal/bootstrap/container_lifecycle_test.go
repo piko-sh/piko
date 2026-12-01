@@ -20,6 +20,7 @@ package bootstrap
 
 import (
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -32,9 +33,8 @@ import (
 	"piko.sh/piko/wdk/clock"
 )
 
-func TestContainer_NewLifecycleServiceDeps(t *testing.T) {
+func TestContainer_NewLifecycleServiceDependencies(t *testing.T) {
 	registryService := &registry_domain.MockRegistryService{}
-	coordinatorService := &coordinator_domain.MockCoordinatorService{}
 	resolver := &resolver_domain.MockResolver{}
 	mockClock := clock.NewMockClock(time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC))
 
@@ -56,20 +56,70 @@ func TestContainer_NewLifecycleServiceDeps(t *testing.T) {
 			serviceConfig.Clock = tc.configured
 			serviceConfig.PathsConfig = lifecycle_domain.LifecyclePathsConfig{}
 
-			deps := c.newLifecycleServiceDeps(serviceConfig, registryService, coordinatorService, resolver)
+			dependencies := c.newLifecycleServiceDependencies(serviceConfig, registryService, resolver)
 
-			require.NotNil(t, deps)
-			assert.Same(t, registryService, deps.RegistryService)
-			assert.Same(t, coordinatorService, deps.CoordinatorService)
-			assert.Same(t, resolver, deps.Resolver)
-			assert.Same(t, c.renderRegistryOverride, deps.RenderRegistryPort)
-			assert.Same(t, c.rendererOverride, deps.Renderer)
-			assert.Nil(t, deps.CaptchaService, "the captcha service is attached separately")
-			assert.Equal(t, c.isProductionMode(), deps.ProductionMode)
-			assert.Equal(t, c.registryBlobsReadOnly(), deps.RegistryBlobsReadOnly)
-			require.NotNil(t, deps.Clock)
-			_, isMock := deps.Clock.(*clock.MockClock)
+			require.NotNil(t, dependencies)
+			assert.Same(t, registryService, dependencies.RegistryService)
+			assert.Nil(t, dependencies.CoordinatorService, "the role decides the coordinator")
+			assert.Nil(t, dependencies.AssetPipeline, "the role decides the asset pipeline")
+			assert.Same(t, resolver, dependencies.Resolver)
+			assert.Same(t, c.renderRegistryOverride, dependencies.RenderRegistryPort)
+			assert.Same(t, c.rendererOverride, dependencies.Renderer)
+			assert.Nil(t, dependencies.CaptchaService, "the captcha service is attached separately")
+			assert.Equal(t, c.isProductionMode(), dependencies.ProductionMode)
+			assert.Equal(t, c.registryBlobsReadOnly(), dependencies.RegistryBlobsReadOnly)
+			require.NotNil(t, dependencies.Clock)
+			_, isMock := dependencies.Clock.(*clock.MockClock)
 			assert.Equal(t, tc.wantMock, isMock)
 		})
 	}
+}
+
+func TestContainer_WireLifecycleRole_ProductionServeGetsNoCoordinator(t *testing.T) {
+	c := NewContainer()
+	coordinator := &coordinator_domain.MockCoordinatorService{}
+	c.coordinatorServiceOverride = coordinator
+	dependencies := &lifecycle_domain.LifecycleServiceDependencies{}
+
+	require.NoError(t, c.wireLifecycleRole(roleProductionServe, dependencies))
+
+	assert.Nil(t, dependencies.CoordinatorService)
+	assert.Nil(t, dependencies.AssetPipeline)
+	assert.Nil(t, c.coordinatorService, "production serve must not construct the coordinator")
+}
+
+func TestContainer_WireLifecycleRole_DevRolesGetTheCoordinator(t *testing.T) {
+	for _, role := range []lifecycleRole{roleCompiledDev, roleInterpretedDev} {
+		c := NewContainer()
+		coordinator := &coordinator_domain.MockCoordinatorService{}
+		c.coordinatorServiceOverride = coordinator
+		c.embeddedPikoFS = fstest.MapFS{}
+		require.True(t, c.registryBlobsReadOnly(), "read-only blobs keep this test off the asset pipeline")
+		dependencies := &lifecycle_domain.LifecycleServiceDependencies{}
+
+		require.NoError(t, c.wireLifecycleRole(role, dependencies))
+
+		assert.Same(t, coordinator, dependencies.CoordinatorService)
+		assert.Nil(t, dependencies.AssetPipeline, "read-only registry blobs get no asset pipeline")
+	}
+}
+
+func TestLifecycleRole_BuildsFromSources(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, roleProductionServe.buildsFromSources())
+	assert.True(t, roleCompiledDev.buildsFromSources())
+	assert.True(t, roleInterpretedDev.buildsFromSources())
+}
+
+func TestContainer_WireLifecycleRole_DevWithWritableBlobsGetsTheAssetPipeline(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
+	c := newResolvedContainer(t, baseDir)
+	c.coordinatorServiceOverride = &coordinator_domain.MockCoordinatorService{}
+	require.False(t, c.registryBlobsReadOnly())
+	dependencies := &lifecycle_domain.LifecycleServiceDependencies{}
+
+	require.NoError(t, c.wireLifecycleRole(roleCompiledDev, dependencies))
+
+	assert.NotNil(t, dependencies.AssetPipeline, "dev registers template-derived asset profiles as production generate does")
 }

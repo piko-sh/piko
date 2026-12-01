@@ -22,18 +22,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"runtime/debug"
-	"strconv"
-	"strings"
 	"time"
 
 	"golang.org/x/sync/errgroup"
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/capabilities/capabilities_dto"
 	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
@@ -60,12 +56,6 @@ const (
 	// template-derived asset requirements (image sizes, densities, formats), then builds
 	// static assets. Code emission and formatting are skipped.
 	GenerateModeAssets = "assets"
-
-	// minHTTPStatusCode is the lowest valid HTTP status code.
-	minHTTPStatusCode = 100
-
-	// maxHTTPStatusCode is the highest valid HTTP status code.
-	maxHTTPStatusCode = 599
 
 	// generatedFilePerms is the file permission for generated source files.
 	generatedFilePerms = 0o600
@@ -103,28 +93,6 @@ type buildOperation struct {
 
 	// sqlQueryCount tracks how many SQL queries had Go code generated.
 	sqlQueryCount int
-}
-
-// walkEntryContext holds the state needed to process a single file system entry during a
-// directory walk.
-type walkEntryContext struct {
-	// sourceRoot is the absolute path to the source folder being walked.
-	sourceRoot string
-
-	// moduleName is the Go module name used to build relative paths.
-	moduleName string
-
-	// isPotentiallyPage indicates whether this entry could be shown as a page.
-	isPotentiallyPage bool
-
-	// isPotentiallyEmail indicates whether this entry may be an email template.
-	isPotentiallyEmail bool
-
-	// isPotentiallyPdf indicates whether this entry may be a PDF template.
-	isPotentiallyPdf bool
-
-	// isE2EOnly indicates whether this path is used only for end-to-end tests.
-	isE2EOnly bool
 }
 
 // execute runs the build steps in order.
@@ -315,43 +283,11 @@ func (op *buildOperation) processAnnotationForAssets(
 	ctx context.Context,
 	annotationResult *annotator_dto.ProjectAnnotationResult,
 ) error {
-	registryService, err := op.container.GetRegistryService()
+	pipeline, err := op.container.newAssetPipeline(ctx)
 	if err != nil {
-		return fmt.Errorf("getting registry service: %w", err)
+		return err
 	}
-
-	resolver, err := op.container.GetResolver()
-	if err != nil {
-		return fmt.Errorf("getting resolver: %w", err)
-	}
-
-	reader, err := op.container.createCoordinatorFSReader()
-	if err != nil {
-		return fmt.Errorf("getting asset byte reader: %w", err)
-	}
-
-	pipeline := lifecycle_domain.NewAssetPipelineOrchestrator(registryService, op.container.GetAssetsConfig(), resolver, reader,
-		op.imageVariantOptions(ctx)...)
 	return pipeline.ProcessBuildResult(ctx, annotationResult)
-}
-
-// imageVariantOptions leaves responsive image variants to be generated on demand when
-// this build cannot transform images, as a generator built without an image provider
-// cannot, instead of failing on every srcset it would have to build.
-//
-// Returns []lifecycle_domain.AssetPipelineOption which configures the asset pipeline.
-func (op *buildOperation) imageVariantOptions(ctx context.Context) []lifecycle_domain.AssetPipelineOption {
-	service, err := op.container.GetCapabilityService()
-	if err != nil {
-		return nil
-	}
-	checker, ok := service.(interface{ Has(name string) bool })
-	if !ok || checker.Has(capabilities_dto.CapabilityImageTransform.String()) {
-		return nil
-	}
-	_, l := logger_domain.From(ctx, log)
-	l.Notice("No image provider is registered for this build; responsive image variants will be generated when first requested")
-	return []lifecycle_domain.AssetPipelineOption{lifecycle_domain.WithImageVariantsOnDemand()}
 }
 
 // runAnnotationEmitAndBuildAssets runs annotation first, then fans out code emission
@@ -483,234 +419,33 @@ func (op *buildOperation) runAssetLeg(
 	return result, err
 }
 
-// discoverEntryPoints walks the configured pages, partials, and emails directories to
-// find all .pk files that should be part of the build. It distinguishes between pages
-// (routable entry points) and partials, and respects the public/private naming convention
-// (any file or directory prefixed with '_' is private).
+// discoverEntryPoints finds the configured template entry points for a build.
 //
-// When E2EMode is enabled, also discovers pages and partials from the E2E directory. E2E
-// entries are marked with IsE2EOnly=true and will override production entries with the
-// same relative path.
+// When end-to-end sources are enabled, discovery includes their pages and partials.
 //
-// Returns error when directory discovery fails or no public entry points are found.
+// Returns error when the resolver is unavailable, discovery fails or no public entry
+// point is found.
 func (op *buildOperation) discoverEntryPoints(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-
-	serverConfig := op.container.serverConfig
-	pagesDir := deref(serverConfig.Paths.PagesSourceDir, "pages")
-	partialsDir := deref(serverConfig.Paths.PartialsSourceDir, "partials")
-	emailsDir := deref(serverConfig.Paths.EmailsSourceDir, "emails")
-	pdfsDir := deref(serverConfig.Paths.PdfsSourceDir, "pdfs")
-
-	if err := op.discoverDirectory(ctx, pagesDir, true, false, false, false); err != nil {
-		return fmt.Errorf("discovering pages directory: %w", err)
-	}
-	if err := op.discoverDirectory(ctx, partialsDir, false, false, false, false); err != nil {
-		return fmt.Errorf("discovering partials directory: %w", err)
-	}
-	if err := op.discoverDirectory(ctx, emailsDir, false, true, false, false); err != nil {
-		return fmt.Errorf("discovering emails directory: %w", err)
-	}
-	if err := op.discoverDirectory(ctx, pdfsDir, false, false, true, false); err != nil {
-		return fmt.Errorf("discovering pdfs directory: %w", err)
-	}
-
-	if deref(serverConfig.Build.E2EMode, false) {
-		l.Notice("E2E mode enabled - including test pages and partials from e2e/ directory")
-		e2eDir := deref(serverConfig.Paths.E2ESourceDir, "e2e")
-
-		e2ePagesDir := filepath.Join(e2eDir, "pages")
-		if err := op.discoverDirectory(ctx, e2ePagesDir, true, false, false, true); err != nil {
-			return fmt.Errorf("discovering E2E pages directory: %w", err)
-		}
-		e2ePartialsDir := filepath.Join(e2eDir, "partials")
-		if err := op.discoverDirectory(ctx, e2ePartialsDir, false, false, false, true); err != nil {
-			return fmt.Errorf("discovering E2E partials directory: %w", err)
-		}
-	}
-
-	if !op.hasPublicEntryPoint() {
-		return errNoPagesFound
-	}
-	return nil
-}
-
-// discoverDirectory scans a source directory and appends EntryPoint objects to the
-// operation's list.
-//
-// Takes sourceDir (string) which specifies the directory path to scan.
-// Takes isPotentiallyPage (bool) which indicates if entries may be pages.
-// Takes isPotentiallyEmail (bool) which indicates if entries may be emails.
-// Takes isPotentiallyPdf (bool) which indicates if entries may be PDF templates.
-// Takes isE2EOnly (bool) which indicates if entries are E2E test-only.
-//
-// Returns error when the directory cannot be checked, the resolver cannot be obtained, or
-// walking the directory fails.
-func (op *buildOperation) discoverDirectory(ctx context.Context, sourceDir string, isPotentiallyPage, isPotentiallyEmail, isPotentiallyPdf, isE2EOnly bool) error {
-	serverConfig := op.container.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-	sourceRoot := filepath.Join(baseDir, sourceDir)
-
-	exists, err := op.checkSourceDirectory(ctx, sourceDir, sourceRoot, isPotentiallyPage, isPotentiallyEmail, isPotentiallyPdf, isE2EOnly)
-	if err != nil {
-		return fmt.Errorf("checking source directory %q: %w", sourceDir, err)
-	}
-	if !exists {
-		return nil
-	}
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("context cancelled before discovering %q: %w", sourceDir, err)
-	}
 
 	resolver, err := op.container.GetResolver()
 	if err != nil {
 		return fmt.Errorf("getting resolver for directory discovery: %w", err)
 	}
-
-	wctx := walkEntryContext{
-		sourceRoot:         sourceRoot,
-		moduleName:         resolver.GetModuleName(),
-		isPotentiallyPage:  isPotentiallyPage,
-		isPotentiallyEmail: isPotentiallyEmail,
-		isPotentiallyPdf:   isPotentiallyPdf,
-		isE2EOnly:          isE2EOnly,
-	}
-	return filepath.WalkDir(sourceRoot, func(absPath string, d os.DirEntry, walkErr error) error {
-		return op.processWalkEntry(ctx, absPath, d, walkErr, wctx)
-	})
-}
-
-// checkSourceDirectory checks if the source directory exists and decides whether to
-// process it.
-//
-// Takes sourceDir (string) which is the relative source directory name.
-// Takes sourceRoot (string) which is the absolute path to the source directory.
-// Takes isPotentiallyPage (bool) which is true if this is a pages directory.
-// Takes isPotentiallyEmail (bool) which is true if this is an emails directory.
-// Takes isPotentiallyPdf (bool) which is true if this is a PDFs directory.
-// Takes isE2EOnly (bool) which is true if this is an E2E-only directory.
-//
-// Returns bool which is true if the directory exists and should be processed.
-// Returns error when the pages directory is missing or sandbox creation fails.
-func (op *buildOperation) checkSourceDirectory(ctx context.Context, sourceDir, sourceRoot string, isPotentiallyPage, isPotentiallyEmail, isPotentiallyPdf, isE2EOnly bool) (bool, error) {
-	_, l := logger_domain.From(ctx, log)
-
-	serverConfig := op.container.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-	baseSandbox, sandboxErr := op.container.createSandbox("build-source-check", baseDir, safedisk.ModeReadOnly)
-	if sandboxErr != nil {
-		return false, fmt.Errorf("failed to create sandbox for base directory '%s': %w", baseDir, sandboxErr)
-	}
-	_, statErr := baseSandbox.Stat(sourceDir)
-	_ = baseSandbox.Close()
-
-	if !errors.Is(statErr, fs.ErrNotExist) {
-		return true, nil
+	if deref(op.container.serverConfig.Build.E2EMode, false) {
+		l.Notice("E2E mode enabled - including test pages and partials from e2e/ directory")
 	}
 
-	if isE2EOnly {
-		l.Internal("E2E source directory not found, skipping.", logger_domain.String("path", sourceRoot))
-		return false, nil
-	}
-
-	if isPotentiallyPage {
-		return false, fmt.Errorf("pages source directory '%s' does not exist", sourceRoot)
-	}
-
-	dirType := "Partials"
-	if isPotentiallyEmail {
-		dirType = "Emails"
-	} else if isPotentiallyPdf {
-		dirType = "PDFs"
-	}
-	l.Internal("Source directory not found, skipping",
-		logger_domain.String("dir_type", dirType),
-		logger_domain.String("path", sourceRoot))
-	return false, nil
-}
-
-// processWalkEntry handles a single entry during directory walking.
-//
-// Takes absPath (string) which is the absolute path to the entry.
-// Takes d (os.DirEntry) which provides entry metadata.
-// Takes walkErr (error) which is any error from the walk operation.
-// Takes wctx (walkEntryContext) which provides source context for entry processing.
-//
-// Returns error when the context is cancelled, walkErr is non-nil, or the relative path
-// cannot be computed.
-func (op *buildOperation) processWalkEntry(
-	ctx context.Context,
-	absPath string,
-	d os.DirEntry,
-	walkErr error,
-	wctx walkEntryContext,
-) error {
-	if err := ctx.Err(); err != nil {
-		return fmt.Errorf("context cancelled during directory walk: %w", err)
-	}
-	if walkErr != nil {
-		return fmt.Errorf("walking directory entry %q: %w", absPath, walkErr)
-	}
-
-	if d.IsDir() || !strings.HasSuffix(strings.ToLower(d.Name()), ".pk") {
-		return nil
-	}
-
-	serverConfig := op.container.serverConfig
-	baseDir := deref(serverConfig.Paths.BaseDir, ".")
-	relPathToBase, err := filepath.Rel(baseDir, absPath)
+	entryPoints, err := op.container.newSourceDiscoverer(resolver.GetModuleName()).DiscoverForBuild(ctx)
 	if err != nil {
-		return fmt.Errorf("computing relative path for %q: %w", absPath, err)
+		return err
 	}
-	pikoPath := filepath.ToSlash(filepath.Join(wctx.moduleName, relPathToBase))
+	op.entryPoints = append(op.entryPoints, entryPoints...)
 
-	errResult := isErrorPage(d.Name())
-
-	if !errResult.isErrorPage && strings.HasPrefix(d.Name(), "!") {
-		return fmt.Errorf(
-			"invalid error page filename %q: files starting with '!' must follow the error page convention. "+
-				"Valid formats: !NNN.pk (e.g., !404.pk), !NNN-NNN.pk (e.g., !400-499.pk), or !error.pk (catch-all). "+
-				"Only error pages may start with '!'",
-			d.Name(),
-		)
+	if !op.hasPublicEntryPoint() {
+		return errNoPagesFound
 	}
-
-	op.entryPoints = append(op.entryPoints, annotator_dto.EntryPoint{
-		Path:               pikoPath,
-		IsPage:             wctx.isPotentiallyPage && !errResult.isErrorPage,
-		IsPublic:           wctx.isPotentiallyPage,
-		IsEmail:            wctx.isPotentiallyEmail,
-		IsPdf:              wctx.isPotentiallyPdf,
-		IsE2EOnly:          wctx.isE2EOnly,
-		IsErrorPage:        errResult.isErrorPage,
-		ErrorStatusCode:    errResult.statusCode,
-		ErrorStatusCodeMin: errResult.rangeMin,
-		ErrorStatusCodeMax: errResult.rangeMax,
-		IsCatchAllError:    errResult.isCatchAll,
-		VirtualPageSource:  nil,
-	})
 	return nil
-}
-
-// errorPageResult holds the parsed result of an error page filename check.
-type errorPageResult struct {
-	// statusCode is the exact HTTP status code (e.g., 404). Zero for catch-all and range
-	// error pages.
-	statusCode int
-
-	// rangeMin is the lower bound of a range error page (e.g., 400 for !400-499.pk). Zero
-	// when the page is not a range.
-	rangeMin int
-
-	// rangeMax is the upper bound of a range error page (e.g., 499 for !400-499.pk). Zero
-	// when the page is not a range.
-	rangeMax int
-
-	// isErrorPage is true when the filename matches a valid error page pattern.
-	isErrorPage bool
-
-	// isCatchAll is true for !error.pk pages that handle all status codes.
-	isCatchAll bool
 }
 
 // hasPublicEntryPoint checks if any discovered entry point is public.
@@ -857,7 +592,7 @@ func (op *buildOperation) runStaticAssetBuild(
 		return nil, fmt.Errorf("getting sandbox factory for static build service: %w", buildFactoryErr)
 	}
 
-	buildPathsConfig := op.buildLifecyclePathsConfig()
+	buildPathsConfig := NewLifecyclePathsConfig(&op.container.serverConfig)
 	buildService := lifecycle_adapters.NewBuildService(
 		&op.container.websiteConfig, buildPathsConfig, registryService,
 		orchestratorService, bridge, eventBus, renderer, resolver,
@@ -874,116 +609,6 @@ func (op *buildOperation) runStaticAssetBuild(
 		return result, fmt.Errorf("%w: %s", lifecycle_domain.ErrBuildHasFailures, result.FailureSummary())
 	}
 	return result, nil
-}
-
-// buildLifecyclePathsConfig constructs a LifecyclePathsConfig by dereferencing the
-// pointer fields from the server configuration.
-//
-// Returns lifecycle_domain.LifecyclePathsConfig which holds the resolved path values for
-// file system operations.
-func (op *buildOperation) buildLifecyclePathsConfig() lifecycle_domain.LifecyclePathsConfig {
-	paths := op.container.serverConfig.Paths
-	return lifecycle_domain.LifecyclePathsConfig{
-		BaseDir:             deref(paths.BaseDir, "."),
-		PagesSourceDir:      deref(paths.PagesSourceDir, "pages"),
-		PartialsSourceDir:   deref(paths.PartialsSourceDir, "partials"),
-		ComponentsSourceDir: deref(paths.ComponentsSourceDir, "components"),
-		EmailsSourceDir:     deref(paths.EmailsSourceDir, "emails"),
-		AssetsSourceDir:     deref(paths.AssetsSourceDir, "lib"),
-		I18nSourceDir:       deref(paths.I18nSourceDir, "locales"),
-	}
-}
-
-// BuildProject runs the build process for the piko generate command. It creates and runs
-// a build operation with the given settings.
-//
-// Takes runMode (string) which sets how the build should run.
-// Takes c (*Container) which holds the dependencies needed for the build.
-//
-// Returns error when the build fails to run.
-func BuildProject(
-	ctx context.Context,
-	runMode string,
-	c *Container,
-) error {
-	c.isBuildTime = true
-
-	if cleanup := c.StartGeneratorProfiling(); cleanup != nil {
-		defer cleanup()
-	}
-
-	previousGOGC := debug.SetGCPercent(buildGCPercent)
-	debug.SetMemoryLimit(buildMemoryLimitBytes)
-	defer func() {
-		debug.SetGCPercent(previousGOGC)
-		debug.SetMemoryLimit(math.MaxInt64)
-	}()
-
-	operation := &buildOperation{
-		runMode:       runMode,
-		container:     c,
-		manifest:      nil,
-		entryPoints:   nil,
-		artefacts:     nil,
-		sqlQueryCount: 0,
-	}
-	return operation.execute(ctx)
-}
-
-// isErrorPage checks whether a filename follows the error page convention.
-//
-// Supported patterns:
-//   - !NNN.pk: exact status code (e.g., !404.pk, !500.pk)
-//   - !NNN-NNN.pk: status code range (e.g., !400-499.pk)
-//   - !error.pk: catch-all for any error status code
-//
-// Status codes must be valid HTTP codes in the range 100-599. For ranges, the minimum
-// must not exceed the maximum.
-//
-// Takes filename (string) which is the base filename to check (e.g., "!404.pk").
-//
-// Returns errorPageResult which describes the error page type, or a zero-value result
-// when the filename is not an error page.
-func isErrorPage(filename string) errorPageResult {
-	name := strings.TrimSuffix(filename, ".pk")
-	if name == filename {
-		return errorPageResult{}
-	}
-	if !strings.HasPrefix(name, "!") {
-		return errorPageResult{}
-	}
-	codeString := name[1:]
-
-	if codeString == "error" {
-		return errorPageResult{isErrorPage: true, isCatchAll: true, statusCode: 0, rangeMin: 0, rangeMax: 0}
-	}
-
-	if parts := strings.SplitN(codeString, "-", 2); len(parts) == 2 {
-		minCode, errMin := strconv.Atoi(parts[0])
-		maxCode, errMax := strconv.Atoi(parts[1])
-		if errMin == nil && errMax == nil &&
-			minCode >= minHTTPStatusCode && minCode <= maxHTTPStatusCode &&
-			maxCode >= minHTTPStatusCode && maxCode <= maxHTTPStatusCode &&
-			minCode <= maxCode {
-			return errorPageResult{
-				isErrorPage: true,
-				rangeMin:    minCode,
-				rangeMax:    maxCode,
-				statusCode:  0,
-				isCatchAll:  false,
-			}
-		}
-		return errorPageResult{}
-	}
-
-	code, err := strconv.Atoi(codeString)
-	if err != nil {
-		return errorPageResult{}
-	}
-	if code < minHTTPStatusCode || code > maxHTTPStatusCode {
-		return errorPageResult{}
-	}
-	return errorPageResult{isErrorPage: true, statusCode: code, rangeMin: 0, rangeMax: 0, isCatchAll: false}
 }
 
 // generateSQL runs the querier code generator against all registered databases that have
@@ -1070,6 +695,42 @@ func (op *buildOperation) generateSQLForDatabase(ctx context.Context, name strin
 		logger_domain.String("output", outputDir))
 
 	return queryCount, nil
+}
+
+// BuildProject runs the build process for the piko generate command. It creates and runs
+// a build operation with the given settings.
+//
+// Takes runMode (string) which sets how the build should run.
+// Takes c (*Container) which holds the dependencies needed for the build.
+//
+// Returns error when the build fails to run.
+func BuildProject(
+	ctx context.Context,
+	runMode string,
+	c *Container,
+) error {
+	c.isBuildTime = true
+
+	if cleanup := c.StartGeneratorProfiling(); cleanup != nil {
+		defer cleanup()
+	}
+
+	previousGOGC := debug.SetGCPercent(buildGCPercent)
+	debug.SetMemoryLimit(buildMemoryLimitBytes)
+	defer func() {
+		debug.SetGCPercent(previousGOGC)
+		debug.SetMemoryLimit(math.MaxInt64)
+	}()
+
+	operation := &buildOperation{
+		runMode:       runMode,
+		container:     c,
+		manifest:      nil,
+		entryPoints:   nil,
+		artefacts:     nil,
+		sqlQueryCount: 0,
+	}
+	return operation.execute(ctx)
 }
 
 // checkSQLDiagnostics scans diagnostics for errors and logs warnings.

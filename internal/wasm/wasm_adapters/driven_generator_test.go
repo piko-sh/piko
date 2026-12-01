@@ -19,7 +19,6 @@
 package wasm_adapters
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -107,7 +106,7 @@ func TestGeneratorAdapter_Generate_RejectsOversizeRequest(t *testing.T) {
 	request := &wasm_dto.GenerateFromSourcesRequest{
 		Sources: map[string]string{"a.pk": "x", "b.pk": "y"},
 	}
-	response, err := adapter.Generate(context.Background(), request)
+	response, err := adapter.Generate(t.Context(), request)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	assert.False(t, response.Success)
@@ -128,7 +127,7 @@ func TestGeneratorAdapter_Generate_RejectsNilRequest(t *testing.T) {
 	t.Parallel()
 
 	adapter := NewGeneratorAdapter()
-	response, err := adapter.Generate(context.Background(), nil)
+	response, err := adapter.Generate(t.Context(), nil)
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	assert.False(t, response.Success)
@@ -140,7 +139,7 @@ func TestConvertArtefacts_PrecedenceGeneratorWinsOverFSWriter(t *testing.T) {
 
 	adapter := NewGeneratorAdapter()
 	fsWriter := NewInMemoryFSWriter()
-	require.NoError(t, fsWriter.WriteFile(context.Background(), "shared/path.go", []byte("from-fs")))
+	require.NoError(t, fsWriter.WriteFile(t.Context(), "shared/path.go", []byte("from-fs")))
 
 	generatorArtefacts := []*generator_dto.GeneratedArtefact{{
 		SuggestedPath: "shared/path.go",
@@ -157,7 +156,7 @@ func TestConvertArtefacts_PrecedenceFSWriterWinsOverPKJS(t *testing.T) {
 
 	adapter := NewGeneratorAdapter()
 	fsWriter := NewInMemoryFSWriter()
-	require.NoError(t, fsWriter.WriteFile(context.Background(), "pk-js/pages/x.js", []byte("from-fs")))
+	require.NoError(t, fsWriter.WriteFile(t.Context(), "pk-js/pages/x.js", []byte("from-fs")))
 
 	pkJSEmitter := NewInMemoryPKJSEmitter()
 	require.NoError(t, pkJSEmitter.Put("pk-js/pages/x.js", "from-pkjs"))
@@ -172,7 +171,7 @@ func TestConvertArtefacts_MergesUniquePathsFromAllThreeSources(t *testing.T) {
 
 	adapter := NewGeneratorAdapter()
 	fsWriter := NewInMemoryFSWriter()
-	require.NoError(t, fsWriter.WriteFile(context.Background(), "register.go", []byte("reg")))
+	require.NoError(t, fsWriter.WriteFile(t.Context(), "register.go", []byte("reg")))
 
 	pkJSEmitter := NewInMemoryPKJSEmitter()
 	require.NoError(t, pkJSEmitter.Put("pk-js/components/c.js", "comp"))
@@ -264,8 +263,10 @@ func TestNewSourceEntryPoint(t *testing.T) {
 		wantPublic bool
 	}{
 		{name: "page", sourcePath: "pages/home.pk", wantPath: "playground/pages/home.pk", wantPage: true, wantPublic: true},
-		{name: "nested page", sourcePath: "app/pages/home.pk", wantPath: "playground/app/pages/home.pk", wantPage: true},
+		{name: "pages deeper in the tree is not the pages directory", sourcePath: "app/pages/home.pk", wantPath: "playground/app/pages/home.pk"},
 		{name: "partial", sourcePath: "partials/card.pk", wantPath: "playground/partials/card.pk", wantPage: false},
+		{name: "error page is public but not routable", sourcePath: "pages/!404.pk", wantPath: "playground/pages/!404.pk", wantPublic: true},
+		{name: "misnamed error page stays private", sourcePath: "pages/!oops.pk", wantPath: "playground/pages/!oops.pk"},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -304,7 +305,7 @@ func TestGeneratorAdapter_CreateGeneratorService(t *testing.T) {
 	request := &wasm_dto.GenerateFromSourcesRequest{}
 	annotator := NewInMemoryAnnotatorService(map[string]string{}, "playground", nil)
 
-	writer, service, failure := adapter.createGeneratorService(context.Background(), request, "playground", annotator)
+	writer, service, failure := adapter.createGeneratorService(t.Context(), request, "playground", annotator)
 
 	require.Nil(t, failure)
 	assert.NotNil(t, writer)

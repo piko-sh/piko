@@ -227,7 +227,7 @@ func TestLifecycle_RealCompiler_InvalidPKC_FullRoundTrip(t *testing.T) {
 	resultingTags.SetByName("fileExtension", ".js")
 	resultingTags.SetByName("mimeType", "application/javascript")
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	params := registry_dto.ProfileParams{}
 	params.SetByName("sourcePath", "broken-component.pkc")
 
@@ -237,7 +237,7 @@ func TestLifecycle_RealCompiler_InvalidPKC_FullRoundTrip(t *testing.T) {
 			Profile: registry_dto.DesiredProfile{
 				Priority:       registry_dto.PriorityNeed,
 				CapabilityName: "compile-component",
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 				Params:         params,
 				ResultingTags:  resultingTags,
 			},
@@ -287,7 +287,7 @@ func TestLifecycle_RealCompiler_ValidPKC_SuccessRoundTrip(t *testing.T) {
 	resultingTags.SetByName("fileExtension", ".js")
 	resultingTags.SetByName("mimeType", "application/javascript")
 
-	deps := registry_dto.DependenciesFromSlice([]string{"source"})
+	dependencies := registry_dto.DependenciesFromSlice([]string{"source"})
 	params := registry_dto.ProfileParams{}
 	params.SetByName("sourcePath", "valid-component.pkc")
 
@@ -297,7 +297,7 @@ func TestLifecycle_RealCompiler_ValidPKC_SuccessRoundTrip(t *testing.T) {
 			Profile: registry_dto.DesiredProfile{
 				Priority:       registry_dto.PriorityNeed,
 				CapabilityName: "compile-component",
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 				Params:         params,
 				ResultingTags:  resultingTags,
 			},

@@ -208,8 +208,8 @@ func buildWidthBasedProfiles(profiles []registry_dto.NamedProfile, profile *asse
 			tags.SetByName(tagFileExtension, defaultImageExtension)
 			tags.SetByName(tagMimeType, mimeType)
 
-			var deps registry_dto.Dependencies
-			deps.Add("source")
+			var dependencies registry_dto.Dependencies
+			dependencies.Add("source")
 
 			profiles = append(profiles, registry_dto.NamedProfile{
 				Name: profileKey,
@@ -218,7 +218,7 @@ func buildWidthBasedProfiles(profiles []registry_dto.NamedProfile, profile *asse
 					CapabilityName: "image-transform",
 					Params:         params,
 					ResultingTags:  tags,
-					DependsOn:      deps,
+					DependsOn:      dependencies,
 				},
 			})
 		}
@@ -256,8 +256,8 @@ func buildDensityBasedProfiles(profiles []registry_dto.NamedProfile, profile *as
 			tags.SetByName(tagFileExtension, defaultImageExtension)
 			tags.SetByName(tagMimeType, mimeType)
 
-			var deps registry_dto.Dependencies
-			deps.Add("source")
+			var dependencies registry_dto.Dependencies
+			dependencies.Add("source")
 
 			profiles = append(profiles, registry_dto.NamedProfile{
 				Name: profileKey,
@@ -266,7 +266,7 @@ func buildDensityBasedProfiles(profiles []registry_dto.NamedProfile, profile *as
 					CapabilityName: "image-transform",
 					Params:         params,
 					ResultingTags:  tags,
-					DependsOn:      deps,
+					DependsOn:      dependencies,
 				},
 			})
 		}

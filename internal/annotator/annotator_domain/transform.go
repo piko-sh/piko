@@ -511,17 +511,17 @@ func isSitemapCollectableAssetType(assetType string) bool {
 // collectSitemapImageURLs returns the de-duplicated, root-relative serve URLs of images
 // the author opted into the image sitemap via the `sitemap` marker.
 //
-// Takes deps ([]*annotator_dto.StaticAssetDependency) which are the collected asset
-// dependencies to filter.
+// Takes assetDependencies ([]*annotator_dto.StaticAssetDependency) which are the
+// collected asset dependencies to filter.
 // Takes pathsConfig (AnnotatorPathsConfig) which provides the asset serve path prefix.
 //
 // Returns []string which are the de-duplicated sitemap image serve URLs.
-func collectSitemapImageURLs(deps []*annotator_dto.StaticAssetDependency, pathsConfig AnnotatorPathsConfig) []string {
+func collectSitemapImageURLs(assetDependencies []*annotator_dto.StaticAssetDependency, pathsConfig AnnotatorPathsConfig) []string {
 	servePath := cmp.Or(pathsConfig.ArtefactServePath, assetpath.DefaultServePath)
 
 	var urls []string
 	seen := make(map[string]struct{})
-	for _, dep := range deps {
+	for _, dep := range assetDependencies {
 		if dep == nil || !dep.IncludeInSitemap || !isSitemapCollectableAssetType(dep.AssetType) {
 			continue
 		}
@@ -695,14 +695,14 @@ func performFinalTransformations(
 	l.Internal("Finished Static Asset Dependency Collection pass.", logger_domain.Int("dependencies_found", len(dependencies)))
 
 	l.Internal("Starting Responsive Asset Expansion pass...")
-	expandedDeps := expandResponsiveAssets(dependencies, assetsConfig)
+	expandedDependencies := expandResponsiveAssets(dependencies, assetsConfig)
 	l.Internal("Finished Responsive Asset Expansion pass.",
 		logger_domain.Int("original_count", len(dependencies)),
-		logger_domain.Int("expanded_count", len(expandedDeps)))
+		logger_domain.Int("expanded_count", len(expandedDependencies)))
 
 	usesCaptcha := detectCaptchaUsage(templateAst)
 
-	return expandedDeps, customTags, usesCaptcha, diagnostics
+	return expandedDependencies, customTags, usesCaptcha, diagnostics
 }
 
 // detectCaptchaUsage walks the AST to check if any element has the piko:captcha tag name.

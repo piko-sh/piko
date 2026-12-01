@@ -96,13 +96,14 @@ func (*HTTPRouterBuilder) setupRateLimiting(
 // out.
 //
 // Takes r (chi.Router) which receives the guard middleware.
-// Takes deps (daemon_domain.RouterDependencies) which supplies the config and provider.
-func (*HTTPRouterBuilder) setupAuthGuard(ctx context.Context, r chi.Router, deps daemon_domain.RouterDependencies) {
-	if deps.AuthGuardConfig == nil {
+// Takes dependencies (daemon_domain.RouterDependencies) which supplies the config and
+// provider.
+func (*HTTPRouterBuilder) setupAuthGuard(ctx context.Context, r chi.Router, dependencies daemon_domain.RouterDependencies) {
+	if dependencies.AuthGuardConfig == nil {
 		return
 	}
 
-	if deps.AuthProvider == nil {
+	if dependencies.AuthProvider == nil {
 		_, l := logger_domain.From(ctx, log)
 		l.Error("An auth guard is configured but no auth provider is set, so every request " +
 			"would resolve as unauthenticated and the whole site would redirect to a login " +
@@ -112,7 +113,7 @@ func (*HTTPRouterBuilder) setupAuthGuard(ctx context.Context, r chi.Router, deps
 		return
 	}
 
-	authGuard := security_adapters.NewAuthGuardMiddleware(*deps.AuthGuardConfig)
+	authGuard := security_adapters.NewAuthGuardMiddleware(*dependencies.AuthGuardConfig)
 	r.Use(authGuard.Handler)
 }
 

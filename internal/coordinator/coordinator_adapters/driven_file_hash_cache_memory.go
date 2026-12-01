@@ -44,17 +44,16 @@ var (
 	_ coordinator_domain.FileHashCachePort = (*memoryFileHashCache)(nil)
 )
 
-// Get retrieves the cached hash for a file if its modification time matches. This uses a
-// "stat-then-read" pattern by letting the caller check the cache using only file metadata
-// (ModTime from os.Stat).
+// Get looks up a hash by path, modification time and size.
 //
 // Takes path (string) which specifies the file path to look up.
 // Takes modTime (time.Time) which is the current modification time to compare.
+// Takes size (int64) which is the current size in bytes to compare.
 //
-// Returns hash (string) which is the cached hash value if found and valid.
-// Returns found (bool) which indicates whether a valid cache entry exists.
-func (m *memoryFileHashCache) Get(ctx context.Context, path string, modTime time.Time) (hash string, found bool) {
-	return getFromFileHashCache(ctx, &m.mu, m.cache, "MemoryFileHashCache.Get", path, modTime)
+// Returns hash (string) which holds the cached hash on a hit.
+// Returns found (bool) which reports whether the path, size and modification time match.
+func (m *memoryFileHashCache) Get(ctx context.Context, path string, modTime time.Time, size int64) (hash string, found bool) {
+	return getFromFileHashCache(ctx, &m.mu, m.cache, "MemoryFileHashCache.Get", path, modTime, size)
 }
 
 // Set stores or updates the cached hash for a file with its modification time. Call this
@@ -62,9 +61,10 @@ func (m *memoryFileHashCache) Get(ctx context.Context, path string, modTime time
 //
 // Takes path (string) which is the file path to cache.
 // Takes modTime (time.Time) which is the file's modification time.
+// Takes size (int64) which is the file size in bytes.
 // Takes hash (string) which is the computed hash of the file content.
-func (m *memoryFileHashCache) Set(ctx context.Context, path string, modTime time.Time, hash string) {
-	setInFileHashCache(ctx, &m.mu, m.cache, "MemoryFileHashCache.Set", path, modTime, hash)
+func (m *memoryFileHashCache) Set(ctx context.Context, path string, modTime time.Time, size int64, hash string) {
+	setInFileHashCache(ctx, &m.mu, m.cache, "MemoryFileHashCache.Set", path, cacheEntry{ModTime: modTime, Hash: hash, Size: size})
 }
 
 // Load performs no operation for the in-memory cache. It exists to satisfy the

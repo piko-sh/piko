@@ -146,20 +146,51 @@ func newProjectResult(artefacts ...*generator_dto.GeneratedArtefact) *annotator_
 	for _, artefact := range artefacts {
 		components[artefact.Component.HashedName] = artefact.Component
 	}
-	return &annotator_dto.ProjectAnnotationResult{
-		VirtualModule:           &annotator_dto.VirtualModule{ComponentsByHash: components},
-		FinalGeneratedArtefacts: artefacts,
+	result := &annotator_dto.ProjectAnnotationResult{
+		VirtualModule: &annotator_dto.VirtualModule{ComponentsByHash: components},
 	}
+	seedArtefacts(result, artefacts)
+	return result
+}
+
+var (
+	seededArtefacts = map[*annotator_dto.ProjectAnnotationResult][]*generator_dto.GeneratedArtefact{}
+	seededEmissionErrors = map[*annotator_dto.ProjectAnnotationResult]error{}
+	seededMu sync.Mutex
+)
+
+func seedArtefacts(result *annotator_dto.ProjectAnnotationResult, artefacts []*generator_dto.GeneratedArtefact) {
+	seededMu.Lock()
+	defer seededMu.Unlock()
+	seededArtefacts[result] = artefacts
+}
+
+func seedEmissionError(result *annotator_dto.ProjectAnnotationResult, err error) {
+	seededMu.Lock()
+	defer seededMu.Unlock()
+	seededEmissionErrors[result] = err
+}
+
+type seededEmission struct{}
+
+func (seededEmission) Emit(_ context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_dto.GeneratedArtefact, error) {
+	seededMu.Lock()
+	defer seededMu.Unlock()
+	if err, failed := seededEmissionErrors[result]; failed {
+		return nil, err
+	}
+	return seededArtefacts[result], nil
 }
 
 func newTestOrchestrator(t *testing.T, moduleName string, pool templater_domain.InterpreterPoolPort, provider templater_domain.InterpreterProviderPort) (*InterpretedBuildOrchestrator, string) {
 	t.Helper()
 	projectRoot := t.TempDir()
-	return NewInterpretedBuildOrchestrator(InterpretedBuildOrchestratorDeps{
+	return NewInterpretedBuildOrchestrator(InterpretedBuildOrchestratorDependencies{
 		InterpreterPool:     pool,
 		InterpreterProvider: provider,
 		ModuleName:          moduleName,
 		ProjectRoot:         projectRoot,
+		Emission:            seededEmission{},
 	}), projectRoot
 }
 

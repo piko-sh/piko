@@ -22,7 +22,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
@@ -32,6 +31,9 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_dto"
 	"piko.sh/safedisk"
 )
 
@@ -75,9 +77,6 @@ type ModuleContext struct {
 	// mu guards access to the entry points cache.
 	mu sync.RWMutex
 }
-
-// ModuleContextOption configures a ModuleContext during construction.
-type ModuleContextOption func(*ModuleContext)
 
 // NewModuleContext creates a new module context for the given module root. It sets up a
 // chained resolver that can handle both local paths and external Go module dependencies.
@@ -131,6 +130,9 @@ func NewModuleContext(ctx context.Context, moduleRoot string, basePathsConfig *c
 
 	return mc, nil
 }
+
+// ModuleContextOption configures a ModuleContext during construction.
+type ModuleContextOption func(*ModuleContext)
 
 // GetEntryPoints returns the cached entry points for this module, discovering them if
 // necessary.
@@ -190,100 +192,27 @@ func (mc *ModuleContext) InvalidateEntryPoints() {
 // Returns []annotator_dto.EntryPoint which contains all entry points found.
 // Returns error when walking the directory fails.
 func (mc *ModuleContext) discoverEntryPoints(ctx context.Context) ([]annotator_dto.EntryPoint, error) {
+	tree := sourceset_adapters.NewDiskTree(mc.ModuleRoot, mc.openModuleRootSandbox)
+	discoverer := sourceset_domain.NewDiscoverer(sourceset_domain.NewClassifier(mc.sourceLayout()), tree)
+	return discoverer.DiscoverForEditor(ctx)
+}
+
+// sourceLayout maps module paths to the directories the editor analyses.
+//
+// Editor analysis excludes end-to-end templates.
+//
+// Returns sourceset_dto.Layout which names the module's source directories.
+func (mc *ModuleContext) sourceLayout() sourceset_dto.Layout {
+	layout := sourceset_dto.DefaultLayout(mc.ModuleRoot, mc.ModuleName)
 	paths := mc.PathsConfig
-	sourceDirs := map[string]sourceDirInfo{
-		"page":    {Dir: *paths.PagesSourceDir, IsPage: true, IsPublic: true, IsEmail: false},
-		"email":   {Dir: *paths.EmailsSourceDir, IsEmail: true, IsPublic: true, IsPage: false},
-		"partial": {Dir: *paths.PartialsSourceDir, IsPage: false, IsPublic: true, IsEmail: false},
-	}
-
-	var entryPoints []annotator_dto.EntryPoint
-	for kind, info := range sourceDirs {
-		discovered, err := mc.discoverEntryPointsInDir(ctx, kind, info)
-		if err != nil {
-			return nil, fmt.Errorf("discovering %s entry points: %w", kind, err)
-		}
-		entryPoints = append(entryPoints, discovered...)
-	}
-
-	return entryPoints, nil
-}
-
-// discoverEntryPointsInDir walks a single source directory and collects entry points.
-//
-// Takes kind (string) which describes the directory type for error messages.
-// Takes info (sourceDirInfo) which provides the directory path and metadata.
-//
-// Returns []annotator_dto.EntryPoint which contains the discovered entry points.
-// Returns error when walking fails.
-func (mc *ModuleContext) discoverEntryPointsInDir(ctx context.Context, kind string, info sourceDirInfo) ([]annotator_dto.EntryPoint, error) {
-	_, l := logger_domain.From(ctx, log)
-
-	if info.Dir == "" {
-		return nil, nil
-	}
-
-	absDir := filepath.Join(mc.ModuleRoot, info.Dir)
-	if !mc.sourceDirectoryExists(ctx, info.Dir, absDir) {
-		return nil, nil
-	}
-
-	var entryPoints []annotator_dto.EntryPoint
-	err := filepath.WalkDir(absDir, func(currentPath string, d fs.DirEntry, err error) error {
-		if err != nil {
-			l.Warn("Error during entry point discovery walk",
-				logger_domain.Error(err),
-				logger_domain.String("path", currentPath))
-			return nil
-		}
-
-		if !isValidEntryPointFile(d) {
-			return nil
-		}
-
-		ep := mc.createEntryPoint(currentPath, info)
-		entryPoints = append(entryPoints, ep)
-		return nil
-	})
-
-	if err != nil {
-		return nil, fmt.Errorf("failed to walk %s directory '%s': %w", kind, absDir, err)
-	}
-
-	return entryPoints, nil
-}
-
-// sourceDirectoryExists checks if a source directory exists using a sandbox.
-//
-// Takes relDir (string) which specifies the relative directory to check.
-// Takes absDir (string) which specifies the absolute directory for logging.
-//
-// Returns bool which is true if the directory exists.
-func (mc *ModuleContext) sourceDirectoryExists(ctx context.Context, relDir, absDir string) bool {
-	_, l := logger_domain.From(ctx, log)
-
-	sandbox := mc.rootSandbox
-	if sandbox == nil {
-		created, err := mc.openModuleRootSandbox()
-		if err != nil {
-			l.Warn("Failed to create sandbox for module root", logger_domain.Error(err))
-			return false
-		}
-		defer func() {
-			if closeErr := created.Close(); closeErr != nil {
-				l.Warn("Failed to close module root sandbox", logger_domain.Error(closeErr))
-			}
-		}()
-		sandbox = created
-	}
-
-	_, statErr := sandbox.Stat(relDir)
-	if errors.Is(statErr, fs.ErrNotExist) {
-		l.Debug("Source directory does not exist, skipping walk",
-			logger_domain.String("dir", absDir))
-		return false
-	}
-	return true
+	overrideDir(&layout.Pages, paths.PagesSourceDir)
+	overrideDir(&layout.Partials, paths.PartialsSourceDir)
+	overrideDir(&layout.Emails, paths.EmailsSourceDir)
+	overrideDir(&layout.Pdfs, paths.PdfsSourceDir)
+	overrideDir(&layout.Components, paths.ComponentsSourceDir)
+	overrideDir(&layout.Assets, paths.AssetsSourceDir)
+	overrideDir(&layout.I18n, paths.I18nSourceDir)
+	return layout
 }
 
 // openModuleRootSandbox creates a read-only sandbox rooted at the module root, using the
@@ -298,33 +227,14 @@ func (mc *ModuleContext) openModuleRootSandbox() (safedisk.Sandbox, error) {
 	return safedisk.NewSandbox(mc.ModuleRoot, safedisk.ModeReadOnly)
 }
 
-// createEntryPoint creates an entry point from a discovered file path.
+// overrideDir applies a configured directory when present. An explicitly empty directory
+// disables that source kind.
 //
-// Takes currentPath (string) which is the discovered file path.
-// Takes info (sourceDirInfo) which contains metadata about the source directory.
-//
-// Returns annotator_dto.EntryPoint which contains the full import path and flags.
-func (mc *ModuleContext) createEntryPoint(currentPath string, info sourceDirInfo) annotator_dto.EntryPoint {
-	relPath, err := filepath.Rel(mc.ModuleRoot, currentPath)
-	if err != nil {
-		relPath = currentPath
-	}
-
-	fullImportPath := filepath.ToSlash(filepath.Join(mc.ModuleName, relPath))
-
-	return annotator_dto.EntryPoint{
-		Path:               fullImportPath,
-		IsPage:             info.IsPage,
-		IsEmail:            info.IsEmail,
-		IsPublic:           info.IsPublic,
-		VirtualPageSource:  nil,
-		ErrorStatusCode:    0,
-		ErrorStatusCodeMin: 0,
-		ErrorStatusCodeMax: 0,
-		IsPdf:              false,
-		IsE2EOnly:          false,
-		IsErrorPage:        false,
-		IsCatchAllError:    false,
+// Takes directory (*string) which is the layout field to update.
+// Takes configured (*string) which is the configured directory, possibly nil.
+func overrideDir(directory *string, configured *string) {
+	if configured != nil {
+		*directory = *configured
 	}
 }
 
@@ -407,7 +317,7 @@ func clonePathsConfigForModule(basePaths *config.PathsConfig, moduleRoot string)
 		PartialsSourceDir:   basePaths.PartialsSourceDir,
 		EmailsSourceDir:     basePaths.EmailsSourceDir,
 		AssetsSourceDir:     basePaths.AssetsSourceDir,
-		PdfsSourceDir:       nil,
+		PdfsSourceDir:       basePaths.PdfsSourceDir,
 		E2ESourceDir:        nil,
 		I18nSourceDir:       nil,
 		BaseServePath:       nil,

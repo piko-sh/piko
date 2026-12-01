@@ -100,8 +100,8 @@ func (m *mockTaskDispatcherHealth) IsIdle() bool { return m.activeWorkers == 0 }
 func (m *mockTaskDispatcherHealth) FailedTasks(_ context.Context) ([]FailedTaskSummary, error) {
 	return nil, nil
 }
-func (m *mockTaskDispatcherHealth) SetBuildTag(_ string) {}
-func (m *mockTaskDispatcherHealth) BuildTag() string     { return "" }
+func (m *mockTaskDispatcherHealth) BeginBuild(_ string) func() { return func() {} }
+func (m *mockTaskDispatcherHealth) BuildTag() string           { return "" }
 
 func newTestOrchestratorService(store TaskStore, dispatcher TaskDispatcher) *orchestratorService {
 	return &orchestratorService{
@@ -133,7 +133,7 @@ func TestOrchestratorService_Check_Liveness_Running(t *testing.T) {
 	store := &mockTaskStoreHealth{}
 	service := newTestOrchestratorService(store, nil)
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 	if status.Name != "OrchestratorService" {
 		t.Errorf("Name: expected 'OrchestratorService', got %s", status.Name)
@@ -153,7 +153,7 @@ func TestOrchestratorService_Check_Liveness_Stopped(t *testing.T) {
 	service := newTestOrchestratorService(store, nil)
 	service.isStopped = true
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 	if status.State != healthprobe_dto.StateUnhealthy {
 		t.Errorf("State: expected Unhealthy, got %v", status.State)
@@ -168,7 +168,7 @@ func TestOrchestratorService_Check_Liveness_NilTaskStore(t *testing.T) {
 
 	service := newTestOrchestratorService(nil, nil)
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 	if status.State != healthprobe_dto.StateUnhealthy {
 		t.Errorf("State: expected Unhealthy, got %v", status.State)
@@ -186,7 +186,7 @@ func TestOrchestratorService_Check_Readiness_WithExecutors(t *testing.T) {
 	service := newTestOrchestratorService(store, dispatcher)
 	service.executors["test-executor"] = nil
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if status.State != healthprobe_dto.StateHealthy {
 		t.Errorf("State: expected Healthy, got %v", status.State)
@@ -203,7 +203,7 @@ func TestOrchestratorService_Check_Readiness_NoExecutors(t *testing.T) {
 	dispatcher := &mockTaskDispatcherHealth{}
 	service := newTestOrchestratorService(store, dispatcher)
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if status.State != healthprobe_dto.StateDegraded {
 		t.Errorf("State: expected Degraded, got %v", status.State)
@@ -221,7 +221,7 @@ func TestOrchestratorService_Check_Readiness_Stopped(t *testing.T) {
 	service.executors["test-executor"] = nil
 	service.isStopped = true
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if status.State != healthprobe_dto.StateUnhealthy {
 		t.Errorf("State: expected Unhealthy, got %v", status.State)
@@ -239,7 +239,7 @@ func TestOrchestratorService_Check_Readiness_Dependencies(t *testing.T) {
 	service := newTestOrchestratorService(store, dispatcher)
 	service.executors["test-executor"] = nil
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if len(status.Dependencies) < 1 {
 		t.Fatal("expected at least 1 dependency")
@@ -269,7 +269,7 @@ func TestOrchestratorService_Check_Readiness_UnhealthyTaskStore(t *testing.T) {
 	service := newTestOrchestratorService(store, dispatcher)
 	service.executors["test-executor"] = nil
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if status.State != healthprobe_dto.StateUnhealthy {
 		t.Errorf("State: expected Unhealthy due to task store, got %v", status.State)
@@ -287,7 +287,7 @@ func TestOrchestratorService_Check_Readiness_DegradedTaskStore(t *testing.T) {
 	service := newTestOrchestratorService(store, dispatcher)
 	service.executors["test-executor"] = nil
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if status.State != healthprobe_dto.StateDegraded {
 		t.Errorf("State: expected Degraded due to task store, got %v", status.State)
@@ -304,7 +304,7 @@ func TestOrchestratorService_Check_Readiness_NoDispatcher(t *testing.T) {
 	service := newTestOrchestratorService(store, nil)
 	service.executors["test-executor"] = nil
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	if status.State != healthprobe_dto.StateHealthy {
 		t.Errorf("State: expected Healthy, got %v", status.State)
@@ -368,7 +368,7 @@ func TestOrchestratorService_Check_HasTimestamp(t *testing.T) {
 	store := &mockTaskStoreHealth{}
 	service := newTestOrchestratorService(store, nil)
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 	if status.Timestamp.IsZero() {
 		t.Error("Timestamp should be set")
@@ -381,7 +381,7 @@ func TestOrchestratorService_Check_HasDuration(t *testing.T) {
 	store := &mockTaskStoreHealth{}
 	service := newTestOrchestratorService(store, nil)
 
-	status := service.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+	status := service.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 	if status.Duration == "" {
 		t.Error("Duration should be set")

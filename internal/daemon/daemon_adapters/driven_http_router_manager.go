@@ -33,7 +33,6 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/security/security_domain"
@@ -106,17 +105,14 @@ type RouterManagerConfig struct {
 	// CacheMiddleware wraps handlers with HTTP caching behaviour.
 	CacheMiddleware func(next http.Handler) http.Handler
 
-	// Deps holds shared dependencies used by HTTP handlers.
-	Deps *daemon_domain.HTTPHandlerDependencies
+	// Dependencies holds shared dependencies used by HTTP handlers.
+	Dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// InstanceRelease is this running binary's release identifier.
 	InstanceRelease string
 
 	// CSPConfig holds the Content Security Policy settings for security headers.
 	CSPConfig security_dto.CSPRuntimeConfig
-
-	// RouteProviders is the list of route providers that supply HTTP routes.
-	RouteProviders []daemon_domain.RouteProvider
 
 	// RouteSettings provides typed route settings for route mounting.
 	RouteSettings RouteSettings
@@ -125,10 +121,9 @@ type RouterManagerConfig struct {
 	RateLimitConfig security_dto.RateLimitValues
 }
 
-// RouterManager is an http.Handler that reloads its routes while running. It implements
-// daemon_domain.RouterManager and lifecycle_domain.RouterReloadNotifier to serve requests
-// using the latest router settings without dropping any requests that are still in
-// progress.
+// RouterManager serves requests through the currently committed router.
+//
+// Replacing the router lets requests already in progress finish on their original router.
 type RouterManager struct {
 	// spamdetectService analyses form content for spam. Nil when disabled.
 	spamdetectService spamdetect_domain.SpamDetectServicePort
@@ -176,8 +171,8 @@ type RouterManager struct {
 	// cacheMiddleware wraps handlers to add response caching.
 	cacheMiddleware func(next http.Handler) http.Handler
 
-	// deps holds shared dependencies used when setting up HTTP routes.
-	deps *daemon_domain.HTTPHandlerDependencies
+	// dependencies holds shared dependencies used when setting up HTTP routes.
+	dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// appRouter is the main HTTP router for application routes.
 	appRouter *chi.Mux
@@ -201,9 +196,6 @@ type RouterManager struct {
 	// instanceRelease is this running binary's release identifier.
 	instanceRelease string
 
-	// routeProviders holds the providers that add routes when the router reloads.
-	routeProviders []daemon_domain.RouteProvider
-
 	// cspConfig holds the CSP settings from startup; read-only after start.
 	cspConfig security_dto.CSPRuntimeConfig
 
@@ -213,27 +205,12 @@ type RouterManager struct {
 	// rateLimitConfig holds the per-action rate limit settings.
 	rateLimitConfig security_dto.RateLimitValues
 
-	// reloadMu serialises ReloadRoutes and Close, so concurrent reloads publish in call
-	// order and every builder is closed exactly once.
+	// reloadMu serialises Commit and Close, so concurrent commits publish in call order and
+	// every builder is closed exactly once.
 	reloadMu sync.Mutex
 
 	// closed is set by Close so later reloads publish nothing. Guarded by reloadMu.
 	closed bool
-}
-
-var (
-	// errRouterManagerClosed is returned by ReloadRoutes after Close has run.
-	errRouterManagerClosed = errors.New("router manager is closed")
-)
-
-// activeRouter pairs a built router with the builder that owns its resources. A value is
-// never changed after it is published.
-type activeRouter struct {
-	// handler is the router that serves requests.
-	handler http.Handler
-
-	// builder created handler. The builder is closed when the router is replaced.
-	builder daemon_domain.RouterBuilder
 }
 
 // NewRouterManager creates a new RouterManager that is not yet set up.
@@ -248,14 +225,13 @@ func NewRouterManager(routerManagerConfig *RouterManagerConfig) *RouterManager {
 		registryService:        routerManagerConfig.RegistryService,
 		variantGenerator:       routerManagerConfig.VariantGenerator,
 		cspConfig:              routerManagerConfig.CSPConfig,
-		deps:                   routerManagerConfig.Deps,
+		dependencies:           routerManagerConfig.Dependencies,
 		siteSettings:           routerManagerConfig.SiteSettings,
 		actions:                routerManagerConfig.Actions,
 		cacheMiddleware:        routerManagerConfig.CacheMiddleware,
 		appRouter:              routerManagerConfig.AppRouter,
 		routerConfig:           routerManagerConfig.RouterConfig,
 		routeSettings:          routerManagerConfig.RouteSettings,
-		routeProviders:         routerManagerConfig.RouteProviders,
 		presignUploadHandler:   routerManagerConfig.PresignUploadHandler,
 		presignDownloadHandler: routerManagerConfig.PresignDownloadHandler,
 		rateLimitService:       routerManagerConfig.RateLimitService,
@@ -275,6 +251,29 @@ func NewRouterManager(routerManagerConfig *RouterManagerConfig) *RouterManager {
 	}
 }
 
+var (
+	// routeContextPool recycles the route contexts the application route matcher uses for
+	// lookups, so serving a request allocates none.
+	routeContextPool = sync.Pool{New: func() any { return chi.NewRouteContext() }}
+
+	// errRouterManagerClosed is returned by PrepareRoutes and Commit after Close has run.
+	errRouterManagerClosed = errors.New("router manager is closed")
+
+	// errPreparedRouterUsed is returned by Commit on a router already committed or
+	// discarded.
+	errPreparedRouterUsed = errors.New("prepared router was already committed or discarded")
+)
+
+// activeRouter pairs a built router with the builder that owns its resources. A value is
+// never changed after it is published.
+type activeRouter struct {
+	// handler is the router that serves requests.
+	handler http.Handler
+
+	// builder created handler. The builder is closed when the router is replaced.
+	builder daemon_domain.RouterBuilder
+}
+
 // ServeHTTP passes each request to the router active when handling starts.
 //
 // A request stays with that router during a route reload. Before a router is installed,
@@ -290,58 +289,69 @@ func (rm *RouterManager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// ReloadRoutes performs hot-reloading by building a new router in the background and
-// atomically swapping it into place.
+// PrepareRoutes builds a replacement router without installing it.
 //
-// Takes store (ManifestStoreView) which provides the new manifest data for route
-// configuration.
+// Preparation can overlap a commit. The caller must commit or discard the prepared
+// router.
 //
-// Returns error when the router build fails, or errRouterManagerClosed after Close.
+// Takes store (templater_domain.ManifestStoreView) which provides the manifest data for
+// the routes.
 //
-// Safe for concurrent use. Reloads are serialised so they publish in call order, and
-// requests keep using the previous router until the new one is swapped in.
-func (rm *RouterManager) ReloadRoutes(ctx context.Context, store templater_domain.ManifestStoreView) error {
-	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Hot-reloading Chi router with new manifest...")
+// Returns *PreparedRouter which can be committed or discarded.
+// Returns error when the manager is closed or the router cannot be built.
+func (rm *RouterManager) PrepareRoutes(ctx context.Context, store templater_domain.ManifestStoreView) (*PreparedRouter, error) {
+	if rm.isClosed() {
+		return nil, errRouterManagerClosed
+	}
+	prepared, err := rm.buildRouter(ctx, store)
+	if err != nil {
+		return nil, err
+	}
+	return &PreparedRouter{manager: rm, router: prepared, used: atomic.Bool{}}, nil
+}
 
+// PreparedRouter is a router built by PrepareRoutes and not yet serving.
+type PreparedRouter struct {
+	// manager is the router manager the router belongs to.
+	manager *RouterManager
+
+	// router is the built router and the builder that owns its resources.
+	router *activeRouter
+
+	// used makes Commit and Discard take effect at most once between them.
+	used atomic.Bool
+}
+
+// Commit installs the prepared router for new requests.
+//
+// The caller must order commits by generation. Requests already running keep their
+// original router.
+//
+// Returns error which is errRouterManagerClosed after Close, in which case the prepared
+// router is released, or errPreparedRouterUsed when it was already committed or
+// discarded.
+//
+// Concurrency: The reload lock serialises commits.
+func (p *PreparedRouter) Commit(_ context.Context) error {
+	if !p.used.CompareAndSwap(false, true) {
+		return errPreparedRouterUsed
+	}
+	rm := p.manager
 	rm.reloadMu.Lock()
 	defer rm.reloadMu.Unlock()
-
 	if rm.closed {
+		p.router.builder.Close()
 		return errRouterManagerClosed
 	}
-
-	newAppRouter, notFoundHandler := rm.buildReloadedAppRouter(ctx, store)
-
-	builder := NewHTTPRouterBuilder(rm.artefactCache, rm.instanceRelease)
-	finalRouter, err := builder.BuildRouter(
-		rm.routerConfig,
-		daemon_domain.RouterDependencies{
-			RegistryService:        rm.registryService,
-			UserRouter:             newAppRouter,
-			NotFoundHandler:        notFoundHandler,
-			VariantGenerator:       rm.variantGenerator,
-			CSPConfig:              rm.cspConfig,
-			PresignUploadHandler:   rm.presignUploadHandler,
-			PresignDownloadHandler: rm.presignDownloadHandler,
-			RateLimitService:       rm.rateLimitService,
-			PublicDownloadHandler:  rm.publicDownloadHandler,
-			AuthProvider:           rm.authProvider,
-			AuthGuardConfig:        rm.authGuardConfig,
-			AnalyticsService:       rm.analyticsService,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("failed to build new router during reload: %w", err)
-	}
-
-	previous := rm.current.Swap(&activeRouter{handler: finalRouter, builder: builder})
-	if previous != nil {
-		previous.builder.Close()
-	}
-
-	l.Internal("Chi router hot-reload complete.")
+	rm.swapLocked(p.router)
 	return nil
+}
+
+// Discard releases a prepared router that will never be committed.
+func (p *PreparedRouter) Discard() {
+	if p.used.CompareAndSwap(false, true) {
+		p.router.builder.Close()
+	}
 }
 
 // Close stops background goroutines owned by the current builder.
@@ -366,22 +376,77 @@ func (rm *RouterManager) Close() {
 	}
 }
 
-// buildReloadedAppRouter constructs a fresh application router for a hot reload: it
-// mounts the manifest routes and external route providers, then builds the matching
-// not-found handler bound to the new store.
+// isClosed reports whether Close has run.
+//
+// Returns bool which is true once the manager is closed.
+//
+// Concurrency: Shutdown and this check share the reload lock.
+func (rm *RouterManager) isClosed() bool {
+	rm.reloadMu.Lock()
+	defer rm.reloadMu.Unlock()
+	return rm.closed
+}
+
+// buildRouter builds the full router for a manifest.
+//
+// Takes store (templater_domain.ManifestStoreView) which provides the manifest data.
+//
+// Returns *activeRouter which pairs the router with its builder.
+// Returns error when the router build fails.
+func (rm *RouterManager) buildRouter(ctx context.Context, store templater_domain.ManifestStoreView) (*activeRouter, error) {
+	newAppRouter, notFoundHandler := rm.buildReloadedAppRouter(ctx, store)
+
+	builder := NewHTTPRouterBuilder(rm.artefactCache, rm.instanceRelease)
+	finalRouter, err := builder.BuildRouter(
+		rm.routerConfig,
+		daemon_domain.RouterDependencies{
+			RegistryService:        rm.registryService,
+			UserRouter:             newAppRouter,
+			NotFoundHandler:        notFoundHandler,
+			VariantGenerator:       rm.variantGenerator,
+			CSPConfig:              rm.cspConfig,
+			PresignUploadHandler:   rm.presignUploadHandler,
+			PresignDownloadHandler: rm.presignDownloadHandler,
+			RateLimitService:       rm.rateLimitService,
+			PublicDownloadHandler:  rm.publicDownloadHandler,
+			AuthProvider:           rm.authProvider,
+			AuthGuardConfig:        rm.authGuardConfig,
+			AnalyticsService:       rm.analyticsService,
+		},
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to build new router during reload: %w", err)
+	}
+	return &activeRouter{handler: finalRouter, builder: builder}, nil
+}
+
+// swapLocked makes a router current and releases the one it replaces.
+//
+// Callers must hold reloadMu.
+//
+// Takes next (*activeRouter) which is the router to serve.
+func (rm *RouterManager) swapLocked(next *activeRouter) {
+	previous := rm.current.Swap(next)
+	if previous != nil {
+		previous.builder.Close()
+	}
+}
+
+// buildReloadedAppRouter combines manifest and application routes with a not-found
+// handler for the new store.
 //
 // Takes store (templater_domain.ManifestStoreView) which provides the new manifest data.
 //
-// Returns http.Handler which combines generated and application routes.
-// Returns http.Handler which is the not-found handler resolving custom error pages
-// against store.
+// Returns router (http.Handler) which combines generated and application routes.
+// Returns notFound (http.Handler) which is the not-found handler resolving custom error
+// pages against store.
 func (rm *RouterManager) buildReloadedAppRouter(ctx context.Context, store templater_domain.ManifestStoreView) (router, notFound http.Handler) {
 	newAppRouter := chi.NewRouter()
 	newAppRouter.Use(rm.appRouter.Middlewares()...)
 
 	MountRoutesFromManifest(ctx, &MountRoutesConfig{
 		Router:              newAppRouter,
-		Deps:                rm.deps,
+		Dependencies:        rm.dependencies,
 		Store:               store,
 		CSRFService:         rm.csrfService,
 		RouteSettings:       rm.routeSettings,
@@ -396,12 +461,8 @@ func (rm *RouterManager) buildReloadedAppRouter(ctx context.Context, store templ
 		RateLimitConfig:     rm.rateLimitConfig,
 	})
 
-	for _, provider := range rm.routeProviders {
-		provider.MountRoutes(newAppRouter)
-	}
-
 	notFoundHandler := createNotFoundHandler(newAppRouter, pageErrorContext{
-		Deps:          rm.deps,
+		Dependencies:  rm.dependencies,
 		Store:         store,
 		WebsiteConfig: rm.siteSettings,
 		Entry:         nil,
@@ -424,6 +485,33 @@ type applicationRouteMatcher struct {
 	paths *chi.Mux
 }
 
+// find identifies the outer registered route for a request method and path.
+//
+// Takes method (string) which is the HTTP request method.
+// Takes path (string) which is the request path to match.
+//
+// Returns string which is the outer route pattern, or an empty string if none matches.
+func (matcher applicationRouteMatcher) find(method, path string) string {
+	routeContext := acquireRouteContext()
+	defer releaseRouteContext(routeContext)
+	matcher.router.Find(routeContext, method, path)
+	if len(routeContext.RoutePatterns) == 0 {
+		return ""
+	}
+	return routeContext.RoutePatterns[0]
+}
+
+// findPath returns the pattern registered for a path regardless of method.
+//
+// Takes path (string) which is the request path to match.
+//
+// Returns string which is the pattern, or an empty string if none matches.
+func (matcher applicationRouteMatcher) findPath(path string) string {
+	routeContext := acquireRouteContext()
+	defer releaseRouteContext(routeContext)
+	return matcher.paths.Find(routeContext, http.MethodGet, path)
+}
+
 // newApplicationRouteMatcher builds a matcher for application registrations and paths.
 //
 // Takes router (*chi.Mux) which contains the original route registrations.
@@ -437,43 +525,68 @@ func newApplicationRouteMatcher(router *chi.Mux) applicationRouteMatcher {
 	return matcher
 }
 
-// find identifies the outer registered route for a request method and path.
-//
-// Takes method (string) which is the HTTP request method.
-// Takes path (string) which is the request path to match.
-//
-// Returns string which is the outer route pattern, or an empty string if none matches.
-func (matcher applicationRouteMatcher) find(method, path string) string {
-	routeContext := chi.NewRouteContext()
-	matcher.router.Find(routeContext, method, path)
-	if len(routeContext.RoutePatterns) == 0 {
-		return ""
-	}
-	return routeContext.RoutePatterns[0]
-}
-
 // preferGeneratedRoute applies Chi's precedence to generated and application patterns.
 //
 // Static segments precede parameters and wildcards, and generated registrations win equal
 // patterns. Only overlapping, distinct patterns need a comparison.
 //
+// Takes priorities (*routePriorities) which stores the precedence router for each pair of
+// overlapping patterns.
 // Takes generated (string) which is the matching generated pattern, or an empty string.
 // Takes application (string) which is the matching application pattern, or an empty
 // string.
 // Takes path (string) which is the request path used to compare route precedence.
 //
 // Returns bool which is true when the generated route takes precedence.
-func preferGeneratedRoute(generated, application, path string) bool {
+func preferGeneratedRoute(priorities *routePriorities, generated, application, path string) bool {
 	if generated == "" {
 		return false
 	}
 	if application == "" || generated == application {
 		return true
 	}
+	routeContext := acquireRouteContext()
+	defer releaseRouteContext(routeContext)
+	return priorities.router(generated, application).Find(routeContext, http.MethodGet, path) == generated
+}
+
+// routePatternPair identifies one overlapping generated and application pattern.
+type routePatternPair struct {
+	// generated is the generated route's pattern.
+	generated string
+
+	// application is the application route's pattern.
+	application string
+}
+
+// routePriorities caches, per overlapping pattern pair, the two-route router that applies
+// Chi's precedence, so a request never builds one.
+type routePriorities struct {
+	// routers maps each routePatternPair to its *chi.Mux.
+	routers sync.Map
+}
+
+// router returns the precedence router for a pattern pair, building it once.
+//
+// Takes generated (string) which is the generated pattern.
+// Takes application (string) which is the application pattern.
+//
+// Returns *chi.Mux which has both patterns registered.
+func (p *routePriorities) router(generated, application string) *chi.Mux {
+	key := routePatternPair{generated: generated, application: application}
+	if cached, ok := p.routers.Load(key); ok {
+		if mux, isMux := cached.(*chi.Mux); isMux {
+			return mux
+		}
+	}
 	priority := chi.NewRouter()
 	priority.Handle(application, http.NotFoundHandler())
 	priority.Handle(generated, http.NotFoundHandler())
-	return priority.Find(chi.NewRouteContext(), http.MethodGet, path) == generated
+	actual, _ := p.routers.LoadOrStore(key, priority)
+	if mux, isMux := actual.(*chi.Mux); isMux {
+		return mux
+	}
+	return priority
 }
 
 // retainApplicationRoutes composes a generated router with the original application
@@ -486,6 +599,7 @@ func preferGeneratedRoute(generated, application, path string) bool {
 func retainApplicationRoutes(generated, application *chi.Mux) http.Handler {
 	generatedRoutes := newApplicationRouteMatcher(generated)
 	applicationRoutes := newApplicationRouteMatcher(application)
+	priorities := &routePriorities{routers: sync.Map{}}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.RawPath
 		if path == "" {
@@ -497,13 +611,32 @@ func retainApplicationRoutes(generated, application *chi.Mux) http.Handler {
 		generatedPattern := generatedRoutes.find(r.Method, path)
 		applicationPattern := applicationRoutes.find(r.Method, path)
 		if generatedPattern == "" && applicationPattern == "" {
-			generatedPattern = generatedRoutes.paths.Find(chi.NewRouteContext(), http.MethodGet, path)
-			applicationPattern = applicationRoutes.paths.Find(chi.NewRouteContext(), http.MethodGet, path)
+			generatedPattern = generatedRoutes.findPath(path)
+			applicationPattern = applicationRoutes.findPath(path)
 		}
-		if applicationPattern != "" && !preferGeneratedRoute(generatedPattern, applicationPattern, path) {
+		if applicationPattern != "" && !preferGeneratedRoute(priorities, generatedPattern, applicationPattern, path) {
 			application.ServeHTTP(w, r)
 			return
 		}
 		generated.ServeHTTP(w, r)
 	})
+}
+
+// acquireRouteContext takes a reset route context from the pool.
+//
+// Returns *chi.Context which is ready for a Find.
+func acquireRouteContext() *chi.Context {
+	routeContext, ok := routeContextPool.Get().(*chi.Context)
+	if !ok {
+		return chi.NewRouteContext()
+	}
+	routeContext.Reset()
+	return routeContext
+}
+
+// releaseRouteContext returns a route context to the pool.
+//
+// Takes routeContext (*chi.Context) which is no longer used.
+func releaseRouteContext(routeContext *chi.Context) {
+	routeContextPool.Put(routeContext)
 }

@@ -23,6 +23,7 @@ import (
 	"sync/atomic"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 )
 
 // MockCoordinatorService is a test double for CoordinatorService where nil function
@@ -32,13 +33,26 @@ type MockCoordinatorService struct {
 	SubscribeFunc func(name string) (<-chan BuildNotification, UnsubscribeFunc)
 
 	// RequestRebuildFunc is the function called by RequestRebuild.
-	RequestRebuildFunc func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...BuildOption)
+	RequestRebuildFunc func(ctx context.Context, request coordinator_dto.PreparedRequest)
 
-	// GetResultFunc is the function called by GetResult.
-	GetResultFunc func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error)
+	// LastResultOrBuildFunc is the function called by LastResultOrBuild.
+	LastResultOrBuildFunc func(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 
 	// GetOrBuildProjectFunc is the function called by GetOrBuildProject.
-	GetOrBuildProjectFunc func(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...BuildOption) (*annotator_dto.ProjectAnnotationResult, error)
+	GetOrBuildProjectFunc func(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
+
+	// GetOrBuildGenerationFunc supplies generation results when set, overriding
+	// GetOrBuildProjectFunc.
+	GetOrBuildGenerationFunc func(ctx context.Context, request coordinator_dto.PreparedRequest) (coordinator_dto.BuildOutcome, error)
+
+	// StyleImportersFunc is the function called by StyleImporters.
+	StyleImportersFunc func(stylesheet string) []string
+
+	// ImportedStylesheetsFunc is the function called by ImportedStylesheets.
+	ImportedStylesheetsFunc func() []string
+
+	// ForgetComponentStylesFunc is the function called by ForgetComponentStyles.
+	ForgetComponentStylesFunc func(component string)
 
 	// GetLastSuccessfulBuildFunc is the function called by GetLastSuccessfulBuild.
 	GetLastSuccessfulBuildFunc func() (*annotator_dto.ProjectAnnotationResult, bool)
@@ -55,11 +69,14 @@ type MockCoordinatorService struct {
 	// RequestRebuildCallCount tracks how many times RequestRebuild was called.
 	RequestRebuildCallCount atomic.Int64
 
-	// GetResultCallCount tracks how many times GetResult was called.
-	GetResultCallCount atomic.Int64
+	// LastResultOrBuildCallCount tracks how many times LastResultOrBuild was called.
+	LastResultOrBuildCallCount atomic.Int64
 
 	// GetOrBuildProjectCallCount tracks how many times GetOrBuildProject was called.
 	GetOrBuildProjectCallCount atomic.Int64
+
+	// GetOrBuildGenerationCallCount counts calls to GetOrBuildGeneration.
+	GetOrBuildGenerationCallCount atomic.Int64
 
 	// GetLastSuccessfulBuildCallCount tracks how many times GetLastSuccessfulBuild was
 	// called.
@@ -94,54 +111,104 @@ func (m *MockCoordinatorService) Subscribe(name string) (<-chan BuildNotificatio
 
 // RequestRebuild schedules a build after a debounce period.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which lists the components to build.
-// Takes opts (...BuildOption) which configure the requested build.
-func (m *MockCoordinatorService) RequestRebuild(
-	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	opts ...BuildOption,
-) {
+// Takes request (coordinator_dto.PreparedRequest) which describes the build.
+func (m *MockCoordinatorService) RequestRebuild(ctx context.Context, request coordinator_dto.PreparedRequest) {
 	m.RequestRebuildCallCount.Add(1)
 	if m.RequestRebuildFunc != nil {
-		m.RequestRebuildFunc(ctx, entryPoints, opts...)
+		m.RequestRebuildFunc(ctx, request)
 	}
 }
 
-// GetResult returns the last successful build result, blocking on first run.
+// LastResultOrBuild returns the last successful build result, building on a cold start.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which lists the components to build.
-// Takes opts (...BuildOption) which configure retrieval of the build result.
+// Takes request (coordinator_dto.PreparedRequest) which describes the cold-start build.
 //
-// Returns (*ProjectAnnotationResult, error), or (nil, nil) if GetResultFunc is nil.
-func (m *MockCoordinatorService) GetResult(
+// Returns *annotator_dto.ProjectAnnotationResult which holds the callback's result, or
+// nil without a callback.
+// Returns error when the configured callback fails.
+func (m *MockCoordinatorService) LastResultOrBuild(
 	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	opts ...BuildOption,
+	request coordinator_dto.PreparedRequest,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
-	m.GetResultCallCount.Add(1)
-	if m.GetResultFunc != nil {
-		return m.GetResultFunc(ctx, entryPoints, opts...)
+	m.LastResultOrBuildCallCount.Add(1)
+	if m.LastResultOrBuildFunc != nil {
+		return m.LastResultOrBuildFunc(ctx, request)
 	}
 	return nil, nil
 }
 
 // GetOrBuildProject retrieves a cached build result or triggers a new build.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which lists the components to build.
-// Takes opts (...BuildOption) which configure the project build.
+// Takes request (coordinator_dto.PreparedRequest) which describes the build.
 //
-// Returns (*ProjectAnnotationResult, error), or (nil, nil) if GetOrBuildProjectFunc is
-// nil.
+// Returns *annotator_dto.ProjectAnnotationResult which holds the callback's result, or
+// nil without a callback.
+// Returns error when the configured callback fails.
 func (m *MockCoordinatorService) GetOrBuildProject(
 	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
-	opts ...BuildOption,
+	request coordinator_dto.PreparedRequest,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	m.GetOrBuildProjectCallCount.Add(1)
 	if m.GetOrBuildProjectFunc != nil {
-		return m.GetOrBuildProjectFunc(ctx, entryPoints, opts...)
+		return m.GetOrBuildProjectFunc(ctx, request)
 	}
 	return nil, nil
+}
+
+// GetOrBuildGeneration uses the generation callback when available.
+//
+// With only a project callback, the outcome carries a zero generation. Without either
+// callback, the outcome is empty.
+//
+// Takes request (coordinator_dto.PreparedRequest) which describes the build.
+//
+// Returns coordinator_dto.BuildOutcome which holds the result and generation supplied by
+// the callback.
+// Returns error when the selected callback fails.
+func (m *MockCoordinatorService) GetOrBuildGeneration(
+	ctx context.Context,
+	request coordinator_dto.PreparedRequest,
+) (coordinator_dto.BuildOutcome, error) {
+	m.GetOrBuildGenerationCallCount.Add(1)
+	if m.GetOrBuildGenerationFunc != nil {
+		return m.GetOrBuildGenerationFunc(ctx, request)
+	}
+	if m.GetOrBuildProjectFunc != nil {
+		result, err := m.GetOrBuildProjectFunc(ctx, request)
+		return coordinator_dto.BuildOutcome{Result: result, Generation: coordinator_dto.BuildGeneration{}}, err
+	}
+	return coordinator_dto.BuildOutcome{}, nil
+}
+
+// StyleImporters returns the components importing a stylesheet.
+//
+// Takes stylesheet (string) which is the stylesheet's absolute path.
+//
+// Returns []string which lists the callback's importers, or is nil without a callback.
+func (m *MockCoordinatorService) StyleImporters(stylesheet string) []string {
+	if m.StyleImportersFunc != nil {
+		return m.StyleImportersFunc(stylesheet)
+	}
+	return nil
+}
+
+// ImportedStylesheets returns every imported stylesheet.
+//
+// Returns []string which lists the callback's stylesheets, or is nil without a callback.
+func (m *MockCoordinatorService) ImportedStylesheets() []string {
+	if m.ImportedStylesheetsFunc != nil {
+		return m.ImportedStylesheetsFunc()
+	}
+	return nil
+}
+
+// ForgetComponentStyles drops a component's stylesheet imports.
+//
+// Takes component (string) which is the component's absolute source path.
+func (m *MockCoordinatorService) ForgetComponentStyles(component string) {
+	if m.ForgetComponentStylesFunc != nil {
+		m.ForgetComponentStylesFunc(component)
+	}
 }
 
 // GetLastSuccessfulBuild returns the most recent successful build from memory.

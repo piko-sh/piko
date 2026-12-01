@@ -19,7 +19,6 @@
 package lifecycle_adapters
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,9 +26,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
-	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
 	"piko.sh/piko/internal/registry/registry_adapters"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -56,10 +55,10 @@ func TestBuildWalk_KeepsAnnotationProfiles(t *testing.T) {
 	photoPath := filepath.Join(libDir, "photo.png")
 	require.NoError(t, os.WriteFile(photoPath, []byte("png bytes"), 0o600))
 
-	ctx := context.Background()
+	ctx := t.Context()
 	registry := registry_domain.NewRegistryService(
 		registry_adapters.NewMockMetadataStore(),
-		map[string]registry_domain.BlobStore{localDiskCacheSource: registry_adapters.NewMockBlobStore()},
+		map[string]registry_domain.BlobStore{lifecycle_domain.SeedSourceLabel: registry_adapters.NewMockBlobStore()},
 		nil,
 		nil,
 	)
@@ -85,7 +84,7 @@ func TestBuildWalk_KeepsAnnotationProfiles(t *testing.T) {
 		resolver:        resolver,
 		pathsConfig:     lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir},
 	}
-	bs.handleFileEvent(ctx, lifecycle_dto.FileEvent{Path: photoPath, Type: lifecycle_dto.FileEventTypeCreate})
+	seedOneSource(t, bs, photoPath)
 
 	walked, err := registry.GetArtefact(ctx, artefactID)
 	require.NoError(t, err)
@@ -94,7 +93,7 @@ func TestBuildWalk_KeepsAnnotationProfiles(t *testing.T) {
 	for _, name := range desiredProfileNames(annotated) {
 		assert.Contains(t, walkedNames, name, "the walk must keep the annotation pipeline's %q profile", name)
 	}
-	for _, profile := range lifecycle_domain.GetProfilesForFile(artefactID, moduleName, nil) {
+	for _, profile := range assetprofile_domain.GetProfilesForFile(artefactID, moduleName) {
 		assert.Contains(t, walkedNames, profile.Name, "the walk adds its file-type %q profile", profile.Name)
 	}
 	require.Len(t, walked.ActualVariants, 1)
@@ -118,7 +117,7 @@ func TestBuildWalk_UpsertsWithProfileMerge(t *testing.T) {
 		pathsConfig:     lifecycle_domain.LifecyclePathsConfig{BaseDir: tmpDir},
 	}
 
-	bs.handleFileEvent(context.Background(), lifecycle_dto.FileEvent{Path: stylePath, Type: lifecycle_dto.FileEventTypeCreate})
+	seedOneSource(t, bs, stylePath)
 
 	assert.Equal(t, int64(1), registry.UpsertArtefactCallCount.Load())
 	assert.Equal(t, int64(1), registry.UpsertArtefactProfileMergeCallCount.Load())
@@ -130,14 +129,11 @@ func TestSeedExternalAssetEntry_UpsertsWithProfileMerge(t *testing.T) {
 	assetDir := t.TempDir()
 	iconPath := filepath.Join(assetDir, "arrow.svg")
 	require.NoError(t, os.WriteFile(iconPath, []byte("<svg/>"), 0o600))
-	entries, err := os.ReadDir(assetDir)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
 
 	registry := &registry_domain.MockRegistryService{}
 	bs := &buildService{registryService: registry}
 
-	require.NoError(t, bs.seedExternalAssetEntry(context.Background(), assetDir, "piko.sh/piko/lib/icons", iconPath, entries[0], nil))
+	seedOneExternal(t, bs, assetDir, "piko.sh/piko/lib/icons", iconPath, lifecycle_domain.SeedOriginExternalAsset)
 
 	assert.Equal(t, int64(1), registry.UpsertArtefactCallCount.Load())
 	assert.Equal(t, int64(1), registry.UpsertArtefactProfileMergeCallCount.Load(),

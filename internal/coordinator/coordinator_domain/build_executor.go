@@ -33,16 +33,12 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 const (
 	// defaultCacheWriteTimeout is the default time limit for writing to the cache.
 	defaultCacheWriteTimeout = 10 * time.Second
-
-	// logKeyHashedName is the log field key for the hashed name of a component.
-	logKeyHashedName = "hashed_name"
 
 	// attrCacheTier1Status is the span attribute key for the Tier 1 cache lookup status.
 	attrCacheTier1Status = "cache.tier1.status"
@@ -129,40 +125,6 @@ func (s *coordinatorService) handleSemanticError(
 	return buildResult, semanticErr
 }
 
-// tryGenerateArtefacts generates code artefacts if a code emitter is set.
-//
-// Takes span (trace.Span) which records tracing data for the operation.
-// Takes buildResult (*annotator_dto.ProjectAnnotationResult) which receives the generated
-// artefacts.
-// Takes request (*coordinator_dto.BuildRequest) which contains the build request for
-// status updates.
-// Takes pathDescription (string) which gives context for log messages.
-//
-// Returns error when artefact generation fails.
-func (s *coordinatorService) tryGenerateArtefacts(
-	ctx context.Context,
-	span trace.Span,
-	buildResult *annotator_dto.ProjectAnnotationResult,
-	request *coordinator_dto.BuildRequest,
-	pathDescription string,
-) error {
-	ctx, l := logger_domain.From(ctx, log)
-	if s.codeEmitter == nil {
-		return nil
-	}
-
-	l.Internal("Code emitter available, generating artefacts for dev-i mode" + pathDescription + "...")
-	artefacts, emitErr := s.generateArtefacts(ctx, buildResult)
-	if emitErr != nil {
-		l.ReportError(span, emitErr, "Failed to generate artefacts")
-		s.updateStatus(ctx, stateFailed, s.GetStatus().Result, emitErr, request.CausationID)
-		return fmt.Errorf("artefact generation failed: %w", emitErr)
-	}
-	buildResult.FinalGeneratedArtefacts = artefacts
-	l.Internal("Successfully generated artefacts"+pathDescription, logger_domain.Int("artefact_count", len(artefacts)))
-	return nil
-}
-
 // tier1CacheResult holds the result of a tier 1 (introspection) cache lookup. Fields are
 // ordered for optimal memory alignment.
 type tier1CacheResult struct {
@@ -194,9 +156,7 @@ func (s *coordinatorService) checkTier1Cache(
 	request *coordinator_dto.BuildRequest,
 ) tier1CacheResult {
 	ctx, l := logger_domain.From(ctx, log)
-	buildOpts := &buildOptions{}
-	buildOpts.Resolver = request.Resolver
-	introspectionHash, scriptHashes, hashErr := s.calculateIntrospectionHash(ctx, request.EntryPoints, buildOpts)
+	introspectionHash, scriptHashes, hashErr := s.calculateIntrospectionHash(ctx, request)
 	if hashErr != nil {
 		l.Warn("Failed to calculate introspection hash, falling back to full build.", logger_domain.Error(hashErr))
 		return tier1CacheResult{}
@@ -225,7 +185,7 @@ func (s *coordinatorService) checkTier1Cache(
 		return staleTier1Result(ctx, span, scriptHashes, introspectionHash)
 	}
 
-	if missing, ok := s.findUncoveredEntryPoint(ctx, introspectionEntry, request.IntrospectionEntryPoints(), buildOpts); !ok {
+	if missing, ok := s.findUncoveredEntryPoint(ctx, introspectionEntry, request.IntrospectionEntryPoints(), request); !ok {
 		l.Internal("Tier 1 cache entry does not cover every requested entry point. Treating it as stale.",
 			logger_domain.String("missing_entry_point", missing))
 		return staleTier1Result(ctx, span, scriptHashes, introspectionHash)
@@ -250,7 +210,7 @@ func (s *coordinatorService) checkTier1Cache(
 //
 // Takes entry (*IntrospectionCacheEntry) which is the Tier 1 entry to check.
 // Takes entryPoints ([]annotator_dto.EntryPoint) which are the requested entry points.
-// Takes buildOpts (*buildOptions) which may carry a resolver override.
+// Takes request (*coordinator_dto.BuildRequest) which may carry a resolver override.
 //
 // Returns string which is the first entry point missing from the graph, or empty.
 // Returns bool which is true when the entry covers every entry point.
@@ -258,13 +218,13 @@ func (s *coordinatorService) findUncoveredEntryPoint(
 	ctx context.Context,
 	entry *IntrospectionCacheEntry,
 	entryPoints []annotator_dto.EntryPoint,
-	buildOpts *buildOptions,
+	request *coordinator_dto.BuildRequest,
 ) (string, bool) {
 	if entry.ComponentGraph == nil {
 		return "", true
 	}
 
-	resolver := s.getEffectiveResolver(buildOpts)
+	resolver := s.getEffectiveResolver(request)
 	for _, entryPoint := range entryPoints {
 		if entryPoint.VirtualPageSource != nil {
 			continue
@@ -318,7 +278,7 @@ func (s *coordinatorService) executeSlowPathBuild(
 	s.updateStatus(ctx, stateBuilding, s.GetStatus().Result, nil, request.CausationID)
 
 	startTime := time.Now()
-	var annotatorOpts []annotator_domain.AnnotationOption
+	annotatorOpts := snapshotReaderOptions(ctx)
 	if request.FaultTolerant {
 		annotatorOpts = append(annotatorOpts, annotator_domain.WithFaultTolerance())
 	}
@@ -356,16 +316,12 @@ func (s *coordinatorService) executeSlowPathBuild(
 
 	phase1Result.Annotations.AllSourceContents = allSourceContents
 
-	if err := s.tryGenerateArtefacts(ctx, span, phase1Result.Annotations, request, ""); err != nil {
-		return nil, fmt.Errorf("generating artefacts for slow path build: %w", err)
-	}
-
 	if s.invalidationEpoch.Load() == buildEpoch {
 		s.cacheIntrospectionResults(ctx, tier1Result, phase1Result.ComponentGraph, phase1Result.VirtualModule, phase1Result.TypeResolver)
 	}
 
 	s.writeTier2Cache(ctx, span, inputHash, buildEpoch, phase1Result.Annotations)
-	s.markReady(ctx, phase1Result.Annotations, request.CausationID, request.IsTargeted())
+	s.markReadyFor(ctx, phase1Result.Annotations, request)
 	return phase1Result.Annotations, nil
 }
 
@@ -442,11 +398,11 @@ func (s *coordinatorService) cacheIntrospectionResults(
 
 // buildWaiter passes the result of a build back to callers that are waiting.
 type buildWaiter struct {
-	// result holds the annotation output after a build finishes; nil until done.
-	result *annotator_dto.ProjectAnnotationResult
-
 	// err holds any error that occurred during the build.
 	err error
+
+	// result holds the annotation output after a build finishes; nil until done.
+	result *annotator_dto.ProjectAnnotationResult
 
 	// done signals when the build has finished; closed by notifyWaiters.
 	done chan struct{}
@@ -457,135 +413,98 @@ type buildWaiter struct {
 	// same-target edit still receives the latest result instead of blocking until the build
 	// wait deadline.
 	signature string
+
+	// generation is the generation of the build whose result the waiter received.
+	generation coordinator_dto.BuildGeneration
 }
 
-// executeBuild runs the core build logic on a cache miss, orchestrated by the buildLoop.
-// This implements the two-tier caching strategy: first check Tier 2 (annotation cache)
-// for a complete result, then Tier 1 (introspection cache) for the fast path, otherwise
-// run the full build (slow path).
+// sourceContentsLoader reads build inputs on demand after an annotation cache miss.
+//
+// Returns map[string][]byte which maps source paths to their contents.
+// Returns error when the build inputs cannot be read.
+type sourceContentsLoader func(ctx context.Context) (map[string][]byte, error)
+
+// executeBuild retrieves cached annotation or runs the build on the serial build loop.
+//
+// On an annotation cache miss, the build reuses cached type information when available.
 //
 // Takes inputHash (string) which identifies the unique build input for caching.
 // Takes request (*coordinator_dto.BuildRequest) which contains the build configuration
 // and source files to process.
-// Takes allSourceContents (map[string][]byte) which provides the raw source file contents
-// keyed by file path.
+// Takes loadContents (sourceContentsLoader) which reads the input files' contents on a
+// Tier-2 miss.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the annotation data,
 // possibly partial on semantic errors (fault-tolerant pattern).
-// Returns error when the build fails or an unexpected type is returned.
+// Returns error when the build fails, including errSourceChangedDuringBuild.
 func (s *coordinatorService) executeBuild(
 	ctx context.Context,
 	inputHash string,
 	request *coordinator_dto.BuildRequest,
-	allSourceContents map[string][]byte,
+	loadContents sourceContentsLoader,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "CoordinatorService.executeBuild")
+	ctx, span, _ := l.Span(ctx, "CoordinatorService.executeBuild")
 	defer span.End()
 
 	buildEpoch := s.invalidationEpoch.Load()
 	ctx = withBuildEpoch(ctx, buildEpoch)
-	v, err, _ := s.buildGroup.Do(inputHash, func() (any, error) {
-		cachedResult, err := s.cache.Get(ctx, inputHash)
-		if err == nil {
-			l.Trace("Tier 2 cache HIT (annotation cache). Returning complete result.")
-			span.SetAttributes(attribute.String("cache.tier2.status", "HIT"))
-			cacheHitCount.Add(ctx, 1)
-			s.markReady(ctx, cachedResult, request.CausationID, request.IsTargeted())
-			return cachedResult, nil
-		}
-		if !errors.Is(err, ErrCacheMiss) {
-			l.ReportError(span, err, "Tier 2 cache adapter returned an unexpected error")
-			cacheErrorCount.Add(ctx, 1)
-		}
+	return s.serveOrBuild(ctx, span, inputHash, request, loadContents, buildEpoch)
+}
 
-		l.Trace("Tier 2 cache MISS. Checking Tier 1 (introspection cache)...")
-		span.SetAttributes(attribute.String("cache.tier2.status", "MISS"))
-		cacheMissCount.Add(ctx, 1)
+// serveOrBuild returns the Tier-2 cached result for an input hash, or builds it through
+// the fast path when Tier 1 allows and the slow path otherwise.
+//
+// Takes span (trace.Span) which records the cache outcome.
+// Takes inputHash (string) which is the Tier-2 key.
+// Takes request (*coordinator_dto.BuildRequest) which is the build request.
+// Takes loadContents (sourceContentsLoader) which reads the input files on a miss.
+// Takes buildEpoch (uint64) which is the invalidation epoch the build started in.
+//
+// Returns *annotator_dto.ProjectAnnotationResult which contains the cached or newly built
+// annotation.
+// Returns error when reading the source inputs or building the project fails.
+func (s *coordinatorService) serveOrBuild(
+	ctx context.Context,
+	span trace.Span,
+	inputHash string,
+	request *coordinator_dto.BuildRequest,
+	loadContents sourceContentsLoader,
+	buildEpoch uint64,
+) (*annotator_dto.ProjectAnnotationResult, error) {
+	ctx, l := logger_domain.From(ctx, log)
+	cachedResult, err := s.cache.Get(ctx, inputHash)
+	if err == nil {
+		l.Trace("Tier 2 cache HIT (annotation cache). Returning complete result.")
+		span.SetAttributes(attribute.String("cache.tier2.status", "HIT"))
+		cacheHitCount.Add(ctx, 1)
+		s.markReadyFor(ctx, cachedResult, request)
+		return cachedResult, nil
+	}
+	if !errors.Is(err, ErrCacheMiss) {
+		l.ReportError(span, err, "Tier 2 cache adapter returned an unexpected error")
+		cacheErrorCount.Add(ctx, 1)
+	}
 
-		tier1Result := s.checkTier1Cache(ctx, span, request)
-		if tier1Result.useFastPath {
-			return s.executePartialBuild(ctx, tier1Result.entry, tier1Result.introspectionHash, request, allSourceContents, inputHash, buildEpoch)
-		}
+	l.Trace("Tier 2 cache MISS. Checking Tier 1 (introspection cache)...")
+	span.SetAttributes(attribute.String("cache.tier2.status", "MISS"))
+	cacheMissCount.Add(ctx, 1)
 
-		return s.executeSlowPathBuild(ctx, span, request, allSourceContents, inputHash, tier1Result, buildEpoch)
-	})
-
+	allSourceContents, err := loadContents(ctx)
 	if err != nil {
-		if v != nil {
-			result, ok := v.(*annotator_dto.ProjectAnnotationResult)
-			if !ok {
-				return nil, fmt.Errorf("unexpected type from singleflight: %w", err)
-			}
+		return nil, fmt.Errorf("reading build sources: %w", err)
+	}
+
+	tier1Result := s.checkTier1Cache(ctx, span, request)
+	if tier1Result.useFastPath {
+		result, err := s.executePartialBuild(ctx, tier1Result.entry, tier1Result.introspectionHash, request, allSourceContents, inputHash, buildEpoch)
+		if !errors.Is(err, annotator_domain.ErrIntrospectionStale) {
 			return result, err
 		}
-		return nil, fmt.Errorf("executing build via singleflight: %w", err)
+		s.recordFastPathFallback(ctx)
 	}
-	result, ok := v.(*annotator_dto.ProjectAnnotationResult)
-	if !ok {
-		return nil, errors.New("unexpected type from singleflight, expected *ProjectAnnotationResult")
-	}
-	s.rememberStyleDeps(result)
-	return result, nil
-}
 
-// rememberStyleDeps records each component's external stylesheet @import dependencies
-// from result.
-//
-// Later input-hash calculations fold the union of these paths into the cache key (see
-// includeKnownStyleDeps), so editing an imported stylesheet invalidates the cache even
-// though the component's .pk source is unchanged. Components that no longer import any
-// stylesheet are dropped so removed imports stop being tracked.
-//
-// Takes result (*annotator_dto.ProjectAnnotationResult) which provides the per-component
-// annotation results.
-//
-// Concurrency: acquires styleDepsMu while updating the dependency map.
-func (s *coordinatorService) rememberStyleDeps(result *annotator_dto.ProjectAnnotationResult) {
-	if result == nil {
-		return
-	}
-	s.styleDepsMu.Lock()
-	defer s.styleDepsMu.Unlock()
-	if s.knownStyleDeps == nil {
-		s.knownStyleDeps = make(map[string][]string)
-	}
-	for hashedName, ar := range result.ComponentResults {
-		if ar == nil {
-			continue
-		}
-		if len(ar.ImportedStylePaths) == 0 {
-			delete(s.knownStyleDeps, hashedName)
-			continue
-		}
-		s.knownStyleDeps[hashedName] = ar.ImportedStylePaths
-	}
-}
-
-// getKnownStyleDeps returns the de-duplicated union of every component's recorded
-// external stylesheet @import dependencies.
-//
-// Returns []string which contains the absolute stylesheet paths (nil if none are known).
-//
-// Concurrency: read-locks styleDepsMu while building the union.
-func (s *coordinatorService) getKnownStyleDeps() []string {
-	s.styleDepsMu.RLock()
-	defer s.styleDepsMu.RUnlock()
-	if len(s.knownStyleDeps) == 0 {
-		return nil
-	}
-	seen := make(map[string]struct{})
-	var out []string
-	for _, paths := range s.knownStyleDeps {
-		for _, p := range paths {
-			if _, ok := seen[p]; ok {
-				continue
-			}
-			seen[p] = struct{}{}
-			out = append(out, p)
-		}
-	}
-	return out
+	return s.executeSlowPathBuild(ctx, span, request, allSourceContents, inputHash, tier1Result, buildEpoch)
 }
 
 // executePartialBuild implements the fast path for template-only changes. It skips the
@@ -639,6 +558,11 @@ func (s *coordinatorService) executePartialBuild(
 
 	l.Internal("FAST PATH build completed.", logger_domain.Int64("duration_ms", duration.Milliseconds()))
 
+	if errors.Is(buildErr, annotator_domain.ErrIntrospectionStale) {
+		l.Internal("FAST PATH declined: the edit changed an input of type introspection.")
+		return nil, buildErr
+	}
+
 	s.outputDiagnosticsIfPresent(ctx, buildResult, buildErr, allSourceContents)
 
 	if buildErr != nil {
@@ -656,10 +580,6 @@ func (s *coordinatorService) executePartialBuild(
 
 	buildResult.AllSourceContents = allSourceContents
 
-	if err := s.tryGenerateArtefacts(ctx, span, buildResult, request, " (fast path)"); err != nil {
-		return nil, fmt.Errorf("generating artefacts for fast path build: %w", err)
-	}
-
 	if s.invalidationEpoch.Load() == buildEpoch {
 		if cacheErr := s.cache.Set(ctx, fullHash, buildResult); cacheErr != nil {
 			l.ReportError(span, cacheErr, "Failed to write fast path build result to Tier 2 cache")
@@ -671,8 +591,22 @@ func (s *coordinatorService) executePartialBuild(
 		l.Internal("Skipping Tier 2 cache write - cache was invalidated during build.")
 	}
 
-	s.markReady(ctx, buildResult, request.CausationID, request.IsTargeted())
+	s.markReadyFor(ctx, buildResult, request)
 	return buildResult, nil
+}
+
+// recordFastPathFallback counts a fast path build that fell back to the slow path.
+func (s *coordinatorService) recordFastPathFallback(ctx context.Context) {
+	s.fastPathFallbacks.Add(1)
+	fastPathFallbackCount.Add(ctx, 1)
+}
+
+// FastPathFallbacks counts builds that repeated introspection after detecting stale type
+// information.
+//
+// Returns uint64 which is the count since the coordinator started.
+func (s *coordinatorService) FastPathFallbacks() uint64 {
+	return s.fastPathFallbacks.Load()
 }
 
 // storeRefreshedIntrospection replaces a cached snapshot with a refreshed fork without
@@ -736,7 +670,7 @@ func (s *coordinatorService) buildPartialAnnotatorOptions(
 	introspectionEntry *IntrospectionCacheEntry,
 ) []annotator_domain.AnnotationOption {
 	_, l := logger_domain.From(ctx, log)
-	var opts []annotator_domain.AnnotationOption
+	opts := snapshotReaderOptions(ctx)
 	if request.FaultTolerant {
 		opts = append(opts, annotator_domain.WithFaultTolerance())
 	}
@@ -791,175 +725,6 @@ func (s *coordinatorService) resolveEntryPointsToHashedNames(
 	return result
 }
 
-// generateArtefacts generates fully-emitted Go code artefacts for every component that
-// was annotated in this build round. Only used in dev-i mode to provide executable code
-// to the interpreted runner.
-//
-// Takes buildResult (*annotator_dto.ProjectAnnotationResult) which contains the annotated
-// components to generate code for.
-//
-// Returns []*generator_dto.GeneratedArtefact which contains the generated code artefacts
-// for each annotated component.
-// Returns error when the build result has no virtual module or when generating any single
-// artefact fails.
-func (s *coordinatorService) generateArtefacts(
-	ctx context.Context,
-	buildResult *annotator_dto.ProjectAnnotationResult,
-) ([]*generator_dto.GeneratedArtefact, error) {
-	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "CoordinatorService.generateArtefacts")
-	defer span.End()
-
-	if buildResult.VirtualModule == nil {
-		return nil, errors.New("build result has no virtual module")
-	}
-
-	artefacts := make([]*generator_dto.GeneratedArtefact, 0, len(buildResult.ComponentResults))
-
-	for hashedName, annotationResult := range buildResult.ComponentResults {
-		vc, ok := buildResult.VirtualModule.ComponentsByHash[hashedName]
-		if !ok {
-			l.Warn("Annotation result has no matching virtual component",
-				logger_domain.String(logKeyHashedName, hashedName))
-			continue
-		}
-
-		artefact, err := s.generateSingleArtefact(ctx, buildResult, hashedName, vc, annotationResult)
-		if err != nil {
-			return nil, fmt.Errorf("generating artefact for component %s: %w", hashedName, err)
-		}
-		artefacts = append(artefacts, artefact)
-	}
-
-	buildResult.GeneratedArtefactCount = len(artefacts)
-	l.Internal("Successfully generated all artefacts", logger_domain.Int("artefact_count", len(artefacts)))
-	return artefacts, nil
-}
-
-// generateSingleArtefact creates code for a single component and returns the generated
-// artefact.
-//
-// Takes buildResult (*annotator_dto.ProjectAnnotationResult) which provides the full
-// project annotation including the virtual module.
-// Takes hashedName (string) which identifies the component.
-// Takes vc (*annotator_dto.VirtualComponent) which specifies the component to generate
-// code for.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which contains the parsed
-// annotations for the component.
-//
-// Returns *generator_dto.GeneratedArtefact which contains the generated code and metadata
-// for the component.
-// Returns error when code generation fails.
-func (s *coordinatorService) generateSingleArtefact(
-	ctx context.Context,
-	buildResult *annotator_dto.ProjectAnnotationResult,
-	hashedName string,
-	vc *annotator_dto.VirtualComponent,
-	annotationResult *annotator_dto.AnnotationResult,
-) (*generator_dto.GeneratedArtefact, error) {
-	ctx, l := logger_domain.From(ctx, log)
-	if annotationResult.VirtualModule == nil {
-		annotationResult.VirtualModule = buildResult.VirtualModule
-	}
-
-	request := generator_dto.GenerateRequest{
-		SourcePath:                vc.Source.SourcePath,
-		OutputPath:                vc.VirtualGoFilePath,
-		PackagePrefix:             "",
-		PackageName:               vc.HashedName,
-		BaseDir:                   s.resolver.GetBaseDir(),
-		HashedName:                hashedName,
-		CanonicalGoPackagePath:    vc.CanonicalGoPackagePath,
-		IsPage:                    vc.IsPage,
-		VirtualInstances:          generator_dto.ConvertVirtualInstances(vc.VirtualInstances),
-		CollectionName:            vc.Source.CollectionName,
-		CollectionParamName:       vc.Source.CollectionParamName,
-		ModuleName:                s.resolver.GetModuleName(),
-		VerifyGeneratedCode:       s.verifyGeneratedCode,
-		IsEmail:                   vc.IsEmail,
-		IsPdf:                     vc.IsPdf,
-		EnablePrerendering:        s.enablePrerendering && !vc.IsEmail && !vc.IsPdf,
-		EnableStaticHoisting:      s.enableStaticHoisting,
-		StripHTMLComments:         s.stripHTMLComments,
-		EnableDwarfLineDirectives: s.enableDwarfLineDirectives,
-		FormatGeneratedCode:       s.formatGeneratedCode,
-	}
-
-	emittedCode, emitDiags, err := s.codeEmitter.EmitCode(ctx, annotationResult, request)
-	if err != nil {
-		l.Error("Fatal error emitting code for component",
-			logger_domain.String(logKeyHashedName, hashedName),
-			logger_domain.String(logger_domain.KeySource, vc.Source.SourcePath),
-			logger_domain.Error(err))
-		return nil, fmt.Errorf("failed to emit code for %s: %w", vc.Source.SourcePath, err)
-	}
-
-	if len(emitDiags) > 0 {
-		l.Warn("Code emitter returned diagnostics",
-			logger_domain.String(logKeyHashedName, hashedName),
-			logger_domain.Int("diag_count", len(emitDiags)))
-	}
-
-	l.Trace("Successfully emitted code for component",
-		logger_domain.String(logKeyHashedName, hashedName),
-		logger_domain.Int("code_size", len(emittedCode)))
-
-	jsArtefactID := s.emitClientScript(ctx, vc, annotationResult)
-
-	return &generator_dto.GeneratedArtefact{
-		Result:        annotationResult,
-		Component:     vc,
-		SuggestedPath: vc.VirtualGoFilePath,
-		Content:       emittedCode,
-		JSArtefactID:  jsArtefactID,
-	}, nil
-}
-
-// emitClientScript returns the artefact ID for the component's client script.
-//
-// Takes vc (*annotator_dto.VirtualComponent) which identifies the source file, is used to
-// derive the component's relative path, and says whether the script belongs to a page or
-// a partial.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which holds the parsed
-// ClientScript source.
-//
-// Returns string which is the registered artefact ID, or "" when no JS was emitted,
-// including for a component without a source.
-func (s *coordinatorService) emitClientScript(
-	ctx context.Context,
-	vc *annotator_dto.VirtualComponent,
-	annotationResult *annotator_dto.AnnotationResult,
-) string {
-	if s.clientScriptEmitter == nil || annotationResult.ClientScript == "" {
-		return ""
-	}
-	ctx, l := logger_domain.From(ctx, log)
-	if vc == nil || vc.Source == nil {
-		l.Warn("Skipping client-side JS of a component without a source")
-		return ""
-	}
-	target, err := generator_dto.ClientScriptTargetFor(vc)
-	if err != nil {
-		l.Warn("Failed to decide the target of the client-side JS, continuing without it",
-			logger_domain.String(logger_domain.KeySource, vc.Source.SourcePath),
-			logger_domain.Error(err))
-		return ""
-	}
-	pagePath := deriveComponentPagePath(vc.Source.SourcePath, s.resolver.GetBaseDir())
-	moduleName := s.resolver.GetModuleName()
-	jsPath, err := s.clientScriptEmitter.EmitJS(ctx, annotationResult.ClientScript, pagePath, target, moduleName, "", false)
-	if err != nil {
-		l.Warn("Failed to emit client-side JS, continuing without it",
-			logger_domain.String(logger_domain.KeySource, vc.Source.SourcePath),
-			logger_domain.Error(err))
-		return ""
-	}
-	l.Trace("Emitted client-side JS",
-		logger_domain.String(logger_domain.KeySource, vc.Source.SourcePath),
-		logger_domain.String("jsPath", jsPath))
-	return jsPath
-}
-
 // staleTier1Result records a stale Tier 1 cache entry and returns a result that sends the
 // build down the slow path.
 //
@@ -983,32 +748,6 @@ func staleTier1Result(
 		introspectionHash: introspectionHash,
 		useFastPath:       false,
 	}
-}
-
-// deriveComponentPagePath returns the project-relative path without the .pk suffix.
-//
-// The result is the human-readable segment the JS emitter uses when building an artefact
-// URL (e.g. "partials/integrations/grid"). It mirrors derivePagePath in the generator
-// service so the compiled and dev-i paths produce identical artefact URLs.
-//
-// Takes sourcePath (string) which is the component's source file path.
-// Takes baseDir (string) which is the project root.
-//
-// Returns string which is the relative component path without the ".pk" suffix.
-func deriveComponentPagePath(sourcePath, baseDir string) string {
-	absSource, absErr := filepath.Abs(sourcePath)
-	absBase, baseErr := filepath.Abs(baseDir)
-	if absErr == nil && baseErr == nil {
-		relativePath, err := filepath.Rel(absBase, absSource)
-		if err == nil && !strings.HasPrefix(relativePath, "..") {
-			return strings.TrimSuffix(filepath.ToSlash(relativePath), ".pk")
-		}
-	}
-	relativePath, err := filepath.Rel(baseDir, sourcePath)
-	if err != nil || strings.HasPrefix(relativePath, "..") {
-		relativePath = filepath.Base(sourcePath)
-	}
-	return strings.TrimSuffix(filepath.ToSlash(relativePath), ".pk")
 }
 
 // outputInternalCompilerLogs writes internal compiler logs to stderr for debugging. This

@@ -304,9 +304,9 @@ type TemplaterService interface {
 	// Takes request (*http.Request) which provides the HTTP request context.
 	// Takes websiteConfig (*config.WebsiteConfig) which specifies the website settings.
 	//
-	// Returns *templater_dto.PageProbeResult which contains the probe findings.
+	// Returns templater_dto.PageProbeResult which contains the probe findings.
 	// Returns error when the probe fails.
-	ProbePage(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (*templater_dto.PageProbeResult, error)
+	ProbePage(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (templater_dto.PageProbeResult, error)
 
 	// RenderPage renders a page template to the given writer.
 	//
@@ -321,9 +321,9 @@ type TemplaterService interface {
 	// Takes request (*http.Request) which provides the HTTP request context.
 	// Takes websiteConfig (*config.WebsiteConfig) which specifies the website settings.
 	//
-	// Returns *templater_dto.PageProbeResult which contains the probe findings.
+	// Returns templater_dto.PageProbeResult which contains the probe findings.
 	// Returns error when probing fails.
-	ProbePartial(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (*templater_dto.PageProbeResult, error)
+	ProbePartial(ctx context.Context, page templater_dto.PageDefinition, request *http.Request, websiteConfig *config.WebsiteConfig) (templater_dto.PageProbeResult, error)
 
 	// RenderPartial renders a partial page template to the provided writer.
 	//
@@ -336,6 +336,12 @@ type TemplaterService interface {
 	//
 	// Takes r (ManifestRunnerPort) which provides the runner to use.
 	SetRunner(r ManifestRunnerPort)
+
+	// PinRunner pins the installed runner so a request's probe and render use the same
+	// generation.
+	//
+	// Returns context.Context which carries the runner.
+	PinRunner(ctx context.Context) context.Context
 }
 
 // EmailTemplateService renders templates for email delivery. It implements

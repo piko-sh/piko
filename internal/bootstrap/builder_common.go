@@ -116,7 +116,9 @@ func enableDevProfilingPortFallback(c *Container) {
 // Takes modeName (string) which describes the mode for error messages.
 // Takes sandboxFactory (safedisk.Factory) which creates sandboxes for filesystem access
 // within the watcher.
-// Takes buildDeps (func) which creates the daemon's dependency struct.
+// Takes buildDependencies (func(lifecycle_domain.FileSystemWatcher)
+// (*daemon_domain.DaemonServiceDependencies, error)) which constructs the daemon's
+// dependencies for the watcher.
 //
 // Returns daemon_domain.DaemonService which is the initialised daemon.
 // Returns error when the watcher fails to start or dependencies cannot be built.
@@ -124,7 +126,7 @@ func buildDaemonWithWatcher(
 	ctx context.Context,
 	modeName string,
 	sandboxFactory safedisk.Factory,
-	buildDeps func(lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDeps, error),
+	buildDependencies func(lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error),
 ) (daemon_domain.DaemonService, error) {
 	fsWatcher, err := lifecycle_adapters.NewFSNotifyWatcher(sandboxFactory)
 	if err != nil {
@@ -142,24 +144,25 @@ func buildDaemonWithWatcher(
 		}
 	}()
 
-	deps, err := buildDeps(fsWatcher)
+	dependencies, err := buildDependencies(fsWatcher)
 	if err != nil {
 		return nil, fmt.Errorf("building %s daemon dependencies: %w", modeName, err)
 	}
 
 	success = true
-	return daemon_domain.NewService(ctx, deps), nil
+	return daemon_domain.NewService(dependencies), nil
 }
 
-// wireDevAPIOptionalDeps attaches optional monitoring providers to the dev API handler
-// and event broadcaster. Each provider is best-effort; failures are logged and the
-// handler gracefully degrades to returning {"available": false} for that endpoint.
+// wireDevAPIOptionalDependencies attaches available monitoring providers to the
+// development API and event broadcaster.
+//
+// Unavailable providers are logged and their endpoints report that they are unavailable.
 //
 // Takes c (*Container) which provides the dependency injection container.
 // Takes devAPIHandler (*daemon_adapters.DevAPIHandler) which is the handler to configure.
 // Takes devEventBroadcaster (*daemon_adapters.DevEventBroadcaster) which is the
 // broadcaster to configure.
-func wireDevAPIOptionalDeps(
+func wireDevAPIOptionalDependencies(
 	ctx context.Context,
 	c *Container,
 	devAPIHandler *daemon_adapters.DevAPIHandler,

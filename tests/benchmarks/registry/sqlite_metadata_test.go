@@ -263,14 +263,14 @@ func seedBenchmarkDataWithID(t testing.TB, dbConn *sql.DB, q *registry_db.Querie
 	}
 
 	for i := range numProfiles {
-		var deps registry_dto.Dependencies
-		deps.Add("source")
+		var dependencies registry_dto.Dependencies
+		dependencies.Add("source")
 		art.DesiredProfiles = append(art.DesiredProfiles, registry_dto.NamedProfile{
 			Name: fmt.Sprintf("profile_%d", i),
 			Profile: registry_dto.DesiredProfile{
 				CapabilityName: "capability.minify",
 				Priority:       registry_dto.PriorityWant,
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 			},
 		})
 	}

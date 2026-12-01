@@ -77,45 +77,45 @@ func (s *stubVideoService) ExtractThumbnail(_ context.Context, _ io.Reader, _ vi
 func TestApplyOptions_Empty(t *testing.T) {
 	t.Parallel()
 
-	deps := applyOptions(nil)
+	dependencies := applyOptions(nil)
 
-	require.NotNil(t, deps)
-	assert.Nil(t, deps.compiler)
-	assert.Nil(t, deps.imageTransformer)
-	assert.Nil(t, deps.videoTranscoder)
+	require.NotNil(t, dependencies)
+	assert.Nil(t, dependencies.compiler)
+	assert.Nil(t, dependencies.imageTransformer)
+	assert.Nil(t, dependencies.videoTranscoder)
 }
 
 func TestApplyOptions_WithCompiler(t *testing.T) {
 	t.Parallel()
 
 	c := &stubCompiler{}
-	deps := applyOptions([]Option{WithCompiler(c)})
+	dependencies := applyOptions([]Option{WithCompiler(c)})
 
-	assert.Equal(t, compiler_domain.CompilerService(c), deps.compiler)
-	assert.Nil(t, deps.imageTransformer)
-	assert.Nil(t, deps.videoTranscoder)
+	assert.Equal(t, compiler_domain.CompilerService(c), dependencies.compiler)
+	assert.Nil(t, dependencies.imageTransformer)
+	assert.Nil(t, dependencies.videoTranscoder)
 }
 
 func TestApplyOptions_WithImageProvider(t *testing.T) {
 	t.Parallel()
 
 	img := &stubImageService{}
-	deps := applyOptions([]Option{WithImageProvider(img)})
+	dependencies := applyOptions([]Option{WithImageProvider(img)})
 
-	assert.Nil(t, deps.compiler)
-	assert.Equal(t, image_domain.Service(img), deps.imageTransformer)
-	assert.Nil(t, deps.videoTranscoder)
+	assert.Nil(t, dependencies.compiler)
+	assert.Equal(t, image_domain.Service(img), dependencies.imageTransformer)
+	assert.Nil(t, dependencies.videoTranscoder)
 }
 
 func TestApplyOptions_WithVideoProvider(t *testing.T) {
 	t.Parallel()
 
 	vid := &stubVideoService{}
-	deps := applyOptions([]Option{WithVideoProvider(vid)})
+	dependencies := applyOptions([]Option{WithVideoProvider(vid)})
 
-	assert.Nil(t, deps.compiler)
-	assert.Nil(t, deps.imageTransformer)
-	assert.Equal(t, video_domain.Service(vid), deps.videoTranscoder)
+	assert.Nil(t, dependencies.compiler)
+	assert.Nil(t, dependencies.imageTransformer)
+	assert.Equal(t, video_domain.Service(vid), dependencies.videoTranscoder)
 }
 
 func TestApplyOptions_Multiple(t *testing.T) {
@@ -125,22 +125,22 @@ func TestApplyOptions_Multiple(t *testing.T) {
 	img := &stubImageService{}
 	vid := &stubVideoService{}
 
-	deps := applyOptions([]Option{
+	dependencies := applyOptions([]Option{
 		WithCompiler(c),
 		WithImageProvider(img),
 		WithVideoProvider(vid),
 	})
 
-	assert.Equal(t, compiler_domain.CompilerService(c), deps.compiler)
-	assert.Equal(t, image_domain.Service(img), deps.imageTransformer)
-	assert.Equal(t, video_domain.Service(vid), deps.videoTranscoder)
+	assert.Equal(t, compiler_domain.CompilerService(c), dependencies.compiler)
+	assert.Equal(t, image_domain.Service(img), dependencies.imageTransformer)
+	assert.Equal(t, video_domain.Service(vid), dependencies.videoTranscoder)
 }
 
-func TestCalculateCapacity_NoDeps(t *testing.T) {
+func TestCalculateCapacity_NoDependencies(t *testing.T) {
 	t.Parallel()
 
-	deps := &dependencies{}
-	capacity := calculateCapacity(deps)
+	dependencies := &serviceDependencies{}
+	capacity := calculateCapacity(dependencies)
 
 	assert.Equal(t, len(builtinCapabilities), capacity)
 }
@@ -148,8 +148,8 @@ func TestCalculateCapacity_NoDeps(t *testing.T) {
 func TestCalculateCapacity_WithCompiler(t *testing.T) {
 	t.Parallel()
 
-	deps := &dependencies{compiler: &stubCompiler{}}
-	capacity := calculateCapacity(deps)
+	dependencies := &serviceDependencies{compiler: &stubCompiler{}}
+	capacity := calculateCapacity(dependencies)
 
 	assert.Equal(t, len(builtinCapabilities)+1, capacity)
 }
@@ -157,8 +157,8 @@ func TestCalculateCapacity_WithCompiler(t *testing.T) {
 func TestCalculateCapacity_WithImage(t *testing.T) {
 	t.Parallel()
 
-	deps := &dependencies{imageTransformer: &stubImageService{}}
-	capacity := calculateCapacity(deps)
+	dependencies := &serviceDependencies{imageTransformer: &stubImageService{}}
+	capacity := calculateCapacity(dependencies)
 
 	assert.Equal(t, len(builtinCapabilities)+1, capacity)
 }
@@ -166,26 +166,26 @@ func TestCalculateCapacity_WithImage(t *testing.T) {
 func TestCalculateCapacity_WithVideo(t *testing.T) {
 	t.Parallel()
 
-	deps := &dependencies{videoTranscoder: &stubVideoService{}}
-	capacity := calculateCapacity(deps)
+	dependencies := &serviceDependencies{videoTranscoder: &stubVideoService{}}
+	capacity := calculateCapacity(dependencies)
 
 	assert.Equal(t, len(builtinCapabilities)+2, capacity)
 }
 
-func TestCalculateCapacity_AllDeps(t *testing.T) {
+func TestCalculateCapacity_AllDependencies(t *testing.T) {
 	t.Parallel()
 
-	deps := &dependencies{
+	dependencies := &serviceDependencies{
 		compiler:         &stubCompiler{},
 		imageTransformer: &stubImageService{},
 		videoTranscoder:  &stubVideoService{},
 	}
-	capacity := calculateCapacity(deps)
+	capacity := calculateCapacity(dependencies)
 
 	assert.Equal(t, len(builtinCapabilities)+4, capacity)
 }
 
-func TestNewServiceWithBuiltins_NoDeps(t *testing.T) {
+func TestNewServiceWithBuiltins_NoDependencies(t *testing.T) {
 	t.Parallel()
 
 	service, err := NewServiceWithBuiltins()
@@ -194,7 +194,7 @@ func TestNewServiceWithBuiltins_NoDeps(t *testing.T) {
 	assert.NotNil(t, service)
 }
 
-func TestNewServiceWithBuiltins_AllDeps(t *testing.T) {
+func TestNewServiceWithBuiltins_AllDependencies(t *testing.T) {
 	t.Parallel()
 
 	service, err := NewServiceWithBuiltins(

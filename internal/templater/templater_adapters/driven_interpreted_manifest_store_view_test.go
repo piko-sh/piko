@@ -19,13 +19,15 @@
 package templater_adapters
 
 import (
+	"maps"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"piko.sh/piko/internal/templater/templater_domain"
 )
 
-func TestFindErrorPageTier(t *testing.T) {
+func TestFindErrorPageInEntries(t *testing.T) {
 	t.Parallel()
 
 	rootCatchAll := &PageEntry{ErrorDispatch: &ErrorPageDispatch{ScopePath: "/", IsCatchAll: true}}
@@ -40,60 +42,47 @@ func TestFindErrorPageTier(t *testing.T) {
 		"pages/!400-499.pk":   range4xx,
 		"pages/home.pk":       {},
 	}
+	find := func(entries map[string]*PageEntry, statusCode int, path string) (templater_domain.PageEntryView, bool) {
+		return findErrorPageInEntries(maps.Values(entries), statusCode, path)
+	}
 
-	t.Run("prefers longer scope on catch-all", func(t *testing.T) {
+	t.Run("prefers the longer scope among catch-alls", func(t *testing.T) {
 		t.Parallel()
-		entry, ok := findErrorPageTier(cache, "/app/settings", func(d *ErrorPageDispatch) bool {
-			return d.IsCatchAll
-		})
+		entry, ok := find(cache, 500, "/app/settings")
 		assert.True(t, ok)
 		assert.Same(t, appCatchAll, entry)
 	})
 
-	t.Run("falls back to root scope when request is outside deeper scope", func(t *testing.T) {
+	t.Run("falls back to the root scope outside a deeper scope", func(t *testing.T) {
 		t.Parallel()
-		entry, ok := findErrorPageTier(cache, "/docs", func(d *ErrorPageDispatch) bool {
-			return d.IsCatchAll
-		})
+		entry, ok := find(cache, 500, "/docs")
 		assert.True(t, ok)
 		assert.Same(t, rootCatchAll, entry)
 	})
 
-	t.Run("matches exact status code tier", func(t *testing.T) {
+	t.Run("an exact status code beats a range and a catch-all", func(t *testing.T) {
 		t.Parallel()
-		entry, ok := findErrorPageTier(cache, "/any", func(d *ErrorPageDispatch) bool {
-			return !d.IsCatchAll && d.StatusCodeMin == 0 && d.StatusCodeMax == 0 && d.StatusCode == 404
-		})
+		entry, ok := find(cache, 404, "/app/any")
 		assert.True(t, ok)
 		assert.Same(t, exact404, entry)
 	})
 
-	t.Run("matches range tier", func(t *testing.T) {
+	t.Run("a range beats a catch-all", func(t *testing.T) {
 		t.Parallel()
-		entry, ok := findErrorPageTier(cache, "/any", func(d *ErrorPageDispatch) bool {
-			return !d.IsCatchAll && d.StatusCodeMin > 0 && d.StatusCodeMax > 0 &&
-				403 >= d.StatusCodeMin && 403 <= d.StatusCodeMax
-		})
+		entry, ok := find(cache, 403, "/app/any")
 		assert.True(t, ok)
 		assert.Same(t, range4xx, entry)
 	})
 
-	t.Run("returns not ok when no entry matches the predicate", func(t *testing.T) {
+	t.Run("returns not ok when no error page serves the status", func(t *testing.T) {
 		t.Parallel()
-		_, ok := findErrorPageTier(cache, "/any", func(d *ErrorPageDispatch) bool {
-			return d.StatusCode == 999
-		})
+		_, ok := find(map[string]*PageEntry{"pages/!404.pk": exact404}, 999, "/any")
 		assert.False(t, ok)
 	})
 
-	t.Run("ignores entries without ErrorDispatch", func(t *testing.T) {
+	t.Run("ignores entries without an error dispatch", func(t *testing.T) {
 		t.Parallel()
-		onlyPages := map[string]*PageEntry{
-			"pages/home.pk": {},
-		}
-		_, ok := findErrorPageTier(onlyPages, "/home", func(d *ErrorPageDispatch) bool {
-			return true
-		})
+		_, ok := find(map[string]*PageEntry{"pages/home.pk": {}}, 404, "/home")
 		assert.False(t, ok)
 	})
 }

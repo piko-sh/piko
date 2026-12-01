@@ -580,7 +580,7 @@ func WithMonitoring(opts ...MonitoringOption) Option {
 
 		serviceOpts := buildMonitoringServiceOpts(&monitoringConfig)
 		factories := resolveMonitoringFactories(&monitoringConfig)
-		service := monitoring_domain.NewService(monitoring_domain.MonitoringDeps{}, factories, serviceOpts...)
+		service := monitoring_domain.NewService(monitoring_domain.MonitoringDependencies{}, factories, serviceOpts...)
 
 		c.SetMonitoringService(service)
 
@@ -1788,6 +1788,45 @@ func WithHybridCacheWriteExpiration(expiration time.Duration) Option {
 func WithActionResponseCacheMaxBytes(maxBytes uint64) Option {
 	return func(c *Container) {
 		c.actionResponseCacheMaxBytesOverride = maxBytes
+	}
+}
+
+// WithScriptFactsMemoLimit bounds how many component scripts the build coordinator keeps
+// parsed for its cache keys.
+//
+// Takes limit (int) which is the most entries kept. Zero or less keeps the default of
+// 4096.
+//
+// Returns Option which configures the container with the limit.
+func WithScriptFactsMemoLimit(limit int) Option {
+	return func(c *Container) {
+		c.scriptFactsMemoLimitOverride = limit
+	}
+}
+
+// WithSourceDiscoveryMaxEntries bounds how many directory entries source discovery may
+// walk before it fails, guarding against runaway trees.
+//
+// Takes limit (int) which is the most entries walked. Zero or less keeps the default of
+// 1,000,000.
+//
+// Returns Option which configures the container with the limit.
+func WithSourceDiscoveryMaxEntries(limit int) Option {
+	return func(c *Container) {
+		c.sourceDiscoveryMaxEntriesOverride = limit
+	}
+}
+
+// WithTypeUniverseMaxReplaceTargetEntries bounds how many entries the type universe
+// fingerprint walks in local go.mod replace targets before it fails.
+//
+// Takes limit (int) which is the most entries walked. Zero or less keeps the default of
+// 250,000.
+//
+// Returns Option which configures the container with the limit.
+func WithTypeUniverseMaxReplaceTargetEntries(limit int) Option {
+	return func(c *Container) {
+		c.typeUniverseMaxReplaceTargetEntriesOverride = limit
 	}
 }
 

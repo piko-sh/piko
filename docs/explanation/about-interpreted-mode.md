@@ -34,6 +34,20 @@ In dev-i mode, template edits do not rebuild the server binary. Piko runs the ge
 
 Both modes use the same generated Go source. They differ in how they execute it, so interpreter support and available native symbols also affect what can run in `dev-i`.
 
+## How an edit reaches the browser
+
+Dev-i watches pages, partials, components, emails, PDFs, assets and locales. It also
+watches end-to-end templates when enabled. Editing an imported stylesheet rebuilds the
+components that import it.
+
+A template edit can rebuild just the changed component and its dependants. Changes to
+project Go code trigger a full rebuild. A failed targeted rebuild can also trigger a
+full rebuild. If overlapping builds finish out of order, Piko drops a stale result
+and requests a full rebuild when the newer result may have missed changes.
+
+Browsers receive a reload notification after the update succeeds. A route-build error
+keeps the previous routes installed. Check the terminal for build or reload errors.
+
 ## What you trade for the faster loop
 
 Interpreted execution adds runtime overhead compared with compiled Go. The shorter rebuild cycle can help with template editing, but rendering performance in `dev-i` does not represent production performance.

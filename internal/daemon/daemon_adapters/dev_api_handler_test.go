@@ -177,7 +177,7 @@ func TestDevAPIHandler_Build_WithOrchestrator(t *testing.T) {
 	assert.NotNil(t, body["workflowSummary"])
 }
 
-func TestDevAPIHandler_Overview_NilDeps(t *testing.T) {
+func TestDevAPIHandler_Overview_NilDependencies(t *testing.T) {
 	t.Parallel()
 
 	handler := NewDevAPIHandler(nil, nil)
@@ -196,7 +196,7 @@ func TestDevAPIHandler_Overview_NilDeps(t *testing.T) {
 	assert.Empty(t, body)
 }
 
-func TestDevAPIHandler_Overview_WithDeps(t *testing.T) {
+func TestDevAPIHandler_Overview_WithDependencies(t *testing.T) {
 	t.Parallel()
 
 	provider := &mockSystemStatsProvider{

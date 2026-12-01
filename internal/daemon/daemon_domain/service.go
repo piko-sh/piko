@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"net/http"
 	"os/signal"
-	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -33,6 +32,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/seo/seo_adapters"
@@ -45,22 +45,14 @@ const (
 	gracefulShutdownTimeout = 10 * time.Second
 )
 
-var (
-	// defaultMaxConcurrentSEOJobs is the fallback semaphore size for SEO artefact
-	// regeneration. It scales with the host's CPU count so smaller machines do not stack
-	// goroutines beyond what they can serve, while larger hosts can absorb bursty hot-reload
-	// traffic without blocking.
-	defaultMaxConcurrentSEOJobs = runtime.NumCPU()
-)
-
-// DaemonServiceDeps contains all dependencies needed to create a DaemonService.
+// DaemonServiceDependencies contains all dependencies needed to create a DaemonService.
 // Struct-based dependency injection improves testability by making dependencies explicit
 // and easier to mock.
 //
 // Build-triggered operations (asset manifest, interpreted mode, routing) are handled by
 // the lifecycle service. The daemon focuses on HTTP serving, signal handling, and SEO
 // artefact generation.
-type DaemonServiceDeps struct {
+type DaemonServiceDependencies struct {
 	// OrchestratorService handles task scheduling and coordination.
 	OrchestratorService orchestrator_domain.OrchestratorService
 
@@ -78,8 +70,9 @@ type DaemonServiceDeps struct {
 	// HealthRouter serves health check endpoint requests.
 	HealthRouter http.Handler
 
-	// CoordinatorService manages coordination tasks for the daemon.
-	CoordinatorService coordinator_domain.CoordinatorService
+	// BuildEvents supplies full-build notifications for SEO regeneration and is nil in
+	// production serving mode.
+	BuildEvents BuildEventSource
 
 	// DrainSignaller marks readiness probes as unhealthy during shutdown. When nil, no drain
 	// signal is sent before shutting down servers.
@@ -124,11 +117,8 @@ type DaemonServiceDeps struct {
 // reloading) are handled by the lifecycle service. The daemon only processes SEO
 // artefacts from build notifications.
 type daemonService struct {
-	// seoCtx is the context for SEO operations; cancelled during shutdown.
-	seoCtx context.Context
-
-	// coordinatorService handles build coordination and notification subscriptions.
-	coordinatorService coordinator_domain.CoordinatorService
+	// buildEvents supplies notifications when the daemon runs with a build event source.
+	buildEvents BuildEventSource
 
 	// healthRouter is the HTTP handler for health check endpoints.
 	healthRouter http.Handler
@@ -165,23 +155,14 @@ type daemonService struct {
 	// stopChan signals the service to begin shutdown when Stop is called.
 	stopChan chan struct{}
 
-	// seoSemaphore bounds the number of in-flight SEO artefact regeneration goroutines.
-	//
-	// Buffered to MaxConcurrentSEOJobs; each launch acquires a slot, each completion
-	// releases it. A nil channel means SEO processing is unconfigured.
-	seoSemaphore chan struct{}
-
-	// seoCancel stops SEO work when the service shuts down.
-	seoCancel context.CancelCauseFunc
+	// seo runs SEO regeneration one build at a time, latest generation wins.
+	seo *seoCoalescer
 
 	// watchMode points to the build config's WatchMode flag.
 	watchMode *bool
 
 	// daemonConfig holds resolved network and health probe values as plain types.
 	daemonConfig DaemonConfig
-
-	// seoWg tracks SEO generation goroutines that are still running.
-	seoWg sync.WaitGroup
 
 	// stopOnce guards single closure of the stop channel.
 	stopOnce sync.Once
@@ -270,11 +251,8 @@ func (ds *daemonService) Stop(ctx context.Context) error {
 		close(ds.stopChan)
 	})
 
-	l.Internal("Cancelling SEO artefact generation...")
-	ds.seoCancel(errors.New("SEO generation stopped"))
-
-	l.Internal("Waiting for SEO goroutines to complete...")
-	ds.seoWg.Wait()
+	l.Internal("Stopping SEO artefact generation...")
+	ds.seo.stop(errSEOGenerationStopped)
 
 	l.Internal("Stopping orchestrator service")
 	if ds.orchestratorService != nil {
@@ -326,19 +304,18 @@ func (ds *daemonService) launchDaemonProcess(ctx context.Context) chan error {
 	return serverErrChan
 }
 
-// subscribeToCoordinator subscribes to build notifications if a coordinator is available.
+// subscribeToCoordinator subscribes the daemon to its configured build event source.
 //
-// Returns func() which unsubscribes from notifications.
-// Returns a no-op function when no coordinator is set up.
+// Returns func() which ends the subscription, or does nothing without an event source.
 //
 // Spawns a goroutine to handle incoming build notifications. The goroutine runs until the
 // context is cancelled.
 func (ds *daemonService) subscribeToCoordinator(ctx context.Context) func() {
-	if ds.coordinatorService == nil {
+	if ds.buildEvents == nil {
 		return func() {}
 	}
 
-	buildNotifications, unsubscribe := ds.coordinatorService.Subscribe("daemon-watcher")
+	buildNotifications, unsubscribe := ds.buildEvents.Subscribe("daemon-watcher")
 	go ds.handleBuildNotifications(ctx, buildNotifications)
 	return unsubscribe
 }
@@ -444,143 +421,75 @@ func (ds *daemonService) processNotification(ctx context.Context, notification *
 		return
 	}
 
-	ds.processSEOArtefacts(notification.Result)
+	ds.processSEOArtefacts(ctx, notification.Result, notification.Generation)
 }
 
-// processSEOArtefacts regenerates SEO artefacts in the background.
+// processSEOArtefacts queues background SEO regeneration for the newest eligible build.
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which provides the annotation
 // data to turn into SEO artefacts.
-//
-// Acquires a slot from the SEO semaphore before launching the goroutine so that bursty
-// build notifications (typical in dev-mode hot reload) cannot stack regenerations without
-// bound. The acquire short-circuits when the daemon's SEO context has been cancelled
-// during shutdown.
-func (ds *daemonService) processSEOArtefacts(result *annotator_dto.ProjectAnnotationResult) {
+// Takes generation (coordinator_dto.BuildGeneration) which is the build's generation.
+func (ds *daemonService) processSEOArtefacts(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, generation coordinator_dto.BuildGeneration) {
 	if ds.seoService == nil {
 		return
 	}
-
-	ctx, l := logger_domain.From(ds.seoCtx, log)
-	l.Trace("Regenerating SEO artefacts after build...")
-
-	if !ds.acquireSEOSlot(ctx) {
-		return
-	}
-
-	ds.seoWg.Go(func() {
-		defer ds.releaseSEOSlot()
-		translator := seo_adapters.NewProjectViewTranslator(ds.i18nLocales)
-		projectView := translator.Translate(result)
-		if err := ds.seoService.GenerateArtefacts(ctx, projectView); err != nil {
-			if !errors.Is(err, context.Canceled) {
-				l.Error("Failed to regenerate SEO artefacts", logger_domain.Error(err))
-			}
-			return
-		}
-		l.Trace("SEO artefacts regenerated successfully.")
-	})
+	ds.seo.submit(ctx, result, generation)
 }
 
-// acquireSEOSlot reserves a permit on the SEO semaphore, blocking until one becomes free
-// or the daemon's SEO context is cancelled.
+// regenerateSEOArtefacts turns one build into SEO artefacts.
 //
-// Returns bool which is true when a slot was acquired; false when shutdown was triggered
-// before a slot became available, in which case the caller must skip launching the SEO
-// goroutine.
-func (ds *daemonService) acquireSEOSlot(ctx context.Context) bool {
-	if ds.seoSemaphore == nil {
-		return true
-	}
-
-	select {
-	case ds.seoSemaphore <- struct{}{}:
-		return true
-	default:
-	}
-
+// Takes result (*annotator_dto.ProjectAnnotationResult) which supplies annotations for
+// SEO regeneration.
+func (ds *daemonService) regenerateSEOArtefacts(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("SEO semaphore saturated, waiting for a free slot",
-		logger_domain.Int("max_concurrent_jobs", cap(ds.seoSemaphore)),
-	)
-
-	select {
-	case ds.seoSemaphore <- struct{}{}:
-		return true
-	case <-ctx.Done():
-		cause := context.Cause(ctx)
-		causeMessage := "unknown"
-		if cause != nil {
-			causeMessage = cause.Error()
+	l.Trace("Regenerating SEO artefacts after build...")
+	projectView := seo_adapters.NewProjectViewTranslator(ds.i18nLocales).Translate(result)
+	if err := ds.seoService.GenerateArtefacts(ctx, projectView); err != nil {
+		if !errors.Is(err, context.Canceled) {
+			l.Error("Failed to regenerate SEO artefacts", logger_domain.Error(err))
 		}
-		l.Trace("Skipping SEO regeneration; SEO context cancelled before a slot was free",
-			logger_domain.String("cause", causeMessage),
-		)
-		return false
-	}
-}
-
-// releaseSEOSlot returns a permit to the SEO semaphore so that another build-triggered
-// regeneration may proceed.
-func (ds *daemonService) releaseSEOSlot() {
-	if ds.seoSemaphore == nil {
 		return
 	}
-	select {
-	case <-ds.seoSemaphore:
-	default:
-	}
+	l.Trace("SEO artefacts regenerated successfully.")
 }
 
-// NewService creates a configured daemon service using dependency injection. All
-// dependencies are passed through the deps struct, which makes it easy to test by
-// allowing dependencies to be replaced.
+// NewService configures the daemon and its SEO worker.
 //
-// Takes deps (*DaemonServiceDeps) which provides all service dependencies.
+// Takes dependencies (*DaemonServiceDependencies) which provides all service
+// dependencies.
 //
 // Returns DaemonService which is the configured daemon service ready for use.
-func NewService(ctx context.Context, deps *DaemonServiceDeps) DaemonService {
-	signalNotifier := deps.SignalNotifier
+func NewService(dependencies *DaemonServiceDependencies) DaemonService {
+	signalNotifier := dependencies.SignalNotifier
 	if signalNotifier == nil {
 		signalNotifier = &fallbackSignalNotifier{}
 	}
 
-	if deps.OnServerBound != nil && deps.Server != nil {
-		deps.Server.SetOnBound(deps.OnServerBound)
+	if dependencies.OnServerBound != nil && dependencies.Server != nil {
+		dependencies.Server.SetOnBound(dependencies.OnServerBound)
 	}
-	if deps.OnHealthBound != nil && deps.HealthServer != nil {
-		deps.HealthServer.SetOnBound(deps.OnHealthBound)
-	}
-
-	seoCtx, seoCancel := context.WithCancelCause(ctx)
-
-	maxSEOJobs := deps.DaemonConfig.MaxConcurrentSEOJobs
-	if maxSEOJobs <= 0 {
-		maxSEOJobs = defaultMaxConcurrentSEOJobs
-	}
-	if maxSEOJobs <= 0 {
-		maxSEOJobs = 1
+	if dependencies.OnHealthBound != nil && dependencies.HealthServer != nil {
+		dependencies.HealthServer.SetOnBound(dependencies.OnHealthBound)
 	}
 
-	return &daemonService{
-		daemonConfig:        deps.DaemonConfig,
-		watchMode:           deps.WatchMode,
-		coordinatorService:  deps.CoordinatorService,
-		drainSignaller:      deps.DrainSignaller,
-		finalRouter:         deps.FinalRouter,
-		healthServer:        deps.HealthServer,
-		healthRouter:        deps.HealthRouter,
-		orchestratorService: deps.OrchestratorService,
-		serverAdapter:       deps.Server,
-		tlsRedirectServer:   deps.TLSRedirectServer,
+	service := &daemonService{
+		daemonConfig:        dependencies.DaemonConfig,
+		watchMode:           dependencies.WatchMode,
+		buildEvents:         dependencies.BuildEvents,
+		drainSignaller:      dependencies.DrainSignaller,
+		finalRouter:         dependencies.FinalRouter,
+		healthServer:        dependencies.HealthServer,
+		healthRouter:        dependencies.HealthRouter,
+		orchestratorService: dependencies.OrchestratorService,
+		serverAdapter:       dependencies.Server,
+		tlsRedirectServer:   dependencies.TLSRedirectServer,
 		signalNotifier:      signalNotifier,
-		seoService:          deps.SEOService,
-		i18nLocales:         deps.I18nLocales,
+		seoService:          dependencies.SEOService,
+		i18nLocales:         dependencies.I18nLocales,
 		stopChan:            make(chan struct{}),
 		stopOnce:            sync.Once{},
-		seoWg:               sync.WaitGroup{},
-		seoSemaphore:        make(chan struct{}, maxSEOJobs),
-		seoCtx:              seoCtx,
-		seoCancel:           seoCancel,
+		seo:                 nil,
 	}
+	service.seo = newSEOCoalescer(service.regenerateSEOArtefacts)
+	return service
 }

@@ -42,9 +42,9 @@ func TestBuildReverseDependencyMapFromGraph(t *testing.T) {
 
 		result := BuildReverseDependencyMapFromGraph(graph, "/project")
 
-		deps := result["components/card.pk"]
-		if len(deps) != 1 || deps[0] != "pages/login.pk" {
-			t.Fatalf("expected [pages/login.pk], got %v", deps)
+		dependencies := result["components/card.pk"]
+		if len(dependencies) != 1 || dependencies[0] != "pages/login.pk" {
+			t.Fatalf("expected [pages/login.pk], got %v", dependencies)
 		}
 	})
 
@@ -70,13 +70,13 @@ func TestBuildReverseDependencyMapFromGraph(t *testing.T) {
 
 		result := BuildReverseDependencyMapFromGraph(graph, "/project")
 
-		deps := result["components/card.pk"]
-		sort.Strings(deps)
-		if len(deps) != 2 {
-			t.Fatalf("expected 2 dependents, got %d: %v", len(deps), deps)
+		dependencies := result["components/card.pk"]
+		sort.Strings(dependencies)
+		if len(dependencies) != 2 {
+			t.Fatalf("expected 2 dependents, got %d: %v", len(dependencies), dependencies)
 		}
-		if deps[0] != "pages/login.pk" || deps[1] != "pages/settings.pk" {
-			t.Fatalf("expected [pages/login.pk, pages/settings.pk], got %v", deps)
+		if dependencies[0] != "pages/login.pk" || dependencies[1] != "pages/settings.pk" {
+			t.Fatalf("expected [pages/login.pk, pages/settings.pk], got %v", dependencies)
 		}
 	})
 
@@ -147,9 +147,9 @@ func TestBuildReverseDependencyMapFromGraph(t *testing.T) {
 
 		result := BuildReverseDependencyMapFromGraph(graph, "/project")
 
-		deps := result["bare_import"]
-		if len(deps) != 1 || deps[0] != "pages/login.pk" {
-			t.Fatalf("expected [pages/login.pk], got %v", deps)
+		dependencies := result["bare_import"]
+		if len(dependencies) != 1 || dependencies[0] != "pages/login.pk" {
+			t.Fatalf("expected [pages/login.pk], got %v", dependencies)
 		}
 	})
 }
@@ -160,11 +160,11 @@ func TestGetTransitiveDependents(t *testing.T) {
 	t.Run("direct dependents only", func(t *testing.T) {
 		t.Parallel()
 
-		reverseDeps := map[string][]string{
+		reverseDependencies := map[string][]string{
 			"components/card.pk": {"pages/login.pk", "pages/settings.pk"},
 		}
 
-		affected := GetTransitiveDependents(reverseDeps, "components/card.pk")
+		affected := GetTransitiveDependents(reverseDependencies, "components/card.pk")
 		sort.Strings(affected)
 
 		if len(affected) != 2 {
@@ -178,12 +178,12 @@ func TestGetTransitiveDependents(t *testing.T) {
 	t.Run("transitive dependents via chain", func(t *testing.T) {
 		t.Parallel()
 
-		reverseDeps := map[string][]string{
+		reverseDependencies := map[string][]string{
 			"partials/c.pk":   {"components/b.pk"},
 			"components/b.pk": {"pages/a.pk"},
 		}
 
-		affected := GetTransitiveDependents(reverseDeps, "partials/c.pk")
+		affected := GetTransitiveDependents(reverseDependencies, "partials/c.pk")
 		sort.Strings(affected)
 
 		if len(affected) != 2 {
@@ -197,12 +197,12 @@ func TestGetTransitiveDependents(t *testing.T) {
 	t.Run("cycle terminates without infinite loop", func(t *testing.T) {
 		t.Parallel()
 
-		reverseDeps := map[string][]string{
+		reverseDependencies := map[string][]string{
 			"a.pk": {"b.pk"},
 			"b.pk": {"a.pk"},
 		}
 
-		affected := GetTransitiveDependents(reverseDeps, "a.pk")
+		affected := GetTransitiveDependents(reverseDependencies, "a.pk")
 		sort.Strings(affected)
 
 		if len(affected) != 2 {
@@ -216,11 +216,11 @@ func TestGetTransitiveDependents(t *testing.T) {
 	t.Run("no dependents returns empty slice", func(t *testing.T) {
 		t.Parallel()
 
-		reverseDeps := map[string][]string{
+		reverseDependencies := map[string][]string{
 			"components/card.pk": {"pages/login.pk"},
 		}
 
-		affected := GetTransitiveDependents(reverseDeps, "pages/login.pk")
+		affected := GetTransitiveDependents(reverseDependencies, "pages/login.pk")
 
 		if len(affected) != 0 {
 			t.Fatalf("expected 0 affected, got %d: %v", len(affected), affected)
@@ -240,13 +240,13 @@ func TestGetTransitiveDependents(t *testing.T) {
 	t.Run("diamond dependency deduplicates", func(t *testing.T) {
 		t.Parallel()
 
-		reverseDeps := map[string][]string{
+		reverseDependencies := map[string][]string{
 			"partials/d.pk":   {"components/b.pk", "components/c.pk"},
 			"components/b.pk": {"pages/a.pk"},
 			"components/c.pk": {"pages/a.pk"},
 		}
 
-		affected := GetTransitiveDependents(reverseDeps, "partials/d.pk")
+		affected := GetTransitiveDependents(reverseDependencies, "partials/d.pk")
 		sort.Strings(affected)
 
 		if len(affected) != 3 {

@@ -89,7 +89,7 @@ func Test_artefactMetadataCache_Get_CacheMiss(t *testing.T) {
 	c := createTestArtefactCache(t)
 	c.registryService = registryService
 
-	artefact, ok := c.Get(context.Background(), "non-existent-artefact")
+	artefact, ok := c.Get(t.Context(), "non-existent-artefact")
 
 	assert.False(t, ok, "Should return false for cache miss")
 	assert.Nil(t, artefact, "Should return nil artefact for cache miss")
@@ -114,7 +114,7 @@ func Test_artefactMetadataCache_GetOrLoad_LoadsFromRegistry(t *testing.T) {
 	c := createTestArtefactCache(t)
 	c.registryService = registryService
 
-	artefact, err := c.GetOrLoad(context.Background(), "test-artefact")
+	artefact, err := c.GetOrLoad(t.Context(), "test-artefact")
 
 	require.NoError(t, err, "Should not return error")
 	assert.Equal(t, expectedArtefact.ID, artefact.ID, "Should return correct artefact")
@@ -132,7 +132,7 @@ func Test_artefactMetadataCache_GetOrLoad_ReturnsErrorFromRegistry(t *testing.T)
 	c := createTestArtefactCache(t)
 	c.registryService = registryService
 
-	artefact, err := c.GetOrLoad(context.Background(), "test-artefact")
+	artefact, err := c.GetOrLoad(t.Context(), "test-artefact")
 
 	require.Error(t, err, "Should return error from registry")
 	assert.Nil(t, artefact, "Should return nil artefact on error")
@@ -152,7 +152,7 @@ func Test_artefactMetadataCache_GetOrLoad_CachesResult(t *testing.T) {
 	}
 	c := createTestArtefactCache(t)
 	c.registryService = registryService
-	ctx := context.Background()
+	ctx := t.Context()
 
 	artefact1, err1 := c.GetOrLoad(ctx, "cached-artefact")
 	require.NoError(t, err1)
@@ -179,7 +179,7 @@ func Test_artefactMetadataCache_Get_AfterGetOrLoad(t *testing.T) {
 	}
 	c := createTestArtefactCache(t)
 	c.registryService = registryService
-	ctx := context.Background()
+	ctx := t.Context()
 
 	_, err := c.GetOrLoad(ctx, "test-artefact")
 	require.NoError(t, err)
@@ -204,7 +204,7 @@ func Test_artefactMetadataCache_Invalidate(t *testing.T) {
 	}
 	c := createTestArtefactCache(t)
 	c.registryService = registryService
-	ctx := context.Background()
+	ctx := t.Context()
 
 	_, err := c.GetOrLoad(ctx, "invalidate-test")
 	require.NoError(t, err)
@@ -240,7 +240,7 @@ func Test_osSignalNotifier_NotifyContext_ReturnsValidContext(t *testing.T) {
 	t.Parallel()
 
 	notifier := newOSSignalNotifier()
-	parent := context.Background()
+	parent := t.Context()
 
 	ctx, cancel := notifier.NotifyContext(parent)
 	defer cancel()
@@ -260,7 +260,7 @@ func Test_osSignalNotifier_NotifyContext_CancelWorksImmediately(t *testing.T) {
 	t.Parallel()
 
 	notifier := newOSSignalNotifier()
-	parent := context.Background()
+	parent := t.Context()
 
 	ctx, cancel := notifier.NotifyContext(parent)
 
@@ -289,12 +289,11 @@ func TestNewRouterManager_CreatesManager(t *testing.T) {
 		VariantGenerator: &daemon_domain.MockOnDemandVariantGenerator{},
 		RouteSettings:    RouteSettings{},
 		CSPConfig:        security_dto.CSPRuntimeConfig{},
-		Deps:             &daemon_domain.HTTPHandlerDependencies{},
+		Dependencies:     &daemon_domain.HTTPHandlerDependencies{},
 		SiteSettings:     &config.WebsiteConfig{},
 		Actions:          map[string]ActionHandlerEntry{},
 		CacheMiddleware:  nil,
 		AppRouter:        chi.NewRouter(),
-		RouteProviders:   nil,
 		RouterConfig:     &daemon_domain.RouterConfig{},
 	}
 
@@ -313,12 +312,11 @@ func TestRouterManager_ServeHTTP_ReturnsServiceUnavailable_WhenNoRouter(t *testi
 		VariantGenerator: &daemon_domain.MockOnDemandVariantGenerator{},
 		RouteSettings:    RouteSettings{},
 		CSPConfig:        security_dto.CSPRuntimeConfig{},
-		Deps:             &daemon_domain.HTTPHandlerDependencies{},
+		Dependencies:     &daemon_domain.HTTPHandlerDependencies{},
 		SiteSettings:     &config.WebsiteConfig{},
 		Actions:          map[string]ActionHandlerEntry{},
 		CacheMiddleware:  nil,
 		AppRouter:        chi.NewRouter(),
-		RouteProviders:   nil,
 		RouterConfig:     &daemon_domain.RouterConfig{},
 	}
 
@@ -342,12 +340,11 @@ func TestRouterManager_ServeHTTP_DelegatesToRouter(t *testing.T) {
 		VariantGenerator: &daemon_domain.MockOnDemandVariantGenerator{},
 		RouteSettings:    RouteSettings{},
 		CSPConfig:        security_dto.CSPRuntimeConfig{},
-		Deps:             &daemon_domain.HTTPHandlerDependencies{},
+		Dependencies:     &daemon_domain.HTTPHandlerDependencies{},
 		SiteSettings:     &config.WebsiteConfig{},
 		Actions:          map[string]ActionHandlerEntry{},
 		CacheMiddleware:  nil,
 		AppRouter:        chi.NewRouter(),
-		RouteProviders:   nil,
 		RouterConfig:     &daemon_domain.RouterConfig{},
 	}
 
@@ -368,7 +365,7 @@ func TestRouterManager_ServeHTTP_DelegatesToRouter(t *testing.T) {
 	assert.Equal(t, "OK", recorder.Body.String())
 }
 
-func TestRouterManager_ReloadRoutes_ReturnsError_WhenBuildFails(t *testing.T) {
+func TestRouterManager_PrepareRoutes_ReturnsError_WhenBuildFails(t *testing.T) {
 	t.Parallel()
 
 	artefactConfig := &RouterManagerConfig{
@@ -377,12 +374,11 @@ func TestRouterManager_ReloadRoutes_ReturnsError_WhenBuildFails(t *testing.T) {
 
 		RouteSettings:    RouteSettings{},
 		CSPConfig:        security_dto.CSPRuntimeConfig{},
-		Deps:             &daemon_domain.HTTPHandlerDependencies{},
+		Dependencies:     &daemon_domain.HTTPHandlerDependencies{},
 		SiteSettings:     &config.WebsiteConfig{},
 		Actions:          map[string]ActionHandlerEntry{},
 		CacheMiddleware:  nil,
 		AppRouter:        chi.NewRouter(),
-		RouteProviders:   nil,
 		VariantGenerator: &daemon_domain.MockOnDemandVariantGenerator{},
 		RouterConfig:     &daemon_domain.RouterConfig{},
 	}
@@ -391,7 +387,7 @@ func TestRouterManager_ReloadRoutes_ReturnsError_WhenBuildFails(t *testing.T) {
 	t.Cleanup(rm.Close)
 	store := &templater_domain.MockManifestStoreView{}
 
-	err := rm.ReloadRoutes(context.Background(), store)
+	err := reloadRoutes(t.Context(), rm, store)
 
 	if err != nil {
 		assert.Contains(t, err.Error(), "failed to build new router", "Error should mention router building")
@@ -417,7 +413,7 @@ func Test_driverHTTPServerAdapter_Shutdown_ReturnsNil_WhenNoServer(t *testing.T)
 
 	adapter := NewDriverHTTPServerAdapter()
 
-	err := adapter.Shutdown(context.Background())
+	err := adapter.Shutdown(t.Context())
 
 	assert.NoError(t, err, "Should return nil when no server to shutdown")
 }
@@ -436,7 +432,7 @@ func Test_driverHTTPServerAdapter_Shutdown_WithTimeout(t *testing.T) {
 		Handler: testHandler,
 	})
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 100*time.Millisecond, fmt.Errorf("test: Shutdown timeout"))
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 100*time.Millisecond, fmt.Errorf("test: Shutdown timeout"))
 	defer cancel()
 
 	err := adapter.Shutdown(ctx)
@@ -616,7 +612,7 @@ func (m *mockLogger) ReportError(_ trace.Span, _ error, _ string, _ ...logger_do
 func TestValidateRedirectStatusCode_Returns301_For301(t *testing.T) {
 	t.Parallel()
 
-	result := validateRedirectStatusCode(context.Background(), http.StatusMovedPermanently)
+	result := validateRedirectStatusCode(t.Context(), http.StatusMovedPermanently)
 
 	assert.Equal(t, http.StatusMovedPermanently, result)
 }
@@ -624,7 +620,7 @@ func TestValidateRedirectStatusCode_Returns301_For301(t *testing.T) {
 func TestValidateRedirectStatusCode_Returns302_For302(t *testing.T) {
 	t.Parallel()
 
-	result := validateRedirectStatusCode(context.Background(), http.StatusFound)
+	result := validateRedirectStatusCode(t.Context(), http.StatusFound)
 
 	assert.Equal(t, http.StatusFound, result)
 }
@@ -632,7 +628,7 @@ func TestValidateRedirectStatusCode_Returns302_For302(t *testing.T) {
 func TestValidateRedirectStatusCode_Returns303_For303(t *testing.T) {
 	t.Parallel()
 
-	result := validateRedirectStatusCode(context.Background(), http.StatusSeeOther)
+	result := validateRedirectStatusCode(t.Context(), http.StatusSeeOther)
 
 	assert.Equal(t, http.StatusSeeOther, result)
 }
@@ -640,7 +636,7 @@ func TestValidateRedirectStatusCode_Returns303_For303(t *testing.T) {
 func TestValidateRedirectStatusCode_Returns307_For307(t *testing.T) {
 	t.Parallel()
 
-	result := validateRedirectStatusCode(context.Background(), http.StatusTemporaryRedirect)
+	result := validateRedirectStatusCode(t.Context(), http.StatusTemporaryRedirect)
 
 	assert.Equal(t, http.StatusTemporaryRedirect, result)
 }
@@ -648,7 +644,7 @@ func TestValidateRedirectStatusCode_Returns307_For307(t *testing.T) {
 func TestValidateRedirectStatusCode_Returns302_ForInvalidCode(t *testing.T) {
 	t.Parallel()
 
-	result := validateRedirectStatusCode(context.Background(), http.StatusOK)
+	result := validateRedirectStatusCode(t.Context(), http.StatusOK)
 
 	assert.Equal(t, http.StatusFound, result, "Should default to 302 for invalid codes")
 }
@@ -656,7 +652,7 @@ func TestValidateRedirectStatusCode_Returns302_ForInvalidCode(t *testing.T) {
 func TestValidateRedirectStatusCode_Returns302_For404(t *testing.T) {
 	t.Parallel()
 
-	result := validateRedirectStatusCode(context.Background(), http.StatusNotFound)
+	result := validateRedirectStatusCode(t.Context(), http.StatusNotFound)
 
 	assert.Equal(t, http.StatusFound, result, "Should default to 302 for invalid codes")
 }
@@ -1397,7 +1393,7 @@ func TestTryGenerateVariantOnDemand_ReturnsNil_WhenGeneratorIsNil(t *testing.T) 
 	builder := &HTTPRouterBuilder{}
 	artefact := &registry_dto.ArtefactMeta{ID: "test"}
 
-	result := builder.tryGenerateVariantOnDemand(context.Background(), nil, artefact, "profile")
+	result := builder.tryGenerateVariantOnDemand(t.Context(), nil, artefact, "profile")
 
 	assert.Nil(t, result)
 }
@@ -1409,7 +1405,7 @@ func TestTryGenerateVariantOnDemand_ReturnsNil_WhenProfileInvalid(t *testing.T) 
 	generator := &daemon_domain.MockOnDemandVariantGenerator{}
 	artefact := &registry_dto.ArtefactMeta{ID: "test"}
 
-	result := builder.tryGenerateVariantOnDemand(context.Background(), generator, artefact, "invalid")
+	result := builder.tryGenerateVariantOnDemand(t.Context(), generator, artefact, "invalid")
 
 	assert.Nil(t, result)
 }
@@ -1428,7 +1424,7 @@ func TestTryGenerateVariantOnDemand_ReturnsNil_WhenGenerationFails(t *testing.T)
 	}
 	artefact := &registry_dto.ArtefactMeta{ID: "test"}
 
-	result := builder.tryGenerateVariantOnDemand(context.Background(), generator, artefact, "profile")
+	result := builder.tryGenerateVariantOnDemand(t.Context(), generator, artefact, "profile")
 
 	assert.Nil(t, result)
 }
@@ -1448,7 +1444,7 @@ func TestTryGenerateVariantOnDemand_ReturnsVariant_WhenSuccess(t *testing.T) {
 	}
 	artefact := &registry_dto.ArtefactMeta{ID: "test"}
 
-	result := builder.tryGenerateVariantOnDemand(context.Background(), generator, artefact, "profile")
+	result := builder.tryGenerateVariantOnDemand(t.Context(), generator, artefact, "profile")
 
 	assert.Equal(t, expectedVariant, result)
 }
@@ -1563,7 +1559,7 @@ func TestMountRoutesConfig_FieldsWork(t *testing.T) {
 	t.Parallel()
 
 	router := chi.NewRouter()
-	deps := &daemon_domain.HTTPHandlerDependencies{}
+	dependencies := &daemon_domain.HTTPHandlerDependencies{}
 	store := &templater_domain.MockManifestStoreView{}
 	csrf := &security_domain.MockCSRFTokenService{}
 	siteSettings := &config.WebsiteConfig{}
@@ -1571,7 +1567,7 @@ func TestMountRoutesConfig_FieldsWork(t *testing.T) {
 
 	mountConfig := MountRoutesConfig{
 		Router:        router,
-		Deps:          deps,
+		Dependencies:  dependencies,
 		Store:         store,
 		CSRFService:   csrf,
 		RouteSettings: RouteSettings{},
@@ -1580,7 +1576,7 @@ func TestMountRoutesConfig_FieldsWork(t *testing.T) {
 	}
 
 	assert.NotNil(t, mountConfig.Router)
-	assert.NotNil(t, mountConfig.Deps)
+	assert.NotNil(t, mountConfig.Dependencies)
 	assert.NotNil(t, mountConfig.Store)
 	assert.NotNil(t, mountConfig.CSRFService)
 	assert.NotNil(t, mountConfig.SiteSettings)
@@ -1612,25 +1608,25 @@ func TestVariantSelectionResult_FieldsWork(t *testing.T) {
 	assert.Equal(t, "test-variant", result.variantName)
 }
 
-func TestRouteRegistrationDeps_FieldsWork(t *testing.T) {
+func TestRouteRegistrationDependencies_FieldsWork(t *testing.T) {
 	t.Parallel()
 
 	router := chi.NewRouter()
-	deps := &daemon_domain.HTTPHandlerDependencies{}
+	dependencies := &daemon_domain.HTTPHandlerDependencies{}
 	store := &templater_domain.MockManifestStoreView{}
 	siteSettings := &config.WebsiteConfig{}
 
-	regDeps := routeRegistrationDeps{
+	regDependencies := routeRegistrationDependencies{
 		router:       router,
-		deps:         deps,
+		dependencies: dependencies,
 		store:        store,
 		siteSettings: siteSettings,
 	}
 
-	assert.NotNil(t, regDeps.router)
-	assert.NotNil(t, regDeps.deps)
-	assert.NotNil(t, regDeps.store)
-	assert.NotNil(t, regDeps.siteSettings)
+	assert.NotNil(t, regDependencies.router)
+	assert.NotNil(t, regDependencies.dependencies)
+	assert.NotNil(t, regDependencies.store)
+	assert.NotNil(t, regDependencies.siteSettings)
 }
 
 func TestNewCacheMiddleware_CreatesMiddleware(t *testing.T) {
@@ -1703,7 +1699,7 @@ func TestPikoRequestCtx_CanBeStoredInContext(t *testing.T) {
 		Locale:         "en",
 		MatchedPattern: "/test/{id}",
 	}
-	ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
 
 	got := daemon_dto.PikoRequestCtxFromContext(ctx)
 	assert.NotNil(t, got)
@@ -1795,7 +1791,7 @@ func TestFetchStaticArtefact_ReturnsArtefact_WhenFound(t *testing.T) {
 	}
 	span := newNoopSpan()
 
-	artefact, ok := fetchStaticArtefact(context.Background(), registryService, "test-artefact-123", span)
+	artefact, ok := fetchStaticArtefact(t.Context(), registryService, "test-artefact-123", span)
 
 	assert.True(t, ok, "Should return true when artefact found")
 	assert.NotNil(t, artefact, "Should return artefact")
@@ -1812,7 +1808,7 @@ func TestFetchStaticArtefact_ReturnsFalse_WhenArtefactNotFound(t *testing.T) {
 	}
 	span := newNoopSpan()
 
-	artefact, ok := fetchStaticArtefact(context.Background(), registryService, "missing-artefact", span)
+	artefact, ok := fetchStaticArtefact(t.Context(), registryService, "missing-artefact", span)
 
 	assert.False(t, ok, "Should return false when artefact not found")
 	assert.Nil(t, artefact, "Should return nil artefact")
@@ -1828,7 +1824,7 @@ func TestFetchStaticArtefact_ReturnsFalse_OnOtherError(t *testing.T) {
 	}
 	span := newNoopSpan()
 
-	artefact, ok := fetchStaticArtefact(context.Background(), registryService, "some-artefact", span)
+	artefact, ok := fetchStaticArtefact(t.Context(), registryService, "some-artefact", span)
 
 	assert.False(t, ok, "Should return false on error")
 	assert.Nil(t, artefact, "Should return nil artefact on error")
@@ -1844,7 +1840,7 @@ func TestGenerateBackgroundVariant_CallsGenerator(t *testing.T) {
 	}
 	artefact := &registry_dto.ArtefactMeta{ID: "test-artefact"}
 
-	generateBackgroundVariant(context.Background(), mockGen, artefact, "test_profile")
+	generateBackgroundVariant(t.Context(), mockGen, artefact, "test_profile")
 
 	assert.Equal(t, int64(1), mockGen.GenerateVariantCallCount.Load(), "Should call generator once")
 }
@@ -1859,7 +1855,7 @@ func TestGenerateBackgroundVariant_LogsWarning_OnError(t *testing.T) {
 	}
 	artefact := &registry_dto.ArtefactMeta{ID: "test-artefact"}
 
-	generateBackgroundVariant(context.Background(), mockGen, artefact, "test_profile")
+	generateBackgroundVariant(t.Context(), mockGen, artefact, "test_profile")
 
 	assert.Equal(t, int64(1), mockGen.GenerateVariantCallCount.Load(), "Should call generator once")
 }
@@ -1869,7 +1865,7 @@ func TestSetupBrotliCompressor_ReturnsWriter(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 
-	compressor := setupBrotliCompressor(context.Background(), recorder)
+	compressor := setupBrotliCompressor(t.Context(), recorder)
 
 	assert.NotNil(t, compressor, "Should return compressor")
 	assert.Equal(t, encodingBrotli, recorder.Header().Get(headerContentEncoding), "Should set Content-Encoding header")
@@ -1884,7 +1880,7 @@ func TestSetupGzipCompressor_ReturnsWriter(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 
-	compressor := setupGzipCompressor(context.Background(), recorder)
+	compressor := setupGzipCompressor(t.Context(), recorder)
 
 	assert.NotNil(t, compressor, "Should return compressor")
 	assert.Equal(t, encodingGzip, recorder.Header().Get(headerContentEncoding), "Should set Content-Encoding header")
@@ -2009,9 +2005,9 @@ func TestRegisterRoutesFromStore_ReturnsZeroCounts_ForEmptyStore(t *testing.T) {
 	t.Parallel()
 
 	store := &templater_domain.MockManifestStoreView{}
-	deps := &routeRegistrationDeps{}
+	dependencies := &routeRegistrationDependencies{}
 
-	pageCount, partialCount := registerRoutesFromStore(context.Background(), deps, store)
+	pageCount, partialCount := registerRoutesFromStore(t.Context(), dependencies, store)
 
 	assert.Equal(t, 0, pageCount)
 	assert.Equal(t, 0, partialCount)

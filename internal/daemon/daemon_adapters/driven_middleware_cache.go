@@ -167,15 +167,15 @@ var (
 	// pageCacheProfiles is pre-built at init time to avoid per-request allocations. Used for
 	// background artefact persistence with "local_disk_cache" storage.
 	pageCacheProfiles = func() []registry_dto.NamedProfile {
-		var brotliDeps registry_dto.Dependencies
-		brotliDeps.Add("minified_html")
+		var brotliDependencies registry_dto.Dependencies
+		brotliDependencies.Add("minified_html")
 		var brotliTags registry_dto.Tags
 		brotliTags.SetByName("type", "cached-page")
 		brotliTags.SetByName(logFieldContentEnc, encodingBrotli)
 		brotliTags.SetByName("storageBackendId", "local_disk_cache")
 		brotliTags.SetByName("mimeType", contentTypeHTML)
-		var gzipDeps registry_dto.Dependencies
-		gzipDeps.Add("minified_html")
+		var gzipDependencies registry_dto.Dependencies
+		gzipDependencies.Add("minified_html")
 		var gzipTags registry_dto.Tags
 		gzipTags.SetByName("type", "cached-page")
 		gzipTags.SetByName(logFieldContentEnc, encodingGzip)
@@ -189,7 +189,7 @@ var (
 					CapabilityName: capabilities_dto.CapabilityCompressBrotli.String(),
 					Params:         registry_dto.ProfileParams{},
 					ResultingTags:  brotliTags,
-					DependsOn:      brotliDeps,
+					DependsOn:      brotliDependencies,
 				},
 			},
 			{
@@ -199,7 +199,7 @@ var (
 					CapabilityName: capabilities_dto.CapabilityCompressGzip.String(),
 					Params:         registry_dto.ProfileParams{},
 					ResultingTags:  gzipTags,
-					DependsOn:      gzipDeps,
+					DependsOn:      gzipDependencies,
 				},
 			},
 		}

@@ -109,15 +109,15 @@ func healthDependencySection(dependency *pb.HealthStatus) DetailSection {
 // Returns string which is the ready count in "x/y" form, or "-" when there are no
 // dependencies.
 func formatHealthReady(status *pb.HealthStatus) string {
-	deps := status.GetDependencies()
-	if len(deps) == 0 {
+	dependencies := status.GetDependencies()
+	if len(dependencies) == 0 {
 		return "-"
 	}
 	healthy := 0
-	for _, d := range deps {
+	for _, d := range dependencies {
 		if strings.EqualFold(d.GetState(), "healthy") {
 			healthy++
 		}
 	}
-	return fmt.Sprintf("%d/%d", healthy, len(deps))
+	return fmt.Sprintf("%d/%d", healthy, len(dependencies))
 }

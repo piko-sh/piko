@@ -114,7 +114,7 @@ func TestNewPresignHandlers(t *testing.T) {
 				c.SetStorageService(tc.storage)
 			}
 
-			upload, download, public := newPresignHandlers(context.Background(), c, tc.rateLimit)
+			upload, download, public := newPresignHandlers(t.Context(), c, tc.rateLimit)
 
 			assert.Equal(t, tc.wantUpload, upload != nil, "upload handler")
 			assert.Equal(t, tc.wantUpload, download != nil, "download handler")
@@ -127,12 +127,12 @@ func TestNewActionResponseCache(t *testing.T) {
 	t.Run("builds a weighted cache from the cache service", func(t *testing.T) {
 		c := NewContainer()
 
-		cache := newActionResponseCache(context.Background(), c)
+		cache := newActionResponseCache(t.Context(), c)
 
 		require.NotNil(t, cache)
 		t.Cleanup(func() { _ = cache.Close(context.Background()) })
-		require.NoError(t, cache.SetWithTTL(context.Background(), "response", []byte("{}"), time.Minute))
-		value, found, err := cache.GetIfPresent(context.Background(), "response")
+		require.NoError(t, cache.SetWithTTL(t.Context(), "response", []byte("{}"), time.Minute))
+		value, found, err := cache.GetIfPresent(t.Context(), "response")
 		require.NoError(t, err)
 		assert.True(t, found)
 		assert.Equal(t, []byte("{}"), value)
@@ -143,7 +143,7 @@ func TestNewActionResponseCache(t *testing.T) {
 		c.cacheOnce.Do(func() {})
 		c.cacheErr = errors.New("cache unavailable")
 
-		assert.Nil(t, newActionResponseCache(context.Background(), c))
+		assert.Nil(t, newActionResponseCache(t.Context(), c))
 	})
 }
 
@@ -188,7 +188,7 @@ func TestCreateManifestProvider(t *testing.T) {
 			container := NewContainer()
 			testCase.configure(t, container)
 
-			provider, err := createManifestProvider(context.Background(), container)
+			provider, err := createManifestProvider(t.Context(), container)
 
 			if testCase.wantErr {
 				require.Error(t, err)
@@ -253,7 +253,7 @@ func TestRouterResolveServicesFailsWhenCSRFServiceFails(t *testing.T) {
 	err := operation.resolveServices(t.Context())
 
 	require.ErrorIs(t, err, setupErr)
-	assert.Nil(t, operation.csrfService)
+	assert.Nil(t, operation.services, "no services are kept from a failed resolution")
 }
 
 func TestBuildCacheMiddlewareConfig(t *testing.T) {

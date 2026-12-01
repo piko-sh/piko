@@ -225,7 +225,7 @@ func TestWorkspace_ConcurrentUpdateAndGet(t *testing.T) {
 func TestWorkspace_SetupAnalysisContext_CancelsPrevious(t *testing.T) {
 	ws := createTestWorkspace()
 	uri := protocol.DocumentURI("file:///test.pk")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	_, doneChan1, _ := ws.setupAnalysisContext(ctx, uri, 1)
 
@@ -261,7 +261,7 @@ func TestWorkspace_SetupAnalysisContext_CancelsPrevious(t *testing.T) {
 func TestWorkspace_CleanupAnalysisContext_SignalsCompletion(t *testing.T) {
 	ws := createTestWorkspace()
 	uri := protocol.DocumentURI("file:///test.pk")
-	ctx := context.Background()
+	ctx := t.Context()
 
 	_, doneChan, token := ws.setupAnalysisContext(ctx, uri, 1)
 
@@ -301,7 +301,7 @@ func TestWorkspace_ConcurrentSetupCleanup(t *testing.T) {
 	for id := range goroutines {
 		wg.Go(func() {
 			uri := protocol.DocumentURI(fmt.Sprintf("file:///test%d.pk", id))
-			ctx := context.Background()
+			ctx := t.Context()
 
 			for range iterations {
 				_, doneChan, token := ws.setupAnalysisContext(ctx, uri, 1)
@@ -328,7 +328,7 @@ func TestWorkspace_ConcurrentSetupCleanup_SameURI(t *testing.T) {
 
 	for range goroutines {
 		wg.Go(func() {
-			ctx := context.Background()
+			ctx := t.Context()
 
 			for range iterations {
 				_, doneChan, token := ws.setupAnalysisContext(ctx, uri, 1)
@@ -348,7 +348,7 @@ func TestWorkspace_GetCachedCleanDocument_Dirty(t *testing.T) {
 		dirty: true,
 	}
 
-	document := ws.getCachedCleanDocument(context.Background(), uri)
+	document := ws.getCachedCleanDocument(t.Context(), uri)
 
 	if document != nil {
 		t.Error("expected nil for dirty document")
@@ -364,7 +364,7 @@ func TestWorkspace_GetCachedCleanDocument_Clean(t *testing.T) {
 	}
 	ws.documents[uri] = expectedDoc
 
-	document := ws.getCachedCleanDocument(context.Background(), uri)
+	document := ws.getCachedCleanDocument(t.Context(), uri)
 
 	if document != expectedDoc {
 		t.Error("expected to get the cached clean document")
@@ -374,7 +374,7 @@ func TestWorkspace_GetCachedCleanDocument_Clean(t *testing.T) {
 func TestWorkspace_GetCachedCleanDocument_NotFound(t *testing.T) {
 	ws := createTestWorkspace()
 
-	document := ws.getCachedCleanDocument(context.Background(), "file:///nonexistent.pk")
+	document := ws.getCachedCleanDocument(t.Context(), "file:///nonexistent.pk")
 
 	if document != nil {
 		t.Error("expected nil for nonexistent document")
@@ -382,13 +382,13 @@ func TestWorkspace_GetCachedCleanDocument_NotFound(t *testing.T) {
 }
 
 func TestNewWorkspace_InitialisesMaps(t *testing.T) {
-	deps := workspaceDeps{
+	dependencies := workspaceDependencies{
 		Client:   &mockClient{},
 		DocCache: NewDocumentCache(),
 	}
 	rootURI := protocol.DocumentURI("file:///project")
 
-	ws := newWorkspace(deps, rootURI)
+	ws := newWorkspace(dependencies, rootURI)
 
 	if ws == nil {
 		t.Fatal("expected non-nil workspace")
@@ -408,10 +408,10 @@ func TestNewWorkspace_InitialisesMaps(t *testing.T) {
 	if ws.rootURI != rootURI {
 		t.Errorf("rootURI = %q, want %q", ws.rootURI, rootURI)
 	}
-	if ws.client != deps.Client {
+	if ws.client != dependencies.Client {
 		t.Error("expected client to be set from deps")
 	}
-	if ws.docCache != deps.DocCache {
+	if ws.docCache != dependencies.DocCache {
 		t.Error("expected docCache to be set from deps")
 	}
 }
@@ -437,7 +437,7 @@ func TestRemoveDocument_RemovesFromAllMaps(t *testing.T) {
 	ws.documents[testURI] = &document{URI: testURI}
 	ws.docCache.Set(testURI, []byte("content"))
 
-	ws.RemoveDocument(context.Background(), testURI)
+	ws.RemoveDocument(t.Context(), testURI)
 
 	if _, exists := ws.documents[testURI]; exists {
 		t.Error("expected document to be removed from documents map")
@@ -457,7 +457,7 @@ func TestRemoveDocument_CancelsInFlightAnalysis(t *testing.T) {
 	doneChan := make(chan struct{})
 	ws.analysisDone[testURI] = doneChan
 
-	ws.RemoveDocument(context.Background(), testURI)
+	ws.RemoveDocument(t.Context(), testURI)
 
 	if !cancelled {
 		t.Error("expected cancel function to be called")
@@ -485,7 +485,7 @@ func TestRemoveDocument_PublishesClearDiagnostics(t *testing.T) {
 	ws.documents[testURI] = &document{URI: testURI}
 	ws.docCache.Set(testURI, []byte("content"))
 
-	ws.RemoveDocument(context.Background(), testURI)
+	ws.RemoveDocument(t.Context(), testURI)
 
 	select {
 	case params := <-published:
@@ -506,7 +506,7 @@ func TestRemoveDocument_NilClient_DoesNotPanic(t *testing.T) {
 	testURI := protocol.DocumentURI("file:///test.pk")
 	ws.documents[testURI] = &document{URI: testURI}
 
-	ws.RemoveDocument(context.Background(), testURI)
+	ws.RemoveDocument(t.Context(), testURI)
 }
 
 func TestCopyActionProviders_ReturnsShallowCopy(t *testing.T) {
@@ -549,7 +549,7 @@ func TestHandleNilProjectResult_WithNonCancelError_ReturnsErrorDoc(t *testing.T)
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
-	document, err := ws.handleNilProjectResult(context.Background(), testURI, moduleCtx, errors.New("analysis failed"), 0)
+	document, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, errors.New("analysis failed"), 0)
 
 	if err != nil {
 		t.Errorf("expected nil error from handleNilProjectResult, got %v", err)
@@ -577,7 +577,7 @@ func TestHandleNilProjectResult_WithCancelError_ReturnsErrorDoc(t *testing.T) {
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
-	document, err := ws.handleNilProjectResult(context.Background(), testURI, moduleCtx, context.Canceled, 0)
+	document, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, context.Canceled, 0)
 
 	if err != nil {
 		t.Errorf("expected nil error, got %v", err)
@@ -595,7 +595,7 @@ func TestHandleNilProjectResult_NilError_ReturnsErrorDoc(t *testing.T) {
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
-	document, err := ws.handleNilProjectResult(context.Background(), testURI, moduleCtx, nil, 0)
+	document, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, nil, 0)
 
 	if err != nil {
 		t.Errorf("expected nil error, got %v", err)
@@ -613,7 +613,7 @@ func TestHandleNilProjectResult_StoresDocumentInWorkspace(t *testing.T) {
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
-	document, _ := ws.handleNilProjectResult(context.Background(), testURI, moduleCtx, errors.New("fail"), 0)
+	document, _ := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, errors.New("fail"), 0)
 
 	storedDoc, exists := ws.GetDocument(testURI)
 	if !exists {
@@ -630,7 +630,7 @@ func TestLogAnnotationResultStatus_NilAnnotation_DoesNotPanic(t *testing.T) {
 
 	projectResult := &annotator_dto.ProjectAnnotationResult{}
 
-	ws.logAnnotationResultStatus(context.Background(), testURI, "/test/file.pk", projectResult, nil)
+	ws.logAnnotationResultStatus(t.Context(), testURI, "/test/file.pk", projectResult, nil)
 }
 
 func TestLogAnnotationResultStatus_WithAnnotation_DoesNotPanic(t *testing.T) {
@@ -642,7 +642,7 @@ func TestLogAnnotationResultStatus_WithAnnotation_DoesNotPanic(t *testing.T) {
 		AnnotatedAST: newTestAnnotatedAST(),
 	}
 
-	ws.logAnnotationResultStatus(context.Background(), testURI, "/test/file.pk", projectResult, annotationResult)
+	ws.logAnnotationResultStatus(t.Context(), testURI, "/test/file.pk", projectResult, annotationResult)
 }
 
 func TestLogAnnotationResultStatus_NilAnnotation_WithVirtualModule_DoesNotPanic(t *testing.T) {
@@ -659,7 +659,7 @@ func TestLogAnnotationResultStatus_NilAnnotation_WithVirtualModule_DoesNotPanic(
 		},
 	}
 
-	ws.logAnnotationResultStatus(context.Background(), testURI, "/test/file.pk", projectResult, nil)
+	ws.logAnnotationResultStatus(t.Context(), testURI, "/test/file.pk", projectResult, nil)
 }
 
 func TestExtractTypedAnalysisMap(t *testing.T) {
@@ -714,7 +714,7 @@ func TestExtractTypedAnalysisMap(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			ws := createTestWorkspace()
-			result := ws.extractTypedAnalysisMap(context.Background(), tc.uri, tc.result)
+			result := ws.extractTypedAnalysisMap(t.Context(), tc.uri, tc.result)
 
 			if tc.wantNil {
 				if result != nil {
@@ -737,7 +737,7 @@ func TestGetTypeQuerier_NilManager_ReturnsNil(t *testing.T) {
 	ws := createTestWorkspace()
 	ws.typeInspectorManager = nil
 
-	result := ws.getTypeQuerier(context.Background())
+	result := ws.getTypeQuerier(t.Context())
 	if result != nil {
 		t.Error("expected nil when typeInspectorManager is nil")
 	}
@@ -838,7 +838,7 @@ func TestPublishDiagnostics_NilClient_DoesNotPanic(t *testing.T) {
 
 	document := &document{URI: "file:///test.pk"}
 
-	ws.publishDiagnostics(context.Background(), "file:///test.pk", document)
+	ws.publishDiagnostics(t.Context(), "file:///test.pk", document)
 }
 
 func TestPublishDiagnostics_NilProjectResult_ClearsDiagnostics(t *testing.T) {
@@ -856,7 +856,7 @@ func TestPublishDiagnostics_NilProjectResult_ClearsDiagnostics(t *testing.T) {
 	testURI := protocol.DocumentURI("file:///test.pk")
 	document := &document{URI: testURI, ProjectResult: nil}
 
-	ws.publishDiagnostics(context.Background(), testURI, document)
+	ws.publishDiagnostics(t.Context(), testURI, document)
 
 	select {
 	case params := <-published:
@@ -891,7 +891,7 @@ func TestPublishDiagnostics_WithProjectResult_PublishesDiagnostics(t *testing.T)
 		},
 	}
 
-	ws.publishDiagnostics(context.Background(), testURI, document)
+	ws.publishDiagnostics(t.Context(), testURI, document)
 
 	select {
 	case params := <-published:
@@ -913,58 +913,6 @@ func (e *testDirEntry) IsDir() bool                { return e.isDir }
 func (e *testDirEntry) Type() fs.FileMode          { return 0 }
 func (e *testDirEntry) Info() (fs.FileInfo, error) { return nil, nil }
 
-func TestIsValidEntryPointFile(t *testing.T) {
-	testCases := []struct {
-		entry    fs.DirEntry
-		name     string
-		expected bool
-	}{
-		{
-			name:     "valid .pk file",
-			entry:    &testDirEntry{name: "index.pk", isDir: false},
-			expected: true,
-		},
-		{
-			name:     "directory is rejected",
-			entry:    &testDirEntry{name: "components", isDir: true},
-			expected: false,
-		},
-		{
-			name:     "non-.pk file is rejected",
-			entry:    &testDirEntry{name: "main.go", isDir: false},
-			expected: false,
-		},
-		{
-			name:     "private file (underscore prefix) is rejected",
-			entry:    &testDirEntry{name: "_partial.pk", isDir: false},
-			expected: false,
-		},
-		{
-			name:     ".pk directory is rejected",
-			entry:    &testDirEntry{name: "test.pk", isDir: true},
-			expected: false,
-		},
-		{
-			name:     "file with .pk in middle but different extension is rejected",
-			entry:    &testDirEntry{name: "test.pk.bak", isDir: false},
-			expected: false,
-		},
-		{
-			name:     "deeply nested valid .pk file",
-			entry:    &testDirEntry{name: "about.pk", isDir: false},
-			expected: true,
-		},
-	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := isValidEntryPointFile(tc.entry)
-			if result != tc.expected {
-				t.Errorf("isValidEntryPointFile(%q) = %v, want %v", tc.entry.Name(), result, tc.expected)
-			}
-		})
-	}
-}
-
 func TestCreateDocumentFromResult(t *testing.T) {
 	ws := createTestWorkspace()
 	testURI := protocol.DocumentURI("file:///test.pk")
@@ -983,7 +931,7 @@ func TestCreateDocumentFromResult(t *testing.T) {
 		ComponentResults: map[string]*annotator_dto.AnnotationResult{},
 	}
 
-	document := ws.createDocumentFromResult(context.Background(), testURI, projectResult, moduleCtx)
+	document := ws.createDocumentFromResult(t.Context(), testURI, projectResult, moduleCtx)
 
 	if document == nil {
 		t.Fatal("expected non-nil document")
@@ -1044,7 +992,7 @@ func TestPublishErrorDiagnostic_NilClient(t *testing.T) {
 		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
 	}
 
-	ws.publishErrorDiagnostic(context.Background(), "file:///test.pk", "some error")
+	ws.publishErrorDiagnostic(t.Context(), "file:///test.pk", "some error")
 }
 
 func TestPublishErrorDiagnostic_WithClient(t *testing.T) {
@@ -1059,7 +1007,7 @@ func TestPublishErrorDiagnostic_WithClient(t *testing.T) {
 	}
 	ws.setClient(client)
 
-	ws.publishErrorDiagnostic(context.Background(), "file:///test.pk", "test error message")
+	ws.publishErrorDiagnostic(t.Context(), "file:///test.pk", "test error message")
 
 	if receivedParams == nil {
 		t.Fatal("expected PublishDiagnostics to be called")
@@ -1088,7 +1036,7 @@ func TestPublishErrorDiagnostic_ClientReturnsError(t *testing.T) {
 	}
 	ws.setClient(client)
 
-	ws.publishErrorDiagnostic(context.Background(), "file:///test.pk", "error message")
+	ws.publishErrorDiagnostic(t.Context(), "file:///test.pk", "error message")
 }
 
 func TestWorkspace_Close_DrainsAllGoroutines(t *testing.T) {

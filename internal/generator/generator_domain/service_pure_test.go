@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 )
 
 func TestCalculateWorkerCount(t *testing.T) {
@@ -407,7 +408,7 @@ func TestConvertVirtualInstances(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := convertVirtualInstances(tc.input)
+			result := generator_dto.ConvertVirtualInstances(tc.input)
 			if tc.want == -1 {
 				assert.Nil(t, result)
 				return
@@ -477,7 +478,7 @@ func TestDerivePagePath(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			got := derivePagePath(tc.sourcePath, tc.baseDir)
+			got := componentPagePath(tc.sourcePath, tc.baseDir)
 			assert.Equal(t, tc.want, got)
 		})
 	}
@@ -590,7 +591,7 @@ func TestLogCodeEmissionDebug(t *testing.T) {
 	t.Run("does not panic with nil code", func(t *testing.T) {
 		t.Parallel()
 		assert.NotPanics(t, func() {
-			logCodeEmissionDebug(context.Background(), "/test/file.pk", nil)
+			logCodeEmissionDebug(t.Context(), "/test/file.pk", nil)
 		})
 	})
 

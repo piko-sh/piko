@@ -565,7 +565,7 @@ func TestAnalyser_WithMocks(t *testing.T) {
 
 	config := DefaultConfig()
 	config.Mode = AnalysisModeSmart
-	analyser := NewAnalyserWithDeps(mockTokeniser, mockStemmer, mockPhonetic, config)
+	analyser := NewAnalyserWithDependencies(mockTokeniser, mockStemmer, mockPhonetic, config)
 
 	tokens := analyser.Analyse("test input")
 

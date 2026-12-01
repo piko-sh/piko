@@ -124,9 +124,6 @@ type containerOnceGuards struct {
 	// rendererOnce guards single initialisation of the renderer service.
 	rendererOnce sync.Once
 
-	// coordinatorCacheOnce guards single initialisation of coordinatorCache.
-	coordinatorCacheOnce sync.Once
-
 	// typeInspectorBuilderOnce guards single initialisation of the type inspector.
 	typeInspectorBuilderOnce sync.Once
 
@@ -135,6 +132,13 @@ type containerOnceGuards struct {
 
 	// coordinatorOnce guards single initialisation of the coordinator service.
 	coordinatorOnce sync.Once
+
+	// interpretedMu guards coordinatorService against the exit hook and
+	// ResetInterpretedServices, and guards resettableClosers.
+	interpretedMu sync.Mutex
+
+	// resettableHookOnce installs the shutdown hook for resettableClosers once.
+	resettableHookOnce sync.Once
 
 	// appCtxOnce guards single initialisation of appCtx.
 	appCtxOnce sync.Once
@@ -239,9 +243,6 @@ type containerServiceErrors struct {
 	// resolverErr holds any error that occurred during resolver setup.
 	resolverErr error
 
-	// coordinatorCacheErr holds any error from initialising the coordinator cache.
-	coordinatorCacheErr error
-
 	// rateLimitServiceErr holds any error from creating the rate limit service.
 	rateLimitServiceErr error
 
@@ -338,11 +339,15 @@ type containerCoreServices struct {
 	// annotatorService holds the annotator service instance, created when first needed.
 	annotatorService annotator_domain.AnnotatorPort
 
-	// coordinatorCache stores build results for reuse.
-	coordinatorCache coordinator_domain.BuildResultCachePort
-
-	// coordinatorService is the coordinator service instance.
+	// coordinatorService holds the current coordinator under interpretedMu.
 	coordinatorService coordinator_domain.CoordinatorService
+
+	// coordinatorBuildCache is the coordinator's Tier-2 cache, kept across coordinators.
+	coordinatorBuildCache coordinator_domain.BuildResultCachePort
+
+	// coordinatorIntrospectionCache is the coordinator's Tier-1 cache, kept across
+	// coordinators.
+	coordinatorIntrospectionCache coordinator_domain.IntrospectionCachePort
 
 	// generatorService holds the generator service instance.
 	generatorService generator_domain.GeneratorService
@@ -381,6 +386,9 @@ type containerCoreServices struct {
 	// that path validation, the Enabled flag, and the purpose string are applied
 	// consistently.
 	sandboxFactoryInstance safedisk.Factory
+
+	// resettableClosers lists the current daemon's resources under interpretedMu.
+	resettableClosers []resettableCloser
 }
 
 // containerFeatureServices holds the lazily created application feature services, such as
@@ -521,14 +529,6 @@ type containerOverrides struct {
 	// introspectionCacheOverride is a custom introspection cache (Tier 1); nil uses the
 	// default.
 	introspectionCacheOverride coordinator_domain.IntrospectionCachePort
-
-	// coordinatorCodeEmitterOverride overrides the code emitter; used for testing.
-	coordinatorCodeEmitterOverride coordinator_domain.CodeEmitterPort
-
-	// coordinatorClientScriptEmitterOverride overrides the client-side script emitter used
-	// by the coordinator in dev-i mode; nil disables emission (which skips per-component
-	// <script> tags in the rendered page).
-	coordinatorClientScriptEmitterOverride coordinator_domain.ClientScriptEmitterPort
 
 	// coordinatorDiagnosticOutputOverride replaces the default diagnostic output; nil uses
 	// CLIDiagnosticOutput.
@@ -1011,6 +1011,18 @@ type containerLifecycle struct {
 	// typeInspectorMaxCachedBuilds bounds how many builds the type inspector keeps in
 	// memory. Zero uses the inspector's default.
 	typeInspectorMaxCachedBuilds int
+
+	// scriptFactsMemoLimitOverride sets the script cache limit, with zero retaining the
+	// coordinator default.
+	scriptFactsMemoLimitOverride int
+
+	// sourceDiscoveryMaxEntriesOverride sets the discovery limit, with zero retaining the
+	// discoverer default.
+	sourceDiscoveryMaxEntriesOverride int
+
+	// typeUniverseMaxReplaceTargetEntriesOverride sets the local replacement walk limit,
+	// with zero retaining the default.
+	typeUniverseMaxReplaceTargetEntriesOverride int
 }
 
 // newContainerLifecycle creates the lifecycle state with the default registry metadata

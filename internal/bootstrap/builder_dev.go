@@ -43,8 +43,8 @@ type devDaemonBuilder struct {
 	// c is the dependency injection container for resolving services.
 	c *Container
 
-	// deps holds shared dependencies for building dev mode components.
-	deps *Dependencies
+	// dependencies holds shared dependencies for building dev mode components.
+	dependencies *Dependencies
 
 	// orchestratorService manages container orchestration for dev mode.
 	orchestratorService orchestrator_domain.OrchestratorService
@@ -120,7 +120,7 @@ func (b *devDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonServi
 			systemCollector,
 			b.c.GetOrchestratorInspector(),
 		)
-		b.wireDevAPIOptionalDeps(ctx)
+		b.wireDevAPIOptionalDependencies(ctx)
 	}
 
 	if err := b.buildRouter(ctx); err != nil {
@@ -169,11 +169,12 @@ func (b *devDaemonBuilder) wireMonitoringInspectors() {
 	wireMonitoringInspectors(b.c, b.renderRegistry)
 }
 
-// wireDevAPIOptionalDeps attaches optional monitoring providers to the dev API handler.
-// Each provider is best-effort; failures are logged and the handler gracefully degrades
-// to returning {"available": false} for that endpoint.
-func (b *devDaemonBuilder) wireDevAPIOptionalDeps(ctx context.Context) {
-	wireDevAPIOptionalDeps(ctx, b.c, b.devAPIHandler, b.devEventBroadcaster)
+// wireDevAPIOptionalDependencies attaches available monitoring providers to the
+// development API.
+//
+// Unavailable providers are logged and their endpoints report that they are unavailable.
+func (b *devDaemonBuilder) wireDevAPIOptionalDependencies(ctx context.Context) {
+	wireDevAPIOptionalDependencies(ctx, b.c, b.devAPIHandler, b.devEventBroadcaster)
 }
 
 // buildTemplater constructs the templating engine. In dev mode, this involves loading the
@@ -228,7 +229,7 @@ func (b *devDaemonBuilder) buildRouter(ctx context.Context) error {
 		}
 	}
 
-	finalRouter, err := buildRouter(ctx, b.deps, b.c, b.store, b.templaterService, true, devHandlers)
+	finalRouter, err := buildRouter(ctx, b.dependencies, b.c, b.store, b.templaterService, true, devHandlers)
 	if err != nil {
 		return fmt.Errorf("failed to build dev router: %w", err)
 	}
@@ -248,20 +249,20 @@ func (b *devDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain.
 		return nil, fmt.Errorf("getting sandbox factory for dev mode watcher: %w", err)
 	}
 
-	return buildDaemonWithWatcher(ctx, "dev mode", factory, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDeps, error) {
-		return b.buildFinalDaemonDeps(ctx, fsWatcher)
+	return buildDaemonWithWatcher(ctx, "dev mode", factory, func(fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
+		return b.buildFinalDaemonDependencies(ctx, fsWatcher)
 	})
 }
 
-// buildFinalDaemonDeps creates the daemon service dependencies' struct.
+// buildFinalDaemonDependencies creates the daemon service dependencies' struct.
 //
 // Takes fsWatcher (lifecycle_domain.FileSystemWatcher) which monitors file system changes
 // for hot reloading.
 //
-// Returns *daemon_domain.DaemonServiceDeps which contains all dependencies needed by the
-// daemon service.
+// Returns *daemon_domain.DaemonServiceDependencies which contains all dependencies needed
+// by the daemon service.
 // Returns error when the health probe server fails to initialise.
-func (b *devDaemonBuilder) buildFinalDaemonDeps(ctx context.Context, fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDeps, error) {
+func (b *devDaemonBuilder) buildFinalDaemonDependencies(ctx context.Context, fsWatcher lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error) {
 	_, l := logger_domain.From(ctx, log)
 	seoService, err := b.c.GetSEOService()
 	if err != nil {
@@ -293,48 +294,46 @@ func (b *devDaemonBuilder) buildFinalDaemonDeps(ctx context.Context, fsWatcher l
 		return nil, fmt.Errorf("setting up TLS server adapter: %w", err)
 	}
 
-	var tlsRedirectServer daemon_domain.ServerAdapter
-	if daemonConfig.TLSRedirectHTTPPort != "" {
-		tlsRedirectServer = daemon_adapters.NewDriverHTTPServerAdapter()
-	}
-
-	return &daemon_domain.DaemonServiceDeps{
+	return &daemon_domain.DaemonServiceDependencies{
 		DaemonConfig:        daemonConfig,
 		WatchMode:           b.c.serverConfig.Build.WatchMode,
 		Server:              serverAdapter,
 		OrchestratorService: b.orchestratorService,
 		FinalRouter:         b.finalRouter,
-		CoordinatorService:  b.coordinatorService,
+		BuildEvents:         b.coordinatorService,
 		SEOService:          seoService,
 		I18nLocales:         b.c.GetWebsiteConfig().I18n.Locales,
 		HealthServer:        healthServer,
 		HealthRouter:        healthRouter,
 		DrainSignaller:      drainSignaller,
-		TLSRedirectServer:   tlsRedirectServer,
+		TLSRedirectServer:   newTLSRedirectServerIfConfigured(&daemonConfig),
 		OnServerBound:       b.c.OnServerBound(),
 		OnHealthBound:       b.c.OnHealthBound(),
 		SignalNotifier:      nil,
 	}, nil
 }
 
-// buildLifecycleService constructs the lifecycle service wiring the optional dev event
-// broadcaster only when it has been created; assigning a nil *DevEventBroadcaster
-// straight into the DevEventNotifier interface would produce a typed-nil that passes `!=
-// nil` checks and panics on first access.
+// buildLifecycleService discovers the initial entry points and configures the development
+// lifecycle service.
 //
 // Takes fsWatcher (lifecycle_domain.FileSystemWatcher) which feeds file-change events
 // into the service.
 //
-// Returns lifecycle_domain.LifecycleService ready for Start, or an error if creation
-// fails.
+// Returns lifecycle_domain.LifecycleService which handles development lifecycle events.
+// Returns error when entry-point discovery or service creation fails.
 func (b *devDaemonBuilder) buildLifecycleService(fsWatcher lifecycle_domain.FileSystemWatcher) (lifecycle_domain.LifecycleService, error) {
+	entryPoints, err := b.c.discoverDevServerEntryPoints(b.c.GetAppContext())
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover entry points: %w", err)
+	}
 	config := &lifecycleServiceConfig{}
+	config.InitialEntryPoints = entryPoints
 	config.PathsConfig = NewLifecyclePathsConfig(&b.c.serverConfig)
 	config.WatcherAdapter = fsWatcher
 	if b.devEventBroadcaster != nil {
 		config.DevEventNotifier = b.devEventBroadcaster
 	}
-	service, err := b.c.createLifecycleService(config)
+	service, err := b.c.createLifecycleService(roleCompiledDev, config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create lifecycle service: %w", err)
 	}
@@ -367,13 +366,13 @@ func (b *devDaemonBuilder) setupTLSServerAdapter(ctx context.Context, daemonConf
 // buildDevDaemon builds a daemon service using the development strategy.
 //
 // Takes c (*Container) which provides the dependency injection container.
-// Takes deps (*Dependencies) which supplies the required service dependencies.
+// Takes dependencies (*Dependencies) which supplies the required service dependencies.
 //
 // Returns daemon_domain.DaemonService which is the assembled daemon service.
 // Returns error when the builder fails to construct the daemon.
-func buildDevDaemon(ctx context.Context, c *Container, deps *Dependencies) (daemon_domain.DaemonService, error) {
+func buildDevDaemon(ctx context.Context, c *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error) {
 	builder := &devDaemonBuilder{}
 	builder.c = c
-	builder.deps = deps
+	builder.dependencies = dependencies
 	return builder.build(ctx)
 }

@@ -1444,7 +1444,7 @@ func TestCollectSitemapImageURLs(t *testing.T) {
 	t.Run("collects only marked img and picture deps, deduped, with serve path", func(t *testing.T) {
 		t.Parallel()
 
-		deps := []*annotator_dto.StaticAssetDependency{
+		assetDependencies := []*annotator_dto.StaticAssetDependency{
 			{SourcePath: "assets/diagram.svg", AssetType: "img", IncludeInSitemap: true},
 
 			{SourcePath: "assets/hero.png", AssetType: "img", IncludeInSitemap: true},
@@ -1457,7 +1457,7 @@ func TestCollectSitemapImageURLs(t *testing.T) {
 			{SourcePath: "assets/logo.png", AssetType: "img", IncludeInSitemap: false},
 		}
 
-		urls := collectSitemapImageURLs(deps, AnnotatorPathsConfig{})
+		urls := collectSitemapImageURLs(assetDependencies, AnnotatorPathsConfig{})
 
 		assert.Equal(t, []string{
 			"/_piko/assets/assets/diagram.svg",
@@ -1469,11 +1469,11 @@ func TestCollectSitemapImageURLs(t *testing.T) {
 	t.Run("respects ArtefactServePath override", func(t *testing.T) {
 		t.Parallel()
 
-		deps := []*annotator_dto.StaticAssetDependency{
+		assetDependencies := []*annotator_dto.StaticAssetDependency{
 			{SourcePath: "img/a.svg", AssetType: "img", IncludeInSitemap: true},
 		}
 
-		urls := collectSitemapImageURLs(deps, AnnotatorPathsConfig{ArtefactServePath: "/cdn"})
+		urls := collectSitemapImageURLs(assetDependencies, AnnotatorPathsConfig{ArtefactServePath: "/cdn"})
 
 		assert.Equal(t, []string{"/cdn/img/a.svg"}, urls)
 	})
@@ -1481,11 +1481,11 @@ func TestCollectSitemapImageURLs(t *testing.T) {
 	t.Run("no marked images yields nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := []*annotator_dto.StaticAssetDependency{
+		assetDependencies := []*annotator_dto.StaticAssetDependency{
 			{SourcePath: "img/a.png", AssetType: "img"},
 		}
 
-		assert.Nil(t, collectSitemapImageURLs(deps, AnnotatorPathsConfig{}))
+		assert.Nil(t, collectSitemapImageURLs(assetDependencies, AnnotatorPathsConfig{}))
 	})
 }
 
@@ -1960,7 +1960,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 	t.Run("returns nil for nil AST", func(t *testing.T) {
 		t.Parallel()
 
-		deps, diagnostics := collectStaticAssetDependencies(
+		assetDependencies, diagnostics := collectStaticAssetDependencies(
 			context.Background(),
 			nil,
 			&transformTestResolver{baseDir: "/project"},
@@ -1969,7 +1969,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			&transformTestFSReader{},
 		)
 
-		assert.Nil(t, deps)
+		assert.Nil(t, assetDependencies)
 		assert.Nil(t, diagnostics)
 	})
 
@@ -2004,7 +2004,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			},
 		}
 
-		deps, diagnostics := collectStaticAssetDependencies(
+		assetDependencies, diagnostics := collectStaticAssetDependencies(
 			context.Background(),
 			templateAST,
 			resolver,
@@ -2014,10 +2014,10 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 		)
 
 		assert.Empty(t, diagnostics)
-		require.Len(t, deps, 1)
-		assert.Equal(t, "/images/hero.jpg", deps[0].SourcePath)
-		assert.Equal(t, "img", deps[0].AssetType)
-		assert.Equal(t, "Hero", deps[0].TransformationParams["alt"])
+		require.Len(t, assetDependencies, 1)
+		assert.Equal(t, "/images/hero.jpg", assetDependencies[0].SourcePath)
+		assert.Equal(t, "img", assetDependencies[0].AssetType)
+		assert.Equal(t, "Hero", assetDependencies[0].TransformationParams["alt"])
 	})
 
 	t.Run("skips non-asset tags", func(t *testing.T) {
@@ -2038,7 +2038,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			},
 		}
 
-		deps, diagnostics := collectStaticAssetDependencies(
+		assetDependencies, diagnostics := collectStaticAssetDependencies(
 			context.Background(),
 			templateAST,
 			resolver,
@@ -2047,7 +2047,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			fsReader,
 		)
 
-		assert.Empty(t, deps)
+		assert.Empty(t, assetDependencies)
 		assert.Empty(t, diagnostics)
 	})
 
@@ -2069,7 +2069,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			},
 		}
 
-		deps, diagnostics := collectStaticAssetDependencies(
+		assetDependencies, diagnostics := collectStaticAssetDependencies(
 			context.Background(),
 			templateAST,
 			resolver,
@@ -2078,7 +2078,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			fsReader,
 		)
 
-		assert.Empty(t, deps)
+		assert.Empty(t, assetDependencies)
 		assert.Empty(t, diagnostics)
 	})
 
@@ -2106,13 +2106,13 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			RootNodes:  []*ast_domain.TemplateNode{imgNode},
 		}
 
-		deps, diagnostics := collectStaticAssetDependencies(
+		assetDependencies, diagnostics := collectStaticAssetDependencies(
 			context.Background(), templateAST, resolver, pathsConfig, &config.AssetsConfig{}, fsReader,
 		)
 
 		assert.Empty(t, diagnostics, "a marked image tag is collectable, so no diagnostic")
-		require.Len(t, deps, 1)
-		assert.True(t, deps[0].IncludeInSitemap, "the sitemap marker opts the image in")
+		require.Len(t, assetDependencies, 1)
+		assert.True(t, assetDependencies[0].IncludeInSitemap, "the sitemap marker opts the image in")
 		_, hasMarker := imgNode.GetAttribute(attributeSitemap)
 		assert.False(t, hasMarker, "the build-only marker must be stripped from the rendered node")
 	})

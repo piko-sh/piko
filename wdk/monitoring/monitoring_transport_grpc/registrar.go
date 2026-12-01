@@ -29,10 +29,10 @@ import (
 //
 // Returns serviceRegistrar which registers health, metrics, and inspector services.
 func defaultServiceRegistrar() serviceRegistrar {
-	return func(server *grpc.Server, deps monitoring_domain.MonitoringDeps) {
-		pb.RegisterHealthServiceServer(server, NewHealthService(deps.HealthProbeService))
-		registerMetricsService(server, deps)
-		registerInspectorServices(server, deps)
+	return func(server *grpc.Server, dependencies monitoring_domain.MonitoringDependencies) {
+		pb.RegisterHealthServiceServer(server, NewHealthService(dependencies.HealthProbeService))
+		registerMetricsService(server, dependencies)
+		registerInspectorServices(server, dependencies)
 	}
 }
 
@@ -40,15 +40,15 @@ func defaultServiceRegistrar() serviceRegistrar {
 // provider is available.
 //
 // Takes server (*grpc.Server) which is the gRPC server to register the service on.
-// Takes deps (monitoring_domain.MonitoringDeps) which provides the telemetry, system
-// stats, resource, and render cache dependencies.
-func registerMetricsService(server *grpc.Server, deps monitoring_domain.MonitoringDeps) {
-	if deps.TelemetryProvider != nil || deps.SystemStatsProvider != nil || deps.ResourceProvider != nil {
+// Takes dependencies (monitoring_domain.MonitoringDependencies) which provides the
+// telemetry, system stats, resource, and render cache dependencies.
+func registerMetricsService(server *grpc.Server, dependencies monitoring_domain.MonitoringDependencies) {
+	if dependencies.TelemetryProvider != nil || dependencies.SystemStatsProvider != nil || dependencies.ResourceProvider != nil {
 		pb.RegisterMetricsServiceServer(server, NewMetricsService(
-			deps.TelemetryProvider,
-			deps.SystemStatsProvider,
-			deps.ResourceProvider,
-			deps.RenderCacheStatsProvider,
+			dependencies.TelemetryProvider,
+			dependencies.SystemStatsProvider,
+			dependencies.ResourceProvider,
+			dependencies.RenderCacheStatsProvider,
 		))
 	}
 }
@@ -57,34 +57,34 @@ func registerMetricsService(server *grpc.Server, deps monitoring_domain.Monitori
 // non-nil dependencies.
 //
 // Takes server (*grpc.Server) which is the gRPC server to register the services on.
-// Takes deps (monitoring_domain.MonitoringDeps) which provides the optional inspector
-// dependencies checked for nil before registration.
-func registerInspectorServices(server *grpc.Server, deps monitoring_domain.MonitoringDeps) {
-	if deps.OrchestratorInspector != nil {
-		pb.RegisterOrchestratorInspectorServiceServer(server, NewOrchestratorInspectorService(deps.OrchestratorInspector))
+// Takes dependencies (monitoring_domain.MonitoringDependencies) which provides the
+// optional inspector dependencies checked for nil before registration.
+func registerInspectorServices(server *grpc.Server, dependencies monitoring_domain.MonitoringDependencies) {
+	if dependencies.OrchestratorInspector != nil {
+		pb.RegisterOrchestratorInspectorServiceServer(server, NewOrchestratorInspectorService(dependencies.OrchestratorInspector))
 	}
 
-	if deps.RegistryInspector != nil {
-		pb.RegisterRegistryInspectorServiceServer(server, NewRegistryInspectorService(deps.RegistryInspector))
+	if dependencies.RegistryInspector != nil {
+		pb.RegisterRegistryInspectorServiceServer(server, NewRegistryInspectorService(dependencies.RegistryInspector))
 	}
 
-	if deps.DispatcherInspector != nil {
-		pb.RegisterDispatcherInspectorServiceServer(server, NewDispatcherInspectorService(deps.DispatcherInspector))
+	if dependencies.DispatcherInspector != nil {
+		pb.RegisterDispatcherInspectorServiceServer(server, NewDispatcherInspectorService(dependencies.DispatcherInspector))
 	}
 
-	if deps.RateLimiterInspector != nil {
-		pb.RegisterRateLimiterInspectorServiceServer(server, NewRateLimiterInspectorService(deps.RateLimiterInspector))
+	if dependencies.RateLimiterInspector != nil {
+		pb.RegisterRateLimiterInspectorServiceServer(server, NewRateLimiterInspectorService(dependencies.RateLimiterInspector))
 	}
 
-	if deps.ProviderInfoInspector != nil {
-		pb.RegisterProviderInfoServiceServer(server, NewProviderInfoService(deps.ProviderInfoInspector))
+	if dependencies.ProviderInfoInspector != nil {
+		pb.RegisterProviderInfoServiceServer(server, NewProviderInfoService(dependencies.ProviderInfoInspector))
 	}
 
-	if deps.ProfilingController != nil {
-		pb.RegisterProfilingServiceServer(server, NewProfilingService(deps.ProfilingController))
+	if dependencies.ProfilingController != nil {
+		pb.RegisterProfilingServiceServer(server, NewProfilingService(dependencies.ProfilingController))
 	}
 
-	if deps.WatchdogInspector != nil {
-		pb.RegisterWatchdogInspectorServiceServer(server, NewWatchdogInspectorService(deps.WatchdogInspector))
+	if dependencies.WatchdogInspector != nil {
+		pb.RegisterWatchdogInspectorServiceServer(server, NewWatchdogInspectorService(dependencies.WatchdogInspector))
 	}
 }

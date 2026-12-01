@@ -37,10 +37,7 @@ import (
 )
 
 const (
-	// nullableSentinel is the value a write case binds when a nullable field is set.
 	nullableSentinel = "nullable-sentinel"
-
-	// nullableTimestamp is the value a read case returns for a non-NULL integer column.
 	nullableTimestamp int64 = 1700000500
 )
 
@@ -156,37 +153,30 @@ func (r *taskRows) Next(dest []sqldriver.Value) error {
 	return nil
 }
 
-// capturingConnector is a database/sql connector that records the arguments bound to
-// each statement and answers every query with the same canned rows.
 type capturingConnector struct {
 	rows      [][]sqldriver.Value
 	arguments [][]sqldriver.Value
 	mu        sync.Mutex
 }
 
-// capturingConn is one connection opened from a capturingConnector.
 type capturingConn struct {
 	connector *capturingConnector
 }
 
-// capturingRows yields the canned rows of a capturingConnector.
 type capturingRows struct {
 	rows [][]sqldriver.Value
 	next int
 }
 
-// capturingDriver opens connections that share one capturingConnector.
 type capturingDriver struct {
 	connector *capturingConnector
 }
 
-// nullableWriteCase describes one nullable field that a driver write binds.
 type nullableWriteCase struct {
 	write func(ctx context.Context, taskDriver *driver, value *string) error
 	name  string
 }
 
-// nullableReadCase describes one nullable column that a driver read maps into a pointer.
 type nullableReadCase[T comparable] struct {
 	read   func(t *testing.T, taskDriver *driver) *T
 	name   string
@@ -298,13 +288,6 @@ func TestDriver_GetTasksByID(t *testing.T) {
 	assert.Equal(t, []int{3}, argCounts, "one bind variable per requested ID")
 }
 
-// newCapturingDriver builds a SQLite driver over a fake database that answers every
-// query with rows.
-//
-// Takes rows ([][]sqldriver.Value) which every query returns.
-//
-// Returns *driver which runs its statements against the fake.
-// Returns *capturingConnector which records the bound arguments.
 func newCapturingDriver(t *testing.T, rows ...[]sqldriver.Value) (*driver, *capturingConnector) {
 	t.Helper()
 
@@ -315,12 +298,6 @@ func newCapturingDriver(t *testing.T, rows ...[]sqldriver.Value) (*driver, *capt
 	return &driver{queries: dbpkg.New(database)}, connector
 }
 
-// boundArguments runs one write and returns the arguments it bound.
-//
-// Takes write (func) which performs the write under test.
-// Takes value (*string) which is the nullable field value to write.
-//
-// Returns []sqldriver.Value which holds the arguments of the single statement run.
 func boundArguments(t *testing.T, write func(context.Context, *driver, *string) error, value *string) []sqldriver.Value {
 	t.Helper()
 
@@ -332,9 +309,6 @@ func boundArguments(t *testing.T, write func(context.Context, *driver, *string) 
 	return statements[0]
 }
 
-// runNullableWriteCases checks that each case binds nil as NULL and a value as itself.
-//
-// Takes cases ([]nullableWriteCase) which list the writes to check.
 func runNullableWriteCases(t *testing.T, cases []nullableWriteCase) {
 	t.Helper()
 
@@ -355,12 +329,6 @@ func runNullableWriteCases(t *testing.T, cases []nullableWriteCase) {
 	}
 }
 
-// runNullableReadCases checks that each case reads NULL as nil and a value as a pointer
-// to that value.
-//
-// Takes baseRow ([]sqldriver.Value) which is the row the query returns.
-// Takes value (T) which is placed in the column under test for the non-NULL check.
-// Takes cases ([]nullableReadCase[T]) which list the reads to check.
 func runNullableReadCases[T comparable](t *testing.T, baseRow []sqldriver.Value, value T, cases []nullableReadCase[T]) {
 	t.Helper()
 
@@ -389,9 +357,6 @@ func runNullableReadCases[T comparable](t *testing.T, baseRow []sqldriver.Value,
 	}
 }
 
-// nullTaskRow returns a whole task row whose nullable columns are all NULL.
-//
-// Returns []sqldriver.Value which follows the column order of the whole-task queries.
 func nullTaskRow() []sqldriver.Value {
 	return []sqldriver.Value{
 		"task-1", "workflow-1", "test-executor", int64(1), `{}`, `{}`, nil, "PENDING",
@@ -400,11 +365,6 @@ func nullTaskRow() []sqldriver.Value {
 	}
 }
 
-// readTask reads the single task the fake returns through GetTasksByID.
-//
-// Takes taskDriver (*driver) which runs the read.
-//
-// Returns dalcore.TaskRow which is the mapped row.
 func readTask(t *testing.T, taskDriver *driver) dalcore.TaskRow {
 	t.Helper()
 
@@ -414,11 +374,6 @@ func readTask(t *testing.T, taskDriver *driver) dalcore.TaskRow {
 	return rows[0]
 }
 
-// readRecentTask reads the single row the fake returns through ListRecentTasks.
-//
-// Takes taskDriver (*driver) which runs the read.
-//
-// Returns dalcore.RecentTaskRow which is the mapped row.
 func readRecentTask(t *testing.T, taskDriver *driver) dalcore.RecentTaskRow {
 	t.Helper()
 
@@ -428,11 +383,6 @@ func readRecentTask(t *testing.T, taskDriver *driver) dalcore.RecentTaskRow {
 	return rows[0]
 }
 
-// readWorkflowSummary reads the single row the fake returns through ListWorkflowSummary.
-//
-// Takes taskDriver (*driver) which runs the read.
-//
-// Returns dalcore.WorkflowSummaryRow which is the mapped row.
 func readWorkflowSummary(t *testing.T, taskDriver *driver) dalcore.WorkflowSummaryRow {
 	t.Helper()
 

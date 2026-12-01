@@ -134,8 +134,8 @@ func (m *MockTaskDispatcher) IsIdle() bool {
 func (m *MockTaskDispatcher) FailedTasks(_ context.Context) ([]FailedTaskSummary, error) {
 	return nil, nil
 }
-func (m *MockTaskDispatcher) SetBuildTag(_ string) {}
-func (m *MockTaskDispatcher) BuildTag() string     { return "" }
+func (m *MockTaskDispatcher) BeginBuild(_ string) func() { return func() {} }
+func (m *MockTaskDispatcher) BuildTag() string           { return "" }
 
 func (m *MockTaskDispatcher) GetDispatchCallCount() int {
 	m.mu.Lock()

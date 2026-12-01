@@ -14,7 +14,7 @@
     {
       "stage": 1,
       "description": "Template-only change to main.pk, targeted rebuild with only main.pk entry point - hits Tier 1 cache (fast path) because introspection hash discovers all .pk files via tree walk",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["pages/main.pk"],
       "expectTier1Hit": true,
       "expectFastPath": true

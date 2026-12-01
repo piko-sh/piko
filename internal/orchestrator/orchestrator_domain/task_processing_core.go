@@ -722,16 +722,27 @@ func (c *TaskProcessingCore) Stats() ProcessingStats {
 	}
 }
 
-// SetBuildTag sets an optional tag that scopes newly dispatched tasks to a particular
-// build run. Pass an empty string to clear the tag.
+// BeginBuild scopes newly dispatched tasks to one build run until the returned end
+// function is called.
 //
-// Takes tag (string) which is the build tag to assign, or empty to clear.
+// Takes tag (string) which identifies the build run.
 //
-// Safe for concurrent use; protected by buildTagMu.
-func (c *TaskProcessingCore) SetBuildTag(tag string) {
+// Returns func() which ends the scope. It clears the tag only when the tag is still this
+// build's, so ending an older build never untags a newer one, and it is idempotent.
+//
+// Concurrency: The build tag is protected by buildTagMu.
+func (c *TaskProcessingCore) BeginBuild(tag string) func() {
 	c.buildTagMu.Lock()
 	c.buildTag = tag
 	c.buildTagMu.Unlock()
+
+	return sync.OnceFunc(func() {
+		c.buildTagMu.Lock()
+		if c.buildTag == tag {
+			c.buildTag = ""
+		}
+		c.buildTagMu.Unlock()
+	})
 }
 
 // BuildTag returns the current build tag, or empty if none is set.

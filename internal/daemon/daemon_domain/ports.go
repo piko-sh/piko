@@ -25,6 +25,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"piko.sh/piko/internal/analytics/analytics_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -90,14 +91,6 @@ type ServerAdapter interface {
 	// Takes callback (func(address string)) which is invoked with the resolved listen
 	// address.
 	SetOnBound(func(address string))
-}
-
-// RouteProvider defines the contract for services that can mount routes to a Chi router.
-type RouteProvider interface {
-	// MountRoutes registers HTTP routes on the given router.
-	//
-	// Takes router (*chi.Mux) which is the router to add routes to.
-	MountRoutes(router *chi.Mux)
 }
 
 // RouterDependencies groups all dependencies needed to build the HTTP router. This
@@ -239,13 +232,13 @@ type RouterBuilder interface {
 	// BuildRouter constructs an HTTP router with the given configuration and dependencies.
 	//
 	// Takes config (*RouterConfig) which provides the router-specific settings.
-	// Takes deps (RouterDependencies) which groups all router dependencies.
+	// Takes dependencies (RouterDependencies) which groups all router dependencies.
 	//
 	// Returns http.Handler which is the configured router ready to serve requests.
 	// Returns error when router construction fails.
 	BuildRouter(
 		config *RouterConfig,
-		deps RouterDependencies,
+		dependencies RouterDependencies,
 	) (http.Handler, error)
 
 	// Close stops background goroutines owned by the builder. Call when the router is no
@@ -264,13 +257,6 @@ type HTTPHandlerDependencies struct {
 	Templater templater_domain.TemplaterService
 }
 
-// BuildCacheInvalidator defines the contract for a service that holds a build cache which
-// can be invalidated, typically in response to file system changes.
-type BuildCacheInvalidator interface {
-	// InvalidateBuildCache clears any stored build results.
-	InvalidateBuildCache()
-}
-
 // SEOServicePort defines the contract for generating SEO artefacts such as sitemap.xml
 // and robots.txt from a project view. This is an optional dependency; if nil, SEO
 // artefact generation is skipped during hot-reload.
@@ -281,19 +267,6 @@ type SEOServicePort interface {
 	//
 	// Returns error when artefact generation fails.
 	GenerateArtefacts(ctx context.Context, view *seo_dto.ProjectView) error
-}
-
-// RouterManager handles route loading and reloading for hot-reload support. It implements
-// http.Handler and is only used in development modes.
-type RouterManager interface {
-	// ReloadRoutes refreshes the routing configuration from the manifest store.
-	//
-	// Takes store (ManifestStoreView) which provides access to route manifests.
-	//
-	// Returns error when the routes cannot be reloaded.
-	ReloadRoutes(ctx context.Context, store templater_domain.ManifestStoreView) error
-
-	http.Handler
 }
 
 // AssetPipelinePort processes build results to create transformation profiles. It allows
@@ -329,4 +302,15 @@ type SignalNotifier interface {
 	// Returns ctx (context.Context) which is cancelled on shutdown.
 	// Returns cancel (context.CancelFunc) which releases associated resources.
 	NotifyContext(parent context.Context) (ctx context.Context, cancel context.CancelFunc)
+}
+
+// BuildEventSource delivers build notifications to the daemon.
+type BuildEventSource interface {
+	// Subscribe registers a listener for build notifications.
+	//
+	// Takes name (string) which identifies the subscriber.
+	//
+	// Returns <-chan coordinator_domain.BuildNotification which yields notifications.
+	// Returns coordinator_domain.UnsubscribeFunc which must be called to stop them.
+	Subscribe(name string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc)
 }

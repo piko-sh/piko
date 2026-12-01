@@ -47,10 +47,12 @@ func TestExternalComponentResolution_SkippedInProductionMode(t *testing.T) {
 		},
 	}
 
-	assert.Nil(t, ls.resolveExternalComponentDirs(t.Context()),
+	ls.fs = NewMockFileSystem()
+	assert.Nil(t, ls.externalComponentDirs(t.Context()),
 		"production mode must skip external component directory resolution")
-	assert.Nil(t, ls.collectExternalAssetPairs(t.Context()),
-		"production mode must skip external asset pair collection")
+	assert.False(t, ls.runtimeSeedPlan().ExternalSources,
+		"production mode must skip the external component and asset seed")
+	seedExternalAtStartup(t.Context(), ls)
 	assert.False(t, resolverCalled,
 		"production mode must not resolve external component module boundaries (the source is already baked in)")
 }

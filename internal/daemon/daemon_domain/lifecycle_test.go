@@ -48,15 +48,15 @@ func TestStartHTTPServers_StartsMainServer(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), time.Second, fmt.Errorf("test: startHTTPServers exceeded %s timeout", time.Second))
+	ctx, cancel := context.WithTimeoutCause(t.Context(), time.Second, fmt.Errorf("test: startHTTPServers exceeded %s timeout", time.Second))
 	defer cancel()
 
 	servers := service.startHTTPServers(ctx)
@@ -90,7 +90,7 @@ func TestStartHTTPServers_StartsHealthServer_WhenConfigured(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfigWithHealthProbe(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
@@ -98,9 +98,9 @@ func TestStartHTTPServers_StartsHealthServer_WhenConfigured(t *testing.T) {
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), time.Second, fmt.Errorf("test: startHTTPServers health exceeded %s timeout", time.Second))
+	ctx, cancel := context.WithTimeoutCause(t.Context(), time.Second, fmt.Errorf("test: startHTTPServers health exceeded %s timeout", time.Second))
 	defer cancel()
 
 	_ = service.startHTTPServers(ctx)
@@ -139,7 +139,7 @@ func TestStartHTTPServers_SkipsHealthServer_WhenNotConfigured(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.HealthEnabled = false
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
@@ -147,9 +147,9 @@ func TestStartHTTPServers_SkipsHealthServer_WhenNotConfigured(t *testing.T) {
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 100*time.Millisecond, fmt.Errorf("test: SkipsHealthServer timeout"))
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 100*time.Millisecond, fmt.Errorf("test: SkipsHealthServer timeout"))
 	defer cancel()
 
 	servers := service.startHTTPServers(ctx)
@@ -176,15 +176,15 @@ func TestStartServer_UsesConfiguredPort(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.NetworkPort = "9999"
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	_ = service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.Equal(t, ":9999", usedAddress, "Expected address ':9999'")
 }
@@ -213,15 +213,15 @@ func TestStartServer_RetriesOnPortInUse_WhenAutoNextPortEnabled(t *testing.T) {
 	daemonConfig.NetworkPort = "8080"
 	daemonConfig.NetworkAutoNextPort = true
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	err := service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.NoError(t, err, "Unexpected error")
 
@@ -245,15 +245,15 @@ func TestStartServer_FailsImmediately_WhenAutoNextPortDisabled(t *testing.T) {
 	daemonConfig.NetworkPort = "8080"
 	daemonConfig.NetworkAutoNextPort = false
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	err := service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.Error(t, err, "Expected error when port in use and AutoNextPort disabled")
 }
@@ -271,15 +271,15 @@ func TestStartServer_ReturnsError_AfterMaxRetries(t *testing.T) {
 	daemonConfig.NetworkPort = "8080"
 	daemonConfig.NetworkAutoNextPort = true
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	err := service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.Error(t, err, "Expected error after max retries")
 }
@@ -293,15 +293,15 @@ func TestStartServer_ReturnsNil_OnGracefulShutdown(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	err := service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.NoError(t, err, "Expected nil error on graceful shutdown")
 }
@@ -314,15 +314,15 @@ func TestStartServer_ReturnsError_OnInvalidPort(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.NetworkPort = "invalid"
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	err := service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.Error(t, err, "Expected error for invalid port")
 }
@@ -342,15 +342,15 @@ func TestStartHealthServer_StartsOnConfiguredAddress(t *testing.T) {
 	daemonConfig.HealthBindAddress = "0.0.0.0"
 	daemonConfig.HealthPort = "9090"
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.startHealthServer(context.Background())
+	_ = service.startHealthServer(t.Context())
 
 	assert.Equal(t, "0.0.0.0:9090", usedAddress, "Expected address '0.0.0.0:9090'")
 }
@@ -364,15 +364,15 @@ func TestStartHealthServer_ReturnsNil_OnGracefulShutdown(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfigWithHealthProbe(),
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startHealthServer(context.Background())
+	err := service.startHealthServer(t.Context())
 
 	assert.NoError(t, err, "Expected nil error on graceful shutdown")
 }
@@ -387,15 +387,15 @@ func TestStartHealthServer_ReturnsError_OnFailure(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfigWithHealthProbe(),
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startHealthServer(context.Background())
+	err := service.startHealthServer(t.Context())
 
 	assert.Error(t, err, "Expected error on health server failure")
 }
@@ -403,11 +403,11 @@ func TestStartHealthServer_ReturnsError_OnFailure(t *testing.T) {
 func TestWaitForShutdown_ReturnsNil_OnContextDone(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 	servers := runningServers{failed: make(chan error, 1), stopped: make(chan struct{})}
 
 	var wg sync.WaitGroup
@@ -426,16 +426,16 @@ func TestWaitForShutdown_ReturnsNil_OnContextDone(t *testing.T) {
 func TestWaitForShutdown_ReturnsError_OnServerError(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	servers := runningServers{failed: make(chan error, 1), stopped: make(chan struct{})}
 
 	serverErr := errors.New("server error")
 	servers.failed <- serverErr
 
-	result := service.waitForShutdown(context.Background(), getNoopSpan(), servers)
+	result := service.waitForShutdown(t.Context(), getNoopSpan(), servers)
 
 	assert.ErrorIs(t, result, serverErr, "Expected server error")
 }
@@ -443,9 +443,9 @@ func TestWaitForShutdown_ReturnsError_OnServerError(t *testing.T) {
 func TestWaitForShutdown_ReturnsNil_OnStopChan(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	servers := runningServers{failed: make(chan error, 1), stopped: make(chan struct{})}
 
@@ -453,7 +453,7 @@ func TestWaitForShutdown_ReturnsNil_OnStopChan(t *testing.T) {
 	var result error
 
 	wg.Go(func() {
-		result = service.waitForShutdown(context.Background(), getNoopSpan(), servers)
+		result = service.waitForShutdown(t.Context(), getNoopSpan(), servers)
 	})
 
 	close(service.stopChan)
@@ -467,13 +467,13 @@ func TestShutdown_ShutsDownMainServer(t *testing.T) {
 
 	mockServer := &MockServerAdapter{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server: mockServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.shutdown(context.Background())
+	_ = service.shutdown(t.Context())
 
 	assert.Positive(t, mockServer.ShutdownCallCount.Load(),
 		"Expected Shutdown to be called on main server")
@@ -484,13 +484,13 @@ func TestShutdown_ShutsDownHealthServer(t *testing.T) {
 
 	mockHealthServer := &MockServerAdapter{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		HealthServer: mockHealthServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.shutdown(context.Background())
+	_ = service.shutdown(t.Context())
 
 	assert.Positive(t, mockHealthServer.ShutdownCallCount.Load(),
 		"Expected Shutdown to be called on health server")
@@ -506,13 +506,13 @@ func TestShutdown_ReturnsMainServerError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server: mockServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.shutdown(context.Background())
+	err := service.shutdown(t.Context())
 
 	assert.ErrorIs(t, err, shutdownErr, "Expected main server error")
 }
@@ -531,14 +531,14 @@ func TestShutdown_ReturnsNil_OnSuccess(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server:       mockServer,
 		HealthServer: mockHealthServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.shutdown(context.Background())
+	err := service.shutdown(t.Context())
 
 	assert.NoError(t, err, "Expected nil error")
 }
@@ -548,13 +548,13 @@ func TestShouldStartHealthServer_ReturnsTrue_WhenFullyConfigured(t *testing.T) {
 
 	mockHealthServer := &MockServerAdapter{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfigWithHealthProbe(),
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	result := service.shouldStartHealthServer()
 
@@ -569,13 +569,13 @@ func TestShouldStartHealthServer_ReturnsFalse_WhenDisabled(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.HealthEnabled = false
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	result := service.shouldStartHealthServer()
 
@@ -585,13 +585,13 @@ func TestShouldStartHealthServer_ReturnsFalse_WhenDisabled(t *testing.T) {
 func TestShouldStartHealthServer_ReturnsFalse_WhenServerNil(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfigWithHealthProbe(),
 		HealthServer: nil,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	result := service.shouldStartHealthServer()
 
@@ -603,13 +603,13 @@ func TestShouldStartHealthServer_ReturnsFalse_WhenRouterNil(t *testing.T) {
 
 	mockHealthServer := &MockServerAdapter{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfigWithHealthProbe(),
 		HealthServer: mockHealthServer,
 		HealthRouter: nil,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	result := service.shouldStartHealthServer()
 
@@ -621,7 +621,7 @@ func TestHandleServerError_ReturnsNil_ForNilError(t *testing.T) {
 
 	service := &daemonService{}
 
-	result := service.handleServerError(context.Background(), getNoopSpan(), nil)
+	result := service.handleServerError(t.Context(), getNoopSpan(), nil)
 
 	assert.NoError(t, result, "Expected nil for nil error")
 }
@@ -631,7 +631,7 @@ func TestHandleServerError_ReturnsNil_ForServerClosed(t *testing.T) {
 
 	service := &daemonService{}
 
-	result := service.handleServerError(context.Background(), getNoopSpan(), http.ErrServerClosed)
+	result := service.handleServerError(t.Context(), getNoopSpan(), http.ErrServerClosed)
 
 	assert.NoError(t, result, "Expected nil for ErrServerClosed")
 }
@@ -642,7 +642,7 @@ func TestHandleServerError_ReturnsError_ForOtherErrors(t *testing.T) {
 	service := &daemonService{}
 	otherErr := errors.New("some other error")
 
-	result := service.handleServerError(context.Background(), getNoopSpan(), otherErr)
+	result := service.handleServerError(t.Context(), getNoopSpan(), otherErr)
 
 	assert.ErrorIs(t, result, otherErr, "Expected error to be passed through")
 }
@@ -661,10 +661,10 @@ func getNoopSpan() trace.Span {
 	return span
 }
 
-func mustBuildDaemonService(t *testing.T, deps *DaemonServiceDeps) *daemonService {
+func mustBuildDaemonService(t *testing.T, dependencies *DaemonServiceDependencies) *daemonService {
 	t.Helper()
 
-	service := NewService(context.Background(), deps)
+	service := NewService(dependencies)
 	ds, ok := service.(*daemonService)
 	require.Truef(t, ok, "expected *daemonService, got %T", service)
 	return ds
@@ -774,7 +774,7 @@ func TestHandleServerListenResult_Success_ReturnsNil(t *testing.T) {
 
 	service := &daemonService{}
 
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), nil, ":8080", true, 1, serverKindMain)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), nil, ":8080", true, 1, serverKindMain)
 
 	assert.NoError(t, err, "handleServerListenResult should return nil on success")
 }
@@ -784,7 +784,7 @@ func TestHandleServerListenResult_ServerClosed_ReturnsNil(t *testing.T) {
 
 	service := &daemonService{}
 
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), http.ErrServerClosed, ":8080", true, 1, serverKindMain)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), http.ErrServerClosed, ":8080", true, 1, serverKindMain)
 
 	assert.NoError(t, err, "handleServerListenResult should return nil for ErrServerClosed")
 }
@@ -795,7 +795,7 @@ func TestHandleServerListenResult_PortInUse_WithAutoNext_ReturnsContinueRetry(t 
 	service := &daemonService{}
 
 	portErr := newPortInUseError()
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), portErr, ":8080", true, 1, serverKindMain)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), portErr, ":8080", true, 1, serverKindMain)
 
 	assert.ErrorIs(t, err, errContinueRetry,
 		"handleServerListenResult should return errContinueRetry when port in use with autoNextPort")
@@ -807,7 +807,7 @@ func TestHandleServerListenResult_PortInUse_WithoutAutoNext_ReturnsError(t *test
 	service := &daemonService{}
 
 	portErr := newPortInUseError()
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), portErr, ":8080", false, 1, serverKindMain)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), portErr, ":8080", false, 1, serverKindMain)
 
 	assert.Error(t, err, "handleServerListenResult should return error when port in use without autoNextPort")
 }
@@ -818,7 +818,7 @@ func TestHandleServerListenResult_OtherError_ReturnsError(t *testing.T) {
 	service := &daemonService{}
 
 	otherErr := errors.New("some other error")
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), otherErr, ":8080", true, 1, serverKindMain)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), otherErr, ":8080", true, 1, serverKindMain)
 
 	assert.ErrorIs(t, err, otherErr, "handleServerListenResult should return the original error")
 }
@@ -832,15 +832,15 @@ func TestRunDaemonMain_GracefulShutdown(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.runDaemonMain(context.Background())
+	err := service.runDaemonMain(t.Context())
 
 	assert.NoError(t, err, "expected nil error on graceful shutdown")
 }
@@ -855,15 +855,15 @@ func TestRunDaemonMain_PropagatesServerError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.runDaemonMain(context.Background())
+	err := service.runDaemonMain(t.Context())
 
 	assert.ErrorIs(t, err, serverErr, "expected server error")
 }
@@ -882,17 +882,17 @@ func TestRunDaemonMain_StopsOnStopChan(t *testing.T) {
 		}
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.runDaemonMain(context.Background())
+		done <- service.runDaemonMain(t.Context())
 	}()
 
 	time.Sleep(50 * time.Millisecond)
@@ -912,7 +912,7 @@ func TestReportNoHealthPortAvailable_ReturnsError(t *testing.T) {
 
 	service := &daemonService{}
 
-	err := service.reportNoHealthPortAvailable(context.Background(), getNoopSpan(), 9090)
+	err := service.reportNoHealthPortAvailable(t.Context(), getNoopSpan(), 9090)
 
 	require.Error(t, err, "expected error")
 	assert.ErrorContains(t, err, "health server", "expected error to mention 'health server'")
@@ -924,7 +924,7 @@ func TestReportNoPortAvailable_ReturnsError(t *testing.T) {
 
 	service := &daemonService{}
 
-	err := service.reportNoPortAvailable(context.Background(), getNoopSpan(), 8080)
+	err := service.reportNoPortAvailable(t.Context(), getNoopSpan(), 8080)
 
 	require.Error(t, err, "expected error")
 	assert.ErrorContains(t, err, "8080", "expected error to mention port 8080")
@@ -938,15 +938,15 @@ func TestStartHealthServer_ReturnsError_OnInvalidPort(t *testing.T) {
 	daemonConfig := testDaemonConfigWithHealthProbe()
 	daemonConfig.HealthPort = "invalid"
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startHealthServer(context.Background())
+	err := service.startHealthServer(t.Context())
 
 	assert.Error(t, err, "expected error for invalid health port")
 }
@@ -974,15 +974,15 @@ func TestStartHealthServer_RetriesOnPortInUse_WhenAutoNextPortEnabled(t *testing
 	daemonConfig := testDaemonConfigWithHealthProbe()
 	daemonConfig.HealthAutoNextPort = true
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		HealthServer: mockHealthServer,
 		HealthRouter: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startHealthServer(context.Background())
+	err := service.startHealthServer(t.Context())
 
 	assert.NoError(t, err, "expected nil error after retry")
 
@@ -999,11 +999,11 @@ func TestHandleServerPortInUse_HealthServerKind(t *testing.T) {
 	service := &daemonService{}
 	portErr := newPortInUseError()
 
-	err := service.handleServerPortInUse(context.Background(), getNoopSpan(), portErr, "127.0.0.1:9090", true, 0, serverKindHealth)
+	err := service.handleServerPortInUse(t.Context(), getNoopSpan(), portErr, "127.0.0.1:9090", true, 0, serverKindHealth)
 
 	assert.ErrorIs(t, err, errContinueRetry, "expected errContinueRetry")
 
-	err = service.handleServerPortInUse(context.Background(), getNoopSpan(), portErr, "127.0.0.1:9090", false, 0, serverKindHealth)
+	err = service.handleServerPortInUse(t.Context(), getNoopSpan(), portErr, "127.0.0.1:9090", false, 0, serverKindHealth)
 
 	assert.Error(t, err, "expected error when autoNextPort is disabled")
 	assert.NotErrorIs(t, err, errContinueRetry,
@@ -1027,14 +1027,14 @@ func TestShutdownServers_BothFail_ReturnsMainError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server:       mockServer,
 		HealthServer: mockHealthServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.shutdown(context.Background())
+	err := service.shutdown(t.Context())
 
 	assert.ErrorIs(t, err, mainErr, "expected main server error")
 }
@@ -1055,14 +1055,14 @@ func TestShutdown_ReturnsHealthServerError_WhenMainSucceeds(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server:       mockServer,
 		HealthServer: mockHealthServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.shutdown(context.Background())
+	err := service.shutdown(t.Context())
 
 	assert.ErrorIs(t, err, healthErr, "expected health server error")
 }
@@ -1072,7 +1072,7 @@ func TestHandleServerListenResult_HealthKind_Success(t *testing.T) {
 
 	service := &daemonService{}
 
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), http.ErrServerClosed, "127.0.0.1:9090", false, 0, serverKindHealth)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), http.ErrServerClosed, "127.0.0.1:9090", false, 0, serverKindHealth)
 
 	assert.NoError(t, err, "expected nil for health server graceful close")
 }
@@ -1083,7 +1083,7 @@ func TestHandleServerListenResult_HealthKind_OtherError(t *testing.T) {
 	service := &daemonService{}
 	otherErr := errors.New("health server error")
 
-	err := service.handleServerListenResult(context.Background(), getNoopSpan(), otherErr, "127.0.0.1:9090", false, 0, serverKindHealth)
+	err := service.handleServerListenResult(t.Context(), getNoopSpan(), otherErr, "127.0.0.1:9090", false, 0, serverKindHealth)
 
 	assert.ErrorIs(t, err, otherErr, "expected original error")
 }
@@ -1097,15 +1097,15 @@ func TestStartMainServer_GracefulShutdown(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startMainServer(context.Background())
+	err := service.startMainServer(t.Context())
 
 	assert.NoError(t, err, "expected nil error on graceful shutdown")
 }
@@ -1120,15 +1120,15 @@ func TestStartMainServer_PropagatesError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.startMainServer(context.Background())
+	err := service.startMainServer(t.Context())
 
 	assert.ErrorIs(t, err, serverErr, "expected server error")
 }
@@ -1164,7 +1164,7 @@ func TestStartMainServer_PassesUnwrappedHandlerRegardlessOfTLS(t *testing.T) {
 			routerReached := false
 			requestCtxAttached := false
 			otelExtracted := false
-			deps := &DaemonServiceDeps{
+			dependencies := &DaemonServiceDependencies{
 				DaemonConfig: daemonConfig,
 				Server:       mockServer,
 				FinalRouter: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1177,9 +1177,9 @@ func TestStartMainServer_PassesUnwrappedHandlerRegardlessOfTLS(t *testing.T) {
 				}),
 			}
 
-			service := mustBuildDaemonService(t, deps)
+			service := mustBuildDaemonService(t, dependencies)
 
-			_ = service.startMainServer(context.Background())
+			_ = service.startMainServer(t.Context())
 
 			require.NotNil(t, receivedHandler, "expected handler to be set")
 			assert.IsType(t, http.HandlerFunc(nil), receivedHandler,
@@ -1217,14 +1217,14 @@ func TestShutdown_SignalsDrainBeforeShuttingDown(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server:         mockServer,
 		DrainSignaller: drainSignaller,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.shutdown(context.Background())
+	_ = service.shutdown(t.Context())
 
 	assert.Greater(t, drainSignaller.SignalDrainCallCount.Load(), int64(0))
 }
@@ -1238,16 +1238,16 @@ func TestShutdown_WaitsDrainDelay(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.ShutdownDrainDelay = 200 * time.Millisecond
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   daemonConfig,
 		Server:         mockServer,
 		DrainSignaller: drainSignaller,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	start := time.Now()
-	_ = service.shutdown(context.Background())
+	_ = service.shutdown(t.Context())
 	elapsed := time.Since(start)
 
 	assert.GreaterOrEqual(t, elapsed, 150*time.Millisecond, "expected shutdown to wait at least ~200ms for drain delay")
@@ -1277,14 +1277,14 @@ func TestShutdown_HealthServerShutsDownAfterMainServer(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server:       mockServer,
 		HealthServer: mockHealthServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.shutdown(context.Background())
+	_ = service.shutdown(t.Context())
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -1302,16 +1302,16 @@ func TestShutdown_SkipsDrainDelay_WhenZero(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.ShutdownDrainDelay = 0
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   daemonConfig,
 		Server:         mockServer,
 		DrainSignaller: drainSignaller,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	start := time.Now()
-	_ = service.shutdown(context.Background())
+	_ = service.shutdown(t.Context())
 	elapsed := time.Since(start)
 
 	assert.Less(t, elapsed, 50*time.Millisecond, "expected no drain delay when set to 0")
@@ -1323,15 +1323,15 @@ func TestShutdown_NoPanic_WhenDrainSignallerNil(t *testing.T) {
 
 	mockServer := &MockServerAdapter{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server:         mockServer,
 		DrainSignaller: nil,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	assert.NotPanics(t, func() {
-		_ = service.shutdown(context.Background())
+		_ = service.shutdown(t.Context())
 	})
 }
 
@@ -1344,15 +1344,15 @@ func TestShutdown_DrainWaitRespectsContextDeadline(t *testing.T) {
 	daemonConfig := testDaemonConfig()
 	daemonConfig.ShutdownDrainDelay = 10 * time.Second
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   daemonConfig,
 		Server:         mockServer,
 		DrainSignaller: drainSignaller,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 100*time.Millisecond,
+	ctx, cancel := context.WithTimeoutCause(t.Context(), 100*time.Millisecond,
 		fmt.Errorf("test: short context deadline for drain"))
 	defer cancel()
 
@@ -1400,7 +1400,7 @@ func TestLaunchAuxiliaryKeepsTheDaemonRunning(t *testing.T) {
 			var running sync.WaitGroup
 			settled := make(chan struct{})
 
-			service.launchAuxiliary(context.Background(), &running, "test.auxiliary", testCase.run, settled)
+			service.launchAuxiliary(t.Context(), &running, "test.auxiliary", testCase.run, settled)
 
 			running.Wait()
 			waitClosed(t, settled, "the auxiliary gate must open even when the server failed, "+
@@ -1428,16 +1428,16 @@ func TestLaunchReportsAFatalFailureOnce(t *testing.T) {
 	service := &daemonService{}
 	servers := runningServers{failed: make(chan error, 1), stopped: make(chan struct{})}
 
-	_, abort := context.WithCancelCause(context.Background())
+	_, abort := context.WithCancelCause(t.Context())
 
 	var running sync.WaitGroup
 
-	service.launch(context.Background(), &running, servers, abort, "test.main", func() error {
+	service.launch(t.Context(), &running, servers, abort, "test.main", func() error {
 		return errors.New("address already in use")
 	})
 	running.Wait()
 
-	service.launch(context.Background(), &running, servers, abort, "test.main", func() error {
+	service.launch(t.Context(), &running, servers, abort, "test.main", func() error {
 		return errors.New("a second, later failure")
 	})
 	running.Wait()
@@ -1466,15 +1466,15 @@ func TestStartServer_UsesConfiguredLoopback(t *testing.T) {
 	daemonConfig.NetworkPort = "9999"
 	daemonConfig.NetworkBindAddress = "127.0.0.1"
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: daemonConfig,
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.startServer(context.Background(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
+	_ = service.startServer(t.Context(), http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }))
 
 	assert.Equal(t, "127.0.0.1:9999", usedAddress, "Expected address ':9999'")
 }

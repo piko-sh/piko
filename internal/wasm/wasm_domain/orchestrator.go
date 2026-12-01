@@ -724,7 +724,7 @@ func (o *Orchestrator) dynamicRenderInterpret(
 	request *wasm_dto.DynamicRenderRequest,
 	genResp *wasm_dto.GenerateFromSourcesResponse,
 ) (*wasm_dto.InterpretResponse, *wasm_dto.DynamicRenderResponse) {
-	pageArtefact, packagePath, deps := findPageArtefactForURL(genResp.Artefacts, genResp.Manifest, request.RequestURL, request.ModuleName)
+	pageArtefact, packagePath, dependencies := findPageArtefactForURL(genResp.Artefacts, genResp.Manifest, request.RequestURL, request.ModuleName)
 	if pageArtefact == nil {
 		dynamicRenderErrorCount.Add(ctx, 1)
 		return nil, newDynamicRenderErrorResponse(fmt.Sprintf("no page found for URL: %s", request.RequestURL), nil)
@@ -734,7 +734,7 @@ func (o *Orchestrator) dynamicRenderInterpret(
 	interpResp, err := o.interpreter.Interpret(ctx, &wasm_dto.InterpretRequest{
 		GeneratedCode: pageArtefact.Content,
 		PackagePath:   packagePath,
-		Dependencies:  deps,
+		Dependencies:  dependencies,
 		RequestURL:    request.RequestURL,
 		Props:         request.Props,
 	})

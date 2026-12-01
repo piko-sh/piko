@@ -13,7 +13,7 @@
     {
       "stage": 1,
       "description": "Template change to badge.pk - should rebuild badge + sidebar (direct importer) + home (transitive importer), NOT about",
-      "useTargetedRebuild": true,
+      "useSubsetBuild": true,
       "targetedEntryPoints": ["partials/badge.pk", "partials/sidebar.pk", "pages/home.pk"],
       "expectTier1Hit": true,
       "expectFastPath": true,

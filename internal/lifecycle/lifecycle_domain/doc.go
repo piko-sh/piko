@@ -16,10 +16,13 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package lifecycle_domain orchestrates the bridge between build-time operations and
-// runtime execution, defining port interfaces (FileSystemWatcher, RouterReloadNotifier,
-// InterpretedBuildOrchestrator) and coordinating file watching, build notifications,
-// asset pipeline processing, and router hot-reload.
+// Package lifecycle_domain watches project sources, seeds assets and publishes rebuilds.
+//
+// Production serving skips source discovery and file watching. During development the
+// watcher tracks the configured source directories, including email and PDF templates.
+//
+// [GenerationPublisher] serialises interpreted updates and notifies browsers after a
+// successful commit. [AssetSeeder] sends artefacts to the build or runtime [SeedSink].
 //
 // # Asset processing
 //

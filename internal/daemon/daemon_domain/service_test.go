@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -33,6 +32,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 )
@@ -40,9 +40,9 @@ import (
 func TestNewService_DefaultsToFallbackSignalNotifier(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	assert.NotNil(t, service.signalNotifier,
 		"Expected signalNotifier to be set to fallback when nil provided")
@@ -53,11 +53,11 @@ func TestNewService_UsesProvidedSignalNotifier(t *testing.T) {
 
 	mockNotifier := NewMockSignalNotifier()
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		SignalNotifier: mockNotifier,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	assert.Same(t, mockNotifier, service.signalNotifier,
 		"Expected service to use provided signal notifier")
@@ -66,9 +66,9 @@ func TestNewService_UsesProvidedSignalNotifier(t *testing.T) {
 func TestNewService_InitialisesStopChannel(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	assert.NotNil(t, service.stopChan, "Expected stopChan to be initialised")
 }
@@ -76,11 +76,11 @@ func TestNewService_InitialisesStopChannel(t *testing.T) {
 func TestStop_ClosesStopChannel(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err := service.Stop(context.Background())
+	err := service.Stop(t.Context())
 
 	assert.NoError(t, err, "Unexpected error")
 
@@ -95,13 +95,13 @@ func TestStop_ClosesStopChannel(t *testing.T) {
 func TestStop_IsIdempotent(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	err1 := service.Stop(context.Background())
-	err2 := service.Stop(context.Background())
-	err3 := service.Stop(context.Background())
+	err1 := service.Stop(t.Context())
+	err2 := service.Stop(t.Context())
+	err3 := service.Stop(t.Context())
 
 	assert.NoError(t, err1, "Expected Stop to be idempotent without errors")
 	assert.NoError(t, err2, "Expected Stop to be idempotent without errors")
@@ -117,13 +117,13 @@ func TestStop_CallsServerShutdown(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		Server: mockServer,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.Stop(context.Background())
+	_ = service.Stop(t.Context())
 
 	assert.Positive(t, mockServer.ShutdownCallCount.Load(), "Expected server Shutdown to be called")
 }
@@ -133,18 +133,18 @@ func TestHandleBuildNotifications_IgnoresNilResult(t *testing.T) {
 
 	mockSEO := &MockSEOService{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		SEOService: mockSEO,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	notification := coordinator_domain.BuildNotification{
 		CausationID: "test",
 		Result:      nil,
 	}
 
-	service.processNotification(context.Background(), &notification)
+	service.processNotification(t.Context(), &notification)
 
 	assert.Zero(t, mockSEO.GenerateArtefactsCallCount.Load(),
 		"Expected GenerateArtefacts NOT to be called for nil result")
@@ -153,23 +153,23 @@ func TestHandleBuildNotifications_IgnoresNilResult(t *testing.T) {
 func TestProcessSEOArtefacts_Skips_WhenSEOServiceNil(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 
-	service.processSEOArtefacts(result)
+	service.processSEOArtefacts(t.Context(), result, coordinator_dto.BuildGeneration{})
 }
 
 func TestSubscribeToCoordinator_ReturnsNoOp_WhenCoordinatorNil(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	unsubscribe := service.subscribeToCoordinator(context.Background())
+	unsubscribe := service.subscribeToCoordinator(t.Context())
 
 	unsubscribe()
 }
@@ -179,11 +179,11 @@ func TestSubscribeToCoordinator_SubscribesToCoordinator(t *testing.T) {
 
 	mockCoordinator := &coordinator_domain.MockCoordinatorService{}
 
-	deps := &DaemonServiceDeps{
-		CoordinatorService: mockCoordinator,
+	dependencies := &DaemonServiceDependencies{
+		BuildEvents: mockCoordinator,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	ctx := t.Context()
 
@@ -204,9 +204,7 @@ func TestProcessNotification_CallsSEO_WhenResultPresent(t *testing.T) {
 		},
 	}
 
-	service := &daemonService{
-		seoService: mockSEO,
-	}
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{SEOService: mockSEO})
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 
@@ -215,7 +213,7 @@ func TestProcessNotification_CallsSEO_WhenResultPresent(t *testing.T) {
 		Result:      result,
 	}
 
-	service.processNotification(context.Background(), &notification)
+	service.processNotification(t.Context(), &notification)
 
 	select {
 	case <-done:
@@ -233,14 +231,14 @@ func TestProcessNotification_SkipsSEO_ForTargetedBuilds(t *testing.T) {
 			return nil
 		},
 	}
-	service := &daemonService{seoService: mockSEO}
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{SEOService: mockSEO})
 
-	service.processNotification(context.Background(), &coordinator_domain.BuildNotification{
+	service.processNotification(t.Context(), &coordinator_domain.BuildNotification{
 		CausationID: "targeted:pages/about.pk",
 		Result:      &annotator_dto.ProjectAnnotationResult{},
 		Targeted:    true,
 	})
-	service.seoWg.Wait()
+	service.seo.stop(errSEOGenerationStopped)
 
 	assert.Zero(t, mockSEO.GenerateArtefactsCallCount.Load(),
 		"a targeted result covers only the rebuilt components, so it must not regenerate the sitemap")
@@ -257,13 +255,11 @@ func TestProcessSEOArtefacts_CallsService_WhenPresent(t *testing.T) {
 		},
 	}
 
-	service := &daemonService{
-		seoService: mockSEO,
-	}
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{SEOService: mockSEO})
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 
-	service.processSEOArtefacts(result)
+	service.processSEOArtefacts(t.Context(), result, coordinator_dto.BuildGeneration{})
 
 	select {
 	case <-done:
@@ -284,13 +280,11 @@ func TestProcessSEOArtefacts_HandlesError_WhenServiceFails(t *testing.T) {
 		},
 	}
 
-	service := &daemonService{
-		seoService: mockSEO,
-	}
+	service := mustBuildDaemonService(t, &DaemonServiceDependencies{SEOService: mockSEO})
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 
-	service.processSEOArtefacts(result)
+	service.processSEOArtefacts(t.Context(), result, coordinator_dto.BuildGeneration{})
 
 	select {
 	case <-done:
@@ -303,13 +297,13 @@ func TestProcessSEOArtefacts_HandlesError_WhenServiceFails(t *testing.T) {
 func TestHandleBuildNotifications_StopsOnContextDone(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	notifications := make(chan coordinator_domain.BuildNotification, 10)
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -335,13 +329,13 @@ func TestHandleBuildNotifications_StopsOnContextDone(t *testing.T) {
 func TestHandleBuildNotifications_StopsOnChannelClose(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	notifications := make(chan coordinator_domain.BuildNotification, 10)
 
-	ctx := context.Background()
+	ctx := t.Context()
 
 	var wg sync.WaitGroup
 	wg.Go(func() {
@@ -371,11 +365,11 @@ func TestGetHandler_ReturnsFinalRouter(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	})
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		FinalRouter: expectedRouter,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	handler := service.GetHandler()
 	require.NotNil(t, handler, "expected non-nil handler")
@@ -397,18 +391,18 @@ func TestRunDev_GracefulShutdown(t *testing.T) {
 		}
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   testDaemonConfig(),
 		Server:         mockServer,
 		FinalRouter:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 		SignalNotifier: notifier,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.RunDev(context.Background())
+		done <- service.RunDev(t.Context())
 	}()
 
 	select {
@@ -439,18 +433,18 @@ func TestRunDev_ServerError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   testDaemonConfig(),
 		Server:         mockServer,
 		FinalRouter:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 		SignalNotifier: notifier,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.RunDev(context.Background())
+		done <- service.RunDev(t.Context())
 	}()
 
 	select {
@@ -477,19 +471,19 @@ func TestRunDev_SubscribesToCoordinator(t *testing.T) {
 		}
 	}
 
-	deps := &DaemonServiceDeps{
-		DaemonConfig:       testDaemonConfig(),
-		Server:             mockServer,
-		FinalRouter:        http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
-		SignalNotifier:     notifier,
-		CoordinatorService: mockCoordinator,
+	dependencies := &DaemonServiceDependencies{
+		DaemonConfig:   testDaemonConfig(),
+		Server:         mockServer,
+		FinalRouter:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
+		SignalNotifier: notifier,
+		BuildEvents:    mockCoordinator,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.RunDev(context.Background())
+		done <- service.RunDev(t.Context())
 	}()
 
 	subscribed := waitForCondition(2*time.Second, func() bool {
@@ -522,18 +516,18 @@ func TestRunProd_GracefulShutdown(t *testing.T) {
 		}
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   testDaemonConfig(),
 		Server:         mockServer,
 		FinalRouter:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 		SignalNotifier: notifier,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.RunProd(context.Background())
+		done <- service.RunProd(t.Context())
 	}()
 
 	select {
@@ -564,18 +558,18 @@ func TestRunProd_ServerError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   testDaemonConfig(),
 		Server:         mockServer,
 		FinalRouter:    http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 		SignalNotifier: notifier,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.RunProd(context.Background())
+		done <- service.RunProd(t.Context())
 	}()
 
 	select {
@@ -601,7 +595,7 @@ func TestRunProd_DisablesWatchMode(t *testing.T) {
 
 	watchMode := true
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig:   testDaemonConfig(),
 		WatchMode:      &watchMode,
 		Server:         mockServer,
@@ -609,11 +603,11 @@ func TestRunProd_DisablesWatchMode(t *testing.T) {
 		SignalNotifier: notifier,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	done := make(chan error, 1)
 	go func() {
-		done <- service.RunProd(context.Background())
+		done <- service.RunProd(t.Context())
 	}()
 
 	select {
@@ -642,15 +636,15 @@ func TestLaunchDaemonProcess_ReturnsErrChan(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	errChan := service.launchDaemonProcess(context.Background())
+	errChan := service.launchDaemonProcess(t.Context())
 	require.NotNil(t, errChan, "expected non-nil error channel")
 
 	select {
@@ -672,15 +666,15 @@ func TestLaunchDaemonProcess_PropagatesServerError(t *testing.T) {
 		},
 	}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		DaemonConfig: testDaemonConfig(),
 		Server:       mockServer,
 		FinalRouter:  http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200) }),
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	errChan := service.launchDaemonProcess(context.Background())
+	errChan := service.launchDaemonProcess(t.Context())
 
 	select {
 	case err := <-errChan:
@@ -693,12 +687,12 @@ func TestLaunchDaemonProcess_PropagatesServerError(t *testing.T) {
 func TestAwaitShutdownDev_ContextCancelled(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 	serverErrChan := make(chan error, 1)
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 
 	var wg sync.WaitGroup
 	var result error
@@ -716,15 +710,15 @@ func TestAwaitShutdownDev_ContextCancelled(t *testing.T) {
 func TestAwaitShutdownDev_ServerError(t *testing.T) {
 	t.Parallel()
 
-	deps := &DaemonServiceDeps{}
+	dependencies := &DaemonServiceDependencies{}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
 	serverErr := errors.New("server failed")
 	serverErrChan := make(chan error, 1)
 	serverErrChan <- serverErr
 
-	result := service.awaitShutdownDev(context.Background(), getNoopSpan(), serverErrChan)
+	result := service.awaitShutdownDev(t.Context(), getNoopSpan(), serverErrChan)
 
 	assert.ErrorIs(t, result, serverErr, "expected server error")
 }
@@ -736,7 +730,7 @@ func TestMockSignalNotifier_WasTriggered(t *testing.T) {
 
 	assert.False(t, notifier.WasTriggered(), "expected WasTriggered=false before trigger")
 
-	notifier.NotifyContext(context.Background())
+	notifier.NotifyContext(t.Context())
 	notifier.Trigger()
 
 	assert.True(t, notifier.WasTriggered(), "expected WasTriggered=true after trigger")
@@ -747,7 +741,7 @@ func TestMockSignalNotifier_Reset(t *testing.T) {
 
 	notifier := NewMockSignalNotifier()
 
-	notifier.NotifyContext(context.Background())
+	notifier.NotifyContext(t.Context())
 	notifier.Trigger()
 	notifier.Reset()
 
@@ -759,112 +753,19 @@ func TestStop_StopsOrchestratorService(t *testing.T) {
 
 	mockOrchestrator := &orchestrator_domain.MockOrchestratorService{}
 
-	deps := &DaemonServiceDeps{
+	dependencies := &DaemonServiceDependencies{
 		OrchestratorService: mockOrchestrator,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	_ = service.Stop(context.Background())
+	_ = service.Stop(t.Context())
 
 	assert.Positive(t, mockOrchestrator.StopCallCount.Load(),
 		"expected orchestrator Stop() to be called")
 }
 
-func TestNewService_DefaultsSEOSemaphoreCapacity(t *testing.T) {
-	t.Parallel()
-
-	deps := &DaemonServiceDeps{}
-
-	service := mustBuildDaemonService(t, deps)
-
-	require.NotNil(t, service.seoSemaphore, "expected SEO semaphore to be initialised")
-
-	assert.Positive(t, cap(service.seoSemaphore), "expected positive default semaphore capacity")
-}
-
-func TestNewService_HonoursMaxConcurrentSEOJobsConfig(t *testing.T) {
-	t.Parallel()
-
-	cfg := testDaemonConfig()
-	cfg.MaxConcurrentSEOJobs = 3
-
-	deps := &DaemonServiceDeps{
-		DaemonConfig: cfg,
-	}
-
-	service := mustBuildDaemonService(t, deps)
-
-	assert.Equal(t, 3, cap(service.seoSemaphore), "expected semaphore capacity 3")
-}
-
-func TestProcessSEOArtefacts_BoundsConcurrencyToSemaphoreCapacity(t *testing.T) {
-	t.Parallel()
-
-	const burst = 8
-	const slots = 2
-
-	release := make(chan struct{})
-	var inFlight atomic.Int64
-	var peak atomic.Int64
-
-	mockSEO := &MockSEOService{
-		GenerateArtefactsFunc: func(_ context.Context, _ *seo_dto.ProjectView) error {
-			current := inFlight.Add(1)
-			defer inFlight.Add(-1)
-
-			for {
-				existing := peak.Load()
-				if current <= existing || peak.CompareAndSwap(existing, current) {
-					break
-				}
-			}
-
-			<-release
-			return nil
-		},
-	}
-
-	cfg := testDaemonConfig()
-	cfg.MaxConcurrentSEOJobs = slots
-
-	deps := &DaemonServiceDeps{
-		DaemonConfig: cfg,
-		SEOService:   mockSEO,
-	}
-
-	service := mustBuildDaemonService(t, deps)
-
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for range burst {
-			service.processSEOArtefacts(&annotator_dto.ProjectAnnotationResult{})
-		}
-	}()
-
-	filled := waitForCondition(2*time.Second, func() bool {
-		return inFlight.Load() >= int64(slots)
-	})
-	require.True(t, filled, "timed out waiting for semaphore to fill")
-
-	close(release)
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		require.Fail(t, "processSEOArtefacts loop did not return")
-	}
-
-	service.seoWg.Wait()
-
-	assert.LessOrEqualf(t, peak.Load(), int64(slots), "expected peak in-flight <= %d", slots)
-
-	assert.Equalf(t, int64(burst), mockSEO.GenerateArtefactsCallCount.Load(),
-		"expected %d generate calls", burst)
-}
-
-func TestProcessSEOArtefacts_SkipsWhenSEOContextCancelled(t *testing.T) {
+func TestProcessSEOArtefacts_SkipsOnceSEOGenerationHasStopped(t *testing.T) {
 	t.Parallel()
 
 	mockSEO := &MockSEOService{
@@ -873,24 +774,18 @@ func TestProcessSEOArtefacts_SkipsWhenSEOContextCancelled(t *testing.T) {
 		},
 	}
 
-	cfg := testDaemonConfig()
-	cfg.MaxConcurrentSEOJobs = 1
-
-	deps := &DaemonServiceDeps{
-		DaemonConfig: cfg,
+	dependencies := &DaemonServiceDependencies{
+		DaemonConfig: testDaemonConfig(),
 		SEOService:   mockSEO,
 	}
 
-	service := mustBuildDaemonService(t, deps)
+	service := mustBuildDaemonService(t, dependencies)
 
-	service.seoSemaphore <- struct{}{}
+	service.seo.stop(errSEOGenerationStopped)
 
-	service.seoCancel(errors.New("test: cancelling SEO context"))
-
-	service.processSEOArtefacts(&annotator_dto.ProjectAnnotationResult{})
-
-	service.releaseSEOSlot()
+	service.processSEOArtefacts(t.Context(), &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{})
+	service.seo.stop(errSEOGenerationStopped)
 
 	assert.Zero(t, mockSEO.GenerateArtefactsCallCount.Load(),
-		"expected GenerateArtefacts NOT to be called when context cancelled")
+		"nothing is generated once the daemon has stopped SEO generation")
 }

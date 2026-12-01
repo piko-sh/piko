@@ -211,7 +211,7 @@ func (h *TestHarness) buildLSPServer() (*lsp_domain.Server, *lsp_domain.Document
 	require.NoError(h.t, err, "constructing LSP file reader")
 	formatter := formatter_domain.NewFormatterService()
 
-	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDeps{
+	pikoServer := lsp_domain.NewServer(lsp_domain.ServerDependencies{
 		Coordinator:          h.coordinatorService,
 		Resolver:             h.resolver,
 		TypeInspectorManager: h.typeInspectorManager,

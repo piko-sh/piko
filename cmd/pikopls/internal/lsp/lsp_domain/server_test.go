@@ -35,7 +35,7 @@ func TestNewServer_InitialisesFields(t *testing.T) {
 	docCache := NewDocumentCache()
 	pathsConfig := &config.PathsConfig{}
 
-	server := NewServer(ServerDeps{
+	server := NewServer(ServerDependencies{
 		DocCache:          docCache,
 		PathsConfig:       pathsConfig,
 		FormattingEnabled: true,
@@ -56,7 +56,7 @@ func TestNewServer_InitialisesFields(t *testing.T) {
 }
 
 func TestNewServer_FormattingDisabled(t *testing.T) {
-	server := NewServer(ServerDeps{
+	server := NewServer(ServerDependencies{
 		DocCache:          NewDocumentCache(),
 		PathsConfig:       &config.PathsConfig{},
 		FormattingEnabled: false,
@@ -364,7 +364,7 @@ func TestServer_GoBackground_NilContext_UsesBackground(t *testing.T) {
 
 func TestServer_Initialized_RegistersWatchedFilesWhenSupported(t *testing.T) {
 	client := &registrationRecordingClient{}
-	server := NewServer(ServerDeps{DocCache: NewDocumentCache()})
+	server := NewServer(ServerDependencies{DocCache: NewDocumentCache()})
 	server.client = client
 	server.initialisationParameters = watchedFilesParameters(true)
 
@@ -401,7 +401,7 @@ func TestServer_Initialized_SkipsRegistrationWithoutDynamicSupport(t *testing.T)
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			client := &registrationRecordingClient{}
-			server := NewServer(ServerDeps{DocCache: NewDocumentCache()})
+			server := NewServer(ServerDependencies{DocCache: NewDocumentCache()})
 			server.client = client
 			server.initialisationParameters = testCase.parameters
 
@@ -414,7 +414,7 @@ func TestServer_Initialized_SkipsRegistrationWithoutDynamicSupport(t *testing.T)
 }
 
 func TestServer_Initialized_SkipsRegistrationWithoutClient(t *testing.T) {
-	server := NewServer(ServerDeps{DocCache: NewDocumentCache()})
+	server := NewServer(ServerDependencies{DocCache: NewDocumentCache()})
 	server.initialisationParameters = watchedFilesParameters(true)
 
 	require.NoError(t, server.Initialized(t.Context(), &protocol.InitializedParams{}))
@@ -422,6 +422,6 @@ func TestServer_Initialized_SkipsRegistrationWithoutClient(t *testing.T) {
 }
 
 func TestNewServer_ServerVersion(t *testing.T) {
-	assert.Equal(t, defaultServerVersion, NewServer(ServerDeps{}).serverVersion)
-	assert.Equal(t, "1.2.3", NewServer(ServerDeps{ServerVersion: "1.2.3"}).serverVersion)
+	assert.Equal(t, defaultServerVersion, NewServer(ServerDependencies{}).serverVersion)
+	assert.Equal(t, "1.2.3", NewServer(ServerDependencies{ServerVersion: "1.2.3"}).serverVersion)
 }

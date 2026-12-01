@@ -21,12 +21,9 @@ package bootstrap
 import (
 	"time"
 
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
-	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/logger/logger_adapters/driver_handlers"
 	"piko.sh/piko/internal/security/security_adapters"
 	"piko.sh/piko/internal/security/security_dto"
@@ -75,22 +72,21 @@ const (
 // with defaults applied.
 func NewDaemonConfig(sc *ServerConfig) daemon_domain.DaemonConfig {
 	return daemon_domain.DaemonConfig{
-		NetworkPort:          deref(sc.Network.Port, "8080"),
-		NetworkAutoNextPort:  deref(sc.Network.AutoNextPort, false),
-		NetworkBindAddress:   deref(sc.Network.BindAddress, ""),
-		HealthEnabled:        deref(sc.HealthProbe.Enabled, true),
-		HealthPort:           deref(sc.HealthProbe.Port, "9090"),
-		HealthBindAddress:    deref(sc.HealthProbe.BindAddress, "127.0.0.1"),
-		HealthAutoNextPort:   deref(sc.HealthProbe.AutoNextPort, false),
-		HealthLivePath:       deref(sc.HealthProbe.LivePath, "/live"),
-		HealthReadyPath:      deref(sc.HealthProbe.ReadyPath, "/ready"),
-		ShutdownDrainDelay:   time.Duration(deref(sc.HealthProbe.ShutdownDrainDelay, 0)) * time.Second,
-		TLS:                  NewTLSValues(&sc.Network.TLS),
-		TLSRedirectHTTPPort:  deref(sc.Network.TLS.RedirectHTTPPort, ""),
-		HealthTLS:            NewHealthTLSValues(&sc.HealthProbe.TLS),
-		MaxConcurrentSEOJobs: 0,
-		IAmACatPerson:        false,
-		DevelopmentMode:      false,
+		NetworkPort:         deref(sc.Network.Port, "8080"),
+		NetworkAutoNextPort: deref(sc.Network.AutoNextPort, false),
+		NetworkBindAddress:  deref(sc.Network.BindAddress, ""),
+		HealthEnabled:       deref(sc.HealthProbe.Enabled, true),
+		HealthPort:          deref(sc.HealthProbe.Port, "9090"),
+		HealthBindAddress:   deref(sc.HealthProbe.BindAddress, "127.0.0.1"),
+		HealthAutoNextPort:  deref(sc.HealthProbe.AutoNextPort, false),
+		HealthLivePath:      deref(sc.HealthProbe.LivePath, "/live"),
+		HealthReadyPath:     deref(sc.HealthProbe.ReadyPath, "/ready"),
+		ShutdownDrainDelay:  time.Duration(deref(sc.HealthProbe.ShutdownDrainDelay, 0)) * time.Second,
+		TLS:                 NewTLSValues(&sc.Network.TLS),
+		TLSRedirectHTTPPort: deref(sc.Network.TLS.RedirectHTTPPort, ""),
+		HealthTLS:           NewHealthTLSValues(&sc.HealthProbe.TLS),
+		IAmACatPerson:       false,
+		DevelopmentMode:     false,
 	}
 }
 
@@ -108,61 +104,6 @@ func newDevelopmentDaemonConfig(sc *ServerConfig) daemon_domain.DaemonConfig {
 	daemonConfig.NetworkAutoNextPort = deref(sc.Network.AutoNextPort, true)
 	daemonConfig.HealthAutoNextPort = deref(sc.HealthProbe.AutoNextPort, true)
 	return daemonConfig
-}
-
-// NewLifecyclePathsConfig converts the pointer-based ServerConfig into a value-type
-// LifecyclePathsConfig for the lifecycle service.
-//
-// Takes sc (*ServerConfig) which provides the server configuration values to convert.
-//
-// Returns lifecycle_domain.LifecyclePathsConfig which contains the resolved source
-// directory paths with defaults applied.
-func NewLifecyclePathsConfig(sc *ServerConfig) lifecycle_domain.LifecyclePathsConfig {
-	return lifecycle_domain.LifecyclePathsConfig{
-		BaseDir:             deref(sc.Paths.BaseDir, "."),
-		PagesSourceDir:      deref(sc.Paths.PagesSourceDir, "pages"),
-		PartialsSourceDir:   deref(sc.Paths.PartialsSourceDir, "partials"),
-		ComponentsSourceDir: deref(sc.Paths.ComponentsSourceDir, "components"),
-		EmailsSourceDir:     deref(sc.Paths.EmailsSourceDir, "emails"),
-		AssetsSourceDir:     deref(sc.Paths.AssetsSourceDir, "lib"),
-		I18nSourceDir:       deref(sc.Paths.I18nSourceDir, "locales"),
-	}
-}
-
-// NewAnnotatorPathsConfig converts the pointer-based ServerConfig into a value-type
-// AnnotatorPathsConfig for the annotator service.
-//
-// Takes sc (*ServerConfig) which provides the server configuration values to convert.
-//
-// Returns annotator_domain.AnnotatorPathsConfig which contains the resolved annotator
-// paths with defaults applied.
-func NewAnnotatorPathsConfig(sc *ServerConfig) annotator_domain.AnnotatorPathsConfig {
-	return annotator_domain.AnnotatorPathsConfig{
-		PagesSourceDir:    deref(sc.Paths.PagesSourceDir, "pages"),
-		EmailsSourceDir:   deref(sc.Paths.EmailsSourceDir, "emails"),
-		PdfsSourceDir:     deref(sc.Paths.PdfsSourceDir, "pdfs"),
-		PartialsSourceDir: deref(sc.Paths.PartialsSourceDir, "partials"),
-		E2ESourceDir:      deref(sc.Paths.E2ESourceDir, "e2e"),
-		AssetsSourceDir:   deref(sc.Paths.AssetsSourceDir, "lib"),
-		PartialServePath:  deref(sc.Paths.PartialServePath, "/_piko/partials"),
-		ArtefactServePath: deref(sc.Paths.ArtefactServePath, "/_piko/assets"),
-	}
-}
-
-// NewGeneratorPathsConfig converts the pointer-based ServerConfig into a value-type
-// GeneratorPathsConfig for the generator service.
-//
-// Takes sc (*ServerConfig) which provides the server configuration values to convert.
-//
-// Returns generator_domain.GeneratorPathsConfig which contains the resolved generator
-// paths with defaults applied.
-func NewGeneratorPathsConfig(sc *ServerConfig) generator_domain.GeneratorPathsConfig {
-	return generator_domain.GeneratorPathsConfig{
-		BaseDir:        deref(sc.Paths.BaseDir, "."),
-		PagesSourceDir: deref(sc.Paths.PagesSourceDir, "pages"),
-		E2ESourceDir:   deref(sc.Paths.E2ESourceDir, "e2e"),
-		BaseServePath:  deref(sc.Paths.BaseServePath, "/"),
-	}
 }
 
 // NewOtelSetupConfig converts the pointer-based ServerConfig into a value-type

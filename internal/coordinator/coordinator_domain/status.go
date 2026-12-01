@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 )
 
 // state represents the current status of the coordinator service. It implements
@@ -85,7 +86,10 @@ type BuildNotification struct {
 	// CausationID is the ID of the event that caused this build notification.
 	CausationID string
 
-	// Targeted is true when the build rebuilt only a subset of the project (see
-	// WithTargeted), so Result covers just those components.
+	// Generation is the build's place in start order.
+	Generation coordinator_dto.BuildGeneration
+
+	// Targeted is true when the build rebuilt only a subset of the project (a targeted
+	// request), so Result covers just those components.
 	Targeted bool
 }

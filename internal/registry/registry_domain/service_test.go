@@ -175,15 +175,15 @@ func (b *ArtefactBuilder) WithVariantFull(variant registry_dto.Variant) *Artefac
 }
 
 func (b *ArtefactBuilder) WithProfile(name string, dependsOn ...string) *ArtefactBuilder {
-	var deps registry_dto.Dependencies
+	var dependencies registry_dto.Dependencies
 	for _, dependency := range dependsOn {
-		deps.Add(dependency)
+		dependencies.Add(dependency)
 	}
 	b.artefact.DesiredProfiles = append(b.artefact.DesiredProfiles, registry_dto.NamedProfile{
 		Name: name,
 		Profile: registry_dto.DesiredProfile{
 			CapabilityName: name,
-			DependsOn:      deps,
+			DependsOn:      dependencies,
 		},
 	})
 	return b
@@ -1385,16 +1385,16 @@ func TestDetectMimeType(t *testing.T) {
 
 func TestBuildDependencyMap(t *testing.T) {
 	t.Run("Builds Correct Map", func(t *testing.T) {
-		var minifiedDeps, gzippedDeps, webpDeps registry_dto.Dependencies
-		minifiedDeps.Add("source")
-		gzippedDeps.Add("minified")
-		webpDeps.Add("source")
+		var minifiedDependencies, gzippedDependencies, webpDependencies registry_dto.Dependencies
+		minifiedDependencies.Add("source")
+		gzippedDependencies.Add("minified")
+		webpDependencies.Add("source")
 
 		profiles := []registry_dto.NamedProfile{
 			{Name: "source", Profile: registry_dto.DesiredProfile{}},
-			{Name: "minified", Profile: registry_dto.DesiredProfile{DependsOn: minifiedDeps}},
-			{Name: "gzipped", Profile: registry_dto.DesiredProfile{DependsOn: gzippedDeps}},
-			{Name: "webp", Profile: registry_dto.DesiredProfile{DependsOn: webpDeps}},
+			{Name: "minified", Profile: registry_dto.DesiredProfile{DependsOn: minifiedDependencies}},
+			{Name: "gzipped", Profile: registry_dto.DesiredProfile{DependsOn: gzippedDependencies}},
+			{Name: "webp", Profile: registry_dto.DesiredProfile{DependsOn: webpDependencies}},
 		}
 
 		depMap := registry_domain.BuildDependencyMap(profiles)

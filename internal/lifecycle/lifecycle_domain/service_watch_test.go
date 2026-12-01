@@ -47,14 +47,14 @@ func TestHandleCoreSourceChangeRebuildsInterpreterForGoChanges(t *testing.T) {
 			t.Parallel()
 			orchestrator := &MockInterpretedOrchestrator{IsInitialisedFunc: func() bool { return testCase.initialised }}
 			coordinator := &mockTrackingCoordinatorService{}
-			deps := newLifecycleTestBuilder().GetDeps()
-			deps.InterpretedOrchestrator = orchestrator
-			deps.CoordinatorService = coordinator
-			deps.Resolver = &resolver_domain.MockResolver{
+			dependencies := newLifecycleTestBuilder().GetDependencies()
+			dependencies.InterpretedOrchestrator = orchestrator
+			dependencies.CoordinatorService = coordinator
+			dependencies.Resolver = &resolver_domain.MockResolver{
 				GetModuleNameFunc: func() string { return "test-module" },
 				GetBaseDirFunc:    func() string { return "/project" },
 			}
-			service := mustBuildLifecycleService(t, deps)
+			service := mustBuildLifecycleService(t, dependencies)
 
 			service.handleCoreSourceChange(t.Context(), fileEvent{
 				relPath:    testCase.relPath,
@@ -108,9 +108,9 @@ func TestMaybeHandleStyleDependencyChange(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			service := newStyleDepsTestService()
+			service := newStyleDependenciesTestService()
 			if testCase.withImporter {
-				service.updateStyleDepsFromBuild(styleBuildResult("hashA", "/proj/pages/index.pk", "/proj/lib/theme.css", "/proj/lib/THEME.CSS"))
+				withStyleImports(service, "/proj/pages/index.pk", "/proj/lib/theme.css", "/proj/lib/THEME.CSS")
 			}
 			coordinator := &mockTrackingCoordinatorService{}
 			if testCase.withRebuilder {

@@ -101,13 +101,13 @@ func TestInvalidate_ConcurrentWithBuildsNeverPanics(t *testing.T) {
 					return
 				default:
 				}
-				service.triggerBuild(context.Background(), barrierTestRequest(index))
+				service.triggerBuild(t.Context(), barrierTestRequest(index))
 			}
 		})
 	}
 
 	for range 200 {
-		require.NoError(t, service.Invalidate(context.Background()),
+		require.NoError(t, service.Invalidate(t.Context()),
 			"Invalidate must wait for in-flight builds while new ones keep starting")
 	}
 	close(stop)
@@ -125,11 +125,11 @@ func TestInvalidate_RunningBuildCannotRestoreItsStatus(t *testing.T) {
 	notifications, unsubscribe := service.Subscribe("barrier")
 	t.Cleanup(unsubscribe)
 
-	service.triggerBuild(context.Background(), barrierTestRequest(0))
+	service.triggerBuild(t.Context(), barrierTestRequest(0))
 	require.Eventually(t, func() bool { return annotator.GetCallCount() == 1 }, 5*time.Second, time.Millisecond,
 		"the build must be running before Invalidate")
 
-	require.NoError(t, service.Invalidate(context.Background()))
+	require.NoError(t, service.Invalidate(t.Context()))
 
 	assert.Nil(t, service.GetStatus().Result, "the overtaken build must not restore its result after Invalidate")
 	_, ok := service.GetLastSuccessfulBuild()
@@ -147,12 +147,12 @@ func TestShutdown_ReleasesWaiters(t *testing.T) {
 	annotator := &mockAnnotator{ResultToReturn: &annotator_dto.ProjectAnnotationResult{}, BuildDelay: 300 * time.Millisecond}
 	service := newBarrierTestService(t, annotator)
 
-	service.triggerBuild(context.Background(), barrierTestRequest(0))
+	service.triggerBuild(t.Context(), barrierTestRequest(0))
 	require.Eventually(t, func() bool { return annotator.GetCallCount() == 1 }, 5*time.Second, time.Millisecond)
 
 	waited := make(chan error, 1)
 	go func() {
-		_, err := service.waitForBuildResult(context.Background(), "queued-hash", barrierTestRequest(1).EntryPoints, nil)
+		_, err := service.waitForBuildResult(t.Context(), &preparedSources{inputHash: "queued-hash"}, barrierTestRequest(1))
 		waited <- err
 	}()
 	require.Eventually(t, func() bool {
@@ -160,7 +160,7 @@ func TestShutdown_ReleasesWaiters(t *testing.T) {
 		return registered
 	}, 5*time.Second, time.Millisecond)
 
-	service.Shutdown(context.Background())
+	service.Shutdown(t.Context())
 
 	select {
 	case err := <-waited:

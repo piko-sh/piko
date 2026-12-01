@@ -26,6 +26,9 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/captcha/captcha_domain"
+	"piko.sh/piko/internal/captcha/captcha_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
 )
 
 func TestBuildProdDaemon_AssemblesFromABuiltManifest(t *testing.T) {
@@ -33,7 +36,7 @@ func TestBuildProdDaemon_AssemblesFromABuiltManifest(t *testing.T) {
 	buildTestProject(t, baseDir)
 	c := newResolvedContainer(t, baseDir, WithMonitoring())
 
-	daemon, err := Daemon(context.Background(), runModeProd, c, &Dependencies{AppRouter: chi.NewRouter()})
+	daemon, err := Daemon(t.Context(), runModeProd, c, &Dependencies{AppRouter: chi.NewRouter()})
 
 	require.NoError(t, err)
 	assert.NotNil(t, daemon)
@@ -46,7 +49,7 @@ func TestBuildProdDaemon_FailsWithoutABuiltManifest(t *testing.T) {
 	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
 	c := newResolvedContainer(t, baseDir)
 
-	daemon, err := Daemon(context.Background(), runModeProd, c, &Dependencies{AppRouter: chi.NewRouter()})
+	daemon, err := Daemon(t.Context(), runModeProd, c, &Dependencies{AppRouter: chi.NewRouter()})
 
 	require.Error(t, err)
 	assert.Nil(t, daemon)
@@ -63,4 +66,57 @@ func TestProdDaemonBuilder_NewDaemonConfigDefaultsTheDrainDelay(t *testing.T) {
 	configured.serverConfig.HealthProbe.ShutdownDrainDelay = new(7)
 	builder = &prodDaemonBuilder{c: configured}
 	assert.Equal(t, 7*time.Second, builder.newDaemonConfig().ShutdownDrainDelay)
+}
+
+type initScriptCaptchaProvider struct {
+	captcha_domain.CaptchaProvider
+}
+
+func (initScriptCaptchaProvider) RenderRequirements() *captcha_dto.RenderRequirements {
+	return &captcha_dto.RenderRequirements{
+		InitScript: func() (string, error) { return "window.clientSideCaptcha = true;", nil },
+	}
+}
+
+func (initScriptCaptchaProvider) Type() captcha_dto.ProviderType { return "client-side" }
+
+func (initScriptCaptchaProvider) SiteKey() string { return "client-side-site-key" }
+
+func (initScriptCaptchaProvider) ScriptURL() string { return "" }
+
+func (initScriptCaptchaProvider) HealthCheck(context.Context) error { return nil }
+
+func TestDaemon_ProductionServeBuildsNoCoordinator(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
+	buildTestProject(t, baseDir)
+	c := newResolvedContainer(t, baseDir)
+	coordinator := &coordinator_domain.MockCoordinatorService{}
+	c.coordinatorServiceOverride = coordinator
+
+	_, err := Daemon(t.Context(), runModeProd, c, &Dependencies{AppRouter: chi.NewRouter()})
+	require.NoError(t, err)
+	waitForInitialTasks(t, c)
+
+	assert.Never(t, func() bool { return coordinator.LastResultOrBuildCallCount.Load() > 0 },
+		time.Second, 20*time.Millisecond, "production serve must not ask the coordinator for a build")
+	c.interpretedMu.Lock()
+	defer c.interpretedMu.Unlock()
+	assert.Nil(t, c.coordinatorService, "production serve must not construct the coordinator")
+}
+
+func TestDaemon_ProductionSeedsCaptchaInitScripts(t *testing.T) {
+	baseDir := newTestProject(t, map[string]string{"pages/index.pk": testProjectIndexPage})
+	buildTestProject(t, baseDir)
+	c := newResolvedContainer(t, baseDir)
+	c.captchaProviders = map[string]captcha_domain.CaptchaProvider{"client-side": initScriptCaptchaProvider{}}
+
+	_, err := Daemon(t.Context(), runModeProd, c, &Dependencies{AppRouter: chi.NewRouter()})
+	require.NoError(t, err)
+	waitForInitialTasks(t, c)
+
+	registry, err := c.GetRegistryService()
+	require.NoError(t, err)
+	artefact, err := registry.GetArtefact(t.Context(), "captcha/init-client-side.js")
+	require.NoError(t, err)
+	assert.NotNil(t, artefact)
 }

@@ -93,18 +93,21 @@ func (c *multiLevelCache) Get(ctx context.Context, key string) (*ast_domain.Temp
 	return ast, nil
 }
 
-// Set stores an AST in both cache levels using a write-through strategy.
+// Set stores a shallow copy of the tree in both cache levels with no explicit expiry.
+//
+// The copy shares node data with the caller's tree. A nil tree panics before either cache
+// is written. A failed disk write invalidates the memory entry.
 //
 // Takes key (string) which identifies the cache entry.
 // Takes ast (*ast_domain.TemplateAST) which is the parsed template to cache.
 //
-// Returns error when the L2 cache write fails. On L2 failure, the L1 entry is removed to
-// keep both cache levels in sync.
+// Returns error when the disk cache write fails.
 func (c *multiLevelCache) Set(ctx context.Context, key string, ast *ast_domain.TemplateAST) error {
 	return log.RunInSpan(ctx, "multilevel_cache.set", func(spanCtx context.Context, _ logger_domain.Logger) error {
-		c.l1Cache.Set(key, ast)
+		stored := withExpiry(ast, nil)
+		c.l1Cache.Set(key, stored)
 
-		if err := c.l2Cache.Set(spanCtx, key, ast); err != nil {
+		if err := c.l2Cache.Set(spanCtx, key, stored); err != nil {
 			c.l1Cache.Invalidate(key)
 			return fmt.Errorf("writing to L2 cache: %w", err)
 		}
@@ -112,21 +115,25 @@ func (c *multiLevelCache) Set(ctx context.Context, key string, ast *ast_domain.T
 	}, logger_domain.String("cache.key", key))
 }
 
-// SetWithTTL stores an AST in both cache levels with a custom TTL using a write-through
-// strategy.
+// SetWithTTL stores a shallow copy of the tree in both cache levels with the given
+// lifetime.
+//
+// The caller's tree keeps its original expiry and shares its node data with the cached
+// copy. A nil tree panics before either cache is written. A failed disk write invalidates
+// the memory entry.
 //
 // Takes key (string) which identifies the cache entry.
 // Takes ast (*ast_domain.TemplateAST) which is the parsed template to cache.
 // Takes ttl (time.Duration) which sets how long the entry stays valid.
 //
-// Returns error when the L2 cache write fails. On L2 failure, the L1 entry is removed to
-// keep the caches in sync.
+// Returns error when the disk cache write fails.
 func (c *multiLevelCache) SetWithTTL(ctx context.Context, key string, ast *ast_domain.TemplateAST, ttl time.Duration) error {
 	return log.RunInSpan(ctx, "multilevel_cache.set_with_ttl", func(spanCtx context.Context, _ logger_domain.Logger) error {
-		c.l1Cache.Set(key, ast)
+		stored := withExpiry(ast, new(c.clock.Now().Add(ttl).UnixNano()))
+		c.l1Cache.Set(key, stored)
 		c.l1Cache.SetExpiresAfter(key, ttl)
 
-		if err := c.l2Cache.SetWithTTL(spanCtx, key, ast, ttl); err != nil {
+		if err := c.l2Cache.SetWithTTL(spanCtx, key, stored, ttl); err != nil {
 			c.l1Cache.Invalidate(key)
 			return fmt.Errorf("writing to L2 cache with TTL: %w", err)
 		}
@@ -191,4 +198,18 @@ func newMultiLevelCache(
 
 		clock: clk,
 	}
+}
+
+// withExpiry copies the tree header and sets the copy's expiry.
+//
+// The copy shares node data with the original. A nil tree panics.
+//
+// Takes ast (*ast_domain.TemplateAST) which is left unchanged.
+// Takes expiresAtUnixNano (*int64) which is the expiry, or nil for none.
+//
+// Returns *ast_domain.TemplateAST which is the copy to store.
+func withExpiry(ast *ast_domain.TemplateAST, expiresAtUnixNano *int64) *ast_domain.TemplateAST {
+	stored := *ast
+	stored.ExpiresAtUnixNano = expiresAtUnixNano
+	return &stored
 }

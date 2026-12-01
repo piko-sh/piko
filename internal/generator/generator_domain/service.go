@@ -30,6 +30,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/errgroup"
@@ -39,7 +40,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -106,8 +107,8 @@ type generatorService struct {
 	// manifestEmitter writes compilation manifests.
 	manifestEmitter ManifestEmitterPort
 
-	// coordinator manages the annotation process across all entry points.
-	coordinator coordinator_domain.CoordinatorService
+	// coordinator provides the project's annotation result.
+	coordinator AnnotationProvider
 
 	// resolver resolves Piko-style paths and provides module information.
 	resolver resolver_domain.ResolverPort
@@ -138,6 +139,9 @@ type generatorService struct {
 	// manifestBuilder builds manifest files from the generated artefacts.
 	manifestBuilder *ManifestBuilder
 
+	// builder caches the component builder for the current module name.
+	builder atomic.Pointer[ComponentArtefactBuilder]
+
 	// seoService creates SEO files for the project; nil turns off SEO creation.
 	seoService SEOServicePort
 
@@ -160,25 +164,8 @@ type generatorService struct {
 	// pages that declare a SupportedLocales() function receive hreflang alternates.
 	i18nLocales []string
 
-	// enablePrerendering controls whether static HTML is prerendered.
-	enablePrerendering bool
-
-	// stripHTMLComments removes HTML comments from generated output.
-	stripHTMLComments bool
-
-	// enableDwarfLineDirectives emits valid DWARF //line directives in generated code so
-	// debuggers can map back to .pk files.
-	enableDwarfLineDirectives bool
-
-	// formatGeneratedCode runs go/format.Source on emitted code for gofmt-canonical output.
-	// Off by default: skipping it avoids a per-artefact parse+reprint that dominates build
-	// allocation/GC, and the generated code compiles either way.
-	formatGeneratedCode bool
-
-	// verifyGeneratedCode re-parses each generated file (parser.AllErrors) to confirm it is
-	// valid Go. Off by default: it is a defensive check redundant with the downstream `go
-	// build` of dist, and the per-artefact parse is a top build allocation source.
-	verifyGeneratedCode bool
+	// policy holds the emission settings every component is emitted with.
+	policy generator_dto.EmissionPolicy
 
 	// inMemoryMode skips filesystem operations such as creating the dist package.
 	inMemoryMode bool
@@ -193,8 +180,8 @@ type GeneratorPorts struct {
 	// ManifestEmitter writes the generated manifest data to its output destination.
 	ManifestEmitter ManifestEmitterPort
 
-	// Coordinator distributes work across generators.
-	Coordinator coordinator_domain.CoordinatorService
+	// Coordinator provides the project's annotation result.
+	Coordinator AnnotationProvider
 
 	// Resolver finds Go source files using path resolution.
 	Resolver resolver_domain.ResolverPort
@@ -250,23 +237,9 @@ type generatorServiceOptions struct {
 	// for WASM or testing where file access is not available.
 	inMemoryMode bool
 
-	// enablePrerendering controls whether static HTML is prerendered at generation time.
-	// When set, fully-static template subtrees are rendered to HTML bytes during code
-	// generation.
-	enablePrerendering bool
-
-	// stripHTMLComments removes HTML comments from generated output.
-	stripHTMLComments bool
-
-	// enableDwarfLineDirectives emits valid DWARF //line directives in generated code so
-	// debuggers can map back to .pk files.
-	enableDwarfLineDirectives bool
-
-	// formatGeneratedCode runs go/format.Source on emitted code (gofmt-canonical output).
-	formatGeneratedCode bool
-
-	// verifyGeneratedCode re-parses each generated file to confirm it is valid Go.
-	verifyGeneratedCode bool
+	// policy configures emission, using the compiler's static hoisting setting unless
+	// overridden.
+	policy generator_dto.EmissionPolicy
 }
 
 // Generate runs the full annotation and generation pipeline for a single entry-point
@@ -532,7 +505,7 @@ func (s *generatorService) runSingleFileAnnotation(
 		IsErrorPage:        false,
 		IsCatchAllError:    false,
 	}}
-	return s.coordinator.GetResult(ctx, entryPoints, coordinator_domain.WithCausationID(generatorCausationID))
+	return s.coordinator.LastResultOrBuild(ctx, coordinator_dto.NewFullBuild(entryPoints, generatorCausationID))
 }
 
 // resolveTargetComponent finds the target component from the annotation result.
@@ -626,11 +599,7 @@ func (s *generatorService) runAnnotationPhase(
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal("Running annotation phase for all entry points...")
-	projectResult, err := s.coordinator.GetResult(
-		ctx,
-		entryPoints,
-		coordinator_domain.WithCausationID(generatorCausationID),
-	)
+	projectResult, err := s.coordinator.LastResultOrBuild(ctx, coordinator_dto.NewFullBuild(entryPoints, generatorCausationID))
 	if err != nil {
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok && projectResult != nil {
 			formattedErrors := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, projectResult.AllSourceContents)
@@ -1025,28 +994,7 @@ func (s *generatorService) processComponentWorker(
 			continue
 		}
 
-		request := generator_dto.GenerateRequest{
-			SourcePath:                vc.Source.SourcePath,
-			OutputPath:                vc.VirtualGoFilePath,
-			PackageName:               vc.HashedName,
-			BaseDir:                   s.baseDir,
-			IsPage:                    vc.IsPage,
-			HashedName:                vc.HashedName,
-			PackagePrefix:             "",
-			CanonicalGoPackagePath:    vc.CanonicalGoPackagePath,
-			VirtualInstances:          convertVirtualInstances(vc.VirtualInstances),
-			CollectionName:            vc.Source.CollectionName,
-			CollectionParamName:       vc.Source.CollectionParamName,
-			VerifyGeneratedCode:       s.verifyGeneratedCode,
-			ModuleName:                s.resolver.GetModuleName(),
-			IsEmail:                   vc.IsEmail,
-			IsPdf:                     vc.IsPdf,
-			EnablePrerendering:        s.enablePrerendering && !vc.IsEmail && !vc.IsPdf,
-			EnableStaticHoisting:      config.CompilerEnableStaticHoisting,
-			StripHTMLComments:         s.stripHTMLComments,
-			EnableDwarfLineDirectives: s.enableDwarfLineDirectives,
-			FormatGeneratedCode:       s.formatGeneratedCode,
-		}
+		request := newComponentRequest(vc, s.policy, s.baseDir, s.resolver.GetModuleName())
 
 		artefact, err := s.generateSingleArtefact(ctx, request, annotationResult, vc)
 		if err != nil {
@@ -1202,75 +1150,29 @@ func (s *generatorService) generateSingleArtefact(
 	annotationResult *annotator_dto.AnnotationResult,
 	vc *annotator_dto.VirtualComponent,
 ) (*generator_dto.GeneratedArtefact, error) {
-	codeEmitter := s.codeEmitterFactory.NewEmitter()
 	request.CanonicalGoPackagePath = vc.CanonicalGoPackagePath
-
-	emittedCode, emitDiags, err := codeEmitter.EmitCode(ctx, annotationResult, request)
+	artefact, diagnostics, err := s.componentBuilder().emitRequest(ctx, request, annotationResult, vc)
 	if err != nil {
-		return nil, fmt.Errorf("fatal error emitting code for %s: %w", request.SourcePath, err)
+		return nil, err
 	}
-	if len(emitDiags) > 0 {
-		return nil, annotator_domain.NewSemanticError(emitDiags)
+	if len(diagnostics) > 0 {
+		return nil, annotator_domain.NewSemanticError(diagnostics)
 	}
-
-	logCodeEmissionDebug(ctx, request.SourcePath, emittedCode)
-
-	jsPath := s.emitClientSideJS(ctx, request, annotationResult, vc)
-
-	return &generator_dto.GeneratedArtefact{
-		Content:       emittedCode,
-		SuggestedPath: request.OutputPath,
-		Result:        annotationResult,
-		Component:     vc,
-		JSArtefactID:  jsPath,
-	}, nil
+	return artefact, nil
 }
 
-// emitClientSideJS emits client-side JavaScript if configured and present.
+// componentBuilder retrieves the emitter for the resolver's current module name.
 //
-// Takes request (generator_dto.GenerateRequest) which specifies the source path and base
-// directory for the page.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which contains the client
-// script to emit.
-// Takes vc (*annotator_dto.VirtualComponent) which is the component the script belongs
-// to, and decides whether it is a page or a partial script.
-//
-// Returns string which is the path to the emitted JS file, or empty string if not
-// emitted.
-func (s *generatorService) emitClientSideJS(
-	ctx context.Context,
-	request generator_dto.GenerateRequest,
-	annotationResult *annotator_dto.AnnotationResult,
-	vc *annotator_dto.VirtualComponent,
-) string {
-	if s.pkJSEmitter == nil || annotationResult.ClientScript == "" {
-		return ""
+// Returns *ComponentArtefactBuilder which emits with this service's emitters.
+func (s *generatorService) componentBuilder() *ComponentArtefactBuilder {
+	moduleName := s.resolver.GetModuleName()
+	if cached := s.builder.Load(); cached != nil && cached.moduleName == moduleName {
+		return cached
 	}
-
-	ctx, l := logger_domain.From(ctx, log)
-	target, err := generator_dto.ClientScriptTargetFor(vc)
-	if err != nil {
-		l.Warn("Failed to decide the target of the client-side JS, continuing without it",
-			logger_domain.String(logger_domain.KeySource, request.SourcePath),
-			logger_domain.Error(err))
-		return ""
-	}
-
-	pagePath := derivePagePath(request.SourcePath, request.BaseDir)
-	outputDir := filepath.Join(s.baseDir, distDir)
-
-	jsPath, err := s.pkJSEmitter.EmitJS(ctx, annotationResult.ClientScript, pagePath, target, request.ModuleName, outputDir, false)
-	if err != nil {
-		l.Warn("Failed to emit client-side JS, continuing without it",
-			logger_domain.String(logger_domain.KeySource, request.SourcePath),
-			logger_domain.Error(err))
-		return ""
-	}
-
-	l.Trace("Emitted client-side JS",
-		logger_domain.String(logger_domain.KeySource, request.SourcePath),
-		logger_domain.String("jsPath", jsPath))
-	return jsPath
+	built := NewComponentArtefactBuilder(s.codeEmitterFactory, s.pkJSEmitter, s.baseDir,
+		moduleName, filepath.Join(s.baseDir, distDir))
+	s.builder.Store(built)
+	return built
 }
 
 // cleanOrphanedDirs removes generated directories that no longer have matching source
@@ -1377,73 +1279,14 @@ func WithDistSandbox(sandbox safedisk.Sandbox) GeneratorServiceOption {
 	}
 }
 
-// WithPrerendering enables static HTML prerendering at generation time, rendering
-// fully-static template subtrees to HTML bytes during code generation to avoid AST
-// traversal at runtime.
+// WithEmissionPolicy configures how the generator emits each component.
 //
-// Email templates are never prerendered regardless of this setting.
+// Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code.
 //
-// Takes enabled (bool) which activates prerendering when true.
-//
-// Returns GeneratorServiceOption which enables prerendering.
-func WithPrerendering(enabled bool) GeneratorServiceOption {
+// Returns GeneratorServiceOption which configures the service.
+func WithEmissionPolicy(policy generator_dto.EmissionPolicy) GeneratorServiceOption {
 	return func(o *generatorServiceOptions) {
-		o.enablePrerendering = enabled
-	}
-}
-
-// WithStripHTMLComments enables removal of HTML comments (<!-- ... -->) from both
-// prerendered and runtime-rendered output.
-//
-// Takes enabled (bool) which activates comment stripping when true.
-//
-// Returns GeneratorServiceOption which enables comment stripping.
-func WithStripHTMLComments(enabled bool) GeneratorServiceOption {
-	return func(o *generatorServiceOptions) {
-		o.stripHTMLComments = enabled
-	}
-}
-
-// WithDwarfLineDirectives enables valid DWARF //line directives in generated Go code.
-//
-// When enabled, debuggers like Delve can set breakpoints on .pk source files. When
-// disabled (default), the directives are emitted as plain comments with no DWARF effect.
-//
-// Takes enabled (bool) which activates DWARF line directives when true.
-//
-// Returns GeneratorServiceOption which enables DWARF line directives.
-func WithDwarfLineDirectives(enabled bool) GeneratorServiceOption {
-	return func(o *generatorServiceOptions) {
-		o.enableDwarfLineDirectives = enabled
-	}
-}
-
-// WithFormatGeneratedCode makes the emitter run go/format.Source on its output.
-//
-// Default off (skipped) for faster, lower-allocation builds; enable it when readable
-// generated output is wanted (e.g. golden-file debugging in tests).
-//
-// Takes enabled (bool) which turns output formatting on or off.
-//
-// Returns GeneratorServiceOption which toggles output formatting.
-func WithFormatGeneratedCode(enabled bool) GeneratorServiceOption {
-	return func(o *generatorServiceOptions) {
-		o.formatGeneratedCode = enabled
-	}
-}
-
-// WithVerifyGeneratedCode controls whether the emitter re-parses each generated file.
-//
-// The re-parse confirms the output is valid Go. Default off: it is a defensive check
-// redundant with the downstream `go build` of dist, and its per-artefact parse is a top
-// build cost. Enable it in dev/CI to localise an emitter bug to the artefact.
-//
-// Takes enabled (bool) which turns the validity re-parse on or off.
-//
-// Returns GeneratorServiceOption which toggles generated-code verification.
-func WithVerifyGeneratedCode(enabled bool) GeneratorServiceOption {
-	return func(o *generatorServiceOptions) {
-		o.verifyGeneratedCode = enabled
+		o.policy = policy
 	}
 }
 
@@ -1461,7 +1304,12 @@ func WithVerifyGeneratedCode(enabled bool) GeneratorServiceOption {
 // Returns GeneratorService which is the configured service ready for use.
 // Returns error when the base sandbox cannot be created.
 func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale string, ports GeneratorPorts, opts ...GeneratorServiceOption) (GeneratorService, error) {
-	options := &generatorServiceOptions{}
+	options := &generatorServiceOptions{
+		distSandbox:  nil,
+		i18nLocales:  nil,
+		inMemoryMode: false,
+		policy:       generator_dto.PlaygroundPolicy(config.CompilerEnableStaticHoisting),
+	}
 	for _, opt := range opts {
 		opt(options)
 	}
@@ -1480,30 +1328,27 @@ func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale str
 	}
 
 	return &generatorService{
-		baseDir:                   pathsConfig.BaseDir,
-		fsWriter:                  ports.FSWriter,
-		manifestEmitter:           ports.ManifestEmitter,
-		coordinator:               ports.Coordinator,
-		resolver:                  ports.Resolver,
-		manifestBuilder:           NewManifestBuilder(pathsConfig, i18nDefaultLocale, ports.Resolver.GetBaseDir(), WithConfigSandbox(baseSandbox)),
-		registerEmitter:           ports.RegisterEmitter,
-		codeEmitterFactory:        ports.CodeEmitterFactory,
-		collectionEmitter:         ports.CollectionEmitter,
-		searchIndexEmitter:        ports.SearchIndexEmitter,
-		pkJSEmitter:               ports.PKJSEmitter,
-		i18nEmitter:               ports.I18nEmitter,
-		actionGenerator:           ports.ActionGenerator,
-		seoService:                ports.SEOService,
-		baseSandbox:               baseSandbox,
-		distSandbox:               options.distSandbox,
-		sandboxFactory:            ports.SandboxFactory,
-		inMemoryMode:              options.inMemoryMode,
-		enablePrerendering:        options.enablePrerendering,
-		stripHTMLComments:         options.stripHTMLComments,
-		enableDwarfLineDirectives: options.enableDwarfLineDirectives,
-		formatGeneratedCode:       options.formatGeneratedCode,
-		verifyGeneratedCode:       options.verifyGeneratedCode,
-		i18nLocales:               options.i18nLocales,
+		baseDir:            pathsConfig.BaseDir,
+		fsWriter:           ports.FSWriter,
+		manifestEmitter:    ports.ManifestEmitter,
+		coordinator:        ports.Coordinator,
+		resolver:           ports.Resolver,
+		manifestBuilder:    NewManifestBuilder(pathsConfig, i18nDefaultLocale, ports.Resolver.GetBaseDir(), WithConfigSandbox(baseSandbox)),
+		registerEmitter:    ports.RegisterEmitter,
+		codeEmitterFactory: ports.CodeEmitterFactory,
+		collectionEmitter:  ports.CollectionEmitter,
+		searchIndexEmitter: ports.SearchIndexEmitter,
+		pkJSEmitter:        ports.PKJSEmitter,
+		i18nEmitter:        ports.I18nEmitter,
+		actionGenerator:    ports.ActionGenerator,
+		seoService:         ports.SEOService,
+		baseSandbox:        baseSandbox,
+		distSandbox:        options.distSandbox,
+		sandboxFactory:     ports.SandboxFactory,
+		inMemoryMode:       options.inMemoryMode,
+		policy:             options.policy,
+		i18nLocales:        options.i18nLocales,
+		builder:            atomic.Pointer[ComponentArtefactBuilder]{},
 	}, nil
 }
 
@@ -1630,31 +1475,6 @@ func logCodeEmissionDebug(ctx context.Context, sourcePath string, code []byte) {
 		logger_domain.Int("code_length", len(code)))
 }
 
-// derivePagePath gets the relative page path from a source file path. For example,
-// "/project/pages/checkout.pk" with baseDir "/project" returns "pages/checkout".
-//
-// Takes sourcePath (string) which is the full path to the source file.
-// Takes baseDir (string) which is the base folder for working out relative paths.
-//
-// Returns string which is the slash-separated relative path without the .pk extension.
-func derivePagePath(sourcePath, baseDir string) string {
-	absSource, absErr := filepath.Abs(sourcePath)
-	absBase, baseErr := filepath.Abs(baseDir)
-
-	if absErr == nil && baseErr == nil {
-		relPath, err := filepath.Rel(absBase, absSource)
-		if err == nil && !strings.HasPrefix(relPath, "..") {
-			return strings.TrimSuffix(filepath.ToSlash(relPath), ".pk")
-		}
-	}
-
-	relPath, err := filepath.Rel(baseDir, sourcePath)
-	if err != nil || strings.HasPrefix(relPath, "..") {
-		relPath = filepath.Base(sourcePath)
-	}
-	return strings.TrimSuffix(filepath.ToSlash(relPath), ".pk")
-}
-
 // ensureDistPackageExists checks if the dist directory and a placeholder generated.go
 // file exist to ensure it is a valid Go package. If either is missing, it creates them.
 //
@@ -1711,17 +1531,4 @@ func ensureDistPackageExists(ctx context.Context, baseDir string, sandbox safedi
 
 	l.Internal("Successfully created placeholder 'dist/generated.go'.")
 	return nil
-}
-
-// convertVirtualInstances delegates to generator_dto.ConvertVirtualInstances so the
-// annotator->generator translation lives in one place and cannot drift between the
-// generator service and the coordinator's artefact path.
-//
-// Takes instances ([]annotator_dto.VirtualPageInstance) which contains the page instances
-// to convert.
-//
-// Returns []generator_dto.VirtualPageInstanceData which contains the converted page
-// instances, or nil if the input is empty.
-func convertVirtualInstances(instances []annotator_dto.VirtualPageInstance) []generator_dto.VirtualPageInstanceData {
-	return generator_dto.ConvertVirtualInstances(instances)
 }

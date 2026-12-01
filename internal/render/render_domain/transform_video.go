@@ -718,8 +718,8 @@ func buildVideoDesiredProfiles(qualities []string, segmentDuration int) []regist
 		params.SetByName("bitrate", config.bitrate)
 		params.SetByName("segment_duration", strconv.Itoa(segmentDuration))
 
-		var deps registry_dto.Dependencies
-		deps.Add("source")
+		var dependencies registry_dto.Dependencies
+		dependencies.Add("source")
 
 		var resultingTags registry_dto.Tags
 		resultingTags.SetByName("quality", quality)
@@ -730,7 +730,7 @@ func buildVideoDesiredProfiles(qualities []string, segmentDuration int) []regist
 			Profile: registry_dto.DesiredProfile{
 				Priority:       registry_dto.PriorityNeed,
 				CapabilityName: "video.encode.hls",
-				DependsOn:      deps,
+				DependsOn:      dependencies,
 				Params:         params,
 				ResultingTags:  resultingTags,
 			},

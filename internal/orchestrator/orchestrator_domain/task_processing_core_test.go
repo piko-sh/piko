@@ -357,7 +357,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			name:     "success settles after the record is written",
 			dedupKey: "artefact:profile",
 			settle: func(core *TaskProcessingCore, task *Task) {
-				core.HandleTaskSuccess(context.Background(), task, time.Now())
+				core.HandleTaskSuccess(t.Context(), task, time.Now())
 			},
 			want: []TaskStatus{StatusComplete},
 		},
@@ -366,7 +366,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			dedupKey:   "artefact:profile",
 			maxRetries: 1,
 			settle: func(core *TaskProcessingCore, task *Task) {
-				core.HandleTaskFailure(context.Background(), task, errors.New("boom"), time.Now())
+				core.HandleTaskFailure(t.Context(), task, errors.New("boom"), time.Now())
 			},
 			want: []TaskStatus{StatusFailed},
 		},
@@ -375,7 +375,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			dedupKey:   "artefact:profile",
 			maxRetries: 3,
 			settle: func(core *TaskProcessingCore, task *Task) {
-				core.HandleTaskFailure(context.Background(), task, errors.New("boom"), time.Now())
+				core.HandleTaskFailure(t.Context(), task, errors.New("boom"), time.Now())
 			},
 			wantNoCalls: true,
 		},
@@ -383,7 +383,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			name:     "release without running settles",
 			dedupKey: "artefact:profile",
 			settle: func(core *TaskProcessingCore, task *Task) {
-				_ = core.ReleaseUnrequiredTask(context.Background(), task)
+				_ = core.ReleaseUnrequiredTask(t.Context(), task)
 			},
 			want: []TaskStatus{StatusComplete},
 		},
@@ -391,7 +391,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			name:     "abandoned publish settles",
 			dedupKey: "artefact:profile",
 			settle: func(core *TaskProcessingCore, task *Task) {
-				core.AbandonUnpublishedTask(context.Background(), task, errors.New("bus closed"))
+				core.AbandonUnpublishedTask(t.Context(), task, errors.New("bus closed"))
 			},
 			want: []TaskStatus{StatusFailed},
 		},
@@ -400,7 +400,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			dedupKey:  "artefact:profile",
 			updateErr: errors.New("store unavailable"),
 			settle: func(core *TaskProcessingCore, task *Task) {
-				core.AbandonUnpublishedTask(context.Background(), task, errors.New("bus closed"))
+				core.AbandonUnpublishedTask(t.Context(), task, errors.New("bus closed"))
 			},
 			wantNoCalls: true,
 		},
@@ -408,7 +408,7 @@ func TestTaskProcessingCore_OnTaskSettled(t *testing.T) {
 			name:     "task without a deduplication key does not settle",
 			dedupKey: "",
 			settle: func(core *TaskProcessingCore, task *Task) {
-				core.HandleTaskSuccess(context.Background(), task, time.Now())
+				core.HandleTaskSuccess(t.Context(), task, time.Now())
 			},
 			wantNoCalls: true,
 		},
@@ -505,4 +505,33 @@ func TestTaskProcessingCore_ApplyDefaults_StampsAdmission(t *testing.T) {
 
 		assert.Equal(t, defaultTaskTimeout, task.Config.Timeout)
 	})
+}
+
+func TestTaskProcessingCore_BeginBuildScopesTheTag(t *testing.T) {
+	t.Parallel()
+
+	core := &TaskProcessingCore{}
+	assert.Empty(t, core.BuildTag())
+
+	endFirst := core.BeginBuild("first")
+	assert.Equal(t, "first", core.BuildTag())
+
+	endFirst()
+	assert.Empty(t, core.BuildTag(), "ending a build clears its tag")
+	endFirst()
+	assert.Empty(t, core.BuildTag(), "ending twice is harmless")
+}
+
+func TestTaskProcessingCore_EndingAnOlderBuildKeepsTheNewerTag(t *testing.T) {
+	t.Parallel()
+
+	core := &TaskProcessingCore{}
+	endOlder := core.BeginBuild("older")
+	endNewer := core.BeginBuild("newer")
+
+	endOlder()
+	assert.Equal(t, "newer", core.BuildTag(), "an older build's end must not untag a newer build")
+
+	endNewer()
+	assert.Empty(t, core.BuildTag())
 }

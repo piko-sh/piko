@@ -286,8 +286,8 @@ func TestWireImports(t *testing.T) {
 		assert.Contains(t, pkgA.Imports, "B")
 		assert.Equal(t, pkgB.Package, pkgA.Imports["B"])
 		assert.Contains(t, pkgB.preds, pkgA)
-		assert.Equal(t, int32(1), pkgA.unfinishedDeps.Load())
-		assert.Equal(t, int32(0), pkgB.unfinishedDeps.Load())
+		assert.Equal(t, int32(1), pkgA.unfinishedDependencies.Load())
+		assert.Equal(t, int32(0), pkgB.unfinishedDependencies.Load())
 	})
 
 	t.Run("diamond dependency", func(t *testing.T) {
@@ -300,10 +300,10 @@ func TestWireImports(t *testing.T) {
 
 		wireImports(pkgMap)
 
-		assert.Equal(t, int32(2), pkgA.unfinishedDeps.Load())
-		assert.Equal(t, int32(1), pkgB.unfinishedDeps.Load())
-		assert.Equal(t, int32(1), pkgC.unfinishedDeps.Load())
-		assert.Equal(t, int32(0), pkgD.unfinishedDeps.Load())
+		assert.Equal(t, int32(2), pkgA.unfinishedDependencies.Load())
+		assert.Equal(t, int32(1), pkgB.unfinishedDependencies.Load())
+		assert.Equal(t, int32(1), pkgC.unfinishedDependencies.Load())
+		assert.Equal(t, int32(0), pkgD.unfinishedDependencies.Load())
 		assert.Len(t, pkgD.preds, 2)
 	})
 
@@ -315,7 +315,7 @@ func TestWireImports(t *testing.T) {
 		wireImports(pkgMap)
 
 		assert.NotContains(t, pkgA.Imports, "missing")
-		assert.Equal(t, int32(0), pkgA.unfinishedDeps.Load())
+		assert.Equal(t, int32(0), pkgA.unfinishedDependencies.Load())
 	})
 
 	t.Run("import map resolution", func(t *testing.T) {
@@ -330,7 +330,7 @@ func TestWireImports(t *testing.T) {
 
 		assert.Contains(t, pkgA.Imports, "golang.org/x/net")
 		assert.Equal(t, pkgVendored.Package, pkgA.Imports["golang.org/x/net"])
-		assert.Equal(t, int32(1), pkgA.unfinishedDeps.Load())
+		assert.Equal(t, int32(1), pkgA.unfinishedDependencies.Load())
 	})
 }
 
@@ -356,8 +356,8 @@ func TestBuildPackageGraph(t *testing.T) {
 		assert.Len(t, roots, 1)
 		assert.Equal(t, "A", roots[0].PkgPath)
 		assert.Contains(t, pkgMap["A"].Imports, "B")
-		assert.Equal(t, int32(1), pkgMap["A"].unfinishedDeps.Load())
-		assert.Equal(t, int32(0), pkgMap["B"].unfinishedDeps.Load())
+		assert.Equal(t, int32(1), pkgMap["A"].unfinishedDependencies.Load())
+		assert.Equal(t, int32(0), pkgMap["B"].unfinishedDependencies.Load())
 	})
 }
 

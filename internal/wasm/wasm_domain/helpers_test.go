@@ -582,11 +582,11 @@ func TestFindPageArtefactForURL(t *testing.T) {
 			},
 		}
 
-		art, packagePath, deps := findPageArtefactForURL(artefacts, manifest, "/about", "mymod")
+		art, packagePath, dependencies := findPageArtefactForURL(artefacts, manifest, "/about", "mymod")
 		require.NotNil(t, art)
 		assert.Equal(t, "about-content", art.Content)
 		assert.Equal(t, "mymod/pages/about", packagePath)
-		assert.NotNil(t, deps)
+		assert.NotNil(t, dependencies)
 	})
 
 	t.Run("falls back to first page when no match", func(t *testing.T) {

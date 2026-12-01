@@ -167,9 +167,9 @@ func WithHealthServiceClock(clk clock.Clock) HealthServiceOption {
 // Returns *pb.HealthStatus which is the proto representation of the health status,
 // including recursively converted dependencies.
 func convertHealthStatus(status monitoring_domain.HealthProbeStatus) *pb.HealthStatus {
-	deps := make([]*pb.HealthStatus, len(status.Dependencies))
+	dependencies := make([]*pb.HealthStatus, len(status.Dependencies))
 	for i, dependency := range status.Dependencies {
-		deps[i] = convertHealthStatus(dependency)
+		dependencies[i] = convertHealthStatus(dependency)
 	}
 
 	return &pb.HealthStatus{
@@ -178,6 +178,6 @@ func convertHealthStatus(status monitoring_domain.HealthProbeStatus) *pb.HealthS
 		Message:      status.Message,
 		TimestampMs:  status.Timestamp,
 		Duration:     status.Duration,
-		Dependencies: deps,
+		Dependencies: dependencies,
 	}
 }

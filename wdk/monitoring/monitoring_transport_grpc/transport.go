@@ -86,7 +86,7 @@ func Transport(opts ...Option) monitoring_domain.TransportFactory {
 		opt(&tc)
 	}
 
-	return func(deps monitoring_domain.MonitoringDeps, config monitoring_domain.TransportConfig) (monitoring_domain.TransportServer, error) {
+	return func(dependencies monitoring_domain.MonitoringDependencies, config monitoring_domain.TransportConfig) (monitoring_domain.TransportServer, error) {
 		var serverOpts []ServerOption
 		serverOpts = append(serverOpts, WithAddress(config.Address))
 
@@ -114,7 +114,7 @@ func Transport(opts ...Option) monitoring_domain.TransportFactory {
 			serverOpts = append(serverOpts, WithServerGRPCOptions(tc.grpcServerOpts...))
 		}
 
-		server := NewServer(deps, defaultServiceRegistrar(), serverOpts...)
+		server := NewServer(dependencies, defaultServiceRegistrar(), serverOpts...)
 		return server, nil
 	}
 }

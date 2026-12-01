@@ -93,9 +93,7 @@ type DevBuildEvent struct {
 	TimestampMs int64 `json:"timestampMs"`
 }
 
-// DevEventBroadcaster manages SSE connections for dev-mode build events. It implements
-// http.Handler (for the /_piko/dev/events endpoint) and lifecycle_domain.DevEventNotifier
-// (for receiving build-complete signals).
+// DevEventBroadcaster sends development events to connected browsers over SSE.
 type DevEventBroadcaster struct {
 	// systemStats provides system metrics for periodic SSE push. Nil disables the
 	// system-stats event.
@@ -261,23 +259,6 @@ func (b *DevEventBroadcaster) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-// resolveSSEFlusher returns the http.Flusher for the SSE stream, preferring the deadline
-// writer's flusher when available so writes go through the timeout-aware path. The
-// fallback is the underlying ResponseWriter, which the caller has already type-asserted
-// to http.Flusher.
-//
-// Takes deadlineWriter (io.Writer) which wraps the response writer with a per-write
-// deadline.
-// Takes fallback (http.Flusher) which is the unwrapped ResponseWriter flusher.
-//
-// Returns http.Flusher which is the flusher to drive the SSE stream.
-func resolveSSEFlusher(deadlineWriter io.Writer, fallback http.Flusher) http.Flusher {
-	if flusher, ok := deadlineWriter.(http.Flusher); ok {
-		return flusher
-	}
-	return fallback
-}
-
 // Broadcast sends an event to all connected SSE clients. Clients whose buffers are full
 // have the message silently dropped.
 //
@@ -307,9 +288,7 @@ func (b *DevEventBroadcaster) Broadcast(event DevBuildEvent) {
 	}
 }
 
-// NotifyRebuildComplete implements lifecycle_domain.DevEventNotifier. It converts
-// component-relative paths to URL route patterns and broadcasts a "rebuild-complete"
-// event to all connected browsers.
+// NotifyRebuildComplete broadcasts the route patterns affected by a rebuild.
 //
 // Takes affectedPaths ([]string) which lists the component-relative paths that changed.
 func (b *DevEventBroadcaster) NotifyRebuildComplete(_ context.Context, affectedPaths []string) {
@@ -633,6 +612,121 @@ func (b *DevEventBroadcaster) writeInitialState(w http.ResponseWriter, flusher h
 	flusher.Flush()
 }
 
+// broadcastBuildUpdate pushes a build-update SSE event with task summary, recent tasks,
+// and workflow summary from the orchestrator.
+//
+// Takes orch (orchestrator_domain.OrchestratorInspector) which supplies build pipeline
+// state.
+func (b *DevEventBroadcaster) broadcastBuildUpdate(ctx context.Context, orch orchestrator_domain.OrchestratorInspector) {
+	payload := map[string]any{}
+
+	summary, err := orch.ListTaskSummary(ctx)
+	if err != nil {
+		return
+	}
+	payload["taskSummary"] = summary
+
+	recentTasks, _ := orch.ListRecentTasks(ctx, devSSERecentTaskLimit)
+	payload["recentTasks"] = recentTasks
+
+	workflows, _ := orch.ListWorkflowSummary(ctx, devSSEWorkflowSummaryLimit)
+	payload["workflowSummary"] = workflows
+
+	b.broadcastEvent("build-update", payload)
+}
+
+// broadcastHealthUpdate pushes a health-update SSE event.
+//
+// Takes hp (monitoring_domain.HealthProbeService) which supplies liveness and readiness
+// probe results.
+func (b *DevEventBroadcaster) broadcastHealthUpdate(ctx context.Context, hp monitoring_domain.HealthProbeService) {
+	payload := map[string]any{
+		"liveness":  hp.CheckLiveness(ctx),
+		"readiness": hp.CheckReadiness(ctx),
+	}
+	b.broadcastEvent("health-update", payload)
+}
+
+// broadcastResourcesUpdate pushes a resources-update SSE event.
+//
+// Takes rp (monitoring_domain.ResourceProvider) which supplies resource and file
+// descriptor data.
+func (b *DevEventBroadcaster) broadcastResourcesUpdate(rp monitoring_domain.ResourceProvider) {
+	b.broadcastEvent("resources-update", rp.GetResources())
+}
+
+// broadcastProvidersUpdate pushes a providers-update SSE event. For each resource type,
+// the payload includes the provider list, per-provider detail sections (from
+// DescribeProvider), and sub-resources where available.
+//
+// Takes pi (monitoring_domain.ProviderInfoInspector) which supplies provider discovery
+// data.
+func (b *DevEventBroadcaster) broadcastProvidersUpdate(ctx context.Context, pi monitoring_domain.ProviderInfoInspector) {
+	b.broadcastEvent("providers-update", gatherProviderPayload(ctx, pi))
+}
+
+// broadcastMemoryDetail pushes a memory-detail SSE event with full memory, GC, process,
+// runtime, and build info. Top-level SystemStats fields that live outside the nested
+// structs (goroutines, CPU, NumCPU, GOMAXPROCS) are included explicitly so the widget can
+// display them.
+//
+// Takes provider (monitoring_domain.SystemStatsProvider) which supplies the current
+// system metrics.
+func (b *DevEventBroadcaster) broadcastMemoryDetail(provider monitoring_domain.SystemStatsProvider) {
+	stats := provider.GetStats()
+	b.broadcastEvent("memory-detail", map[string]any{
+		"memory":        stats.Memory,
+		"process":       stats.Process,
+		"gc":            stats.GC,
+		"runtime":       stats.Runtime,
+		"build":         stats.Build,
+		"NumGoroutines": stats.NumGoroutines,
+		"CPUMillicores": stats.CPUMillicores,
+		"NumCPU":        stats.NumCPU,
+		"GOMAXPROCS":    stats.GOMAXPROCS,
+	})
+}
+
+// broadcastEvent marshals a payload and sends it as a named SSE event to all connected
+// clients.
+//
+// Takes eventName (string) which identifies the SSE event type.
+// Takes payload (any) which is the data to marshal and broadcast.
+//
+// Safe for concurrent use; reads the client set under mu.RLock.
+func (b *DevEventBroadcaster) broadcastEvent(eventName string, payload any) {
+	msg := formatSSEMessage(eventName, payload)
+	if msg == nil {
+		return
+	}
+
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	for ch := range b.clients {
+		select {
+		case ch <- msg:
+		default:
+		}
+	}
+}
+
+// resolveSSEFlusher returns the http.Flusher for the SSE stream, preferring the deadline
+// writer's flusher when available so writes go through the timeout-aware path. The
+// fallback is the underlying ResponseWriter, which the caller has already type-asserted
+// to http.Flusher.
+//
+// Takes deadlineWriter (io.Writer) which wraps the response writer with a per-write
+// deadline.
+// Takes fallback (http.Flusher) which is the unwrapped ResponseWriter flusher.
+//
+// Returns http.Flusher which is the flusher to drive the SSE stream.
+func resolveSSEFlusher(deadlineWriter io.Writer, fallback http.Flusher) http.Flusher {
+	if flusher, ok := deadlineWriter.(http.Flusher); ok {
+		return flusher
+	}
+	return fallback
+}
+
 // writeInitialSystemStats writes system-stats and memory-detail SSE messages to the
 // response writer for a newly connected client.
 //
@@ -698,59 +792,6 @@ func writeInitialBuildUpdate(ctx context.Context, w http.ResponseWriter, orch or
 	}
 }
 
-// broadcastBuildUpdate pushes a build-update SSE event with task summary, recent tasks,
-// and workflow summary from the orchestrator.
-//
-// Takes orch (orchestrator_domain.OrchestratorInspector) which supplies build pipeline
-// state.
-func (b *DevEventBroadcaster) broadcastBuildUpdate(ctx context.Context, orch orchestrator_domain.OrchestratorInspector) {
-	payload := map[string]any{}
-
-	summary, err := orch.ListTaskSummary(ctx)
-	if err != nil {
-		return
-	}
-	payload["taskSummary"] = summary
-
-	recentTasks, _ := orch.ListRecentTasks(ctx, devSSERecentTaskLimit)
-	payload["recentTasks"] = recentTasks
-
-	workflows, _ := orch.ListWorkflowSummary(ctx, devSSEWorkflowSummaryLimit)
-	payload["workflowSummary"] = workflows
-
-	b.broadcastEvent("build-update", payload)
-}
-
-// broadcastHealthUpdate pushes a health-update SSE event.
-//
-// Takes hp (monitoring_domain.HealthProbeService) which supplies liveness and readiness
-// probe results.
-func (b *DevEventBroadcaster) broadcastHealthUpdate(ctx context.Context, hp monitoring_domain.HealthProbeService) {
-	payload := map[string]any{
-		"liveness":  hp.CheckLiveness(ctx),
-		"readiness": hp.CheckReadiness(ctx),
-	}
-	b.broadcastEvent("health-update", payload)
-}
-
-// broadcastResourcesUpdate pushes a resources-update SSE event.
-//
-// Takes rp (monitoring_domain.ResourceProvider) which supplies resource and file
-// descriptor data.
-func (b *DevEventBroadcaster) broadcastResourcesUpdate(rp monitoring_domain.ResourceProvider) {
-	b.broadcastEvent("resources-update", rp.GetResources())
-}
-
-// broadcastProvidersUpdate pushes a providers-update SSE event. For each resource type,
-// the payload includes the provider list, per-provider detail sections (from
-// DescribeProvider), and sub-resources where available.
-//
-// Takes pi (monitoring_domain.ProviderInfoInspector) which supplies provider discovery
-// data.
-func (b *DevEventBroadcaster) broadcastProvidersUpdate(ctx context.Context, pi monitoring_domain.ProviderInfoInspector) {
-	b.broadcastEvent("providers-update", gatherProviderPayload(ctx, pi))
-}
-
 // gatherProviderPayload collects provider details and sub-resources for all resource
 // types into a payload map suitable for SSE serialisation.
 //
@@ -788,51 +829,6 @@ func gatherProviderPayload(ctx context.Context, pi monitoring_domain.ProviderInf
 	return map[string]any{
 		"resourceTypes": types,
 		"providers":     providers,
-	}
-}
-
-// broadcastMemoryDetail pushes a memory-detail SSE event with full memory, GC, process,
-// runtime, and build info. Top-level SystemStats fields that live outside the nested
-// structs (goroutines, CPU, NumCPU, GOMAXPROCS) are included explicitly so the widget can
-// display them.
-//
-// Takes provider (monitoring_domain.SystemStatsProvider) which supplies the current
-// system metrics.
-func (b *DevEventBroadcaster) broadcastMemoryDetail(provider monitoring_domain.SystemStatsProvider) {
-	stats := provider.GetStats()
-	b.broadcastEvent("memory-detail", map[string]any{
-		"memory":        stats.Memory,
-		"process":       stats.Process,
-		"gc":            stats.GC,
-		"runtime":       stats.Runtime,
-		"build":         stats.Build,
-		"NumGoroutines": stats.NumGoroutines,
-		"CPUMillicores": stats.CPUMillicores,
-		"NumCPU":        stats.NumCPU,
-		"GOMAXPROCS":    stats.GOMAXPROCS,
-	})
-}
-
-// broadcastEvent marshals a payload and sends it as a named SSE event to all connected
-// clients.
-//
-// Takes eventName (string) which identifies the SSE event type.
-// Takes payload (any) which is the data to marshal and broadcast.
-//
-// Safe for concurrent use; reads the client set under mu.RLock.
-func (b *DevEventBroadcaster) broadcastEvent(eventName string, payload any) {
-	msg := formatSSEMessage(eventName, payload)
-	if msg == nil {
-		return
-	}
-
-	b.mu.RLock()
-	defer b.mu.RUnlock()
-	for ch := range b.clients {
-		select {
-		case ch <- msg:
-		default:
-		}
 	}
 }
 

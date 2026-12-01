@@ -24,6 +24,8 @@ import (
 	"io"
 
 	protocol "github.com/politepixels/golang-language-server"
+	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
@@ -188,4 +190,16 @@ type TypeInspectorPort interface {
 	// Returns map[string]*inspector_dto.Package which maps package paths to their package
 	// data.
 	GetAllPackages() map[string]*inspector_dto.Package
+}
+
+// ProjectBuilder retrieves or builds a module's analysis.
+type ProjectBuilder interface {
+	// GetOrBuildProject returns the analysis for the request's current sources.
+	//
+	// Takes request (coordinator_dto.PreparedRequest) which describes the analysis.
+	//
+	// Returns *annotator_dto.ProjectAnnotationResult which contains the module's annotation
+	// output.
+	// Returns error when analysis fails or is cancelled.
+	GetOrBuildProject(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 }

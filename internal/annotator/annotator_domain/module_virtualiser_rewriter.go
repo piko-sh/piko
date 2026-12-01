@@ -437,42 +437,10 @@ type templateMemberInfo struct {
 // of member names used with that alias, along with how they are used.
 func (ar *astRewriter) discoverTemplateUses() map[string]map[string]templateMemberInfo {
 	templatePackageUses := make(map[string]map[string]templateMemberInfo)
-	if ar.vc.Source.Template == nil {
-		return templatePackageUses
-	}
-
-	ar.vc.Source.Template.Walk(func(node *ast_domain.TemplateNode) bool {
-		walkModuleNodeExpressions(node, func(expression ast_domain.Expression) {
-			ar.recordExpressionUsage(expression, templatePackageUses)
-		})
-		return true
+	walkTemplateModuleUses(ar.vc.Source.Template, func(root *ast_domain.Identifier, member string, isCall bool) {
+		recordTemplateUse(templatePackageUses, root, member, isCall)
 	})
-
 	return templatePackageUses
-}
-
-// recordExpressionUsage records package usage for a single expression.
-//
-// Takes expression (ast_domain.Expression) which is the expression to analyse.
-// Takes uses (map[string]map[string]templateMemberInfo) which collects package member
-// usage.
-func (*astRewriter) recordExpressionUsage(expression ast_domain.Expression, uses map[string]map[string]templateMemberInfo) {
-	rootIdent, memberName, isCall := getModuleRootAndMemberWithCallInfo(expression)
-	if rootIdent == nil {
-		return
-	}
-
-	if _, ok := uses[rootIdent.Name]; !ok {
-		uses[rootIdent.Name] = make(map[string]templateMemberInfo)
-	}
-	if memberName == "" {
-		return
-	}
-
-	existing := uses[rootIdent.Name][memberName]
-	if !existing.isCall || isCall {
-		uses[rootIdent.Name][memberName] = templateMemberInfo{isCall: isCall}
-	}
 }
 
 // discoverScriptUses finds all package names used in the Go script.
@@ -670,6 +638,27 @@ func (ar *astRewriter) processCommentOnlyPikoImports(
 		}
 	}
 	return nil
+}
+
+// recordTemplateUse records one template use of a package member.
+//
+// Takes uses (map[string]map[string]templateMemberInfo) which collects package member
+// usage.
+// Takes rootIdent (*ast_domain.Identifier) which is the package alias used.
+// Takes memberName (string) which is the member accessed, or empty.
+// Takes isCall (bool) which is true when the member is called.
+func recordTemplateUse(uses map[string]map[string]templateMemberInfo, rootIdent *ast_domain.Identifier, memberName string, isCall bool) {
+	if _, ok := uses[rootIdent.Name]; !ok {
+		uses[rootIdent.Name] = make(map[string]templateMemberInfo)
+	}
+	if memberName == "" {
+		return
+	}
+
+	existing := uses[rootIdent.Name][memberName]
+	if !existing.isCall || isCall {
+		uses[rootIdent.Name][memberName] = templateMemberInfo{isCall: isCall}
+	}
 }
 
 // newASTRewriter creates a new AST rewriter for the given virtual component.

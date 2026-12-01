@@ -48,9 +48,9 @@ type stdioStubFSReader struct {
 	annotator_domain.FSReaderPort
 }
 
-func validStdioDeps(t *testing.T) StdioAdapterDeps {
+func validStdioDependencies(t *testing.T) StdioAdapterDependencies {
 	t.Helper()
-	return StdioAdapterDeps{
+	return StdioAdapterDependencies{
 		CoordinatorService:   &stdioStubCoordinatorService{},
 		Resolver:             &stdioStubResolverPort{},
 		TypeInspectorManager: inspector_domain.NewTypeBuilder(inspector_dto.Config{}),
@@ -66,7 +66,7 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns adapter when all dependencies are non-nil", func(t *testing.T) {
 		t.Parallel()
 
-		adapter, err := NewStdioAdapter(validStdioDeps(t))
+		adapter, err := NewStdioAdapter(validStdioDependencies(t))
 
 		require.NoError(t, err)
 		require.NotNil(t, adapter)
@@ -75,9 +75,9 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns error when coordinatorService is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validStdioDeps(t)
-		deps.CoordinatorService = nil
-		adapter, err := NewStdioAdapter(deps)
+		dependencies := validStdioDependencies(t)
+		dependencies.CoordinatorService = nil
+		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -87,9 +87,9 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns error when resolver is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validStdioDeps(t)
-		deps.Resolver = nil
-		adapter, err := NewStdioAdapter(deps)
+		dependencies := validStdioDependencies(t)
+		dependencies.Resolver = nil
+		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -99,9 +99,9 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns error when typeInspectorManager is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validStdioDeps(t)
-		deps.TypeInspectorManager = nil
-		adapter, err := NewStdioAdapter(deps)
+		dependencies := validStdioDependencies(t)
+		dependencies.TypeInspectorManager = nil
+		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -111,9 +111,9 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns error when docCache is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validStdioDeps(t)
-		deps.DocCache = nil
-		adapter, err := NewStdioAdapter(deps)
+		dependencies := validStdioDependencies(t)
+		dependencies.DocCache = nil
+		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -123,9 +123,9 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns error when lspReader is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validStdioDeps(t)
-		deps.LSPReader = nil
-		adapter, err := NewStdioAdapter(deps)
+		dependencies := validStdioDependencies(t)
+		dependencies.LSPReader = nil
+		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)
@@ -135,9 +135,9 @@ func TestNewStdioAdapter(t *testing.T) {
 	t.Run("returns error when pathsConfig is nil", func(t *testing.T) {
 		t.Parallel()
 
-		deps := validStdioDeps(t)
-		deps.PathsConfig = nil
-		adapter, err := NewStdioAdapter(deps)
+		dependencies := validStdioDependencies(t)
+		dependencies.PathsConfig = nil
+		adapter, err := NewStdioAdapter(dependencies)
 
 		require.Error(t, err)
 		assert.Nil(t, adapter)

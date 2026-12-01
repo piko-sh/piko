@@ -118,10 +118,11 @@ type ExecutionPool struct {
 	// clock supplies time.
 	clock clockpkg.Clock
 
-	// runCtx is the pool's lifetime; nil until Start.
+	// runCtx carries the pool's lifetime after Start. The lifecycle mutex protects it during
+	// startup.
 	runCtx context.Context
 
-	// cancel ends the pool's lifetime.
+	// cancel ends the pool's lifetime under lifecycleMu.
 	cancel context.CancelCauseFunc
 
 	// lanes holds each priority's ring and slots.
@@ -146,8 +147,11 @@ type ExecutionPool struct {
 	// drainOnce closes draining once.
 	drainOnce sync.Once
 
-	// started is set once Start has run.
+	// started records whether startup completed under lifecycleMu.
 	started atomic.Bool
+
+	// lifecycleMu serialises worker startup with cancellation and shutdown.
+	lifecycleMu sync.Mutex
 }
 
 // executionLane is one priority's ring and slots.
@@ -241,6 +245,7 @@ func NewExecutionPool(config ExecutionPoolConfig, handle RefHandler, run TaskRun
 		running:        atomic.Int64{},
 		drainOnce:      sync.Once{},
 		started:        atomic.Bool{},
+		lifecycleMu:    sync.Mutex{},
 	}
 	for priority := range pool.lanes {
 		pool.lanes[priority] = &executionLane{
@@ -255,8 +260,13 @@ func NewExecutionPool(config ExecutionPoolConfig, handle RefHandler, run TaskRun
 }
 
 // Start begins the workers and the watchdog. They stop when ctx ends or Stop is called.
+//
+// Concurrency: Concurrent calls start workers once. Stop waits for startup to finish
+// before it cancels them.
 func (p *ExecutionPool) Start(ctx context.Context) {
-	if p.started.Swap(true) {
+	p.lifecycleMu.Lock()
+	defer p.lifecycleMu.Unlock()
+	if p.started.Load() {
 		return
 	}
 	p.runCtx, p.cancel = context.WithCancelCause(ctx)
@@ -266,6 +276,7 @@ func (p *ExecutionPool) Start(ctx context.Context) {
 		}
 	}
 	p.wg.Go(p.watchdog)
+	p.started.Store(true)
 }
 
 // Stop ends the pool and waits for its workers.
@@ -280,7 +291,10 @@ func (p *ExecutionPool) Start(ctx context.Context) {
 //
 // Spawns a goroutine to wait for worker shutdown within the context deadline.
 func (p *ExecutionPool) Stop(ctx, grace context.Context, cause error) error {
-	if !p.started.Load() {
+	p.lifecycleMu.Lock()
+	started, cancel := p.started.Load(), p.cancel
+	p.lifecycleMu.Unlock()
+	if !started {
 		return nil
 	}
 	p.drainOnce.Do(func() { close(p.draining) })
@@ -292,7 +306,7 @@ func (p *ExecutionPool) Stop(ctx, grace context.Context, cause error) error {
 		}
 	}
 	poll.Stop()
-	p.cancel(cause)
+	cancel(cause)
 
 	done := make(chan struct{})
 	go func() {

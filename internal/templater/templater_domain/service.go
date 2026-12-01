@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
@@ -42,11 +43,26 @@ const (
 	headerXRobotsTag = "X-Robots-Tag"
 )
 
-// templaterService provides template rendering and page probing functions. It implements
-// TemplaterService and TemplaterRunnerSwapper interfaces.
-type templaterService struct {
-	// runner runs page and partial templates through the manifest.
+// runnerHolder boxes the runner, an interface value, for atomic.Pointer.
+type runnerHolder struct {
+	// runner is the installed runner.
 	runner ManifestRunnerPort
+}
+
+// pinnedRunnerKey is the context key carrying the runner PinRunner captured.
+type pinnedRunnerKey struct{}
+
+var (
+	// errNoRunner reports a render or probe before any runner was installed.
+	errNoRunner = errors.New("no manifest runner is installed")
+)
+
+// templaterService provides template rendering and page probing functions. It implements
+// TemplaterService and the lifecycle's RunnerInstaller port.
+type templaterService struct {
+	// runner holds the ManifestRunnerPort that runs page and partial templates. It is
+	// swapped by SetRunner while requests are served, so every read goes through runnerFor.
+	runner atomic.Pointer[runnerHolder]
 
 	// renderer handles page and partial rendering and metadata collection.
 	renderer RendererPort
@@ -61,7 +77,11 @@ type templaterService struct {
 //
 // Returns error when rendering fails.
 func (t *templaterService) RenderPage(ctx context.Context, req RenderRequest) error {
-	return t.renderGeneric(ctx, "Page", req, t.runner.RunPage, t.renderer.RenderPage)
+	runner := t.runnerFor(ctx)
+	if runner == nil {
+		return errNoRunner
+	}
+	return t.renderGeneric(ctx, "Page", req, runner.RunPage, t.renderer.RenderPage)
 }
 
 // RenderPartial renders a partial page template to the given writer.
@@ -70,7 +90,11 @@ func (t *templaterService) RenderPage(ctx context.Context, req RenderRequest) er
 //
 // Returns error when rendering fails.
 func (t *templaterService) RenderPartial(ctx context.Context, req RenderRequest) error {
-	return t.renderGeneric(ctx, "Partial", req, t.runner.RunPartial, t.renderer.RenderPartial)
+	runner := t.runnerFor(ctx)
+	if runner == nil {
+		return errNoRunner
+	}
+	return t.renderGeneric(ctx, "Partial", req, runner.RunPartial, t.renderer.RenderPartial)
 }
 
 // ProbePage checks whether a page template can be rendered successfully.
@@ -79,14 +103,14 @@ func (t *templaterService) RenderPartial(ctx context.Context, req RenderRequest)
 // Takes request (*http.Request) which provides the HTTP request context.
 // Takes websiteConfig (*config.WebsiteConfig) which contains the website settings.
 //
-// Returns *templater_dto.PageProbeResult which contains the probe outcome.
+// Returns templater_dto.PageProbeResult which contains the probe outcome.
 // Returns error when the probe fails.
 func (t *templaterService) ProbePage(
 	ctx context.Context,
 	page templater_dto.PageDefinition,
 	request *http.Request,
 	websiteConfig *config.WebsiteConfig,
-) (*templater_dto.PageProbeResult, error) {
+) (templater_dto.PageProbeResult, error) {
 	return t.probeGeneric(ctx, "Page", page, request, websiteConfig)
 }
 
@@ -96,7 +120,7 @@ func (t *templaterService) ProbePage(
 // Takes request (*http.Request) which provides the HTTP request context.
 // Takes websiteConfig (*config.WebsiteConfig) which specifies the website settings.
 //
-// Returns *templater_dto.PageProbeResult which contains link headers and metadata for the
+// Returns templater_dto.PageProbeResult which contains link headers and metadata for the
 // partial.
 // Returns error when the partial is not found in the manifest.
 func (t *templaterService) ProbePartial(
@@ -104,15 +128,59 @@ func (t *templaterService) ProbePartial(
 	partial templater_dto.PageDefinition,
 	request *http.Request,
 	websiteConfig *config.WebsiteConfig,
-) (*templater_dto.PageProbeResult, error) {
+) (templater_dto.PageProbeResult, error) {
 	return t.probeGeneric(ctx, "Partial", partial, request, websiteConfig)
 }
 
 // SetRunner assigns the manifest runner used for template execution.
 //
 // Takes r (ManifestRunnerPort) which provides the runner implementation.
+//
+// Safe to call while requests are being served. A request uses the runner current when it
+// starts.
 func (t *templaterService) SetRunner(r ManifestRunnerPort) {
-	t.runner = r
+	t.runner.Store(&runnerHolder{runner: r})
+}
+
+// PinRunner preserves the request's first selected runner across probes and renders.
+//
+// Requests with a carrier store the runner there. Other callers receive a derived
+// context.
+//
+// Returns context.Context which carries the runner.
+func (t *templaterService) PinRunner(ctx context.Context) context.Context {
+	if carrier := daemon_dto.PikoRequestCtxFromContext(ctx); carrier != nil {
+		if runner := t.currentRunner(); runner != nil {
+			carrier.StorePinnedRunner(runner)
+		}
+		return ctx
+	}
+	return context.WithValue(ctx, pinnedRunnerKey{}, t.currentRunner())
+}
+
+// runnerFor returns the runner pinned for the request, or the installed one.
+//
+// Returns ManifestRunnerPort which is nil when none was installed.
+func (t *templaterService) runnerFor(ctx context.Context) ManifestRunnerPort {
+	if carrier := daemon_dto.PikoRequestCtxFromContext(ctx); carrier != nil {
+		if pinned, ok := carrier.PinnedRunnerValue().(ManifestRunnerPort); ok && pinned != nil {
+			return pinned
+		}
+	}
+	if pinned, ok := ctx.Value(pinnedRunnerKey{}).(ManifestRunnerPort); ok && pinned != nil {
+		return pinned
+	}
+	return t.currentRunner()
+}
+
+// currentRunner returns the installed runner.
+//
+// Returns ManifestRunnerPort which is the runner SetRunner last installed, or nil.
+func (t *templaterService) currentRunner() ManifestRunnerPort {
+	if holder := t.runner.Load(); holder != nil {
+		return holder.runner
+	}
+	return nil
 }
 
 // renderGeneric renders a page definition to the provided writer.
@@ -186,7 +254,7 @@ func (*templaterService) renderGeneric(
 // Takes request (*http.Request) which provides the HTTP request context.
 // Takes websiteConfig (*config.WebsiteConfig) which specifies the website settings.
 //
-// Returns *templater_dto.PageProbeResult which contains the link headers for the page.
+// Returns templater_dto.PageProbeResult which contains the link headers for the page.
 // Returns error when the page is not found in the manifest.
 func (t *templaterService) probeGeneric(
 	ctx context.Context,
@@ -194,18 +262,22 @@ func (t *templaterService) probeGeneric(
 	page templater_dto.PageDefinition,
 	request *http.Request,
 	websiteConfig *config.WebsiteConfig,
-) (*templater_dto.PageProbeResult, error) {
+) (templater_dto.PageProbeResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	entry, err := t.runner.GetPageEntry(ctx, page.OriginalPath)
+	runner := t.runnerFor(ctx)
+	if runner == nil {
+		return templater_dto.PageProbeResult{}, errNoRunner
+	}
+	entry, err := runner.GetPageEntry(ctx, page.OriginalPath)
 	if err != nil {
 		l.Error(label+" not found in manifest",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldOriginalPath, page.OriginalPath))
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, daemon_dto.NotFound(strings.ToLower(label), page.OriginalPath)
+			return templater_dto.PageProbeResult{}, daemon_dto.NotFound(strings.ToLower(label), page.OriginalPath)
 		}
-		return nil, fmt.Errorf("probe%s: %s not found in manifest: %s", label, label, page.OriginalPath)
+		return templater_dto.PageProbeResult{}, fmt.Errorf("probe%s: %s not found in manifest: %s", label, label, page.OriginalPath)
 	}
 
 	staticMeta := entry.GetStaticMetadata()
@@ -216,7 +288,7 @@ func (t *templaterService) probeGeneric(
 			logger_domain.Error(err))
 	}
 
-	return &templater_dto.PageProbeResult{
+	return templater_dto.PageProbeResult{
 		LinkHeaders: linkHeaders,
 		ProbeData:   probeData,
 	}, nil
@@ -231,11 +303,13 @@ func (t *templaterService) probeGeneric(
 //
 // Returns TemplaterService which is ready for use.
 func NewTemplaterService(runner ManifestRunnerPort, renderer RendererPort, i18nService i18n_domain.Service) TemplaterService {
-	return &templaterService{
-		runner:      runner,
+	service := &templaterService{
+		runner:      atomic.Pointer[runnerHolder]{},
 		renderer:    renderer,
 		i18nService: i18nService,
 	}
+	service.SetRunner(runner)
+	return service
 }
 
 // hasRedirect checks if metadata contains any redirect directive.

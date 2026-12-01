@@ -469,7 +469,7 @@ func TestAnnotateSrcsetForWebImages(t *testing.T) {
 			RootNodes: []*ast_domain.TemplateNode{divNode, imgNode},
 		}
 
-		deps := []*annotator_dto.StaticAssetDependency{
+		dependencies := []*annotator_dto.StaticAssetDependency{
 			{
 				SourcePath: "hero.jpg",
 				AssetType:  "img",
@@ -506,7 +506,7 @@ func TestAnnotateSrcsetForWebImages(t *testing.T) {
 			},
 		}
 
-		AnnotateSrcsetForWebImages(context.Background(), templateAST, deps, AnnotatorPathsConfig{})
+		AnnotateSrcsetForWebImages(context.Background(), templateAST, dependencies, AnnotatorPathsConfig{})
 
 		assert.Nil(t, divNode.GoAnnotations)
 		require.NotNil(t, imgNode.GoAnnotations)
@@ -529,7 +529,7 @@ func TestAnnotateSrcsetForWebImages(t *testing.T) {
 			RootNodes: []*ast_domain.TemplateNode{imgNode},
 		}
 
-		deps := []*annotator_dto.StaticAssetDependency{
+		dependencies := []*annotator_dto.StaticAssetDependency{
 			{
 				SourcePath:           "photo.jpg",
 				AssetType:            "img",
@@ -537,7 +537,7 @@ func TestAnnotateSrcsetForWebImages(t *testing.T) {
 			},
 		}
 
-		AnnotateSrcsetForWebImages(context.Background(), templateAST, deps, AnnotatorPathsConfig{})
+		AnnotateSrcsetForWebImages(context.Background(), templateAST, dependencies, AnnotatorPathsConfig{})
 		assert.Nil(t, imgNode.GoAnnotations)
 	})
 }

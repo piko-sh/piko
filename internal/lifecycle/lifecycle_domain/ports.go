@@ -22,7 +22,10 @@ import (
 	"context"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
+	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 )
 
@@ -57,15 +60,6 @@ type LifecycleService interface {
 	//
 	// Takes causationID (string) which identifies the request for tracing.
 	RequestRebuild(ctx context.Context, causationID string)
-
-	// SetCurrentRunner records the interpreted runner used for file-event route reloads.
-	//
-	// In dev-i the initial runner is built by the bootstrap builder rather than the
-	// lifecycle service, so without this seeding the runner snapshot stays nil and route
-	// reloads are silently skipped.
-	//
-	// Takes runner (templater_domain.ManifestRunnerPort) which wraps the live orchestrator.
-	SetCurrentRunner(runner templater_domain.ManifestRunnerPort)
 }
 
 // FileSystemWatcher provides file system event detection for source files and assets. It
@@ -94,18 +88,6 @@ type FileSystemWatcher interface {
 	//
 	// Returns error when closing fails.
 	Close() error
-}
-
-// RouterReloadNotifier is a driven port that the lifecycle uses to tell the daemon to
-// reload routes after a build finishes. This is typically provided by the daemon's
-// RouterManager.
-type RouterReloadNotifier interface {
-	// ReloadRoutes refreshes the routing configuration from the manifest store.
-	//
-	// Takes store (ManifestStoreView) which provides access to route manifests.
-	//
-	// Returns error when the routes cannot be reloaded.
-	ReloadRoutes(ctx context.Context, store templater_domain.ManifestStoreView) error
 }
 
 // InterpretedBuildOrchestrator handles JIT compilation for interpreted mode, converting
@@ -180,22 +162,6 @@ type InterpretedBuildOrchestrator interface {
 	InvalidateUserPackages()
 }
 
-// TemplaterRunnerSwapper allows lifecycle to update the templater's manifest runner. Used
-// when a new runner is created after a build in interpreted mode.
-type TemplaterRunnerSwapper interface {
-	// SetRunner assigns the manifest runner used to execute template operations.
-	//
-	// Takes runner (ManifestRunnerPort) which handles manifest execution.
-	SetRunner(runner templater_domain.ManifestRunnerPort)
-}
-
-// BuildCacheInvalidator triggers a rebuild in interpreted mode. The manifest runner
-// implements BuildCacheInvalidator when it supports cache invalidation.
-type BuildCacheInvalidator interface {
-	// InvalidateBuildCache clears any stored build outputs held by the runner.
-	InvalidateBuildCache()
-}
-
 // AssetPipelinePort processes build results to create transformation profiles. It turns
 // asset requirements from the build manifest into instructions for the registry.
 type AssetPipelinePort interface {
@@ -268,14 +234,111 @@ type ArtefactLister interface {
 	ListAllArtefactIDs(ctx context.Context) ([]string, error)
 }
 
-// DevEventNotifier sends browser-visible notifications when dev builds complete. It is
-// only wired in dev/dev-i modes; nil in production.
-type DevEventNotifier interface {
-	// NotifyRebuildComplete broadcasts a build-completion event to connected browsers.
+// SeedSink stores seeded artefacts and handles file access and failures for its caller.
+type SeedSink interface {
+	// UpsertContent stores generated content, such as theme.css or a captcha init script, as
+	// an artefact.
 	//
-	// The affected paths are project-relative component paths (e.g. "pages/login.pk") which
-	// the implementation converts to URL route patterns.
+	// Takes artefactID (string) which identifies the artefact.
+	// Takes content ([]byte) which is the artefact content.
+	// Takes profiles ([]registry_dto.NamedProfile) which are the processing profiles.
 	//
-	// Takes affectedPaths ([]string) which lists the components that were rebuilt.
-	NotifyRebuildComplete(ctx context.Context, affectedPaths []string)
+	// Returns error when the artefact cannot be stored.
+	UpsertContent(ctx context.Context, artefactID string, content []byte, profiles []registry_dto.NamedProfile) error
+
+	// PrepareExternalRoots is called once with every external directory about to be walked,
+	// before any of their files are seeded.
+	//
+	// Takes roots ([]string) which lists the absolute external directories.
+	PrepareExternalRoots(ctx context.Context, roots []string)
+
+	// SeedFile stores one file a seeding walk found, handling its own failure.
+	//
+	// Takes file (SeedFile) which describes the file.
+	SeedFile(ctx context.Context, file SeedFile)
+
+	// WalkFailed reports a path a seeding walk could not read.
+	//
+	// Takes path (string) which is the path that failed.
+	// Takes err (error) which is the cause.
+	WalkFailed(ctx context.Context, path string, err error)
+}
+
+// projectBuilder builds a project, or returns its cached result, and waits.
+type projectBuilder interface {
+	// GetOrBuildGeneration returns the result for the request's current sources and the
+	// generation that produced it.
+	//
+	// Takes request (coordinator_dto.PreparedRequest) which describes the build.
+	//
+	// Returns coordinator_dto.BuildOutcome which is the result and its generation.
+	// Returns error when the build fails or is cancelled.
+	GetOrBuildGeneration(ctx context.Context, request coordinator_dto.PreparedRequest) (coordinator_dto.BuildOutcome, error)
+}
+
+// rebuildScheduler queues a debounced background rebuild.
+type rebuildScheduler interface {
+	// RequestRebuild queues the request and returns at once.
+	//
+	// Takes request (coordinator_dto.PreparedRequest) which describes the build.
+	RequestRebuild(ctx context.Context, request coordinator_dto.PreparedRequest)
+}
+
+// buildEventSource delivers build notifications.
+type buildEventSource interface {
+	// Subscribe registers a listener for build notifications.
+	//
+	// Takes name (string) which identifies the subscriber.
+	//
+	// Returns <-chan coordinator_domain.BuildNotification which yields notifications.
+	// Returns coordinator_domain.UnsubscribeFunc which must be called to stop them.
+	Subscribe(name string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc)
+}
+
+// lastResultProvider returns the last successful build, building on a cold start.
+type lastResultProvider interface {
+	// LastResultOrBuild returns the last successful result.
+	//
+	// Takes request (coordinator_dto.PreparedRequest) which specifies what to build on a
+	// cold start.
+	//
+	// Returns *annotator_dto.ProjectAnnotationResult which holds the most recent successful
+	// project annotation.
+	// Returns error when the cold-start build fails.
+	LastResultOrBuild(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
+}
+
+// CoordinatorPort schedules rebuilds and exposes build results and notifications to the
+// lifecycle service.
+type CoordinatorPort interface {
+	projectBuilder
+
+	rebuildScheduler
+
+	buildEventSource
+
+	lastResultProvider
+}
+
+// StyleDependencyRecord tracks CSS imports by absolute path.
+//
+// Its methods never call back into the lifecycle service, so callers can hold lifecycle
+// locks during access.
+type StyleDependencyRecord interface {
+	// StyleImporters returns the components that import a stylesheet.
+	//
+	// Takes stylesheet (string) which is the stylesheet's absolute path.
+	//
+	// Returns []string which holds the importers' absolute source paths.
+	StyleImporters(stylesheet string) []string
+
+	// ImportedStylesheets returns every stylesheet any component imports.
+	//
+	// Returns []string which holds absolute stylesheet paths.
+	ImportedStylesheets() []string
+
+	// ForgetComponentStyles drops a removed component's imports.
+	//
+	// Takes component (string) which is the component's absolute source path.
+	ForgetComponentStyles(component string)
 }

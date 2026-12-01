@@ -911,7 +911,7 @@ func TestFetchFreshContent_Error(t *testing.T) {
 	}
 }
 
-func TestRevalidateHybridCollectionWithDeps_ProviderNotFound(t *testing.T) {
+func TestRevalidateHybridCollectionWithDependencies_ProviderNotFound(t *testing.T) {
 	baseTime := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)
 	mockClock := clock.NewMockClock(baseTime)
 
@@ -943,7 +943,7 @@ func TestRevalidateHybridCollectionWithDeps_ProviderNotFound(t *testing.T) {
 	}
 }
 
-func TestRevalidateHybridCollectionWithDeps_ProviderNotHybridCapable(t *testing.T) {
+func TestRevalidateHybridCollectionWithDependencies_ProviderNotHybridCapable(t *testing.T) {
 	ResetRuntimeProviderRegistry()
 
 	baseTime := time.Date(2025, 1, 1, 12, 0, 0, 0, time.UTC)

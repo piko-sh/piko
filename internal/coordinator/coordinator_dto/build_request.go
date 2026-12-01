@@ -23,9 +23,8 @@ import (
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
-// BuildRequest encapsulates all the inputs for a full, unique, and deterministic project
-// build. It includes the source file entry points and any external context that could
-// influence the final compiled output.
+// BuildRequest is the build loop's queue record for one request, made from a
+// PreparedRequest by PreparedRequest.BuildRequest.
 //
 // Actions are auto-discovered from the actions/ directory during annotation.
 type BuildRequest struct {
@@ -45,15 +44,28 @@ type BuildRequest struct {
 	// targeted build, or is nil for other builds.
 	AllEntryPoints []annotator_dto.EntryPoint
 
+	// Kind identifies the full, targeted or editor request.
+	Kind RequestKind
+
 	// FaultTolerant enables processing to continue when errors occur.
 	FaultTolerant bool
 }
 
+// RequestKind returns the build kind, defaulting to RequestFull.
+//
+// Returns RequestKind which identifies the requested build scope.
+func (r *BuildRequest) RequestKind() RequestKind {
+	if r == nil || r.Kind == 0 {
+		return RequestFull
+	}
+	return r.Kind
+}
+
 // IsTargeted reports whether the request rebuilds a subset of a larger entry point set.
 //
-// Returns bool which is true when AllEntryPoints is set.
+// Returns bool which is true for targeted and editor-targeted requests.
 func (r *BuildRequest) IsTargeted() bool {
-	return r != nil && len(r.AllEntryPoints) > 0
+	return r != nil && (r.Kind == RequestTargeted || r.Kind == RequestEditorTargeted)
 }
 
 // IntrospectionEntryPoints returns EntryPoints, including AllEntryPoints for targeted

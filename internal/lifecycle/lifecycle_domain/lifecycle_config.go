@@ -18,6 +18,10 @@
 
 package lifecycle_domain
 
+import (
+	"piko.sh/piko/internal/sourceset/sourceset_dto"
+)
+
 // LifecyclePathsConfig holds the resolved path values needed by the lifecycle service.
 // All fields are value types; pointer-to-value conversion is performed in the bootstrap
 // layer.
@@ -37,9 +41,38 @@ type LifecyclePathsConfig struct {
 	// EmailsSourceDir is the directory for email template files.
 	EmailsSourceDir string
 
+	// PdfsSourceDir is the directory for PDF template files.
+	PdfsSourceDir string
+
+	// E2ESourceDir is the directory holding end-to-end test pages and partials.
+	E2ESourceDir string
+
 	// AssetsSourceDir is the directory for asset files.
 	AssetsSourceDir string
 
 	// I18nSourceDir is the directory for locale and translation files.
 	I18nSourceDir string
+
+	// E2EEnabled includes the end-to-end sources in classification and watching.
+	E2EEnabled bool
+}
+
+// Layout projects the paths into the source layout the classifier reads.
+//
+// Takes moduleName (string) which prefixes entry point paths.
+//
+// Returns sourceset_dto.Layout which names the same directories.
+func (p LifecyclePathsConfig) Layout(moduleName string) sourceset_dto.Layout {
+	return sourceset_dto.Layout{
+		BaseDir:    p.BaseDir,
+		ModuleName: moduleName,
+		Pages:      p.PagesSourceDir,
+		Partials:   p.PartialsSourceDir,
+		Emails:     p.EmailsSourceDir,
+		Pdfs:       p.PdfsSourceDir,
+		Components: p.ComponentsSourceDir,
+		Assets:     p.AssetsSourceDir,
+		I18n:       p.I18nSourceDir,
+		E2E:        sourceset_dto.E2ELayout{Dir: p.E2ESourceDir, Enabled: p.E2EEnabled},
+	}
 }
