@@ -9,7 +9,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/sdk/metric v1.47.0
 	google.golang.org/grpc v1.84.0
-	piko.sh/piko v0.0.0
+	piko.sh/piko v0.0.0-alpha.48
 )
 
 require (
